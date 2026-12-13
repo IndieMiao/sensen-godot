@@ -78,6 +78,7 @@ const Meals = preload("res://modules/dynamic_farm/parcel_meals.gd")
 const Coffee = preload("res://modules/dynamic_farm/parcel_coffee.gd")
 const KitchenCopy = preload("res://modules/dynamic_farm/kitchen_copy.gd")
 const Regrow = preload("res://modules/dynamic_farm/parcel_regrow.gd")
+const Skills = preload("res://modules/dynamic_farm/parcel_skills.gd")
 const WildArt = preload("res://modules/dynamic_farm/parcel_wild_art.gd")
 const Proxy = preload("res://modules/dynamic_farm/farm_prop_proxy.gd")
 ## Which task the player last saw in the drop-down or the phone, per parcel on this device: a newer one marks the task
@@ -120,9 +121,11 @@ const BAG_ORDER := ParcelItems.BAG_LEAD
 ## the existing set (the HUD's home), no new art.
 ## C-151: `Water` is P0's key (P0Logic, the plot's Water); `Fill` draws the pail at the well (打水, SEN-C-151).
 const VERBS := {"clear": "Clear", "till": "Till", "sow": "Sow", "harvest": "Harvest", "gather": "Gather",
-	"feed": "Feed", "fill": "Fill", "water": "Water", "flatten": "Flatten"}
+	"feed": "Feed", "fill": "Fill", "water": "Water", "flatten": "Flatten", "pick": "Pick", "fertilize": "Fertilize"}
 ## C-292 (SEN-C-277#9): Flatten on a sown cell asks first, the crop being lost with no seed back (copy per C-45).
 const FLATTEN_ASK := "Flatten this plot?"
+## SEN-C-775 (R2): a skill level that opens something (`Farming Lv4 · Beet, Tomato, Soybean`; PM finalises it per C-45).
+const LEVEL_UP := "%s Lv%d · %s"
 const FLATTEN_LOSS := "The %s here will be lost."
 const FLATTEN_CANCEL := "Cancel"
 ## The Flatten question's card width (C-229's Store question card, building_arrange.gd CARD_W).
@@ -956,7 +959,8 @@ func _show_second(action: Dictionary) -> void:
 	var shown := not action.is_empty() and str(action.get("refusal", "")).is_empty()
 	if shown:
 		_second.verb = str(VERBS.get(action.verb, ""))
-		_second.glyph = item_icon(_hoe_id())
+		# SEN-C-775: Fertilize shows the fertilizer, Flatten the hoe.
+		_second.glyph = P0Logic.icon("fertilizer") if action.verb == "fertilize" else item_icon(_hoe_id())
 	if _second.visible != shown:
 		_second.visible = shown
 		if shown: _place_bar()
@@ -1220,6 +1224,8 @@ func _outer_instance(index: int) -> Array:
 ## `Pick up eggs first`); {verb, refusal, refusal_text, key_text, command, feeder}. `refusal_text` is the whole
 ## sentence (the tap's toast); `key_text` is what the key's second line shows: the same where it fits, else its shorter
 ## form (C-192, P0's keys: `Need 2 more Carrot` → `Need 2 more`; the art's `full_short` / `fed_short`).
+## SEN-C-775 (R16): one press fills the trough: as many meals as it has room for and the bag has portions, no more than the
+## Energy there is (at least one, so a press short of Energy still opens the Energy card); the key's price is that many.
 func _feed_action(near: Dictionary) -> Dictionary:
 	var b: Dictionary = near.building
 	var refusal := ParcelFarm.feed_refusal(rules, farm, b, server_now())
@@ -1232,12 +1238,9 @@ func _feed_action(near: Dictionary) -> Dictionary:
 			var have := int(farm.get("bag", {}).get(str(rule.get("feed", "")), 0))
 			text = feed_gap(rule, have)
 			short = feed_gap(rule, have, true)
-		"ANIMALS_FED":
-			text = str(copy.get("fed", "Hens are fed"))
-			short = str(copy.get("fed_short", ""))
-		"GROUND_FULL":
-			# C-192: with as many on the ground as animals (the barn's 2, SEN-Q-282) the ground fills before every animal
-			# is waiting, so while none of them is given yet there is nothing to pick up: the key says they are fed.
+		"TROUGH_FULL":
+			# The trough holds the meals on their way and the products not picked up (SEN-C-775): with some laid the key
+			# asks to pick them up; while none is laid yet there is nothing to pick up: the key says they are fed.
 			var now := server_now()
 			if ParcelFarm.drops_in(farm, int(b.id)).any(func(d: Dictionary): return int(d.ready_at) <= now):
 				text = str(copy.get("full", "Pick up eggs first"))
@@ -1245,10 +1248,12 @@ func _feed_action(near: Dictionary) -> Dictionary:
 			else:
 				text = str(copy.get("fed", "Hens are fed"))
 				short = str(copy.get("fed_short", ""))
+		"NO_ANIMALS": text = str(copy.get("empty", "No animals yet"))
 		"NOT_LIVESTOCK": text = "That didn't work."
+	var meals := clampi(ParcelFarm.feed_room(rules, farm, b, energy_value()), 1, ParcelFarm.MAX_FEED_COUNT)
 	return {"verb": "feed", "refusal": refusal, "refusal_text": text, "key_text": key_copy(text, short),
 		"feed_item": str(rule.get("feed", "")),
-		"command": {"type": "feed", "building": int(b.id)} if refusal.is_empty() else {}, "feeder": near.point,
+		"command": {"type": "feed", "building": int(b.id), "count": meals} if refusal.is_empty() else {}, "feeder": near.point,
 		"stand": near.get("stand"), "approach": bool(near.get("approach", false))}
 
 ## The main key's second line for `text`: itself when it shows whole on the key, else `short` (when there is one).
@@ -1353,8 +1358,9 @@ func work(cell: Vector2i, action: Dictionary) -> Dictionary:
 			job = null
 			return outcome
 	# C-151: Fill and Water play C-153's pail actions, as long as they last (the scene's labour_seconds).
-	# C-292: Flatten plays the hoe's till clip.
-	var clip := "till" if action.verb == "flatten" else str(action.verb)
+	# C-292: Flatten plays the hoe's till clip. SEN-C-775: Pick plays the harvest one, Fertilize the sowing one.
+	var clip := "till" if action.verb == "flatten" else "harvest" if action.verb == "pick" else "sow" if action.verb == "fertilize" \
+		else str(action.verb)
 	var seconds: float = _body.labour_seconds(clip, LABOUR_S) if _body.has_method("labour_seconds") else LABOUR_S
 	_body.labour(clip, cells, seconds)
 	var result := await send(action.command, seconds)
@@ -1380,11 +1386,11 @@ func work(cell: Vector2i, action: Dictionary) -> Dictionary:
 ## The cells one press works: the whole block of an obstacle (a tree covers four), else the cell.
 func work_cells(cell: Vector2i, action: Dictionary) -> Array[Vector2i]:
 	var cells: Array[Vector2i] = []
-	# Fill (C-151): the well's own cells, so the player walks up beside the well.
-	if action.get("verb") == "fill":
-		var wells := Space.well_cells(rules, farm)
-		for at: Vector2i in wells:
-			if wells[at] == action.get("building"): cells.append(at)
+	# Fill (C-151): the well's own cells, so the player walks up beside the well. SEN-C-775: Pick, the tree's.
+	if action.get("verb") in ["fill", "pick"]:
+		var under := Space.well_cells(rules, farm) if action.verb == "fill" else Space.tree_cells(rules, farm)
+		for at: Vector2i in under:
+			if under[at] == action.get("building"): cells.append(at)
 	if action.get("verb") == "clear" and _obstacles.has(cell):
 		for at: Vector2i in _obstacles:
 			if _obstacles[at] == _obstacles[cell]: cells.append(at)
@@ -1645,6 +1651,10 @@ func _adopt(result: Dictionary) -> void:
 	if next.is_empty(): return
 	if result.get("server_time") is int or result.get("server_time") is float:
 		_clock_offset_ms = int(result.server_time) - int(Time.get_unix_time_from_system() * 1000.0)
+	# SEN-C-775 (R2): a skill level that opens something says so once (`Farming Lv4 · Beet, Tomato, Soybean`); others say nothing.
+	if not visiting and not farm.is_empty() and _toast != null:
+		for up: Dictionary in Skills.level_ups(rules, farm, next, item_names()):
+			_toast.show_toast(LEVEL_UP % [up.name, int(up.level), ", ".join(up.opened)], ToastLayer.Severity.SUCCESS)
 	farm = next
 	farm_version = int(result.get("farm_version", farm_version))
 	_drop_cleared()
@@ -2061,6 +2071,9 @@ func _show_selected() -> void:
 		var line := Meals.dish_line(bag_selected, name)
 		_picked_name.text = "" if bag_selected == "" else "%s ×%d" % [line if line != "" else name,
 			int(farm.get("bag", {}).get(bag_selected, 0))]
+		# SEN-C-775 (R3): a seed or a crop says how much Farming its harvest gives now (`Carrot Seeds ×3 · Less XP`).
+		var tag := Skills.xp_tag(rules, farm, Space.sow_crop(rules, farm, bag_selected) if not rules.get("crops", {}).has(bag_selected) else bag_selected)
+		if bag_selected != "" and tag != "": _picked_name.text += " · " + tag
 		# SEN-C-641 (C-640 §5): an empty category page says so on the name line (`No fish`); an empty All says nothing.
 		if bag_selected == "" and _page_empty: _picked_name.text = str(BagPages.EMPTY.get(bag_page, ""))
 	_show_eat()

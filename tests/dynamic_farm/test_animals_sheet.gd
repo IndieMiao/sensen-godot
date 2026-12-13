@@ -78,10 +78,13 @@ func _pen(animals: Array) -> Dictionary:
 	return {"id": 3, "type": "sheep_pen", "model": "sheep_pen", "x": 20, "y": 30, "width": 6, "depth": 6, "rotation": 0,
 		"built_at": T0 - 60000, "animals": animals}
 
-func _farm(buildings: Array, bag: Dictionary, coins: int) -> Dictionary:
+## SEN-C-775: at farm Lv15 and Ranching 15 by default, so no animal waits for a level (the gates have their own checks).
+func _farm(buildings: Array, bag: Dictionary, coins: int, level := 15, ranching := 15) -> Dictionary:
+	var xp := 0 if ranching <= 1 else int(ParcelFarm.rules().skills.list.ranching.xp[ranching - 2])
 	return ParcelFarm.normalize({"v": 1, "buildings": buildings, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": bag,
 		"welcomed_at": T0 - 86400000, "coins": coins, "sales": 3, "gathered": {}, "blueprints_claimed": {"coop": T0 - 3600000},
-		"energy": {"value": 200, "at": T0, "rested_on": null}, "drops": [], "drop_seq": 0, "level": 3, "requests_done": 15})
+		"energy": {"value": 200, "at": T0, "rested_on": null}, "drops": [], "drop_seq": 0, "level": level, "requests_done": 15,
+		"skills": {"xp": {"ranching": xp}, "firsts": []}})
 
 func _store(farm: Dictionary) -> RefCounted:
 	var store := LocalStore.new(PARCEL, DIR)
@@ -121,18 +124,21 @@ func _rules() -> void:
 	var coop: Dictionary = rules.buildings.coop.livestock
 	var barn: Dictionary = rules.buildings.barn.livestock
 	var pen: Dictionary = rules.buildings.sheep_pen.livestock
-	_check(coop.animals == ["hen_white"] and barn.animals == ["cow"] and pen.animals == ["sheep"], "a new house brings one animal (SEN-C-600)")
+	# SEN-C-775 (R15): the coop brings its hen, the barn and the pen go down empty, their first animal bought (200, 100 coins).
+	_check(coop.animals == ["hen_white"] and barn.animals == [] and pen.animals == [] and barn.buy.first == {"coins": 200, "feed": 0}
+		and pen.buy.first == {"coins": 100, "feed": 0}, "a new coop brings one hen (SEN-C-600), a barn and a pen none (SEN-C-775)")
 	_check(coop.buy.max == 6 and barn.buy.max == 4 and pen.buy.max == 8, "most animals: 6 hens, 4 cows, 8 sheep (SEN-Q-957)")
-	_check(coop.buy.prices.map(func(p): return p.coins) == [60, 80, 100, 120, 140] and coop.buy.prices.all(func(p): return p.feed == 5),
-		"hens 60–140 coins and 5 carrots each")
+	_check(coop.buy.prices.map(func(p): return p.coins) == [60, 80, 100, 120, 140] and coop.buy.prices.all(func(p): return p.feed == 5)
+		and coop.buy.prices.map(func(p): return p.ranching) == [1, 1, 3, 3, 3], "hens 60–140 coins and 5 carrots each, from Ranching 1 / 3 (SEN-C-775)")
 	_check(barn.buy.prices.map(func(p): return p.coins) == [200, 300, 400] and barn.buy.prices.all(func(p): return p.feed == 10),
 		"cows 200–400 coins and 10 corn each")
 	_check(pen.buy.prices.map(func(p): return p.coins) == [100, 130, 160, 190, 220, 250, 280] and pen.buy.prices.all(func(p): return p.feed == 6),
 		"sheep 100–280 coins and 6 Wild Herb each")
-	_check(coop.buy.animals == ["hen_brown", "hen_white"] and not barn.buy.has("animals"), "the bought hens' looks; cows look as the rule's")
-	_check(ParcelFarm.next_animal(coop, 1) == {"coins": 60, "feed": 5, "animal": "hen_brown"}
-		and ParcelFarm.next_animal(coop, 2) == {"coins": 80, "feed": 5, "animal": "hen_white"} and ParcelFarm.next_animal(coop, 6).is_empty()
-		and ParcelFarm.next_animal(barn, 3) == {"coins": 400, "feed": 10, "animal": "cow"}, "the next animal's price and look, none when full")
+	_check(coop.buy.animals == ["hen_brown", "hen_white"] and barn.buy.animals == ["cow"], "the bought hens' looks; cows' (SEN-C-775: the barn brings none)")
+	_check(ParcelFarm.next_animal(coop, 1) == {"coins": 60, "feed": 5, "animal": "hen_brown", "ranching": 1}
+		and ParcelFarm.next_animal(coop, 2) == {"coins": 80, "feed": 5, "animal": "hen_white", "ranching": 1} and ParcelFarm.next_animal(coop, 6).is_empty()
+		and ParcelFarm.next_animal(barn, 3) == {"coins": 400, "feed": 10, "animal": "cow", "ranching": 5}
+		and ParcelFarm.next_animal(barn, 0) == {"coins": 200, "feed": 0, "animal": "cow", "ranching": 3}, "the next animal's price, look and Ranching level, none when full")
 	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(ParcelFarm.RULES_PATH))
 	var bad := func(buy: Variant) -> bool:
 		var copy: Dictionary = raw.duplicate(true)
@@ -191,6 +197,14 @@ func _model() -> void:
 	var full: Array = Sheet.model(rules, _farm([_coop(["hen_white", "hen_brown", "hen_white", "hen_brown", "hen_white", "hen_brown"])], {}, 0))
 	_check(full[0].reason == "Coop full" and full[0].tiles.is_empty() and full[0].count == 6, "a full coop: `Coop full`, no price, 6/6")
 	_check(full[1].reason == "Barn needed" and full[2].reason == "Sheep Pen needed", "only the coop built: the others' grey keys")
+	# SEN-C-775 (R15): an empty barn and pen sell their first animal (buy.first: 200, 100 coins, no feed); an animal not open yet
+	# says its gate, the farm level before Ranching (the server's order).
+	var empty: Array = Sheet.model(rules, _farm([_coop(["hen_white"]), _barn([]), _pen([])], {}, 640))
+	_check(empty[1].count == 0 and empty[1].animal == "cow" and empty[1].tiles[1].need == 200 and empty[1].tiles[0].need == 0 and empty[1].reason == ""
+		and empty[2].tiles[1].need == 100 and empty[2].reason == "", "empty barn and pen: 0/4 and 0/8, the first cow 200, the first sheep 100")
+	var gated: Array = Sheet.model(rules, _farm([_coop(["hen_white", "hen_brown", "hen_white"]), _barn([]), _pen([])], {"crop_carrot": 5}, 640, 4, 2))
+	_check(gated.map(func(e): return e.reason) == ["Ranching Lv3 needed", "Ranching Lv3 needed", "Farm Lv6 needed"],
+		"farm Lv4, Ranching 2: the 4th hen and the first cow wait for Ranching 3, the first sheep for farm Lv6 (%s)" % [gated.map(func(e): return e.reason)])
 
 # ---------------------------------------------------------------- the greeting
 func _greeting() -> void:

@@ -2,7 +2,7 @@ extends SceneTree
 ## C-619 (LOCK-02 复议: owner SEN-C-610, C-610#4; the confirmed plan C-610#5) in the real scene, on the local save. A tap
 ## only selects: nothing is walked to or sent. A second tap on the selected thing walks up to it and does it whole, then
 ## stops: a free cell tilled (then sown by the next second tap), an outer tree chopped down (its three hits, one `gather`,
-## its 3 Energy once), a yard tree cleared from either cell of its block, a coop's hens fed one by one until all are fed.
+## its 3 Energy once), a yard tree cleared from either cell of its block, a coop's trough filled (SEN-C-775).
 ## While a second tap's walk is under way a tap elsewhere only moves the target frame there; a second tap there stops the
 ## walk and does that one instead, also with a finger's two quick taps on the screen while the camera moves (V-2196).
 ## Stopped between two hits, the tree sends nothing and spends nothing; stopped while a
@@ -46,7 +46,7 @@ func _run() -> void:
 	quit(1 if failures else 0)
 
 ## A save with a cottage, past the newcomer days, with `bag` and the yard obstacles at `cleared` (anchor keys) gone.
-func _save(own: String, bag: Dictionary, cleared: Array = [], version := 3) -> RefCounted:
+func _save(own: String, bag: Dictionary, cleared: Array = [], version := 3, level := 1) -> RefCounted:
 	var now := int(Time.get_unix_time_from_system() * 1000.0)
 	var house_at := _free_block()
 	var cottage := {"model": "cottage", "x": house_at.x, "y": house_at.y, "width": 3, "depth": 3, "rotation": 0, "built_at": 0}
@@ -57,6 +57,7 @@ func _save(own: String, bag: Dictionary, cleared: Array = [], version := 3) -> R
 	seeded.grants = {"watering": now}
 	seeded.bag = bag
 	seeded.cleared = cleared
+	seeded.level = level
 	var store := LocalStore.new(raw.block_id, own)
 	DirAccess.make_dir_recursive_absolute(own)
 	store._save(seeded, version)
@@ -483,17 +484,19 @@ func _yard_tree(farming: Node) -> void:
 		"another cell of the same tree is the same thing: cleared whole (%d hits)" % (farming.contacts.size() - hits))
 	_check(farming.farm_version == version + 1 and farming.energy_value() == energy - price, "one clear, its %d Energy once" % price)
 
-## A coop's hens fed one by one from afar until all of them are fed, then the player stops.
+## A coop's hens fed from afar until their trough is full (SEN-C-775, R16: one Feed puts in every meal there is room, carrots
+## and Energy for), then the player stops.
 func _feeding() -> void:
 	var own := dir + "_feed"
-	var bag := {"hoe_starter": 1, "blueprint_coop": 1, "crop_carrot": 9}
-	var farming := await _open(_save(own, bag))
+	var bag := {"hoe_starter": 1, "blueprint_coop": 1, "crop_carrot": 25}
+	# R15: hens open at farm Lv2.
+	var farming := await _open(_save(own, bag, [], 3, 2))
 	# The yard's obstacles cleared, so the coop finds room.
 	var cleared := {}
 	for anchor: Vector2i in farming._obstacles.values(): cleared[ParcelFarm.key(anchor)] = true
 	scene.queue_free()
 	await process_frame
-	farming = await _open(_save(own, bag, cleared.keys(), 4))
+	farming = await _open(_save(own, bag, cleared.keys(), 4, 2))
 	var obstacles: Dictionary = farming.obstacle_cells()
 	for turns in 4:
 		var at = Building.nearest(scene._data, data.spawn, Vector2i(7, 5), Building.blocked(obstacles, farming.farm), farming.protected_path(),
@@ -539,10 +542,12 @@ func _feeding() -> void:
 	await _tap(farming, floor_cell)
 	var seen := await _done(farming, 60000)
 	var fed: int = farming.farm_version - version
-	_check(seen.moved > 2.0 and fed == hens and int(farming.farm.bag.get("crop_carrot", 0)) == carrots - hens,
-		"a second tap walks up (%.1f m) and feeds every hen: %d of %d" % [seen.moved, fed, hens])
-	_check(farming.energy_value() == energy - hens, "1 Energy a hen, once each")
 	var coop: Dictionary = scene.buildings_state().filter(func(b): return b.type == "coop")[0]
-	_check(ParcelFarm.feed_refusal(farming.rules, farming.farm, coop, farming.server_now()) == "ANIMALS_FED" and farming.doing.is_empty(),
-		"then the player stops: the hens are fed")
+	var cap := ParcelFarm.trough_cap(farming.rules.buildings.coop.livestock, hens)
+	_check(seen.moved > 2.0 and fed == 1 and int(farming.farm.bag.get("crop_carrot", 0)) == carrots - cap
+		and ParcelFarm.drops_in(farming.farm, int(coop.id)).size() == cap,
+		"a second tap walks up (%.1f m) and fills the trough in one Feed: %d sent, %d eggs on their way" % [seen.moved, fed, cap])
+	_check(farming.energy_value() == energy - cap, "1 Energy a meal, once each")
+	_check(ParcelFarm.feed_refusal(farming.rules, farming.farm, coop, farming.server_now()) == "TROUGH_FULL" and farming.doing.is_empty(),
+		"then the player stops: the trough is full")
 	await _close(own)

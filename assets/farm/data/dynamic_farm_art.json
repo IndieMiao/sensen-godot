@@ -4,7 +4,7 @@
   "buildings": {
     "coop": {
       "name": "Coop",
-      "copy": {"fed": "Hens are fed", "full": "Pick up eggs first", "full_short": "Pick up eggs"},
+      "copy": {"fed": "Hens are fed", "empty": "No hens yet", "full": "Pick up eggs first", "full_short": "Pick up eggs"},
       "scene": "res://assets/dynamic_farm/chicken_yard/chicken_yard.tscn",
       "fence": {"height": 0.75, "thickness": 0.125, "entry_clear_m": 0.4, "openings": [{"side": "front", "from": 5.0, "to": 6.0}]},
       "entry": [5.5, 5.0],
@@ -21,7 +21,7 @@
     },
     "barn": {
       "name": "Barn",
-      "copy": {"fed": "Cows are fed", "full": "Pick up milk first", "full_short": "Pick up milk"},
+      "copy": {"fed": "Cows are fed", "empty": "No cows yet", "full": "Pick up milk first", "full_short": "Pick up milk"},
       "scene": "res://assets/dynamic_farm/cow_barn/cow_barn.tscn",
       "fence": {"height": 0.75, "thickness": 0.125, "entry_clear_m": 0.4, "openings": [{"side": "front", "from": 5.0, "to": 7.0}]},
       "entry": [6.0, 6.0],
@@ -38,7 +38,7 @@
     },
     "sheep_pen": {
       "name": "Sheep Pen",
-      "copy": {"fed": "Sheep are fed", "full": "Pick up wool first", "full_short": "Pick up wool"},
+      "copy": {"fed": "Sheep are fed", "empty": "No sheep yet", "full": "Pick up wool first", "full_short": "Pick up wool"},
       "scene": "res://assets/dynamic_farm/sheep_pen/sheep_pen.tscn",
       "fence": {"height": 0.75, "thickness": 0.125, "entry_clear_m": 0.4, "openings": [{"side": "front", "from": 1.0, "to": 2.0}]},
       "entry": [1.5, 6.0],

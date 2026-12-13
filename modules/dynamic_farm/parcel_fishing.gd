@@ -27,6 +27,9 @@ extends RefCounted
 ## local x/z metres, as SEN-C-233's model has them) and how near is near enough (reach_m); `cast_line` names the spot it
 ## stands on ([x, z]) and is refused SPOT_FAR off it (fishable_spot), NO_SPOT without one when require_spot. Players may
 ## stand close together or on one spot (owner SEN-Q-465: no set gap); the spot changes no fish, Energy or result.
+## SEN-C-775 (R40, C-748 final §12): a fish bites only at its Fishing level (`skills.fishing.fish`; fish_gate), as if its rod or
+## bait were missing; the level-5-and-up fish need the Carbon Rod (fish_needs); tackle sells by Fishing level (`goods.<item>.fishing`,
+## SKILL_LOW).
 const Skills = preload("res://modules/dynamic_farm/parcel_skills.gd")
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const COMMANDS := ["visit_pier", "cast_line", "reel_line", "cancel_line"]
@@ -119,9 +122,10 @@ static func parse_rules(raw: Variant, parsed: Dictionary) -> Variant:
 			if g.has(field):
 				if not w.call(g[field], 1, 999): return null
 				rule[field] = int(g[field])
-		if g.has("min_level"):
-			if not w.call(g.min_level, 1, 99): return null
-			rule.min_level = int(g.min_level)
+		for field in ["min_level", "fishing"]:
+			if g.has(field):
+				if not w.call(g[field], 1, 99): return null
+				rule[field] = int(g[field])
 		out.goods[id] = rule
 	var q = raw.get("reel")
 	if not q is Dictionary or not w.call(q.get("step_ms"), 10, 1000) or not w.call(q.get("max_steps"), 1, 10000) \
@@ -326,8 +330,16 @@ static func replay(f: Dictionary, seed_value: int, tier: Dictionary, inputs: Str
 static func cast_seed(parcel: String, now: int, casts: int) -> int:
 	return ParcelFarm.hash32("%s:%d:%d" % [parcel, now, casts])
 
-## Whether `fish` can bite on a cast with `rod` (the best in the bag) and `bait` (server catchable, C-310).
-static func catchable(f: Dictionary, fish: String, rod: String, bait: Variant) -> bool:
+## SEN-C-775: the save's Fishing gate {levels: fish → level, top: its Fishing level}; {} without skills in the rules (server fishGate).
+static func fish_gate(rule_set: Dictionary, state: Dictionary) -> Dictionary:
+	var k: Dictionary = rule_set.get("skills", {})
+	if k.is_empty(): return {}
+	return {"levels": k.fishing.fish, "top": Skills.level(rule_set, state, "fishing")}
+
+## Whether `fish` can bite on a cast with `rod` (the best in the bag) and `bait` (server catchable, C-310); SEN-C-775: with a
+## `gate`, only at its Fishing level.
+static func catchable(f: Dictionary, fish: String, rod: String, bait: Variant, gate := {}) -> bool:
+	if not gate.is_empty() and int(gate.levels.get(fish, 1)) > int(gate.top): return false
 	var need: Dictionary = f.get("fish_needs", {}).get(fish, {})
 	if need.has("bait") and need.bait != bait: return false
 	if need.has("rod"):
@@ -341,22 +353,22 @@ static func _rod_index(f: Dictionary, id: String) -> int:
 	return -1
 
 ## The cast's catchable fish of a tier in the rules' order, each with its weight within the tier ([id, weight]).
-static func _tier_pool(f: Dictionary, rarity: int, rod: String, bait: Variant) -> Array:
+static func _tier_pool(f: Dictionary, rarity: int, rod: String, bait: Variant, gate := {}) -> Array:
 	var pool := []
 	for id in f.fish:
-		if int(f.fish[id]) == rarity and catchable(f, id, rod, bait): pool.append([id, int(f.get("fish_weights", {}).get(id, 1))])
+		if int(f.fish[id]) == rarity and catchable(f, id, rod, bait, gate): pool.append([id, int(f.get("fish_weights", {}).get(id, 1))])
 	return pool
 
 ## The tiers' weights for a cast: plus the bait's shift (not below 0), 0 for a tier with no fish the cast can catch.
-static func _tier_weights(f: Dictionary, bait: Variant, rod: String) -> Array:
+static func _tier_weights(f: Dictionary, bait: Variant, rod: String, gate := {}) -> Array:
 	var shift: Array = f.baits.get(bait, {}).get("shift", []) if bait is String else []
 	var weights := []
 	for i in (f.weights as Array).size():
-		weights.append(maxi(0, int(f.weights[i]) + (int(shift[i]) if i < shift.size() else 0)) if not _tier_pool(f, i + 1, rod, bait).is_empty() else 0)
+		weights.append(maxi(0, int(f.weights[i]) + (int(shift[i]) if i < shift.size() else 0)) if not _tier_pool(f, i + 1, rod, bait, gate).is_empty() else 0)
 	return weights
 
-static func roll_rarity(f: Dictionary, seed_value: int, bait: Variant, rod: String) -> int:
-	var weights := _tier_weights(f, bait, rod)
+static func roll_rarity(f: Dictionary, seed_value: int, bait: Variant, rod: String, gate := {}) -> int:
+	var weights := _tier_weights(f, bait, rod, gate)
 	var total := 0
 	for x in weights: total += int(x)
 	var roll := ParcelFarm.hash32("%d:r" % seed_value) % total
@@ -369,8 +381,8 @@ static func roll_rarity(f: Dictionary, seed_value: int, bait: Variant, rod: Stri
 
 ## The fish that bites (server pickFish): by the seed among the tier's fish the cast can catch, by their weights; all the
 ## tier's fish when none (only when the rules changed while the line was in the water).
-static func pick_fish(f: Dictionary, seed_value: int, rarity: int, rod: String, bait: Variant) -> String:
-	var pool := _tier_pool(f, rarity, rod, bait)
+static func pick_fish(f: Dictionary, seed_value: int, rarity: int, rod: String, bait: Variant, gate := {}) -> String:
+	var pool := _tier_pool(f, rarity, rod, bait, gate)
 	if pool.is_empty():
 		for id in f.fish:
 			if int(f.fish[id]) == rarity: pool.append([id, int(f.get("fish_weights", {}).get(id, 1))])
@@ -467,7 +479,7 @@ static func command(rule_set: Dictionary, next: Dictionary, cmd: Dictionary, now
 			var wait := float(f.baits[bait].wait) if bait != null else 1.0
 			var bite := roundi(float(int(f.bite_min_ms) + ParcelFarm.hash32("%d:b" % seed_value) % int(f.bite_spread_ms)) * wait)
 			fs.cast = {"at": now, "bite_at": now + bite, "hook_ms": int(f.hook_window_ms) + int(rod.hook_bonus_ms),
-				"rarity": roll_rarity(f, seed_value, bait, str(rod.id)), "seed": seed_value, "bait": bait, "rod": rod.id}
+				"rarity": roll_rarity(f, seed_value, bait, str(rod.id), fish_gate(rule_set, next)), "seed": seed_value, "bait": bait, "rod": rod.id}
 			if f.has("pier") and spot != null: fs.cast.spot = [float(spot[0]), float(spot[1])]
 		"reel_line":
 			if active == null: return {"code": "NO_CAST", "detail": {}}
@@ -477,7 +489,7 @@ static func command(rule_set: Dictionary, next: Dictionary, cmd: Dictionary, now
 				# P0 q(219): the window stays open and the trace is not replayed; only a trace faster than the clock is refused.
 				if int(active.bite_at) + int(cmd.hook_ms) + inputs.length() * int(f.reel.step_ms) > now + REPLAY_SLACK_MS:
 					return {"code": "REEL_INPUT", "detail": {"reason": "too_fast"}}
-				_settle(rule_set, next, fs, now, "landed", pick_fish(f, int(active.seed), int(active.rarity), str(active.rod), active.bait))
+				_settle(rule_set, next, fs, now, "landed", pick_fish(f, int(active.seed), int(active.rarity), str(active.rod), active.bait, fish_gate(rule_set, next)))
 			elif now > deadline(f, active):
 				_settle(rule_set, next, fs, now, "escaped", null)
 			elif int(cmd.hook_ms) > int(active.hook_ms):
@@ -491,7 +503,7 @@ static func command(rule_set: Dictionary, next: Dictionary, cmd: Dictionary, now
 				if sim.is_empty(): return {"code": "REEL_INPUT", "detail": {"reason": "unfinished"}}
 				var caught: bool = sim.outcome == "caught"
 				_settle(rule_set, next, fs, now, "landed" if caught else "escaped",
-					pick_fish(f, int(active.seed), int(active.rarity), str(active.rod), active.bait) if caught else null)
+					pick_fish(f, int(active.seed), int(active.rarity), str(active.rod), active.bait, fish_gate(rule_set, next)) if caught else null)
 		"cancel_line":
 			if active == null: return {"code": "NO_CAST", "detail": {}}
 			_settle(rule_set, next, fs, now, "cancelled" if now < int(active.bite_at) else "escaped", null, now >= int(active.bite_at))
@@ -505,6 +517,10 @@ static func goods_refusal(rule_set: Dictionary, next: Dictionary, item: String, 
 	if g.is_empty(): return {"code": "", "detail": {}}
 	var level := ParcelFarm.farm_level(next)
 	if g.has("min_level") and level < int(g.min_level): return {"code": "CONDITION_NOT_MET", "detail": {"level": level, "min_level": int(g.min_level)}}
+	# SEN-C-775 (R40): tackle by Fishing level.
+	if g.has("fishing"):
+		var have := Skills.level(rule_set, next, "fishing")
+		if have < int(g.fishing): return {"code": "SKILL_LOW", "detail": {"skill": "fishing", "level": have, "need": int(g.fishing)}}
 	if g.has("max_owned") and int(next.bag.get(item, 0)) + n > int(g.max_owned):
 		return {"code": "ALREADY_OWNED", "detail": {"item": item, "max": int(g.max_owned)}}
 	if g.has("daily"):
@@ -522,6 +538,7 @@ static func can_buy(rule_set: Dictionary, state: Dictionary, item: String, now: 
 	var g: Dictionary = rule_set.get("fishing", {}).get("goods", {}).get(item, {})
 	if g.is_empty(): return -1
 	if g.has("min_level") and ParcelFarm.farm_level(state) < int(g.min_level): return 0
+	if g.has("fishing") and Skills.level(rule_set, state, "fishing") < int(g.fishing): return 0
 	var left := -1
 	if g.has("max_owned"): left = maxi(0, int(g.max_owned) - int(state.get("bag", {}).get(item, 0)))
 	if g.has("daily"):

@@ -65,25 +65,29 @@ func _rules() -> void:
 func _decay() -> void:
 	var rules := ParcelFarm.rules()
 	var full := rules.duplicate(true)
-	full.skills.farming = {"crop_carrot": 1, "crop_wheat": 2, "crop_potato": 3, "crop_cabbage": 4, "crop_corn": 5, "crop_pumpkin": 7,
-		"crop_pineapple": 9, "crop_sweet_potato": 1, "crop_strawberry": 1, "crop_melon": 20}
+	full.skills.farming = {}
+	for crop: String in rules.crops: full.skills.farming[crop] = 1
+	full.skills.farming.merge({"crop_carrot": 1, "crop_wheat": 2, "crop_potato": 3, "crop_cabbage": 4, "crop_corn": 5, "crop_pumpkin": 7,
+		"crop_pineapple": 9, "crop_sweet_potato": 1, "crop_strawberry": 1, "crop_melon": 20}, true)
 	for pair: Array in [[0, 1.0], [1, 0.8], [2, 0.5], [3, 1.0 / 3.25], [4, 0.2], [6, 0.1], [8, 1.0 / 17.0]]:
 		var s := _farm(15, {"farming": 1 + int(pair[0])})
 		_check(Skills.decay_gap(full, s, "farming", 1 + int(pair[0]), 1) == int(pair[0]) and _near(Skills.xp_for(full, s, "farming", 10, 1), 10.0 * float(pair[1])),
 			"decay: gap %d earns %.3f of the base" % [pair[0], pair[1]])
-	_check(Skills.decay_gap(rules, _farm(15), "farming", 4, 1) == 1 and Skills.decay_gap(rules, _farm(15), "foraging", 12, 1) == 0,
+	# SEN-C-775: every Farming level 1–12 has a crop now: at Farming 4 the newest is Lv4 (beet, tomato, soybean).
+	_check(Skills.decay_gap(rules, _farm(15), "farming", 4, 1) == 3 and Skills.decay_gap(rules, _farm(15), "foraging", 12, 1) == 0,
 		"decay: only up to the newest content there is")
-	# R3 (V-2777): content the farm cannot do yet does not count: on Lv4 the pumpkin is the newest it can sow.
-	_check(Skills.decay_gap(rules, _farm(4, {"farming": 8}), "farming", 8, 5) == 0
-		and Skills.decay_gap(rules, _farm(4, {"farming": 8}).merged({"bag": {"seed_pineapple": 1}}, true), "farming", 8, 5) == 1,
-		"decay: a crop the farm's level holds back does not count, its seed in the bag does")
-	var angler := _farm(1, {"fishing": 19})
-	_check(Skills.decay_gap(rules, angler, "fishing", 19, 13) == 0
-		and Skills.decay_gap(rules, angler.merged({"bag": {"rod_carbon": 1, "bait_lure": 1}}, true), "fishing", 19, 13) == 6,
-		"decay: fish needing a rod or bait not to be had do not count")
+	# R3 (V-2777; SEN-C-775): seeds sell by Farming level, so the farm level holds no crop back; a fruit tree waits for its farm level.
+	_check(Skills.decay_gap(rules, _farm(4, {"farming": 8}), "farming", 8, 5) == 3
+		and Skills.decay_gap(rules, _farm(12, {"farming": 13}), "farming", 13, 12) == 0
+		and Skills.decay_gap(rules, _farm(13, {"farming": 13}), "farming", 13, 12) == 1,
+		"decay: no farm level holds a crop back; the avocado tree waits for farm Lv13")
+	# SEN-C-775: tackle sells by Fishing level: at 19 the salmon on a Carbon Rod with a Spinner is to be had; at 4 the Carbon Rod is not.
+	_check(Skills.decay_gap(rules, _farm(1, {"fishing": 19}), "fishing", 19, 13) == 6
+		and Skills.decay_gap(rules, _farm(15, {"fishing": 4}), "fishing", 6, 1) == 2,
+		"decay: fish needing tackle not sold yet do not count")
 	_check(Skills.decay_gap(rules, _farm(2, {"ranching": 6}), "ranching", 6, 3) == 0 and Skills.decay_gap(rules, _farm(15), "cooking", 12, 3) == 0,
 		"decay: the sheep pen before its level, tier 3 dishes before the kitchen wing do not count")
-	_check(_near(Skills.xp_for(rules, _farm(2, {"farming": 1}), "farming", 3, 1), 9.0) and _near(Skills.xp_for(rules, _farm(4, {"farming": 4}), "farming", 3, 1), 2.4),
+	_check(_near(Skills.xp_for(rules, _farm(2, {"farming": 1}), "farming", 3, 1), 9.0) and _near(Skills.xp_for(rules, _farm(4, {"farming": 4}), "farming", 3, 1), 3.0 / 3.25),
 		"decay: stuck below the next level's need ×3, at the need decayed again")
 
 ## The same skill cases as the server (fixtures/skill_cases.json): both sides must give the file's results.

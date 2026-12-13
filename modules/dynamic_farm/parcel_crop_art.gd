@@ -33,6 +33,8 @@ extends Node3D
 ## C-309 (0.4.8): the four new crops first grew as the nearest existing crop, tinted (an entry's optional third element,
 ## on the stage materials' albedo, still honoured). C-346: they now draw their own six stages from C-333's
 ## `<crop>_stages.glb` (owner SEN-Q-493), through the same layers and sway material as the others, untinted.
+## SEN-C-775 (batch 2): the twelve new crops have no art of their own yet; each grows as the nearest existing crop, tinted (C-309's
+## way, BATCH_2), until their stage libraries come.
 
 const GARDEN = preload("res://assets/dynamic_farm/kitchen_garden/carrot_stages.glb")
 ## C-231: each crop's stage library and its six plant meshes in stage order (sowing .. maturity), C-230's names.
@@ -58,6 +60,23 @@ const CROPS := {
 	"crop_melon": [preload("res://assets/dynamic_farm/kitchen_garden/melon_stages.glb"),
 		[&"Sowing", &"Emergence", &"VineGrowth", &"Flowering", &"FruitSet", &"Maturity"]],
 }
+## SEN-C-775: new crop → [the existing crop it grows as, the tint on its stage materials].
+const BATCH_2 := {"crop_pea": ["crop_wheat", Color(0.62, 1.0, 0.55)], "crop_lettuce": ["crop_cabbage", Color(0.85, 1.0, 0.7)],
+	"crop_beet": ["crop_carrot", Color(0.9, 0.45, 0.6)], "crop_tomato": ["crop_strawberry", Color(1.0, 0.75, 0.7)],
+	"crop_soybean": ["crop_wheat", Color(0.8, 0.95, 0.6)], "crop_onion": ["crop_carrot", Color(1.0, 0.95, 0.85)],
+	"crop_cotton": ["crop_wheat", Color(1.0, 1.0, 0.95)], "crop_grape": ["crop_melon", Color(0.75, 0.6, 0.95)],
+	"crop_chili": ["crop_strawberry", Color(1.0, 0.6, 0.5)], "crop_tea": ["crop_cabbage", Color(0.55, 0.8, 0.5)],
+	"crop_sunflower": ["crop_corn", Color(1.0, 0.95, 0.5)], "crop_artichoke": ["crop_cabbage", Color(0.7, 0.85, 0.75)]}
+static var _all := {}
+
+## Every crop drawn: CROPS with its own art, BATCH_2's as their stand-in's library and stages with the tint.
+static func entries() -> Dictionary:
+	if _all.is_empty():
+		_all = CROPS.duplicate()
+		for crop: String in BATCH_2:
+			var base: Array = CROPS[BATCH_2[crop][0]]
+			_all[crop] = [base[0], base[1], BATCH_2[crop][1]]
+	return _all
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const STAGES := ["tilled", "sowing", "emergence", "leaf_growth", "root_shoulders", "root_thickening", "maturity"]
 const MATURE := 6
@@ -206,10 +225,11 @@ func _init(point: Callable, cell_m: float) -> void:
 	_soil[WET].material_override = wet
 	_wet_material = wet
 	library.free()
-	for crop: String in CROPS:
-		var plants := CROPS[crop][1] as Array
-		var tint: Color = CROPS[crop][2] if (CROPS[crop] as Array).size() > 2 else Color.WHITE
-		var source := (CROPS[crop][0] as PackedScene).instantiate()
+	var all := entries()
+	for crop: String in all:
+		var plants := all[crop][1] as Array
+		var tint: Color = all[crop][2] if (all[crop] as Array).size() > 2 else Color.WHITE
+		var source := (all[crop][0] as PackedScene).instantiate()
 		var layers: Array[Layer] = [null]
 		var materials: Array[ShaderMaterial] = [null]
 		for plant: StringName in plants:
@@ -257,7 +277,7 @@ static func next_stage_at(crop: Dictionary, now_ms: int) -> int:
 
 ## Whether the client draws `crop` (C-231: the carrot and the five 0.4.7 crops; C-309: the four 0.4.8 stand-ins).
 static func drawn(crop: Variant) -> bool:
-	return crop is Dictionary and CROPS.has(str(crop.get("crop", "")))
+	return crop is Dictionary and entries().has(str(crop.get("crop", "")))
 
 ## `soil`: tilled cell key -> DRY or WET; `crops`: the save's crops (cell key -> {crop, planted_at, ripe_at}).
 ## Only chunks whose cells changed are rewritten (C-265); a cell's pop, wet fade and shake are put back on its new slot.
@@ -268,7 +288,7 @@ func sync(soil: Dictionary, crops: Dictionary, now_ms: int) -> void:
 	var wet_cells := {}
 	next_change_ms = ParcelFarm.NEVER
 	var by_crop := {}   # crop -> cells per stage
-	for crop_id: String in CROPS:
+	for crop_id: String in entries():
 		by_crop[crop_id] = []
 		for stage in STAGES.size(): by_crop[crop_id].append([])
 	for key: String in soil:
@@ -301,7 +321,7 @@ func sync(soil: Dictionary, crops: Dictionary, now_ms: int) -> void:
 		if not wet_cells.has(cell): _end_wet(cell)
 	for cell: Vector2i in _wets: _apply_wet(cell)
 	_crop_counts = {}
-	for crop_id: String in CROPS:
+	for crop_id: String in entries():
 		var layers: Array = _crop_stages[crop_id]
 		for stage in layers.size():
 			if layers[stage] == null: continue

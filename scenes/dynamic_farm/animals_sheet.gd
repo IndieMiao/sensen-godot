@@ -24,6 +24,9 @@ extends "res://scenes/dynamic_farm/shop_panel.gd"
 ## the three dots unchanged.
 ## C-707: a card is 144 high with its tiles, the kitchen card's height (CARD_PAD_Y).
 ## C-711: its corners 16, the kitchen card's (SEN-C-701 design v2's white rows, radius 16).
+## SEN-C-775 (R15; LOCK-16 reused as it stands): the barn and the pen go down empty, their first animal bought here (`0/4`,
+## buy.first's price on the tiles); an animal not open yet keeps the row's grey key with the gate in the server's order,
+## after `full`: `Farm Lv4 needed` (the first one's farm level), then `Ranching Lv3 needed`.
 
 signal buy_requested(building: int)
 
@@ -34,6 +37,7 @@ const Building = preload("res://modules/dynamic_farm/farm_building.gd")
 const ROWS := [{"type": "coop", "name": "Chicken"}, {"type": "barn", "name": "Cow"}, {"type": "sheep_pen", "name": "Sheep"}]
 ## Player-visible words, as PM finalised them on SEN-C-599#19 (C-45), in English; say() gives the game's language.
 const COPY := {"title": "Animals", "key": "Animals", "buy": "Buy", "count": "%d/%d", "needed": "%s needed", "full": "%s full",
+	"farm_level": "Farm Lv%d needed", "ranching": "Ranching Lv%d needed",
 	"coins_tile": "Coins", "added": "%s added",
 	"failed": "Couldn't buy. Try again."}
 ## SEN-C-655: the Journey table's (assets/localization/zh_CN.json) entries for this sheet carry `@animals`, so `Buy`,
@@ -45,7 +49,8 @@ const COPY := {"title": "Animals", "key": "Animals", "buy": "Buy", "count": "%d/
 ## translates reads PM's final Chinese (C-655#7). English: every line exactly as COPY makes it.
 const CONTEXT := "animals"
 ## Refusals that say the save is not what the sheet showed (SEN-C-599#45 ②): no toast, the row's grey key says it.
-const CONDITION_CODES := ["NO_BUILDING", "NOT_LIVESTOCK", "NOT_FOR_SALE", "ANIMAL_LIMIT", "NOT_ENOUGH", "NOT_ENOUGH_COINS"]
+const CONDITION_CODES := ["NO_BUILDING", "NOT_LIVESTOCK", "NOT_FOR_SALE", "ANIMAL_LIMIT", "NOT_ENOUGH", "NOT_ENOUGH_COINS", "CONDITION_NOT_MET",
+	"SKILL_LOW"]
 const ICON := 40.0
 const CARD_GAP := 10
 const CARD_RADIUS := 16.0
@@ -113,7 +118,7 @@ static func model(rules: Dictionary, farm_: Dictionary, translate := false) -> A
 			if str(x.type) == type:
 				b = x
 				break
-		var looks: Array = rule.animals
+		var looks: Array = rule.animals if not (rule.animals as Array).is_empty() else rule.get("buy", {}).get("animals", [type])
 		var entry := {"type": type, "name": say(str(row.name), translate), "en": str(row.name), "house": house, "building": int(b.get("id", 0)), "animal": str(looks[0]),
 			"built": not b.is_empty(), "count": 0, "max": int(rule.get("buy", {}).get("max", looks.size())), "tiles": [], "reason": ""}
 		var refusal := ParcelFarm.buy_animal_refusal(rules, farm_, b)
@@ -137,6 +142,8 @@ static func reason_of(refusal: Dictionary, house: String, translate := false) ->
 	match str(refusal.get("code", "")):
 		"": return ""
 		"ANIMAL_LIMIT": return say(COPY.full % house, translate)
+		"CONDITION_NOT_MET": return say(COPY.farm_level, translate) % int(refusal.detail.min_level)
+		"SKILL_LOW": return say(COPY.ranching, translate) % int(refusal.detail.need)
 		"NOT_ENOUGH", "NOT_ENOUGH_COINS": return say(COPY.buy, translate)
 	# NO_BUILDING, and a house this client cannot sell for (NOT_LIVESTOCK / NOT_FOR_SALE): it cannot be bought here.
 	return say(COPY.needed % house, translate)

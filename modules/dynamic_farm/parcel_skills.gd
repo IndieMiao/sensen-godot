@@ -13,6 +13,11 @@ extends RefCounted
 ## R6: `list.<skill>.open` is the farm level a skill opens at (none: not yet, Smelting); `shown` the level its card shows
 ## on the profile from (Foraging 5, Mining 7). The save's `skills` {xp, firsts, cook_day?, cooked_today?} (absent: nothing
 ## earned yet). Pizza's level and experience are the pizzeria's own (SEN-C-753); only its table is here, for the profile.
+## SEN-C-775 (batch 2): a fruit tree's fruit `fruit.xp` (2) each, content `fruit.farming` (on_fruit), the trees counting as Farming
+## content once standing or once the farm reaches their sapling's level; a landed fish by its content level
+## (`fishing.xp_by_level`, 8 … 17); tackle sold by Fishing level (`fishing.goods.<item>.fishing`) holds its fish back until then.
+## R2 level gifts: `level_gifts["<skill>:<level>"]` go into the bag for every level crossed (none shipped yet: their values wait
+## for the owner).
 
 const SKILLS := ["farming", "ranching", "foraging", "fishing", "cooking", "pizza", "crafting", "mining", "smelting"]
 ## Player-visible names (LOCK-23 English), as on SEN-C-754#22 until PM finalises them (SEN-C-45).
@@ -79,12 +84,33 @@ static func parse_rules(raw: Variant, crops: Dictionary) -> Variant:
 	for id in f.fish:
 		if not _id(id) or not _whole(f.fish[id], 1, 99): return null
 		out.fishing.fish[id] = int(f.fish[id])
+	# SEN-C-775: a fish's experience by its content level.
+	if f.has("xp_by_level"):
+		if not f.xp_by_level is Dictionary: return null
+		out.fishing.xp_by_level = {}
+		for lv in f.xp_by_level:
+			if not lv is String or RegEx.create_from_string("^[1-9]\\d?$").search(lv) == null or not _real(f.xp_by_level[lv], 0, 10000): return null
+			out.fishing.xp_by_level[lv] = float(f.xp_by_level[lv])
 	var c = raw.get("cooking")
 	if not c is Dictionary or not _real(c.get("xp"), 0, 10000) or not _whole(c.get("daily"), 0, 1000) or not c.get("tiers") is Dictionary: return null
 	out.cooking = {"xp": float(c.xp), "daily": int(c.daily), "tiers": {}}
 	for tier in c.tiers:
 		if not tier is String or RegEx.create_from_string("^[1-9]\\d?$").search(tier) == null or not _whole(c.tiers[tier], 1, 99): return null
 		out.cooking.tiers[tier] = int(c.tiers[tier])
+	# SEN-C-775 (R2): "<skill>:<level 2–99>" → {item: 1–999}, at least one item.
+	if raw.has("level_gifts"):
+		if not raw.level_gifts is Dictionary: return null
+		out.level_gifts = {}
+		for key in raw.level_gifts:
+			var parts: PackedStringArray = str(key).split(":")
+			var items = raw.level_gifts[key]
+			if parts.size() != 2 or not parts[0] in SKILLS or RegEx.create_from_string("^([2-9]|[1-9]\\d)$").search(parts[1]) == null \
+					or not items is Dictionary or items.is_empty():
+				return null
+			out.level_gifts[key] = {}
+			for id in items:
+				if not _id(id) or not _whole(items[id], 1, 999): return null
+				out.level_gifts[key][id] = int(items[id])
 	return out
 
 ## The save's skills read as the server reads them (skillsOf): malformed parts left out.
@@ -133,11 +159,13 @@ static func gate_of(rule_set: Dictionary, state: Dictionary, id: String) -> int:
 	return 0
 
 ## R3's "can do now" (server obtainable): `item` is in the bag, or Jasmine sells it and the farm is at its level (a
-## tackle's `fishing.goods.<item>.min_level`, a seed's crop `min_level`; 1 when none).
+## tackle's `fishing.goods.<item>.min_level`, a seed's crop `min_level`; 1 when none); SEN-C-775: tackle also at its Fishing
+## level (`fishing.goods.<item>.fishing`).
 static func _obtainable(rule_set: Dictionary, state: Dictionary, item: String, min_level := 1) -> bool:
 	if int(state.get("bag", {}).get(item, 0)) > 0: return true
 	if not rule_set.get("economy", {}).get("buy_prices", {}).has(item): return false
 	var goods: Dictionary = rule_set.get("fishing", {}).get("goods", {}).get(item, {})
+	if goods.has("fishing") and level(rule_set, state, "fishing") < int(goods.fishing): return false
 	return _farm_level(state) >= maxi(min_level, int(goods.get("min_level", 1)))
 
 ## The farm has a livestock building giving `item`, or is at its blueprint's level (server producerOpen).
@@ -161,6 +189,13 @@ static func _content_levels(rule_set: Dictionary, state: Dictionary, id: String)
 				if not rule_set.crops.has(crop): continue
 				var c: Dictionary = rule_set.crops[crop]
 				if _obtainable(rule_set, state, str(c.seed), int(c.get("min_level", 1))): out.append(int(k.farming[crop]))
+			# SEN-C-775: a fruit tree standing, or the farm at its sapling's level.
+			for type: String in rule_set.get("buildings", {}):
+				var b: Dictionary = rule_set.buildings[type]
+				if not b.has("fruit"): continue
+				var standing := false
+				for x in state.get("buildings", []): standing = standing or (x is Dictionary and str(x.get("type", "")) == type)
+				if standing or (b.has("sapling") and _farm_level(state) >= int(b.sapling.min_level)): out.append(int(b.fruit.farming))
 		"ranching":
 			for p in k.products: if _producer_open(rule_set, state, p): out.append(int(k.products[p][0]))
 		"foraging", "mining":
@@ -201,11 +236,19 @@ static func xp_for(rule_set: Dictionary, state: Dictionary, id: String, base: fl
 static func _round3(x: float) -> float:
 	return round(x * 1000.0) / 1000.0
 
-static func _add(state: Dictionary, id: String, amount: float) -> void:
+## Records `amount`; SEN-C-775 (R2): every level crossed gives its `level_gifts` into the bag.
+static func _add(rule_set: Dictionary, state: Dictionary, id: String, amount: float) -> void:
 	if not amount > 0.0: return
 	var st := skills_of(state.get("skills"))
-	st.xp[id] = minf(MAX_XP, _round3(float(st.xp.get(id, 0.0)) + amount))
+	var before := float(st.xp.get(id, 0.0))
+	st.xp[id] = minf(MAX_XP, _round3(before + amount))
 	state.skills = st
+	var k: Dictionary = rule_set.skills
+	var gifts: Dictionary = k.get("level_gifts", {})
+	if gifts.is_empty(): return
+	for lv in range(level_of_xp(k, id, before) + 1, level_of_xp(k, id, float(st.xp[id])) + 1):
+		var items: Dictionary = gifts.get("%s:%d" % [id, lv], {})
+		for item: String in items: state.bag[item] = int(state.bag.get(item, 0)) + int(items[item])
 
 ## One award by R3 / R4; `first` the first-time key (a crop id, cook:<recipe>), 10 more when not had before.
 static func earn(rule_set: Dictionary, state: Dictionary, id: String, base: float, content: int, first := "") -> void:
@@ -218,12 +261,18 @@ static func earn(rule_set: Dictionary, state: Dictionary, id: String, base: floa
 			st.firsts.append(first)
 			state.skills = st
 			amount += float(k.first_xp)
-	_add(state, id, amount)
+	_add(rule_set, state, id, amount)
 
 static func on_harvest(rule_set: Dictionary, state: Dictionary, crop: String) -> void:
 	var k: Dictionary = rule_set.get("skills", {})
 	if k.is_empty() or not rule_set.crops.has(crop): return
 	earn(rule_set, state, "farming", float(rule_set.crops[crop].energy), int(k.farming.get(crop, 1)), crop)
+
+## SEN-C-775: `fruits` picked off a tree of `type` (Farming, `fruit.xp` each); the first of its fruit 10 more.
+static func on_fruit(rule_set: Dictionary, state: Dictionary, type: String, fruits: int) -> void:
+	var f = rule_set.get("buildings", {}).get(type, {}).get("fruit")
+	if not rule_set.get("skills", {}).is_empty() and f is Dictionary:
+		earn(rule_set, state, "farming", float(f.xp) * fruits, int(f.farming), str(f.item))
 
 static func on_pick_up(rule_set: Dictionary, state: Dictionary, item: String) -> void:
 	var p = rule_set.get("skills", {}).get("products", {}).get(item)
@@ -240,7 +289,9 @@ static func on_clear(rule_set: Dictionary, state: Dictionary, role: Variant, ene
 
 static func on_landed(rule_set: Dictionary, state: Dictionary, fish: String) -> void:
 	var k: Dictionary = rule_set.get("skills", {})
-	if not k.is_empty(): earn(rule_set, state, "fishing", float(k.fishing.xp), int(k.fishing.fish.get(fish, 1)))
+	if k.is_empty(): return
+	var content := int(k.fishing.fish.get(fish, 1))
+	earn(rule_set, state, "fishing", float(k.fishing.get("xp_by_level", {}).get(str(content), k.fishing.xp)), content)
 
 ## A dish out of the pot (its recipe's `tier`); `day` the player day.
 static func on_dish(rule_set: Dictionary, state: Dictionary, recipe: String, tier: int, day: String) -> void:
@@ -301,4 +352,54 @@ static func cards(rule_set: Dictionary, raw_rules: Dictionary, state: Dictionary
 			var lo := 0.0 if lv <= 1 else float(table[lv - 2])
 			progress = clampf((xp - lo) / maxf(1.0, float(table[lv - 1]) - lo), 0.0, 1.0)
 		out.append({"key": id, "name": NAMES[id], "level": lv, "progress": progress, "open": at >= int(def.open), "open_level": int(def.open)})
+	return out
+
+## SEN-C-775 (R3's “经验多 / 少 / 很少” on a crop's card; C-754#22 2 ③): how much Farming a harvest of `crop` gives now, as
+## the share of its base it earns (decay, ×3 stuck): XP_TAGS[0] `More XP` from 80 %, [1] `Less XP` from 30 %, else [2]
+## `Little XP`; "" without skills or for no crop. Words until PM finalises them (C-45).
+const XP_TAGS := ["More XP", "Less XP", "Little XP"]
+static func xp_tag(rule_set: Dictionary, state: Dictionary, crop: String) -> String:
+	var k: Dictionary = rule_set.get("skills", {})
+	if k.is_empty() or not rule_set.get("crops", {}).has(crop): return ""
+	var share := xp_for(rule_set, state, "farming", 1.0, int(k.farming.get(crop, 1)))
+	return XP_TAGS[0] if share >= 0.8 else XP_TAGS[1] if share >= 0.3 else XP_TAGS[2]
+
+## SEN-C-775 (R2 “只有开了新东西的升级才弹提示”): what `skill` at `at_level` opens, as item names (`names`: id → name; a missing
+## id shows itself): Farming's crops and trees at that level and the fertilizer, Ranching's animals (their first and the next
+## ones asking that level), Fishing's fish and tackle. [] when the level opens nothing.
+static func opened(rule_set: Dictionary, skill: String, at_level: int, names: Dictionary) -> Array:
+	var k: Dictionary = rule_set.get("skills", {})
+	if k.is_empty(): return []
+	var out: Array = []
+	var add := func(id: String) -> void:
+		var name := str(names.get(id, id))
+		if not out.has(name): out.append(name)
+	match skill:
+		"farming":
+			for crop: String in k.farming: if int(k.farming[crop]) == at_level: add.call(crop)
+			for type: String in rule_set.get("buildings", {}):
+				var b: Dictionary = rule_set.buildings[type]
+				if b.has("sapling") and int(b.sapling.farming) == at_level: add.call(str(b.blueprint))
+			if int(rule_set.get("fertilizer", {}).get("farming", 0)) == at_level: out.append("Fertilizer")
+		"ranching":
+			for type: String in rule_set.get("buildings", {}):
+				var l: Dictionary = rule_set.buildings[type].get("livestock", {})
+				if l.is_empty(): continue
+				var gates: Array = [int(l.get("open", {}).get("ranching", 0))] + (l.get("buy", {}).get("prices", []) as Array).map(func(p): return int(p.get("ranching", 0)))
+				if gates.has(at_level): add.call(str(l.product))
+		"fishing":
+			for fish: String in k.fishing.fish: if int(k.fishing.fish[fish]) == at_level: add.call(fish)
+			var goods: Dictionary = rule_set.get("fishing", {}).get("goods", {})
+			for id: String in goods: if int(goods[id].get("fishing", 0)) == at_level: add.call(id)
+	return out
+
+## SEN-C-775: the skills that went up from `before` to `after` (two saves) and what each new level opens:
+## [{skill, name, level, opened}] for the levels that open something, in SKILLS order, lowest level first.
+static func level_ups(rule_set: Dictionary, before: Dictionary, after: Dictionary, names: Dictionary) -> Array:
+	var out: Array = []
+	if rule_set.get("skills", {}).is_empty(): return out
+	for id: String in SKILLS:
+		for lv in range(level(rule_set, before, id) + 1, level(rule_set, after, id) + 1):
+			var what := opened(rule_set, id, lv, names)
+			if not what.is_empty(): out.append({"skill": id, "name": NAMES[id], "level": lv, "opened": what})
 	return out

@@ -62,13 +62,15 @@ func _rules() -> void:
 	_check(barn.width == 11 and barn.depth == 6 and barn.cutouts == CUT and barn.max == 1 and barn.blueprint == "blueprint_barn"
 		and barn.materials == {"wood": 20, "stone": 10}, "barn: 11×6 less the rear-left 2×2, one per parcel, its blueprint and 20 Timber + 10 Stone")
 	var l: Dictionary = barn.livestock
-	_check(l.animals == ["cow"] and l.feed == "crop_corn" and l.feed_amount == 5 and l.product == "milk" and l.amount == 1 \
-		and l.produce_seconds == 900 and l.max_ground == 4 and l.spots.size() >= 4,
-		"barn: one cow (SEN-C-600, more bought at Scott's), 5 corn (C-231, SEN-Q-342) give a milk in 15 min, 4 on the ground (Q-957)")
+	# SEN-C-775 (R15, R16): built empty, the first cow bought (200 coins at farm Lv4 and Ranching 3), a milk in 2 hours, 5 meals a cow.
+	_check(l.animals == [] and l.buy.first == {"coins": 200, "feed": 0} and l.open == {"level": 4, "ranching": 3} and l.feed == "crop_corn" \
+		and l.feed_amount == 5 and l.product == "milk" and l.amount == 1 and l.produce_seconds == 7200 and l.trough_hours == 10 \
+		and l.max_ground == 20 and not l.spots.is_empty() and ParcelFarm.trough_cap(l, 4) == 20,
+		"barn: built empty, the first cow bought (SEN-C-775), 5 corn (C-231, SEN-Q-342) give a milk in 2 hours, 5 meals a cow in the trough")
 	_check(rules.buildings.coop.livestock.feed_amount == 1, "coop: a hen still eats one carrot (feed_amount defaults to 1)")
-	_check(rules.economy.blueprints.barn == {"item": "blueprint_barn", "amount": 1, "min_sales": 0, "min_level": 2, "min_requests": 0, "coins": 600}
+	_check(rules.economy.blueprints.barn == {"item": "blueprint_barn", "amount": 1, "min_sales": 0, "min_level": 3, "min_requests": 0, "coins": 600}
 		and rules.economy.blueprints.coop.coins == 0 and rules.economy.blueprints.coop.min_level == 2,
-		"Scott: the barn blueprint 600 coins from farm level 2 (SEN-Q-282), the coop's still free, from farm level 2 (SEN-C-754 R6)")
+		"Scott: the barn blueprint 600 coins from farm level 3 (SEN-Q-282, SEN-C-775), the coop's still free, from farm level 2 (SEN-C-754 R6)")
 	_check(rules.economy.sell_prices.milk == 45 and rules.energy.costs.feed == 1, "milk sells for 45; feeding 1 Energy")
 	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(ParcelFarm.RULES_PATH))
 	var bad := func(change: Callable) -> bool:
@@ -138,13 +140,13 @@ func _saves() -> void:
 	var fed_hen := ParcelFarm.apply(rules, read, [{"type": "feed", "building": 1}], T0)
 	_check(fed_hen.ok and fed_hen.state.bag.crop_carrot == 2, "saves: a hen still eats one carrot")
 	var low := ParcelFarm.apply(rules, read, [{"type": "claim_blueprint", "blueprint": "barn"}], T0)
-	_check(not low.ok and low.code == "CONDITION_NOT_MET" and low.get("detail", {}) == {"level": 1, "min_level": 2},
-		"saves: read as level 1, the barn blueprint waits for level 2 (C-192)")
+	_check(not low.ok and low.code == "CONDITION_NOT_MET" and low.get("detail", {}) == {"level": 1, "min_level": 3},
+		"saves: read as level 1, the barn blueprint waits for level 3 (SEN-C-775)")
 	var richer := read.duplicate(true)
-	richer.level = 2
+	richer.level = 3
 	richer.coins = 610
 	var bought := ParcelFarm.apply(rules, richer, [{"type": "claim_blueprint", "blueprint": "barn"}], T0)
-	_check(bought.ok and bought.state.coins == 10 and bought.state.bag.blueprint_barn == 1, "saves: at level 2 Scott sells it the barn blueprint")
+	_check(bought.ok and bought.state.coins == 10 and bought.state.bag.blueprint_barn == 1, "saves: at level 3 Scott sells it the barn blueprint")
 
 ## C-209: a C-192 8×6 barn (no cutouts) reads as taken down, as the server reads it (routes farmView): its blueprint,
 ## 20 Timber and 10 Stone and both milks (laid or not) in the bag, the coop and its egg left; the local store's entry
@@ -176,10 +178,10 @@ func _draft_barn() -> void:
 	var placed := ParcelFarm.apply(rules, with_corn, [{"type": "place_building", "building": "barn", "x": 20, "y": 20, "rotation": 0},
 		{"type": "feed", "building": 4}], T0)
 	_check(placed.ok and placed.state.buildings[2].width == 11 and placed.state.buildings[2].cutouts == CUT
-		and placed.state.buildings[2].animals == ["cow"] and placed.state.bag.get("wood") == 4 and placed.state.bag.get("stone") == 2
+		and placed.state.buildings[2].animals == ["cow", "cow"] and placed.state.bag.get("wood") == 4 and placed.state.bag.get("stone") == 2
 		and placed.state.bag.get("milk") == 2 and placed.state.bag.get("crop_carrot") == 2 and not placed.state.bag.has("crop_corn")
 		and placed.state.drops.size() == 2 and placed.state.drops[1].building == 4,
-		"draft barn: the 11×6 goes down where it stood with the Timber and Stone given back, and its cow eats (one, SEN-C-600)")
+		"draft barn: the 11×6 goes down where it stood with the Timber and Stone given back and its two cows (kept, SEN-C-775); one eats")
 	var gone := ParcelFarm.apply(rules, read, [{"type": "pick_up", "drop": 4}], T0)
 	_check(not gone.ok and gone.code == "NO_DROP", "draft barn: its milk is in the bag, not on the ground")
 	var cut := read.duplicate(true)
@@ -480,11 +482,11 @@ func _keys() -> void:
 	_check(ParcelFarm.feed_refusal(rules, state, b, T0) == "NO_FEED", "feed key: four corn is not enough, carrots do not count (C-231)")
 	state.bag.crop_corn = 5
 	_check(ParcelFarm.feed_refusal(rules, state, b, T0) == "", "feed key: five corn feed")
-	# C-186#8: the ground full (four milks since Q-957) and no corn: the ground comes first (pick up), as on the server.
+	# C-186#8: the trough full (SEN-C-775: four cows hold 20, laid milk counting) and no corn: the trough comes first (pick up), as on the server.
 	state.drops = []
-	for i in 4: state.drops.append({"id": i + 1, "item": "milk", "amount": 1, "building": 1, "animal": i, "spot": i, "ready_at": T0 - 1})
+	for i in 20: state.drops.append({"id": i + 1, "item": "milk", "amount": 1, "building": 1, "animal": i % 4, "spot": i % 6, "ready_at": T0 - 1})
 	state.bag.crop_corn = 0
-	_check(ParcelFarm.feed_refusal(rules, state, b, T0) == "GROUND_FULL", "feed key: a full ground before the missing corn")
+	_check(ParcelFarm.feed_refusal(rules, state, b, T0) == "TROUGH_FULL", "feed key: a full trough before the missing corn")
 	state.drops = []
 	farming.farm = {"bag": {"wood": 12, "stone": 10}}
 	var dyn: Node = load("res://scenes/dynamic_farm/dynamic_farm.gd").new()

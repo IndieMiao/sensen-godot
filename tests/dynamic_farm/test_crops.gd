@@ -68,11 +68,14 @@ func _cases() -> void:
 ## The shipped crops and their levels; a crop level or a barn grant out of the server's bounds refuses the rules.
 func _rules() -> void:
 	var rules := ParcelFarm.rules()
+	# SEN-C-775 (R14): every seed by Farming level (skills.farming), no crop has a farm level any more; twelve more crops.
 	var levels := {}
-	for crop: String in rules.crops: levels[crop] = int(rules.crops[crop].get("min_level", 1))
-	_check(levels == {"crop_carrot": 1, "crop_wheat": 1, "crop_potato": 1, "crop_cabbage": 2, "crop_corn": 2, "crop_pumpkin": 4,
-		"crop_pineapple": 5, "crop_sweet_potato": 5, "crop_strawberry": 6, "crop_melon": 7},
-		"rules: the ten crops and the level each is sold from (SEN-Q-342, SEN-Q-468): %s" % [levels])
+	for crop: String in rules.crops: levels[crop] = ParcelFarm.seed_skill(rules, str(rules.crops[crop].seed))
+	_check(levels == {"crop_carrot": 1, "crop_wheat": 1, "crop_potato": 1, "crop_cabbage": 2, "crop_corn": 2, "crop_pumpkin": 5,
+		"crop_pineapple": 6, "crop_sweet_potato": 6, "crop_strawberry": 8, "crop_melon": 10, "crop_pea": 2, "crop_lettuce": 3, "crop_beet": 4,
+		"crop_tomato": 4, "crop_soybean": 4, "crop_onion": 5, "crop_cotton": 7, "crop_grape": 9, "crop_chili": 11, "crop_tea": 12,
+		"crop_sunflower": 14, "crop_artichoke": 16} and rules.crops.values().all(func(c): return not c.has("min_level")),
+		"rules: the 22 crops and the Farming level each is sold from (C-748 final §6): %s" % [levels])
 	# C-309 (SEN-C-306 §4.1): seed price, sell price, yield, sowing Energy, seconds.
 	var table := {"crop_pineapple": [20, 25, 1, 4, 120], "crop_sweet_potato": [15, 10, 2, 4, 80], "crop_strawberry": [17, 8, 3, 6, 100],
 		"crop_melon": [20, 27, 1, 6, 120]}
@@ -86,8 +89,9 @@ func _rules() -> void:
 	_check(levels_67 == [[6, 1100, 29, 23], [7, 1400, 36, 29]] and rules.farm_levels.size() == 14, "rules: Lv6 1,100 + 29 + 23, Lv7 1,400 + 36 + 29, up to Lv15: %s" % [levels_67])
 	_check(rules.building_grants == {"barn_corn": {"building": "barn", "items": {"crop_corn": 10}}}, "rules: a barn's owner gets 10 corn once")
 	_check(rules.buildings.barn.livestock.feed == "crop_corn" and rules.buildings.barn.livestock.feed_amount == 5, "rules: the cows eat 5 corn")
-	_check(ParcelFarm.seed_level(rules, "seed_pumpkin") == 4 and ParcelFarm.seed_level(rules, "seed_wheat") == 1
-		and ParcelFarm.seed_level(rules, "milk") == 1, "rules: a seed's level is its crop's, anything else 1")
+	_check(ParcelFarm.seed_level(rules, "seed_pumpkin") == 1 and ParcelFarm.seed_skill(rules, "seed_pumpkin") == 5
+		and ParcelFarm.seed_skill(rules, "seed_wheat") == 1 and ParcelFarm.seed_skill(rules, "milk") == 1,
+		"rules: a seed's Farming level is its crop's, anything else 1; no farm level")
 	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(ParcelFarm.RULES_PATH))
 	for bad in [0, 100, 1.5, "2", null]:
 		var r := raw.duplicate(true)
@@ -235,7 +239,8 @@ func _guide() -> void:
 		and Guide.text("sow") == "Press Sow to plant Carrot Seeds in your soil.", "guide: carrot seeds as before")
 	_check(Guide.text_for("till", farm, T0, "Corn Seeds") == Guide.text("till"), "guide: a seed name leaves other lines")
 
-## Jasmine's shelf: a row per seed in the rules' order, three and a half shown (C-238; the rest scroll), the level before the coins.
+## Jasmine's shelf: a row per seed in the rules' order, three and a half shown (C-238; the rest scroll), the Farming level
+## before the coins (SEN-C-775: seeds by Farming level, `Farming Lv2 needed`).
 func _shelf() -> void:
 	var rules := ParcelFarm.rules()
 	var farm := ParcelFarm.empty_state()
@@ -244,43 +249,53 @@ func _shelf() -> void:
 		rules.economy.buy_prices)
 	root.add_child(counter)
 	await process_frame
-	# C-232: the tackle rows stay hidden until the first pier visit; the shelf shows three and a half rows past three (its scroll, C-238).
+	# C-232: the tackle rows stay hidden until the first pier visit; SEN-C-775: the saplings until their farm level. The shelf
+	# shows three and a half rows past three (its scroll, C-238).
 	var ids: Array = counter.shelf_ids()
 	_check(ids == ["seed_carrot", "seed_wheat", "seed_potato", "seed_cabbage", "seed_corn", "seed_pumpkin", "seed_pineapple", "seed_sweet_potato",
-		"seed_strawberry", "seed_melon"], "shelf: a row per seed: %s" % [ids])
+		"seed_strawberry", "seed_melon", "seed_pea", "seed_lettuce", "seed_beet", "seed_tomato", "seed_soybean", "seed_onion", "seed_cotton",
+		"seed_grape", "seed_chili", "seed_tea", "seed_sunflower", "seed_artichoke"], "shelf: a row per seed: %s" % [ids])
 	# SEN-C-684: two and a half on a screen under 700 high (the tests' 360 × 640).
 	var rows: float = Counter.ROWS_SHORT if root.get_visible_rect().size.y < Counter.SHORT_SCREEN else Counter.ROWS_SHOWN
 	_check(counter.shelf_scroll.custom_minimum_size.y == rows * Counter.ROW_H and counter.shelf_scroll is TouchScrollContainer,
 		"shelf: %s rows shown, the rest scroll (C-238, SEN-C-684)" % rows)
 	var label := func(id: String) -> String: return str(counter.buy_spec(id).buttons[0].label)
 	var kind := func(id: String) -> StringName: return counter.buy_spec(id).buttons[0].kind
-	_check(label.call("seed_wheat") == "Buy" and label.call("seed_potato") == "Buy", "shelf: level 1 buys wheat and potato seeds")
-	_check(label.call("seed_cabbage") == "Farm Lv2 needed" and kind.call("seed_cabbage") == &"unavailable" and label.call("seed_corn") == "Farm Lv2 needed"
-		and label.call("seed_pumpkin") == "Farm Lv4 needed", "shelf: cabbage and corn wait for level 2, pumpkin for 4 (the level before the coins)")
-	farm.level = 3
+	var farming := func(level: int) -> void:
+		farm.skills = {"xp": {"farming": 0 if level <= 1 else int(rules.skills.list.farming.xp[level - 2])}, "firsts": []}
+	_check(label.call("seed_wheat") == "Buy" and label.call("seed_potato") == "Buy", "shelf: Farming 1 buys wheat and potato seeds")
+	_check(label.call("seed_cabbage") == "Farming Lv2 needed" and kind.call("seed_cabbage") == &"unavailable" and label.call("seed_corn") == "Farming Lv2 needed"
+		and label.call("seed_pumpkin") == "Farming Lv5 needed", "shelf: cabbage and corn wait for Farming 2, pumpkin for 5 (the level before the coins)")
+	farming.call(3)
 	farm.coins = 5
 	counter.refresh(farm)
-	_check(label.call("seed_corn") == "Need 6 more coins" and label.call("seed_pumpkin") == "Farm Lv4 needed", "shelf: at level 3 corn waits for coins, pumpkin still for level 4")
-	farm.level = 4
-	farm.coins = 100
+	_check(label.call("seed_corn") == "Need 6 more coins" and label.call("seed_pumpkin") == "Farming Lv5 needed" and label.call("seed_lettuce") == "Need 3 more coins",
+		"shelf: at Farming 3 corn and lettuce wait for coins, pumpkin still for Farming 5")
+	farm.level = 15
 	counter.refresh(farm)
-	_check(ids.slice(0, 6).all(func(id): return label.call(id) == "Buy"), "shelf: at level 4 with coins every 0.4.7 seed buys")
-	# C-309 (SEN-Q-468): pineapple and sweet potato at 5, strawberry 6, melon 7.
+	_check(label.call("seed_pumpkin") == "Farming Lv5 needed", "shelf: the farm level does not sell seeds any more")
 	var keys := func() -> Array: return ["seed_pineapple", "seed_sweet_potato", "seed_strawberry", "seed_melon"].map(label)
-	_check(keys.call() == ["Farm Lv5 needed", "Farm Lv5 needed", "Farm Lv6 needed", "Farm Lv7 needed"], "shelf: Lv4: the 0.4.8 seeds wait: %s" % [keys.call()])
-	farm.level = 5
-	counter.refresh(farm)
-	_check(keys.call() == ["Buy", "Buy", "Farm Lv6 needed", "Farm Lv7 needed"], "shelf: Lv5: pineapple and sweet potato buy: %s" % [keys.call()])
-	farm.level = 6
+	farming.call(6)
 	farm.coins = 16
 	counter.refresh(farm)
-	_check(keys.call() == ["Need 4 more coins", "Buy", "Need 1 more coins", "Farm Lv7 needed"], "shelf: Lv6: strawberry opens, the coins next: %s" % [keys.call()])
-	farm.level = 7
+	_check(keys.call() == ["Need 4 more coins", "Buy", "Farming Lv8 needed", "Farming Lv10 needed"], "shelf: Farming 6: pineapple and sweet potato open, the coins next: %s" % [keys.call()])
+	farming.call(16)
 	farm.coins = 100
 	counter.refresh(farm)
-	_check(ids.all(func(id): return label.call(id) == "Buy"), "shelf: at level 7 with coins every seed buys")
+	_check(ids.all(func(id): return label.call(id) == "Buy"), "shelf: at Farming 16 with coins every seed buys")
 	_check(counter.level_needed("seed_pumpkin") == 0 and counter.row_of("seed_pumpkin").buy != null and not counter.row_of("seed_pumpkin").buy.is_unavailable(),
 		"shelf: the pumpkin row's Buy is live")
+	# SEN-C-775: at farm Lv6 the lemon sapling joins the shelf, one at a time, 800 coins, after Farming 6.
+	farm.level = 6
+	farming.call(5)
+	farm.coins = 900
+	counter.refresh(farm)
+	_check(counter.shelf_ids().has("sapling_lemon") and not counter.shelf_ids().has("sapling_apple") and label.call("sapling_lemon") == "Farming Lv6 needed",
+		"shelf: the lemon sapling from farm Lv6, waiting for Farming 6")
+	farming.call(6)
+	farm.buildings = [{"id": 1, "type": "lemon_tree", "model": "lemon_tree", "x": 1, "y": 1, "width": 2, "depth": 2, "rotation": 0, "built_at": 0}]
+	counter.refresh(farm)
+	_check(label.call("sapling_lemon") == "Buy" and int(counter.buy_spec("sapling_lemon").price.each) == 880, "shelf: one lemon tree, the next sapling 880")
 	counter.queue_free()
 	await process_frame
 

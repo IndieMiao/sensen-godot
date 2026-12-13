@@ -59,11 +59,14 @@ func _rules() -> void:
 	_check(pen.width == 6 and pen.depth == 6 and pen.get("cutouts", []) == [] and pen.max == 1 and pen.blueprint == "blueprint_sheep_pen"
 		and pen.materials == {"wood": 15, "stone": 15}, "pen: 6×6, one per parcel, its blueprint and 15 Timber + 15 Stone")
 	var l: Dictionary = pen.livestock
-	_check(l.animals == ["sheep"] and l.feed == "wild_herb" and l.feed_amount == 3 and l.product == "wool"
-		and l.amount == 1 and l.produce_seconds == 1800 and l.max_ground == 8 and l.spots.size() >= 8,
-		"pen: one sheep (SEN-C-600, more bought at Scott's), 3 Wild Herbs give a wool in 30 min, 8 on the ground (Q-957)")
-	_check(rules.economy.blueprints.sheep_pen == {"item": "blueprint_sheep_pen", "amount": 1, "min_sales": 0, "min_level": 3, "min_requests": 15,
-		"coins": 1200}, "Scott: the sheep pen blueprint 1,200 coins after 15 delivered requests at farm level 3 (SEN-Q-282)")
+	# SEN-C-775 (R15, R16): built empty, the first sheep bought (100 coins at farm Lv6 and Ranching 6), 4 Wild Herbs, a wool in 4 hours,
+	# 2 meals a sheep in the trough.
+	_check(l.animals == [] and l.buy.first == {"coins": 100, "feed": 0} and l.open == {"level": 6, "ranching": 6} and l.feed == "wild_herb" \
+		and l.feed_amount == 4 and l.product == "wool" and l.amount == 1 and l.produce_seconds == 14400 and l.trough_hours == 10 \
+		and l.max_ground == 16 and ParcelFarm.trough_cap(l, 8) == 16,
+		"pen: built empty, the first sheep bought (SEN-C-775), 4 Wild Herbs give a wool in 4 hours, 2 meals a sheep in the trough")
+	_check(rules.economy.blueprints.sheep_pen == {"item": "blueprint_sheep_pen", "amount": 1, "min_sales": 0, "min_level": 5, "min_requests": 0,
+		"coins": 1200}, "Scott: the sheep pen blueprint 1,200 coins at farm level 5 (SEN-Q-282, SEN-C-775: no request count)")
 	_check(rules.economy.blueprints.barn.min_requests == 0 and rules.economy.blueprints.coop.min_requests == 0,
 		"the barn's and the coop's blueprints ask for no requests")
 	_check(rules.economy.sell_prices.wool == 30 and rules.energy.costs.feed == 1, "wool sells for 30; feeding 1 Energy")
@@ -98,7 +101,8 @@ func _cases() -> void:
 		_check(JSON.stringify(_ints(got), "", true) == want, "pen case '%s': %s, server %s" % [c.name, JSON.stringify(_ints(got)), want])
 		_check(JSON.stringify(farm, "", true) == frozen, "pen case '%s': the input save is untouched" % c.name)
 
-## Wool and sheep survive the save's JSON; a request delivered in the same batch opens the blueprint (the 15th).
+## Wool and sheep survive the save's JSON; a blueprint's min_requests (none ship since SEN-C-775) counts a request delivered in
+## the same batch (the 15th).
 func _saves() -> void:
 	var rules := ParcelFarm.rules()
 	var shared = JSON.parse_string(FileAccess.get_file_as_string(CASES))
@@ -109,14 +113,16 @@ func _saves() -> void:
 	_check(not fed.is_empty() and fed.drops.size() == 4 and JSON.stringify(reread, "", true) == JSON.stringify(fed, "", true),
 		"saves: the wool on its way and the sheep read back as written")
 	var farm := ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {}, "welcomed_at": T0,
-		"coins": 1300, "level": 3, "requests_done": 14})
-	var board := ParcelFarm.view(rules, farm, T0)
+		"coins": 1300, "level": 5, "requests_done": 14})
+	var asks := rules.duplicate(true)
+	asks.economy.blueprints.sheep_pen.min_requests = 15
+	var board := ParcelFarm.view(asks, farm, T0)
 	var req: Dictionary = board.board.slots[0].req
 	board.bag[req.item] = int(req.qty)
-	var out := ParcelFarm.apply(rules, board, [{"type": "deliver_request", "request": int(req.id)}, {"type": "claim_blueprint", "blueprint": "sheep_pen"}], T0 + 1000)
+	var out := ParcelFarm.apply(asks, board, [{"type": "deliver_request", "request": int(req.id)}, {"type": "claim_blueprint", "blueprint": "sheep_pen"}], T0 + 1000)
 	_check(out.ok and out.state.requests_done == 15 and out.state.bag.get("blueprint_sheep_pen") == 1,
 		"saves: the 15th delivered request opens the blueprint in the same batch")
-	var early := ParcelFarm.apply(rules, board, [{"type": "claim_blueprint", "blueprint": "sheep_pen"}], T0 + 1000)
+	var early := ParcelFarm.apply(asks, board, [{"type": "claim_blueprint", "blueprint": "sheep_pen"}], T0 + 1000)
 	_check(not early.ok and early.code == "CONDITION_NOT_MET" and early.detail == {"requests_done": 14, "min_requests": 15}, "saves: at 14 it does not")
 
 ## The art file: the fence leaves the gate open; walls are the runs and the parts; the feeder, its fill and eat points
@@ -346,22 +352,22 @@ func _keys() -> void:
 	var rules := ParcelFarm.rules()
 	var pen: Dictionary = rules.buildings.sheep_pen.livestock
 	var herb := str(farming.item_name("wild_herb"))
-	_check(farming.feed_gap(pen, 0) == "Need 3 more %s" % herb and farming.feed_gap(pen, 2) == "Need 1 more %s" % herb,
-		"feed key: three Wild Herbs a sheep (%s / %s)" % [farming.feed_gap(pen, 0), farming.feed_gap(pen, 2)])
+	_check(farming.feed_gap(pen, 0) == "Need 4 more %s" % herb and farming.feed_gap(pen, 2) == "Need 2 more %s" % herb,
+		"feed key: four Wild Herbs a sheep (SEN-C-775) (%s / %s)" % [farming.feed_gap(pen, 0), farming.feed_gap(pen, 2)])
 	var key_copy: Callable = farming.get_script().key_copy
 	var shown: String = key_copy.call(farming.feed_gap(pen, 0), farming.feed_gap(pen, 0, true))
-	_check(UiSceneAction.cost_fits(shown) and shown.begins_with("Need 3 more"), "feed key: shows whole on the key as `%s`" % shown)
+	_check(UiSceneAction.cost_fits(shown) and shown.begins_with("Need 4 more"), "feed key: shows whole on the key as `%s`" % shown)
 	var copy: Dictionary = Livestock.building_art("sheep_pen").copy
 	for k: String in ["fed", "full"]:
 		var line: String = key_copy.call(str(copy[k]), str(copy.get(k + "_short", "")))
 		_check(UiSceneAction.cost_fits(line), "feed key: the pen's `%s` shows whole as `%s`" % [copy[k], line])
 	var state := ParcelFarm.empty_state()
-	state.bag = {"wild_herb": 2}
+	state.bag = {"wild_herb": 3}
 	var b := {"id": 1, "type": "sheep_pen", "animals": ["sheep", "sheep", "sheep", "sheep"]}
 	state.buildings = [b]
-	_check(ParcelFarm.feed_refusal(rules, state, b, T0) == "NO_FEED", "feed key: two Wild Herbs are not enough")
-	state.bag.wild_herb = 3
-	_check(ParcelFarm.feed_refusal(rules, state, b, T0) == "", "feed key: three feed")
+	_check(ParcelFarm.feed_refusal(rules, state, b, T0) == "NO_FEED", "feed key: three Wild Herbs are not enough")
+	state.bag.wild_herb = 4
+	_check(ParcelFarm.feed_refusal(rules, state, b, T0) == "", "feed key: four feed")
 	farming.farm = {"bag": {"wood": 10, "stone": 15}}
 	var dyn: Node = load("res://scenes/dynamic_farm/dynamic_farm.gd").new()
 	dyn._farming = farming
