@@ -458,12 +458,12 @@ export class VoiceTeams {
     const stored = await this.deps.ages.set(player, ok, this.deps.now());
     // SEN-C-785: the room hook runs even when leaving the team fails (that failure still answers as before)
     try { await this.ageAnswered(player, stored); }
-    finally { await this.ageStored?.(player).catch(e => this.deps.log?.(`age answer hook failed: ${(e as Error).message}`)); }
+    finally { await this.ageStored?.(player, stored).catch(e => this.deps.log?.(`age answer hook failed: ${(e as Error).message}`)); }
     return { ok: true, age_ok: stored };
   }
 
-  /** SEN-C-782：经这条旧接口存下年龄答案以后（app.ts 接上房间：没过的马上收回频道）。出错只记日志。 */
-  ageStored?: (player: string) => Promise<void>;
+  /** SEN-C-782：经这条旧接口存下年龄答案以后（app.ts 接上房间：存着的是“没过”就马上收回频道，SEN-C-791 不再读库）。出错只记日志。 */
+  ageStored?: (player: string, stored: boolean) => Promise<void>;
 
   /** 存着的年龄答案是“没过”（语音的旧接口，或 SEN-C-720 的 POST /v1/parcels/age）：年龄门开着时离队、收回语音证。 */
   async ageAnswered(player: string, stored: boolean): Promise<void> {

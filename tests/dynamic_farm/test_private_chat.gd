@@ -17,6 +17,8 @@ extends SceneTree
 ##   REFUSED_READ_MS; a re-send refused (TOO_FAST) before the first send's `ok` comes back as sent, once, its words out of
 ##   the field and the countdown off; a message whose answer was lost while away shows once when the latest page has it
 ##   (its nonce), a late `ok` for it adds nothing; the sign-in's mute shared (told elsewhere: the strip at once).
+## - SEN-C-791: the history refused with AGE_GATE: this phone's yes sent first and the page read once more; still refused
+##   (or a no on this phone, or nothing sent) `Chat isn't available for this account.`, not the failure.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_private_chat.gd
 var Friends: GDScript
 var FriendsApi: GDScript
@@ -155,6 +157,7 @@ func _run() -> void:
 	await leaving(f)
 	await refused_handshake()
 	await sent_once()
+	await age_gated_history()
 	DirAccess.remove_absolute(AgeGate.record_path)
 	print("PRIVATE_CHAT checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures > 0 else 0)
@@ -171,6 +174,8 @@ func the_api() -> void:
 	verify(sent.back()[1] == "/parcels/dms?with=%s&before=7" % LEO, "older: &before=<first id>")
 	answers["/parcels/dms?with=" + MIA] = {"ok": false, "json": {"ok": false, "code": "NOT_FOUND"}}
 	verify((await a.history(MIA)) == {"gone": true}, "not a friend (404): gone")
+	answers["/parcels/dms?with=" + MIA] = {"ok": false, "json": {"ok": false, "code": "AGE_GATE"}}
+	verify((await a.history(MIA)) == {"age_gate": true}, "SEN-C-791: no age answer for this account, or a no (403 AGE_GATE): age_gate")
 	answers.clear()
 	verify(await a.read(LEO, 2) and sent.back() == ["POST", "/parcels/dms/read", {"with": LEO, "id": 2}], "read: POST /parcels/dms/read {with, id}")
 	verify(await a.report(LEO, "offensive_message", [1]) == "sent" and sent.back() == ["POST", "/parcels/dms/report",
@@ -860,4 +865,99 @@ func leaving(f: Node) -> void:
 	await frames()
 	verify(f.unread() == 0 and f.presence.is_empty() and not f.social.running(), "signed out: nothing kept, the connection closed")
 	h.queue_free()
+	await frames()
+
+# ---------------------------------------------------------------- SEN-C-791: the history refused for the age
+## A chat page on Leo with `synced` as its age sync (counted in `calls`), its first page read.
+func gated_page(h: Control, f: Node, calls: Array, synced: Callable) -> Control:
+	var page: Control = ChatPage.new(f, LEO)
+	page.age_synced = func() -> Variant:
+		calls[0] += 1
+		return await synced.call()
+	h.add_child(page)
+	await frames(6)
+	return page
+
+func age_gated_history() -> void:
+	var now := int(Time.get_unix_time_from_system() * 1000.0)
+	lists = {"friends": [{"handle": LEO, "name": "Leo", "since": 5, "online": true, "unread": 0}], "incoming": [], "outgoing": []}
+	page_size = 3
+	var f := service()
+	await frames(3)
+	history[LEO] = [{"id": 40, "mine": false, "text": "one", "at": now - 3000}, {"id": 41, "mine": false, "text": "two", "at": now - 2000},
+		{"id": 42, "mine": false, "text": "three", "at": now - 1000}, {"id": 43, "mine": false, "text": "four", "at": now}]
+	var latest := "/parcels/dms?with=" + LEO
+	var refused := {"ok": false, "json": {"ok": false, "code": "AGE_GATE"}}
+	var reads := func() -> int: return sent.filter(func(x): return x[1] == latest).size()
+	var h := host()
+	AgeGate.keep(true)
+	# the server kept no answer for this account: this phone's yes sent first, then the page read again
+	answers[latest] = refused
+	var calls := [0]
+	sent.clear()
+	var page := await gated_page(h, f, calls, func() -> Variant:
+		answers.erase(latest)
+		await process_frame
+		return true)
+	verify(calls[0] == 1 and reads.call() == 2 and page.loaded and page.messages.map(func(m): return m.id) == [41, 42, 43]
+		and page.toast.current_text() == "", "history refused for the age, this phone passed: its answer sent, read once more, the messages (%s)"
+		% [page.messages.map(func(m): return m.id)])
+	# older ones refused (the server's answer turned meanwhile) and the sync keeping a no: no second read, the age line
+	answers[latest + "&before=41"] = refused
+	page.toast.dismiss()
+	sent.clear()
+	calls[0] = 0
+	page.age_synced = func() -> Variant:
+		calls[0] += 1
+		await process_frame
+		return false
+	page.load_older()
+	await frames(6)
+	verify(calls[0] == 1 and sent.filter(func(x): return x[1] == latest + "&before=41").size() == 1 and page.messages.map(func(m): return m.id) == [41, 42, 43]
+		and page.toast.current_text() == "Chat isn't available for this account.", "older ones refused for the age: the sync kept a no, not read again, the age line")
+	answers.erase(latest + "&before=41")
+	page.queue_free()
+	await frames()
+	# still refused after this phone's yes was sent: one more read only, the age line, not the failure
+	answers[latest] = refused
+	calls[0] = 0
+	sent.clear()
+	page = await gated_page(h, f, calls, func() -> Variant:
+		await process_frame
+		return true)
+	verify(calls[0] == 1 and reads.call() == 2 and not page.loaded and page.messages.is_empty()
+		and page.toast.current_text() == "Chat isn't available for this account.", "still refused after the sync: read once more only, `Chat isn't available for this account.` (%s)" % page.toast.current_text())
+	page.queue_free()
+	await frames()
+	# nothing came back from the sync: not read again, the age line
+	calls[0] = 0
+	sent.clear()
+	page = await gated_page(h, f, calls, func() -> Variant:
+		await process_frame
+		return null)
+	verify(calls[0] == 1 and reads.call() == 1 and not page.loaded and page.toast.current_text() == "Chat isn't available for this account.",
+		"the sync did not get there: not read again, the age line")
+	page.queue_free()
+	await frames()
+	# this phone kept a no: nothing sent, the age line
+	AgeGate.keep(false)
+	calls[0] = 0
+	sent.clear()
+	page = await gated_page(h, f, calls, func() -> Variant: return true)
+	verify(calls[0] == 0 and reads.call() == 1 and not page.loaded and page.toast.current_text() == "Chat isn't available for this account.",
+		"this phone kept a no: its answer not sent, not read again, the age line")
+	AgeGate.keep(true)
+	page.queue_free()
+	await frames()
+	# another failure stays the failure, nothing sent
+	answers[latest] = {"ok": false, "json": {}}
+	calls[0] = 0
+	sent.clear()
+	page = await gated_page(h, f, calls, func() -> Variant: return true)
+	verify(calls[0] == 0 and reads.call() == 1 and page.toast.current_text() == ChatPage.FAILED, "any other failure: `%s`, the age not sent" % ChatPage.FAILED)
+	answers.clear()
+	history.clear()
+	page.queue_free()
+	h.queue_free()
+	f.queue_free()
 	await frames()
