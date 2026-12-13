@@ -427,6 +427,28 @@ func _second_batch(r: Dictionary) -> void:
 	_check(kept.strokes() == w.strokes(), "the snapshot gives the strokes back")
 	w.undo()
 	_check(is_equal_approx(float(w.strokes()[0].pts[0][1]), 0.3), "undo takes the move back")
+	# A ring drawn round the rim with a finger's close points: kept whole (thinned past LINE_POINTS), not under cheese
+	# spread only in the middle, never moved off the pizza; at most MAX_LINES strokes.
+	var rim := Work.new(3)
+	var ring := rim.begin_line("cheese_crust", 0.0, 0.95)
+	for k in range(1, 151): rim.add_line_point(cos(PI * 0.5 + k * TAU * 0.95 / 150.0) * 0.95, sin(PI * 0.5 + k * TAU * 0.95 / 150.0) * 0.95)
+	rim.end_line()
+	var swept := 0.0
+	var pts: Array = rim.strokes()[0].pts
+	for j in range(1, pts.size()): swept += wrapf(atan2(pts[j][1], pts[j][0]) - atan2(pts[j - 1][1], pts[j - 1][0]), -PI, PI)
+	_check(pts.size() <= Work.LINE_POINTS and rad_to_deg(absf(swept)) > 320.0, "a ring round the rim kept whole (%d points, %d°)" % [pts.size(), rad_to_deg(absf(swept))])
+	rim.begin_stroke("cheese", 0)
+	for k in 9: rim.add_point(-0.3 + 0.075 * k, 0.0)
+	rim.end_stroke()
+	_check(rim.strokes()[0].under == 0 and rim.piece_at(0.0, 0.0) == -1 and rim.piece_at(0.0, -0.93) == ring,
+		"the ring is not under the cheese in the middle, and taken by its rim, not the pizza's middle")
+	_check(not rim.move_fits(ring, 0.1, 0.0) and rim.move_fits(ring, 0.0, 0.0), "a ring moved off the pizza does not fit")
+	var many := Work.new(3)
+	for k in Work.MAX_LINES + 1:
+		many.begin_line("bacon", -0.5, -0.9 + 0.07 * k)
+		many.add_line_point(-0.2, -0.9 + 0.07 * k)
+		many.end_line()
+	_check(many.strokes().size() == Work.MAX_LINES, "at most %d strokes on a pizza" % Work.MAX_LINES)
 	w.place("basil", 0.3, 0.3, 0.0, "after")
 	var sub := Shop.submission(w, 4200, {"in_ms": 5000, "out_ms": 13450, "turns": []}, 15000)
 	_check(sub.after == [["basil", 0.3, 0.3]] and sub.lines.size() == 1 and sub.lines[0].id == "bacon" and sub.toppings.is_empty(),

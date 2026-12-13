@@ -1584,9 +1584,8 @@ func bench_press(at: Vector2) -> void:
 	var gesture := Shop.gesture_of(rules, str(tool.get("id", ""))) if tool.get("kind") in ["topping", "after", "crust"] else "dot"
 	if gesture == "line" and on_dough(at):
 		var q := dough_point(at)
-		work.begin_line(str(tool.id), q.x, q.y)
-		_drawing = true
-		_changed()
+		_drawing = work.begin_line(str(tool.id), q.x, q.y) >= 0
+		if _drawing: _changed()
 		return
 	if gesture == "spread" and on_dough(at):
 		_put(str(tool.kind), str(tool.id), at)
@@ -1675,8 +1674,10 @@ func bench_release(at: Vector2) -> void:
 		_dough.get_node("Pieces").lifted = -1
 		if on_dough(at):
 			var p := dough_point(at)
-			work.move(_lifted, p.x, p.y)
-			_buzz(15)
+			# A stroke moved so far some of it would be off the pizza stays where it was (SEN-C-781).
+			if work.move_fits(_lifted, p.x, p.y):
+				work.move(_lifted, p.x, p.y)
+				_buzz(15)
 		else:
 			work.remove(_lifted)
 		_ghost_end()
@@ -2348,6 +2349,7 @@ func _show_box() -> void:
 	step = "box"
 	_set_step_dot()
 	_clear_extras()
+	if _dough != null: _dough.set_hint({})
 	heat.visible = false
 	hint.visible = false
 	_trays.visible = false
@@ -2547,6 +2549,7 @@ func _show_serve(submitting: bool) -> void:
 	step = "serve"
 	_set_step_dot()
 	_clear_extras()
+	if _dough != null: _dough.set_hint({})
 	heat.visible = false
 	hint.visible = false
 	_trays.visible = false

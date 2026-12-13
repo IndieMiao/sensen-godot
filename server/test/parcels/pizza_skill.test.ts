@@ -509,8 +509,11 @@ describe('second batch (SEN-C-781): levels 11–20, after-the-oven step, drag li
     expect(o).toMatchObject({ kind: 'guess', critic: true, recipe: 'critics_fire', personality: 'regular' });
     expect(s.pizza!.shift!.mystery).toBe(0);
     // 猜错：不进 retry；当天不再来评论家，之后的顾客不点隐藏食谱。
-    s = serveMade(s, sure, made({ ...o, halves: { L: recipeHalf('pesto_pop'), R: recipeHalf('pesto_pop') } }));
+    const wrong = { ...recipeHalf('pesto_pop'), after: { basil: 'normal' as const } };
+    s = serveMade(s, sure, made({ ...o, halves: { L: wrong, R: wrong } }));
     expect(s.pizza!.shift!.retry).toBeUndefined();
+    // 图鉴记下试过的组合，烤后料也在里面。
+    expect(s.pizza!.recipes.critics_fire.tries).toEqual([{ items: ['basil', 'corn', 'mushroom'], right: 1 }]);
     expect(s.pizza!.day.critic).toBe(1);
     for (let i = 0; i < 60; i++) {
       const o2 = order(s);

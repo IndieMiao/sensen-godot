@@ -1719,7 +1719,7 @@ function logRecipe(p: PizzaRules, ps: PizzaState, o: PizzaOrder, pz: PizzaSubmis
   if (o.kind === 'guess' && o.recipe && guess) {
     const log = { ...(ps.recipes[o.recipe] ?? {}) };
     if (!knows(p, ps.recipes, o.recipe)) {
-      const items = [...new Set([...pz.toppings, ...pz.season].map(a => a[0]))].sort();
+      const items = [...presentOf(pz)].sort();
       log.tries = [...(log.tries ?? []), { items, right: guess.right }].slice(-p.orders.tries_kept);
     }
     if (learned) { log.learned = true; log.at = now; log.made = (log.made ?? 0) + 1; log.best = better(log.best); }
