@@ -135,7 +135,7 @@ const servePerfect = (s: ParcelFarmState, r: ParcelRules = NO_LUCK): ParcelFarmS
 
 describe('dynamic_farm.json pizza (SEN-Q-697, SEN-C-478)', () => {
   it('ships the owner-approved numbers: open 40 for 5, 24 h, farm Lv2, 26 / 18 / 10 / 4, no Energy back, no items', () => {
-    expect([p.open_energy, p.shift_size, p.order_ttl_ms, p.min_level]).toEqual([40, 5, 24 * 3600 * 1000, 2]);
+    expect([p.open_energy, p.shift_size, p.order_ttl_ms, p.min_level]).toEqual([40, 5, 24 * 3600 * 1000, 1]);
     // 5 位 × 原来每位 8 点 = 40（C-473#17 第 4 题），金币档位不变。
     expect(p.tiers).toEqual([['perfect', 90, 26], ['great', 72, 18], ['okay', 45, 10], ['bad', 0, 4]]);
     // SEN-Q-768：完美 10% 概率 +10 的小费去掉了。
@@ -182,8 +182,10 @@ describe('dynamic_farm.json pizza (SEN-Q-697, SEN-C-478)', () => {
 });
 
 describe('pizza_open: 40 Energy for a shift of 5 (SEN-Q-763)', () => {
-  it('takes 40 Energy and opens shift 1 with customer #1; Lv1 is refused; opening again (a double tap, a replay) is SHIFT_OPEN', () => {
-    expect(apply(level2(1), [OPEN])).toMatchObject({ ok: false, code: 'CONDITION_NOT_MET', detail: { level: 1, min_level: 2 } });
+  it('takes 40 Energy and opens shift 1 with customer #1; open from farm Lv1; opening again (a double tap, a replay) is SHIFT_OPEN', () => {
+    // LOCK-19 复议（SEN-Q-1231）：规则表 min_level 为 1，农场 1 级就能开；表里写高了仍按它拒收。
+    expect(apply(level2(1), [OPEN])).toMatchObject({ ok: true });
+    expect(apply(level2(1), [OPEN], T0, withPizza({ min_level: 2 }))).toMatchObject({ ok: false, code: 'CONDITION_NOT_MET', detail: { level: 1, min_level: 2 } });
     const s0 = level2();
     const max = maxEnergy(rules, s0);
     const s = run(s0, [OPEN]);

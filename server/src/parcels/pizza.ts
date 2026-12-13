@@ -1604,7 +1604,7 @@ export function pizzaCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: Pizza
   const p = rules.pizza;
   if (!p) return fail('NO_PIZZA');
   const ps = pizzaOf(s.pizza);
-  // 农场等级只管能不能开店（min_level，LOCK-19 复议前照旧）；订单、料格、食谱看披萨自己的等级（SEN-C-753）。
+  // 农场等级只管能不能开店（min_level；LOCK-19 复议 SEN-Q-1231 后规则表为 1，开局就开）；订单、料格、食谱看披萨自己的等级（SEN-C-753）。
   const farmLevel = Number.isInteger(s.level) && s.level >= 1 ? s.level : 1;
   const level = pizzaLevel(p, ps);
   const seed = (what: string) => (randomSeed ? randomSeed() >>> 0 : pizzaSeed(parcel, now, ps.seq, what));

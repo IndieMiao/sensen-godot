@@ -108,9 +108,9 @@ func _painted(painted: Callable) -> Work:
 
 func _run() -> void:
 	var r := Shop.rules()
-	_check(r.open_energy == 40 and r.shift_size == 5 and r.order_ttl_ms == 86400000 and r.bake_ms == 4000 and r.min_level == 2
+	_check(r.open_energy == 40 and r.shift_size == 5 and r.order_ttl_ms == 86400000 and r.bake_ms == 4000 and r.min_level == 1
 		and not r.has("call_energy") and not r.has("drop_refund"),
-		"the rules' numbers (SEN-Q-763: 40 Energy opens a shift of 5; 24 hours, 4 s a bake, farm Lv2)")
+		"the rules' numbers (SEN-Q-763: 40 Energy opens a shift of 5; 24 hours, 4 s a bake, open from farm Lv1: SEN-Q-1231)")
 	_check(r.bake_right == 1 and r.season_amount == "few", "SEN-C-478: one bake is right; a seasoning counts by a few pinches")
 	_check(r.sauces == ["tomato", "cream"] and Shop.sauce_code(r, "tomato") == 1 and Shop.sauce_code(r, "cream") == 2
 		and Shop.sauce_code(r, null) == 0, "sauce codes follow ingredients.sauces: tomato 1, cream 2")

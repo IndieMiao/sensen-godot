@@ -315,7 +315,7 @@ in the bag) picks the next cast's bait. Jasmine sells the fish; after the first 
 The map's third place pin (`town_entry.gd` `pizzeria()`: SEN-C-436's glyph, short name `Pizzeria`, card `North Beach
 Pizzeria`, Distance, Go; copy as PM finalised it on C-438#15) on Columbus Ave (37.7993, -122.4079, C-431#19), the
 dynamic farm's sixth outpost (LOCK-19 增补, the owner's SEN-Q-698). It shows once the home's save, as the map last read
-it, is at the rules' `pizza.min_level` (2, SEN-C-437; the default when the rules lack it), and gives way to Washington
+it, is at the rules' `pizza.min_level` (1 since LOCK-19's review, SEN-Q-1231: from the start; SEN-C-437 had 2; 1 is also the default when the rules lack it), and gives way to Washington
 Square's pin wherever the two would overlap on screen (`yields_to`; a pin that gave way takes no tap). Go travels there as
 to the other two (C-188) and opens `parcel_pizzeria.tscn`: the Washington Square room's way of running (it extends
 `parcel_outpost.gd`: touchpad, name tags, the door's i-door + `Map`, top bar, Back walking out) on SEN-C-436's room

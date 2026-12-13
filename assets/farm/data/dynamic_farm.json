@@ -769,7 +769,7 @@
     }
   },
   "pizza": {
-    "min_level": 2,
+    "min_level": 1,
     "open_energy": 40,
     "shift_size": 5,
     "arrival_ms": 1500,

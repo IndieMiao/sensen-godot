@@ -96,8 +96,8 @@ describe('rules table (SEN-C-753): pizza levels, ingredients, recipes as the fin
     expect([p.skill.first_xp, p.skill.decay, p.skill.hint_uses]).toEqual([10, 2, 3]);
     expect([shiftSizeAt(p, 1), shiftSizeAt(p, 9), shiftSizeAt(p, 10)]).toEqual([5, 5, 6]);
     expect(p.open_energy).toBe(40);
-    // LOCK-19 复议前图钉和开店仍要农场 Lv2（SEN-Q-1206 定了改成 1）。
-    expect(p.min_level).toBe(2);
+    // LOCK-19 复议（SEN-Q-1231）：图钉和开店不再要农场等级，开局就开。
+    expect(p.min_level).toBe(1);
     expect(p.bands.map(b => [b[0], b[1]])).toEqual([['novice', 1], ['skilled', 3], ['veteran', 8]]);
   });
 
