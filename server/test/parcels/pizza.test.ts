@@ -1262,3 +1262,128 @@ describe('old saves and old play', () => {
     expect(expired.pizza).toMatchObject({ order: null, last: { order_id: 7, result: 'expired', at: T0 + DAY } });
   });
 });
+
+/** 最后一单的经验（交了的单才有）。 */
+const lastXp = (s: ParcelFarmState): number => { const l = s.pizza!.last!; return 'xp' in l && l.xp !== undefined ? l.xp : NaN; };
+
+describe('pizza_open short: the 3-customer short shift for 24 Energy (SEN-C-774, LOCK-16 复议 SEN-Q-1231, R45)', () => {
+  const SHORT: FarmCommand = { type: 'pizza_open', short: true };
+  /** 进过店（过了教学单、开过一班）、披萨 1 级的存档。 */
+  const regular = (patch: Partial<PizzaState> = {}): ParcelFarmState =>
+    ({ ...level2(), pizza: { ...emptyPizza(), served: 20, shifts: 1, ...patch } });
+
+  it('the rules table holds the final plan’s values: 3 customers, 24 Energy, 1 guess order; the full shift stays 40 for 5', () => {
+    expect(p.short_shift).toEqual({ size: 3, energy: 24, mystery_per_shift: 1 });
+    expect([p.open_energy, p.shift_size, p.orders.mystery_per_shift]).toEqual([40, 5, 2]);
+    expect(() => withPizza({ short_shift: { size: 0, energy: 24, mystery_per_shift: 1 } })).toThrow(/pizza.short_shift 不对/);
+    expect(() => withPizza({ short_shift: { size: 3, energy: -1, mystery_per_shift: 1 } })).toThrow(/pizza.short_shift 不对/);
+    expect(() => withPizza({ short_shift: { size: 3, energy: 24 } })).toThrow(/pizza.short_shift 不对/);
+    expect(() => withPizza({ short_shift: [3, 24] })).toThrow(/pizza.short_shift 不对/);
+  });
+
+  it('takes 24 Energy and opens a shift of 3 marked short; the full shift still takes 40 for 5', () => {
+    const s0 = regular();
+    const max = maxEnergy(rules, s0);
+    const s = run(s0, [SHORT]);
+    expect(s.energy!.value).toBe(max - 24);
+    expect(s.pizza).toMatchObject({ shifts: 2, shift: { id: 2, size: 3, short: true, results: [] }, order: { no: 1 } });
+    expect(apply(s, [OPEN], T0 + 1000)).toMatchObject({ ok: false, code: 'SHIFT_OPEN', detail: { shift_id: 2 } });
+    expect(apply(s, [SHORT], T0 + 1000)).toMatchObject({ ok: false, code: 'SHIFT_OPEN', detail: { shift_id: 2 } });
+    const full = run(s0, [OPEN]);
+    expect(full.energy!.value).toBe(max - 40);
+    expect(full.pizza!.shift).toMatchObject({ size: 5 });
+    expect(full.pizza!.shift).not.toHaveProperty('short');
+    // short: false 就是整班。
+    expect(run(s0, [{ type: 'pizza_open', short: false }]).energy!.value).toBe(max - 40);
+  });
+
+  it('3 customers whatever the visit or the level: the first visit (its tutorial orders) and level 10 (6 a full shift) alike', () => {
+    const first = run(level2(), [SHORT]);
+    expect(first.pizza).toMatchObject({ shifts: 1, shift: { size: 3, short: true }, order: { personality: 'easygoing' } });
+    const ten = regular({ level: 10, xp: 595 });
+    expect(run(ten, [SHORT]).pizza!.shift).toMatchObject({ size: 3, short: true });
+    expect(run(ten, [OPEN]).pizza!.shift).toMatchObject({ size: 6 });
+  });
+
+  it('short of 24 Energy (23) it does not open and nothing changes: NO_ENERGY with need 24 (the same Energy card); 24 opens to 0', () => {
+    const s = { ...regular(), energy: { value: 23, at: T0, rested_on: null } };
+    const out = apply(s, [SHORT]);
+    expect(out).toMatchObject({ ok: false, code: 'NO_ENERGY', detail: { need: 24, have: 23 } });
+    expect(!out.ok && (out.detail as { next_in: number }).next_in).toBeGreaterThan(0);
+    expect(run({ ...s, energy: { value: 24, at: T0, rested_on: null } }, [SHORT]).energy!.value).toBe(0);
+    // 30 点够短班、不够整班。
+    const thirty = { ...s, energy: { value: 30, at: T0, rested_on: null } };
+    expect(apply(thirty, [OPEN])).toMatchObject({ ok: false, code: 'NO_ENERGY', detail: { need: 40, have: 30 } });
+    expect(run(thirty, [SHORT]).energy!.value).toBe(6);
+  });
+
+  it('settles as a full shift per order (coins, tips, XP each order) and closes after the third with a short summary', () => {
+    let s = run(regular(), [SHORT], T0, NO_LUCK);
+    const [coins0, xp0] = [s.coins, s.pizza!.xp];
+    const perOrder: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      expect(current(s).no).toBe(i + 1);
+      const before = s.pizza!.xp;
+      s = servePerfect(s);
+      perOrder.push(lastXp(s));
+      expect(s.pizza!.xp - before).toBeCloseTo(lastXp(s), 2);
+    }
+    expect(s.pizza!.order).toBeNull();
+    expect(s.pizza!.shift).toBeNull();
+    const sum = s.pizza!.last_shift!;
+    expect(sum).toMatchObject({ id: 2, end: 'done', size: 3, short: true });
+    expect(sum.results.map(r => r.no)).toEqual([1, 2, 3]);
+    expect(sum.coins).toBe(s.coins - coins0);
+    expect(sum.xp).toBe(Math.round(s.pizza!.xp - xp0));
+    // 同样做对的单，短班和整班给的金币、经验一样（第 13 节按单算，3 人短班约整班 3/5）。
+    let f = run(regular(), [OPEN], T0, NO_LUCK);
+    const fullCoins: number[] = [], fullXp: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      const c = f.coins;
+      f = servePerfect(f);
+      fullCoins.push(f.coins - c);
+      fullXp.push(lastXp(f));
+    }
+    expect(sum.results.map(r => r.coins)).toEqual(fullCoins);
+    expect(perOrder).toEqual(fullXp);
+    expect(f.pizza!.shift).toMatchObject({ size: 5, results: { length: 3 } });
+    // 整班的汇总不带 short。
+    expect(run(regular(), [OPEN, { type: 'pizza_close', shift_id: 2 }], T0).pizza!.last_shift).not.toHaveProperty('short');
+  });
+
+  it('a short shift gives at most 1 guess or variant order, a full shift 2 (第 13 节“每班最多 2 张猜单（短班 1 张）”)', () => {
+    const MYSTERY = withPizza({ orders: { ...RAW.pizza.orders, kinds: { plain: 0.0001, named: 0, mystery: 10_000 } } });
+    const kinds = (cmd: FarmCommand, seed: number): string[] => {
+      let n = seed;
+      const r = () => (n = (n * 1_103_515_245 + 12_345) % 2 ** 31) / 2 ** 31;
+      let s = run(regular(), [cmd], T0, MYSTERY, () => Math.floor(r() * 2 ** 32));
+      const out: string[] = [];
+      for (let i = 0; s.pizza!.order; i++) {
+        const o = current(s);
+        out.push(o.kind ?? 'plain');
+        s = run(s, [{ type: 'pizza_drop', order_id: o.id }], o.at + 1000, MYSTERY, () => Math.floor(r() * 2 ** 32));
+      }
+      return out;
+    };
+    for (const seed of [1, 7, 42]) {
+      const short = kinds(SHORT, seed), full = kinds(OPEN, seed);
+      expect(short).toHaveLength(3);
+      expect(short.filter(k => k === 'guess' || k === 'variant')).toHaveLength(1);
+      expect(full).toHaveLength(5);
+      expect(full.filter(k => k === 'guess' || k === 'variant')).toHaveLength(2);
+    }
+  });
+
+  it('keeps the short mark through the save; a bad short is SCHEMA; rules without a short shift refuse it (NO_SHORT_SHIFT)', () => {
+    const s = run(regular(), [SHORT]);
+    expect(pizzaOf(JSON.parse(JSON.stringify(s.pizza))).shift).toMatchObject({ size: 3, short: true });
+    expect(pizzaOf({ ...s.pizza, shift: { ...s.pizza!.shift, short: 'yes' } }).shift).toBeNull();
+    expect(parseFarmCommands([{ type: 'pizza_open', short: true }])).toEqual([{ type: 'pizza_open', short: true }]);
+    expect(parseFarmCommands([{ type: 'pizza_open' }])).toEqual([{ type: 'pizza_open' }]);
+    expect(parseFarmCommands([{ type: 'pizza_open', short: 1 }])).toBeNull();
+    const { short_shift: _gone, ...noShort } = structuredClone(RAW.pizza);
+    const without = parseParcelRules({ ...structuredClone(RAW), pizza: noShort });
+    expect(apply(regular(), [SHORT], T0, without)).toMatchObject({ ok: false, code: 'NO_SHORT_SHIFT' });
+    expect(apply(regular(), [OPEN], T0, without)).toMatchObject({ ok: true });
+  });
+});

@@ -32,7 +32,10 @@ class Router extends Node:
 		var top: Node = stack.pop_back()
 		if top.get_parent(): top.get_parent().remove_child(top)
 		top.queue_free()
-	func open_instance(path: String, _args := {}) -> void: opened.append(path)
+	var args: Array = []
+	func open_instance(path: String, a := {}) -> void:
+		opened.append(path)
+		args.append(a)
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -95,9 +98,12 @@ func _run() -> void:
 	if is_instance_valid(room.town):
 		var card: UiNpcCard = room.town.card
 		_check(card != null and card.title == Greeting.header() and card.line == Greeting.LINES.hello, "the greeting card, his line")
-		_check(room.town.keys.size() == 1 and room.town.keys.work.text == "Work"
+		_check(room.town.keys.size() == 2 and room.town.keys.work.text == "Work"
 			and room.town.keys.work.kind == UiCommandButton.Kind.PRIMARY, "one primary key, Work (LOCK-16, Q-698)")
-		_check(card.content.find_children("*", "UiCommandButton", true, false).size() == 1, "no Trade, no other key")
+		var buttons: Array = card.content.find_children("*", "UiCommandButton", true, false)
+		_check(buttons.size() == 2 and buttons[0] == room.town.keys.work and buttons[1] == room.town.keys.short
+			and room.town.keys.short.text == Greeting.LINES.short and room.town.keys.short.kind == UiCommandButton.Kind.SECONDARY,
+			"SEN-C-774 (LOCK-16 复议 SEN-Q-1231): under Work one secondary key, Short shift; no Trade, no other key")
 		_check(not room.tap_scene(room.cam.unproject_position(room.anchor("exit").global_position)), "taps wait while he talks")
 		await process_frame
 		_check(tags.all(func(t): return not t.visible) and room._marker("npc_keeper", {}).get("talking", false),
@@ -118,6 +124,19 @@ func _run() -> void:
 		_check(asked[0] == 1 and not is_instance_valid(room.town) and room.is_inside_tree(), "Work closes the card and asks for the shift")
 		_check(router.opened == ([room.WORK_SCENE] if ResourceLoader.exists(room.WORK_SCENE) else []),
 			"the shift page opens over the room once SEN-C-439 has made it (%s)" % [router.opened])
+		_check(router.args.size() == 1 and not router.args[0].has("short"), "SEN-C-774: Work opens the page for a full shift")
+	# SEN-C-774: Short shift closes the card too and opens the same page, short.
+	room.walk_to("use_counter")
+	deadline = Time.get_ticks_msec() + 20000
+	while not is_instance_valid(room.town) and Time.get_ticks_msec() < deadline: await process_frame
+	if is_instance_valid(room.town):
+		room.town.keys.short.activated.emit()
+		for i in 3: await process_frame
+		_check(asked[0] == 2 and not is_instance_valid(room.town) and router.args.size() == 2 and router.args[1].get("short", false) == true
+			and router.opened.size() == 2 and router.opened[1] == room.WORK_SCENE,
+			"SEN-C-774: Short shift closes the card and opens the shift page with short (%s)" % [router.args])
+	else:
+		_check(false, "SEN-C-774: the counter opens his greeting again")
 	_check(_no_p0_runtime(), "no P0 runtime, session or online room was started")
 	# The door: walking out pops the room.
 	var left := [false]

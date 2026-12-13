@@ -111,6 +111,15 @@ func _run() -> void:
 	_check(r.open_energy == 40 and r.shift_size == 5 and r.order_ttl_ms == 86400000 and r.bake_ms == 4000 and r.min_level == 1
 		and not r.has("call_energy") and not r.has("drop_refund"),
 		"the rules' numbers (SEN-Q-763: 40 Energy opens a shift of 5; 24 hours, 4 s a bake, open from farm Lv1: SEN-Q-1231)")
+	_check(Shop.short_shift(r) == {"size": 3, "energy": 24} and Shop.open_cost(r, true) == 24 and Shop.open_cost(r, false) == 40,
+		"SEN-C-774 (R45): the rules' short shift: 3 customers for 24 Energy; a full shift still 40")
+	var no_short := Shop.raw_rules().duplicate(true)
+	no_short.pizza.erase("short_shift")
+	var bad_short := Shop.raw_rules().duplicate(true)
+	bad_short.pizza.short_shift = {"size": 3}
+	_check(Shop.short_shift(Shop.parse_rules(no_short)).is_empty() and Shop.open_cost(Shop.parse_rules(no_short), true) == 40
+		and Shop.short_shift(Shop.parse_rules(bad_short)).is_empty(),
+		"SEN-C-774: rules without a (well-formed) short shift: none, and opening costs the full 40")
 	_check(r.bake_right == 1 and r.season_amount == "few", "SEN-C-478: one bake is right; a seasoning counts by a few pinches")
 	_check(r.sauces == ["tomato", "cream"] and Shop.sauce_code(r, "tomato") == 1 and Shop.sauce_code(r, "cream") == 2
 		and Shop.sauce_code(r, null) == 0, "sauce codes follow ingredients.sauces: tomato 1, cream 2")
