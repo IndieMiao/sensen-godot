@@ -28,7 +28,7 @@ const LINES := {
 	"wrong": {"where": "placement", "layer": "cheese side", "count": "amount"},
 	"where": {"even": "Every slice", "inner": "Inner ring", "outer": "Outer ring", "cover": "Whole face",
 		# SEN-C-781 (the author's draft for PM's C-45 final)
-		"center": "Right in the middle", "pile": "A pile in the middle", "slices": "One a slice", "stripes": "Straight strips",
+		"center": "Right in the middle", "pile": "A pile in the middle", "slices": "One per slice", "stripes": "Straight strips",
 		"zigzag": "Zigzags through the middle", "ring": "All round the crust"},
 	"layer": {"under": "under the cheese", "over": "on the cheese", "after": "after the oven"},
 	"gesture": {"spread": "rub it on", "line": "drag to draw"},

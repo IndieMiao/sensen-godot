@@ -867,7 +867,7 @@
       "critics_fire": { "name": "Critic's Fire", "level": 13, "sauce": "pesto", "items": ["bacon", "corn", "chili"], "clues": ["smoky", "sweet", "hot"],
         "hidden": true },
       "cheesy_edge": { "name": "Cheesy Edge", "level": 14, "sauce": "tomato", "items": ["pepperoni", "cheese_crust"], "clues": ["round", "cheese in the crust"] },
-      "stuffed_garden": { "name": "Stuffed Garden", "level": 14, "sauce": "cream", "items": ["pepper", "onion", "cheese_crust"],
+      "golden_ring": { "name": "Golden Ring", "level": 14, "sauce": "cream", "items": ["pepper", "onion", "cheese_crust"],
         "clues": ["from the garden", "sharp", "cheese in the crust"] },
       "seaside": { "name": "Seaside", "level": 15, "sauce": "pesto", "items": ["shrimp", "basil"], "clues": ["from the sea", "fragrant"] },
       "harbor_lights": { "name": "Harbor Lights", "level": 15, "sauce": "tomato", "items": ["shrimp", "olive", "chili"], "clues": ["from the sea", "salty", "hot"] },
