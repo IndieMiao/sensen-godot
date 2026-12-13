@@ -5,6 +5,7 @@
  */
 import type { FarmOutcome, ParcelFarmState } from './farm.js';
 import type { MiniSource } from './map_mini.js';
+import { farmFor, saveFor } from './plots.js';
 
 /** 本版不分层，所有认领都在第 0 层；列先留着，分层时不改存档结构。 */
 export const DEFAULT_LAYER = 0;
@@ -22,6 +23,10 @@ export interface OwnedParcel extends ParcelClaim {
   player_id: string;
   claimed_at: number;
   farm_version: number;
+  /**
+   * 这块地的扁平农场：人身上的东西加这块地上的东西（SEN-C-752，plots.ts farmFor）。库里按块存（farm_state 的 plots），
+   * 存储层读出时拼、写回时拆（saveFor），调用方拿到、交回的都是这个样子。
+   */
   farm: ParcelFarmState;
   updated_at: number;
 }
@@ -43,7 +48,7 @@ export type FarmUpdateOutcome =
   | { kind: 'version_conflict'; parcel: OwnedParcel }
   | { kind: 'no_parcel' };
 
-/** 收回的地块（C-100）：原行加上认领者最后一次活动的时间和收回时间，原样存进 parcel_reclaims。 */
+/** 收回的地块（C-100）：原行加上认领者最后一次活动的时间和收回时间，原样（按块存的存档）存进 parcel_reclaims；返回值的 farm 照样是扁平的。 */
 export interface ReclaimedParcel extends OwnedParcel { last_active_at: number; reclaimed_at: number }
 
 /** 认领者的活动情况：是否游客（没有账号），最后一次登录或用 token 的时间。 */
@@ -98,35 +103,53 @@ const keyOf = (c: Pick<ParcelClaim, 'community_id' | 'layer' | 'parcel_id'>) => 
 export const sameParcel = (a: Pick<ParcelClaim, 'community_id' | 'layer' | 'parcel_id'>, b: Pick<ParcelClaim, 'community_id' | 'layer' | 'parcel_id'>) =>
   keyOf(a) === keyOf(b);
 
-/** 内存实现：HTTP 测试与本地开发用。nickname 由外部提供（账号表在 MemoryStore 里）。 */
+/** 库里的一行：farm 是原样存的存档（新的按块存，没写过的旧档仍是扁平的），和 PostgreSQL 的 farm_state 一样。 */
+type StoredRow = Omit<OwnedParcel, 'farm'> & { farm: unknown };
+/** 一行给调用方的样子：farm 拼成这块地的扁平农场（plots.ts farmFor）。 */
+const ownedOf = (row: StoredRow): OwnedParcel => ({ ...structuredClone(row), farm: farmFor(row.farm, row.parcel_id) });
+
+/** 内存实现：HTTP 测试与本地开发用。nickname 由外部提供（账号表在 MemoryStore 里）。存档和 PostgreSQL 一样按块存（SEN-C-752）。 */
 export class MemoryParcelStore implements ParcelStore {
-  private rows = new Map<string, OwnedParcel>();
-  /** 测试读回用：收回存档。 */
-  readonly reclaimed: ReclaimedParcel[] = [];
+  private rows = new Map<string, StoredRow>();
+  /** 测试读回用：收回存档（farm 是原样存的存档，和 parcel_reclaims 的 farm_state 一样）。 */
+  readonly reclaimed: (Omit<ReclaimedParcel, 'farm'> & { farm: unknown })[] = [];
   constructor(private nickname: (playerId: string) => Promise<string | null> = async () => null,
     private activity: (playerId: string) => Promise<PlayerActivity | null> = async () => null) {}
 
-  private byPlayer(playerId: string): OwnedParcel | undefined {
+  private byPlayer(playerId: string): StoredRow | undefined {
     return [...this.rows.values()].find(r => r.player_id === playerId);
+  }
+
+  /** 测试读回用：这块地在库里原样存的存档（PostgreSQL 的 farm_state）；没人认领为 undefined。 */
+  saved(communityId: string, layer: number, parcelId: string): unknown {
+    return structuredClone(this.rows.get(keyOf({ community_id: communityId, layer, parcel_id: parcelId }))?.farm);
+  }
+
+  /** 测试用：把这块地在库里的存档原样换成 farm（模拟旧格式的老存档，和直接改 PostgreSQL 的 farm_state 一样）。 */
+  overwrite(communityId: string, layer: number, parcelId: string, farm: unknown, farmVersion?: number): void {
+    const row = this.rows.get(keyOf({ community_id: communityId, layer, parcel_id: parcelId }));
+    if (!row) throw new Error(`no claim for ${parcelId}`);
+    row.farm = structuredClone(farm);
+    if (farmVersion !== undefined) row.farm_version = farmVersion;
   }
 
   async mine(playerId: string) {
     const row = this.byPlayer(playerId);
-    return row ? structuredClone(row) : null;
+    return row ? ownedOf(row) : null;
   }
 
   async claim(playerId: string, claim: ParcelClaim, farm: ParcelFarmState, now: number): Promise<ClaimOutcome> {
     const own = this.byPlayer(playerId);
-    if (own) return { kind: sameParcel(own, claim) ? 'already_mine' : 'player_has_parcel', parcel: structuredClone(own) };
+    if (own) return { kind: sameParcel(own, claim) ? 'already_mine' : 'player_has_parcel', parcel: ownedOf(own) };
     if (this.rows.has(keyOf(claim))) return { kind: 'parcel_taken' };
-    const row: OwnedParcel = { ...structuredClone(claim), player_id: playerId, claimed_at: now, farm_version: 0, farm: structuredClone(farm), updated_at: now };
+    const row: StoredRow = { ...structuredClone(claim), player_id: playerId, claimed_at: now, farm_version: 0, farm: saveFor(null, claim.parcel_id, farm), updated_at: now };
     this.rows.set(keyOf(claim), row);
-    return { kind: 'claimed', parcel: structuredClone(row) };
+    return { kind: 'claimed', parcel: ownedOf(row) };
   }
 
   async byParcel(communityId: string, layer: number, parcelId: string) {
     const row = this.rows.get(keyOf({ community_id: communityId, layer, parcel_id: parcelId }));
-    return row ? structuredClone(row) : null;
+    return row ? ownedOf(row) : null;
   }
 
   async owners(communityId: string, layer: number, query: OwnerQuery) {
@@ -140,7 +163,7 @@ export class MemoryParcelStore implements ParcelStore {
     if ('limit' in query) rows = rows.slice(0, query.limit);
     const area = 'bbox' in query;
     return Promise.all(rows.map(async r => ({ parcel_id: r.parcel_id, player_id: r.player_id, nickname: await this.nickname(r.player_id),
-      ...(area ? { mini: miniSourceOf(r.dataset_version, structuredClone(r.farm)) } : {}) })));
+      ...(area ? { mini: miniSourceOf(r.dataset_version, farmFor(r.farm, r.parcel_id)) } : {}) })));
   }
 
   async claimedIds(communityId: string, layer: number) {
@@ -151,26 +174,27 @@ export class MemoryParcelStore implements ParcelStore {
   async updateFarm(playerId: string, baseVersion: number, apply: (farm: ParcelFarmState, parcel: OwnedParcel) => FarmOutcome, now: number): Promise<FarmUpdateOutcome> {
     const row = this.byPlayer(playerId);
     if (!row) return { kind: 'no_parcel' };
-    if (row.farm_version !== baseVersion) return { kind: 'version_conflict', parcel: structuredClone(row) };
-    const out = apply(structuredClone(row.farm), structuredClone(row));
-    if (!out.ok) return { kind: 'rejected', index: out.index, code: out.code, detail: out.detail, parcel: structuredClone(row) };
-    row.farm = out.state; row.farm_version += 1; row.updated_at = now;
-    return { kind: 'applied', parcel: structuredClone(row) };
+    if (row.farm_version !== baseVersion) return { kind: 'version_conflict', parcel: ownedOf(row) };
+    const locked = ownedOf(row);
+    const out = apply(structuredClone(locked.farm), locked);
+    if (!out.ok) return { kind: 'rejected', index: out.index, code: out.code, detail: out.detail, parcel: ownedOf(row) };
+    row.farm = saveFor(row.farm, row.parcel_id, out.state); row.farm_version += 1; row.updated_at = now;
+    return { kind: 'applied', parcel: ownedOf(row) };
   }
 
   async enter(playerId: string, change: (parcel: OwnedParcel) => EnterChange | null, now: number): Promise<EnterOutcome> {
     const row = this.byPlayer(playerId);
     if (!row) return { kind: 'no_parcel' };
-    const next = change(structuredClone(row));
-    if (next) { row.farm = next.farm; row.dataset_version = next.dataset_version; row.farm_version += 1; row.updated_at = now; }
-    return { kind: 'entered', granted: Boolean(next?.granted), parcel: structuredClone(row) };
+    const next = change(ownedOf(row));
+    if (next) { row.farm = saveFor(row.farm, row.parcel_id, next.farm); row.dataset_version = next.dataset_version; row.farm_version += 1; row.updated_at = now; }
+    return { kind: 'entered', granted: Boolean(next?.granted), parcel: ownedOf(row) };
   }
 
   async abandon(playerId: string) {
     const row = this.byPlayer(playerId);
     if (!row) return null;
     this.rows.delete(keyOf(row));
-    return structuredClone(row);
+    return ownedOf(row);
   }
 
   /** 与 PostgreSQL 的级联一致：认领行和 parcel_reclaims 里这个玩家的行都删掉。 */
@@ -189,7 +213,7 @@ export class MemoryParcelStore implements ParcelStore {
       this.rows.delete(keyOf(row));
       const gone = { ...structuredClone(row), last_active_at: seen.last_active_at, reclaimed_at: now };
       this.reclaimed.push(gone);
-      out.push(structuredClone(gone));
+      out.push({ ...ownedOf(row), last_active_at: seen.last_active_at, reclaimed_at: now });
     }
     return out;
   }
