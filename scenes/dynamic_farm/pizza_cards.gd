@@ -536,6 +536,8 @@ class IngredientRow extends PanelContainer:
 		add_child(h)
 		var tex := Art.art(id)
 		if tex != null: h.add_child(UiKit.icon(tex, 32))
+		# The words' width: the row less its margins, the icon and the gap.
+		var text_w := width - 20.0 - (40.0 if tex != null else 0.0)
 		var v := VBoxContainer.new()
 		v.add_theme_constant_override(&"separation", 0)
 		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -546,6 +548,7 @@ class IngredientRow extends PanelContainer:
 			var words := UiKit.label(", ".join(traits), UiTokens.STYLE_TYPE_CAPTION, UiTokens.COLOR_TEXT_SECONDARY)
 			words.name = "Traits"
 			words.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			words.custom_minimum_size.x = text_w
 			v.add_child(words)
 		var pl := Shop.placement(r, id)
 		if placing and not pl.is_empty():
@@ -555,6 +558,9 @@ class IngredientRow extends PanelContainer:
 			var how := UiKit.label(", ".join([where, layer, gesture].filter(func(x): return x != "")), UiTokens.STYLE_TYPE_CAPTION,
 				UiTokens.COLOR_TEXT_SECONDARY)
 			how.name = "Placement"
+			# Wrapped in the row (SEN-C-781 review: the longer placements stretched the card past a 360 wide screen).
+			how.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			how.custom_minimum_size.x = text_w
 			v.add_child(how)
 
 ## A shop look of the codex (SEN-C-781): its placeholder picture, its name and what earns it (so many recipes known, or the

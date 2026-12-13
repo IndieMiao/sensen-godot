@@ -1708,6 +1708,18 @@ func _second_batch_case() -> void:
 	_check(Array(sent.get("lines", [])).map(func(l): return l.id) == ["bacon", "bacon", "bacon", "bacon", "cheese_crust"]
 		and Array(sent.get("after", [])).size() == 6 + shavings and Array(sent.get("toppings", [])).is_empty(),
 		"the hand-over sends the strokes and what went on after the oven apart from the toppings")
+	# The recipe book and a level-up card at level 20 fit a 360 wide screen (the cards 336 wide): the ingredients' longer
+	# placements wrap in their rows (SEN-C-781 review).
+	var everything := store.farm.duplicate(true)
+	var book: Control = page.Cards.RecipeBook.new(336.0, page.rules, Shop.raw_rules(), everything, true)
+	var up: Control = page.Cards.ShiftCard.new(336.0, {"id": 9, "end": "done", "size": 6, "coins": 0, "tip": 0, "results": [],
+		"xp": 0, "level_from": 10, "level": 20, "learned": []}, page.rules, Shop.raw_rules(), everything)
+	for card: Control in [book, up]: root.add_child(card)
+	await _frames(3)
+	_check(book.get_combined_minimum_size().x <= 336.5 and up.get_combined_minimum_size().x <= 336.5,
+		"the level-20 recipe book and a level-up card from 10 to 20 stay 336 wide (%s, %s)" % [book.get_combined_minimum_size().x,
+			up.get_combined_minimum_size().x])
+	for card: Control in [book, up]: card.queue_free()
 	page.queue_free()
 	await _frames(2)
 	_clean()
