@@ -266,6 +266,25 @@ func clears() -> void:
 	n._notification(Node.NOTIFICATION_APPLICATION_RESUMED)
 	await frames()
 	verify(sent.is_empty(), "no card: coming back to the front asks nothing")
+	# the engine propagates the notification down the tree; the real transport adds its HTTPRequest under Net,
+	# which a node in the middle of propagating refuses ("Parent node is busy setting up children", V-2741)
+	var hosted := []
+	n.use_transport(func(m: String, url: String, h: PackedStringArray, b: String) -> ApiClient.Response:
+		var req := Node.new()
+		n.add_child(req)
+		hosted.append(req.get_parent() == n)
+		if req.get_parent() == n: n.remove_child(req)
+		req.free()
+		return transport(m, url, h, b), "https://update.test/v1", ACCOUNT)
+	await card_up(n)
+	status["/parcels/rules"] = [200, {"version": "x"}]
+	hosted.clear()
+	sent = []
+	root.propagate_notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+	await frames()
+	verify(hosted == [true] and sent.size() == 1 and card() == null and cleared[0] == 3,
+		"back in front through the tree's own propagation: the check's request is hosted under Net, goes out, the card comes down")
+	n.use_transport(transport, "https://update.test/v1", ACCOUNT)
 	# every UPDATE_RECHECK_S while it is up
 	await card_up(n)
 	status["/parcels/rules"] = REFUSE

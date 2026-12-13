@@ -392,8 +392,10 @@ func _process(delta: float) -> void:
 		check_update(true)
 
 func _notification(what: int) -> void:
-	# SEN-C-761: back in front with the card up: ask at once whether the minimum still holds
-	if what == NOTIFICATION_APPLICATION_RESUMED and update_blocked(): check_update(true)
+	# SEN-C-761: back in front with the card up: ask at once whether the minimum still holds. Deferred: the
+	# notification is still being propagated down the tree, so the transport could not add its HTTPRequest under Net
+	# now ("Parent node is busy setting up children") and the check would never go out (V-2741).
+	if what == NOTIFICATION_APPLICATION_RESUMED and update_blocked(): check_update.call_deferred(true)
 
 func _now_ms() -> int:
 	return int(clock.call()) if clock.is_valid() else Time.get_ticks_msec()
