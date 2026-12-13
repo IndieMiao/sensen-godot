@@ -63,6 +63,10 @@ var checks := 0
 var failures := 0
 
 func _initialize() -> void:
+	# C-742: English whatever this machine's user:// language.cfg / p0_language.cfg say (no file: the game's default 中文,
+	# `旅人 ffff`). As SENSEN_LANGUAGE=en, which tools/ci/dynamic_farm_tests.sh exports and Localization / use_p0 honour.
+	OS.set_environment("SENSEN_LANGUAGE", "en")
+	TranslationServer.set_locale("en")
 	create_timer(150.0).timeout.connect(func():
 		print("FAIL timed out")
 		print("FRIENDS checks=%d failures=%d" % [checks, failures + 1])

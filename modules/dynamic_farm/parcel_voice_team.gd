@@ -56,6 +56,8 @@ const CANT_INVITE := "Can't invite %s right now"
 const BANNED_UNTIL := "Voice chat is off for you until %s."
 const BANNED := "Voice chat is off for you."
 const FAILED := "Didn't go through · try again"
+## SEN-C-740: Mic on on a device without a microphone (listening goes on).
+const NO_MICROPHONE := "No microphone found"
 const BLOCKED := "Blocked %s"
 const REPORT_SENT := "Report sent"
 const REPORT_ALREADY := "You already reported this"
@@ -126,6 +128,7 @@ func _ready() -> void:
 	if voice != null:
 		voice.changed.connect(_voice_changed)
 		if voice.has_signal("microphone_refused"): voice.microphone_refused.connect(func(): explain_microphone.emit())
+		if voice.has_signal("microphone_failed"): voice.microphone_failed.connect(_microphone_failed)
 	if mutes_path == MUTES and FileAccess.file_exists(MUTES_SHARED): DirAccess.remove_absolute(ProjectSettings.globalize_path(MUTES_SHARED))
 	_seen = _identity()
 	_seen_user = _user()
@@ -591,6 +594,13 @@ func set_microphone(on: bool) -> void:
 	changed.emit()
 
 func toggle_microphone() -> void: set_microphone(not microphone_on())
+
+## SEN-C-740: the microphone could not come on — none on this device, or the plugin failed; the key stays Mic off.
+func _microphone_failed(code: String) -> void:
+	if friends == null or not in_team(): return
+	if code == "MICROPHONE_UNAVAILABLE": friends.say(NO_MICROPHONE, ToastLayer.Severity.INFO)
+	else: friends.say(FAILED, ToastLayer.Severity.ERROR)
+	changed.emit()
 
 ## Sound on / off (1E): off, nobody is heard and nothing is downloaded.
 func set_listening(on: bool) -> void:

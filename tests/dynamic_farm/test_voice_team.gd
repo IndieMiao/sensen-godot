@@ -104,6 +104,7 @@ class FakeFriends extends Node:
 class FakeVoice extends Node:
 	signal changed
 	signal microphone_refused
+	signal microphone_failed(code: String)
 	var participants: Array = []
 	var microphone := false
 	var listening := true
@@ -151,6 +152,10 @@ class FakeVoice extends Node:
 	func named(kind: String) -> Array: return calls.filter(func(c): return c[0] == kind)
 
 func _initialize() -> void:
+	# C-742: English whatever this machine's user:// language.cfg / p0_language.cfg say (no file: the game's default 中文,
+	# `旅人 ffff`). As SENSEN_LANGUAGE=en, which tools/ci/dynamic_farm_tests.sh exports and Localization / use_p0 honour.
+	OS.set_environment("SENSEN_LANGUAGE", "en")
+	TranslationServer.set_locale("en")
 	create_timer(120.0).timeout.connect(func():
 		print("FAIL timed out")
 		print("VOICE_TEAM checks=%d failures=%d" % [checks, failures + 1])
@@ -653,6 +658,7 @@ func _run() -> void:
 		"voice_team_ui: no part fixed to P0's primary; all read UiPalette.primary() (C-687)")
 
 	await _c642()
+	await _c740()
 	remove_mutes()
 	if FileAccess.file_exists(AGE): DirAccess.remove_absolute(ProjectSettings.globalize_path(AGE))
 	print("VOICE_TEAM checks=%d failures=%d" % [checks, failures])
@@ -891,4 +897,22 @@ func _c642() -> void:
 		if v.active(): break
 	verify(v.active() and v.named("join_team").size() == joins + 1, "C-642: an older server's VOICE_BANNED: joined again when the ban ends")
 	host2.queue_free()
+	await teardown(p)
+
+# ---------------------------------------------------------------- SEN-C-740
+func _c740() -> void:
+	# ---- Mic on on a device without a microphone: its line, still in the room listening, the key Mic off
+	var p := await setup()
+	var t: Node = p[0]
+	var f: Node = p[1]
+	var v: Node = p[2]
+	v.microphone_failed.emit("MICROPHONE_UNAVAILABLE")
+	verify(f.said.is_empty(), "C-740: not in a team: nothing said")
+	await push_team(f, [me(), LEO], me())
+	verify(v.active(), "C-740: in a team, the room joined")
+	v.microphone_failed.emit("MICROPHONE_UNAVAILABLE")
+	verify(f.said.back() == t.NO_MICROPHONE and t.NO_MICROPHONE == "No microphone found", "C-740: no microphone: `No microphone found`")
+	verify(v.active() and v.named("leave").is_empty() and not t.microphone_on(), "C-740: no microphone: still in the room, Mic off")
+	v.microphone_failed.emit("MICROPHONE_FAILED")
+	verify(f.said.back() == t.FAILED and v.active(), "C-740: the plugin failed: `Didn't go through · try again`, still in the room")
 	await teardown(p)

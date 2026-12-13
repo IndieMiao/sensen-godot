@@ -18,6 +18,8 @@ extends RefCounted
 
 const Work = preload("res://modules/dynamic_farm/pizza_work.gd")
 const RULES_PATH := "res://assets/farm/data/dynamic_farm.json"
+## C-750: the rules in use (the server's when it sent them).
+const RulesSource = preload("res://modules/dynamic_farm/parcel_rules_source.gd")
 const HALVES := ["L", "R"]
 const CELLS := Work.CELLS
 const RASTER := Work.RASTER
@@ -44,12 +46,14 @@ const OVEN_TARGET := 100.0
 const LINES := {"slices": "%d slices", "slice": "1 slice"}
 
 static var _rules := {}
-static var _raw := {}
+static var _rules_generation := -1
 
 # ---------------------------------------------------------------- rules
 ## The rules' `pizza` section with what the client reads, ints made ints; {} without a pizzeria.
 static func rules() -> Dictionary:
-	if _rules.is_empty(): _rules = parse_rules(raw_rules())
+	if _rules.is_empty() or _rules_generation != RulesSource.generation:
+		_rules = parse_rules(raw_rules())
+		_rules_generation = RulesSource.generation
 	return _rules
 
 static func parse_rules(raw: Variant) -> Dictionary:
@@ -83,16 +87,14 @@ static func parse_rules(raw: Variant) -> Dictionary:
 	out.bands = Array(p.get("bands", [])).map(func(b): return str(b[0]) if b is Array and not b.is_empty() else "")
 	return out
 
-## The rules file as read (the bands and ingredient levels the trays need), once.
+## The rules table in use as read (the bands and ingredient levels the trays need; C-750: ParcelRulesSource).
 static func raw_rules() -> Dictionary:
-	if _raw.is_empty():
-		var raw = JSON.parse_string(FileAccess.get_file_as_string(RULES_PATH)) if FileAccess.file_exists(RULES_PATH) else null
-		_raw = raw if raw is Dictionary else {}
-	return _raw
+	return RulesSource.raw()
 
-## Tests swap the rules in (and back with {} to read the file again).
+## Tests swap the rules in (and back with {} to read the rules in use again).
 static func use_rules(r: Dictionary) -> void:
 	_rules = r
+	_rules_generation = RulesSource.generation
 
 ## The server's shortest time from the call to the serve for this submission (minServeMs): a brick-oven bake counts the
 ## oven's least time, a submission kept from before SEN-C-483 its bakes.

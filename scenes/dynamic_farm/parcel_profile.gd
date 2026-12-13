@@ -540,23 +540,65 @@ func edit_look() -> Node:
 		open_profile(saved[0]), CONNECT_ONE_SHOT)
 	return room
 
-## Settings › Version: the installed package's `0.4.4 (2026112501)`, as P0Legal words it; "" (no row) where it cannot
-## be read. Android only: the package's own record, through Godot's AndroidRuntime.
+## Settings › Version: this build's `0.4.4 (2026112501)`, as P0Legal words it. Android only ("" elsewhere: no row, no
+## package). C-755: the gradle build's BuildConfig first, the installed package's record where that is not there; the
+## row never goes (version_text).
 static func version_line() -> String:
 	if not Engine.has_singleton("AndroidRuntime"): return ""
+	var build := _build_config_version()
+	var package := _package_version()
+	if package.has("failed"): print("C-755 Settings › Version: package record unread (%s); BuildConfig %s" % [package.failed, build])
+	return version_text(build, package)
+
+## The Version row from what was read ({name, code}, either may be missing): each part from BuildConfig, else from the
+## package; `0.4.13 (2026112907)`, the code alone without a name (P0Legal's), the name alone without a code, `Unknown`
+## with neither.
+static func version_text(build: Dictionary, package: Dictionary) -> String:
+	var name := str(build.get("name", ""))
+	if name == "": name = str(package.get("name", ""))
+	var code := int(build.get("code", 0))
+	if code <= 0: code = int(package.get("code", 0))
+	if code > 0: return P0Legal.version_line({"version": code, "name": name})
+	return name if name != "" else "Unknown"
+
+## BuildConfig's VERSION_NAME / VERSION_CODE: the gradle build (tools/android/overlay/build.gradle: buildConfig, namespace
+## com.godot.game) writes the export preset's version there, public static constants Godot's JavaClass reads itself in
+## C++ (no reflection from GDScript). {} without the class.
+static func _build_config_version() -> Dictionary:
+	var build = JavaClassWrapper.wrap("com.godot.game.BuildConfig")
+	if build == null: return {}
+	var name = build.get("VERSION_NAME")
+	var code = build.get("VERSION_CODE")
+	return {"name": name if name is String else "", "code": int(code) if code is int else 0}
+
+## The installed package's record: {name, code}, with `failed` (the step and Java's exception) for what is not read.
+## C-755: versionName is a field, which a JavaObject does not expose, and Field.get is hidden behind Godot's own
+## Object.get (C-128), so it is read through a public getter handle — which gave nothing on Android 12 (0.4.13 on
+## MRR-W39; Android 17 reads it). Most likely ART's: invokeWithArguments runs the handle through a spread invoker and
+## asType, which ART before Android 13's method-handle rewrite does not take for a field getter; the logcat line
+## (version_line) names the step and exception. The code is a plain method and reads everywhere.
+static func _package_version() -> Dictionary:
 	var context = Engine.get_singleton("AndroidRuntime").getApplicationContext()
-	if context == null: return ""
+	if context == null: return {"failed": "context"}
 	var info = context.getPackageManager().getPackageInfo(context.getPackageName(), 0)
-	if info == null: return ""
-	# versionName is a field, which a JavaObject does not expose, and Field.get is hidden behind Godot's own Object.get:
-	# read it through a public getter handle instead (it comes back as a Java String object).
+	if info == null: return {"failed": "package info " + _java_exception()}
+	var code = info.getLongVersionCode()
+	var out := {"code": int(code) if code is int else 0}
 	var field = info.getClass().getField("versionName")
 	var getter = JavaClassWrapper.wrap("java.lang.invoke.MethodHandles").publicLookup().unreflectGetter(field) if field != null else null
-	var value = getter.invokeWithArguments(JavaClassWrapper.wrap("java.util.Collections").singletonList(info)) if getter != null else null
+	if getter == null:
+		out.failed = "getter " + _java_exception()
+		return out
+	var value = getter.invokeWithArguments(JavaClassWrapper.wrap("java.util.Collections").singletonList(info))
 	var name := str(value.toString()) if value is Object else ""
-	var code = info.getLongVersionCode()
-	if code == null or name.is_empty() or name.begins_with("<"): return ""
-	return P0Legal.version_line({"version": int(code), "name": name})
+	if name.is_empty() or name.begins_with("<"): out.failed = "invokeWithArguments " + _java_exception()
+	else: out.name = name
+	return out
+
+## The last Java call's exception, `-` without one.
+static func _java_exception() -> String:
+	var e = JavaClassWrapper.get_exception()
+	return str(e.toString()) if e != null else "-"
 
 ## System insets (status bar, gesture bar) in UI units; 0 on desktop, as P0Ui's.
 func _safe_top() -> float:

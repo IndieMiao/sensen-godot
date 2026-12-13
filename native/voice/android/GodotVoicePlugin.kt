@@ -74,10 +74,16 @@ class GodotVoicePlugin(godot: Godot) : GodotPlugin(godot) {
         // asks for the microphone only at the first Mic on); listening off unsubscribes, no audio is fetched
         .put("listen_only", true)
         // SEN-C-642: connect_voice_with takes the first Sound with the room (off: nobody's audio is taken at Connected)
-        .put("connect_listening", true).toString()
+        .put("connect_listening", true)
+        // SEN-C-740: has_microphone (a device without one: Mic on says so instead of asking for the permission)
+        .put("microphone_check", true).toString()
     /** SEN-C-542: whether the microphone may be used now (no system dialog). */
     @UsedByGodot fun microphone_allowed(): Boolean =
         activity?.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    /** SEN-C-740: whether this device has a microphone at all (the package no longer requires one, C-737#27). */
+    @UsedByGodot fun has_microphone(): Boolean = hasMicrophone()
+    private fun hasMicrophone(): Boolean =
+        activity?.packageManager?.hasSystemFeature(PackageManager.FEATURE_MICROPHONE) ?: true
     /** SEN-C-542 (D-1453 5D `Open Settings`): this app's page in the system settings, to allow the microphone there. */
     @UsedByGodot fun open_app_settings() = runOnUiThread {
         val activity = activity ?: return@runOnUiThread
@@ -208,13 +214,21 @@ class GodotVoicePlugin(godot: Godot) : GodotPlugin(godot) {
                 val current = room ?: return@withLock
                 if (session != id) return@withLock
                 try {
+                    // SEN-C-740: no microphone on this device — say so, and leave it off (LiveKit is never asked for one)
+                    if (desiredMic && !hasMicrophone()) {
+                        desiredMic = false
+                        emit("error", body = JSONObject().put("code", "MICROPHONE_UNAVAILABLE"))
+                    }
                     if (desiredMic && activity?.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                         desiredMic = false
                         emit("error", body = JSONObject().put("code", "MICROPHONE_DENIED"))
                     }
                     current.localParticipant.setMicrophoneEnabled(desiredMic)
                     if (room === current && session == id) snapshot("microphone")
-                } catch (_: Exception) { if (room === current) emit("error", body = JSONObject().put("code", "MICROPHONE_FAILED")) }
+                } catch (_: Exception) {
+                    desiredMic = false
+                    if (room === current) emit("error", body = JSONObject().put("code", "MICROPHONE_FAILED"))
+                }
             }
         }
     }

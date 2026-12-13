@@ -3,8 +3,8 @@ extends RefCounted
 ## pier with SEN-C-329). The server side is SEN-C-326 (`/v1/parcels/online`, docs/plans/C-326.md): P0's room service,
 ## the sign-in token as the identity, the account name in the roster. A space uses three pieces:
 ##
-## - connection(client, room_id): a P0Online for that room — the Bearer token alone in the handshake (no P0 headers,
-##   no account id), the saved outfit in the join. The space adds it as a child (P0Outpost.attach_online does) and
+## - connection(client, room_id): a P0Online for that room — the Bearer token and the build's versionCode in the handshake
+##   (no P0 headers, no account id; SEN-C-749), the saved outfit in the join. The space adds it as a child (P0Outpost.attach_online does) and
 ##   starts it at its door: `o.start(room_id, Vector2(x, z))`. It reconnects as P0's rooms do (1 / 2 / 5 s; the server
 ##   puts a player back in the layer left within 60 s) and stops for good on 4001 (another device) and 4003 (the token
 ##   is no longer good). Its `members` (id → {id, player, name?, seat, appearance}), `self_id`, `room` and
@@ -32,6 +32,7 @@ static func connection(client: ApiClient) -> P0Online:
 	var o := P0Online.new()
 	o.url = P0Online.ws_url(client.base_url, PATH)
 	o.bearer = client.token
+	o.df_version = client.version   # SEN-C-749: x-df-version in the handshake
 	o.appearance = OnlineAppearance.payload(Avatar.load_outfit())
 	o.trace = TRACE
 	return o
@@ -41,11 +42,12 @@ static func connection(client: ApiClient) -> P0Online:
 ## `communities`, which the server reads too); "" for a dataset no community lists or no parcel id.
 const FARM_ROOM_PREFIX := "df-farm:"
 const RULES_PATH := "res://assets/farm/data/dynamic_farm.json"
+## C-750: the rules in use (the server's when it sent them).
+const RulesSource = preload("res://modules/dynamic_farm/parcel_rules_source.gd")
 
 static func farm_room(dataset: String, parcel_id: String) -> String:
 	if dataset == "" or parcel_id == "": return ""
-	var rules = JSON.parse_string(FileAccess.get_file_as_string(RULES_PATH))
-	var communities = rules.get("communities", []) if rules is Dictionary else []
+	var communities = RulesSource.raw().get("communities", [])
 	for c in communities:
 		if c is Dictionary and c.get("datasets") is Array and (c.datasets as Array).has(dataset):
 			return FARM_ROOM_PREFIX + str(c.get("id", "")) + ":" + parcel_id

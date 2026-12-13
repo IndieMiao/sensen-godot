@@ -452,7 +452,7 @@ func the_chat(f: Node) -> void:
 	verify((page.row(page.messages[1].key).find_child("Text", true, false) as Label).text == "I caught a huge bass lol 你好 🎣",
 		"their words as written (Chinese and emoji kept)")
 	var chinese: Label = page.row(page.messages[1].key).find_child("Text", true, false)
-	verify(chinese.get_theme_font(&"font").has_char("你".unicode_at(0)) and ChatPage.text_font("See you!") == null and ChatPage.text_font("🎣") == null
+	verify(chinese.get_theme_font(&"font").has_char("你".unicode_at(0)) and ChatPage.ChatFont.text_font("See you!") == null and ChatPage.ChatFont.text_font("🎣") == null
 		and page.row(page.messages[2].key).find_child("Text", true, false).get_theme_font(&"font") == UiKit.font(&"bold"),
 		"Chinese drawn with the bundled face behind Nunito; English and emoji-only lines Nunito alone")
 	verify(ChatPage.day_text(now - DAY, now) == "Yesterday" and ChatPage.day_text(1733184000000, now).begins_with("Dec "), "`Yesterday`, `Dec 3`")

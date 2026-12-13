@@ -254,6 +254,7 @@ func _others(pier: Node3D, room: RoomStub) -> void:
 	_check(is_equal_approx(tag.size.y, 22.0) and absf(tag.get_global_rect().end.y - (head.y - 6.0)) <= 1.0 and absf(tag.get_global_rect().get_center().x - head.x) <= 1.0,
 		"the tag is 22 high, 6 over the head (%s, head %s)" % [tag.get_global_rect(), head])
 	var tag_w := tag.size.x
+	await _stacked(pier, room, layer, mia)
 	var at: Vector2 = pier.cam.unproject_position(mia + Vector3.UP * 0.9)
 	_check(pier.tap_scene(at) and is_instance_valid(layer.card) and layer.card_peer == 2 and not pier.actor.mover.is_moving(),
 		"a tap on Mia's figure opens her name card (R5), the player stays")
@@ -312,6 +313,53 @@ func _others(pier: Node3D, room: RoomStub) -> void:
 		await process_frame
 	_check(chip.count_label.text == "2" and pier.crowd.actors.has(2) and _tag_of(pier, 2) == "Mia",
 		"no `left` for Mia: she stays, the pill at 2 (%s)" % chip.count_label.text)
+
+## C-733 (C-731's V-2651, as Washington Square's): Mia on the player's spot, a tap on her name is her name card, not the
+## player's emote ring; a little in front of the player her name lies over the player's figure, and a tap there is her
+## card too; in front of the player, a tap on them both is her card; Mia behind the player, or gone back to `back`, a tap
+## on the player is still the ring.
+func _stacked(pier: Node3D, room: RoomStub, layer: Control, back: Vector3) -> void:
+	var me: Vector3 = pier.actor.position
+	var toward := Vector3(pier.cam.global_basis.z.x, 0, pier.cam.global_basis.z.z).normalized()
+	var body: Vector2 = pier.cam.unproject_position(me + Vector3.UP * 0.8)
+	await _put(pier, room, me)
+	var tag: Control = pier.player_tags.tag(2)
+	_check(tag != null and tag.visible and pier.can_emote(), "C-733: Mia on the player's spot, her name over her")
+	if tag == null: return
+	var on_name: Vector2 = tag.get_global_rect().get_center()
+	_check(not pier.emote_tap(on_name, on_name, 10) and not pier.emotes.ring_open and pier.tap_scene(on_name)
+		and is_instance_valid(layer.card) and layer.card_peer == 2 and not pier.actor.mover.is_moving(),
+		"… a tap on her name is her name card, not the emote ring; the player stays")
+	layer.close()
+	await _put(pier, room, me + toward * 0.6)
+	on_name = tag.get_global_rect().get_center()
+	_check(pier.Emotes.self_tap(pier.actor.screen_box(pier.cam), on_name, on_name, 10),
+		"C-733: Mia a little in front, her name over the player's figure (%s, figure %s)" % [tag.get_global_rect(), pier.actor.screen_box(pier.cam)])
+	_check(not pier.emote_tap(on_name, on_name, 10) and not pier.emotes.ring_open and pier.tap_scene(on_name) and layer.card_peer == 2,
+		"… a tap on her name there is her name card, not the emote ring")
+	layer.close()
+	await _put(pier, room, me + toward * 0.4)
+	_check(not pier.emote_tap(body, body, 10) and not pier.emotes.ring_open and pier.tap_scene(body) and layer.card_peer == 2,
+		"C-733: Mia in front of the player: a tap on them both is her name card")
+	layer.close()
+	await _put(pier, room, me - toward * 0.4)
+	_check(pier.emote_tap(body, body, 10) and pier.emotes.ring_open and not is_instance_valid(layer.card),
+		"C-733: Mia behind the player: a tap on the player is the emote ring")
+	pier.emotes.close_ring()
+	await _put(pier, room, back)
+	_check(pier.emote_tap(body, body, 10) and pier.emotes.ring_open, "C-733: Mia gone from the player: a tap on the player is the ring")
+	pier.emotes.close_ring()
+
+## Mia (2) walks to `at` (world), the player standing; her name follows.
+func _put(pier: Node3D, room: RoomStub, at: Vector3) -> void:
+	var step := func() -> void: room._frame(_frame(1, [{"id": 1, "x": pier.actor.position.x, "z": pier.actor.position.z}, {"id": 2, "x": at.x, "z": at.z}]))
+	var there := func() -> bool:
+		var rig: Variant = _rig(pier, 2)
+		return rig != null and Vector2(rig.root.global_position.x - at.x, rig.root.global_position.z - at.z).length() < 0.05
+	await _until(there, 3.0, step)
+	for i in 3:
+		step.call()
+		await process_frame
 
 ## The name shown over `id` ("" none).
 func _tag_of(pier: Node3D, id: int) -> String:

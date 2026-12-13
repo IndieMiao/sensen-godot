@@ -72,7 +72,8 @@ func _side(visitor: bool) -> void:
 	await _frames(scene, room, other, 90)
 	print("FARM_EMOTE_SHOTS %s join emotes=%s" % ["visitor" if visitor else "owner", room.join_message().get("emotes")])
 	var box: Rect2 = scene.self_box()
-	print("FARM_EMOTE_SHOTS tap on self=%s box=%s" % [scene.visits.emote_tap(box, box.get_center(), box.get_center(), 60), box])
+	print("FARM_EMOTE_SHOTS tap on self=%s box=%s" % [scene.visits.emote_tap(box, box.get_center(), box.get_center(), 60,
+		scene._camera.global_position.distance_to(scene._actor.global_position)), box])
 	await _frames(scene, room, other, 30)
 	_shot("c398_1_visitor_ring.png" if visitor else "c398_3_owner_ring.png")
 	var up := InputEventMouseButton.new()

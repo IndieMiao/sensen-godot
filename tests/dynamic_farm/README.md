@@ -104,6 +104,11 @@ under "Skipped"; run it by hand as its header describes.
 Anything that cannot run is listed under "Skipped" in the job summary, never as passed
 (currently `test_mesh_edges.gd --legacy`, whose old mesh script is not in the repository).
 Locally: `tools/run_tests.sh --ci-import` once, then `tools/ci/dynamic_farm_tests.sh [test_name…]`.
+That script exports `SENSEN_LANGUAGE=en`; a file run by hand with `godot --script` otherwise takes the
+language saved in that machine's `user://language.cfg`, and with none the game's default 中文 (`旅人 ffff`
+for `Traveller ffff`), so English assertions fail on one machine and pass on another (C-742). Set
+`SENSEN_LANGUAGE=en` for such a run; `test_friends`, `test_parcel_outpost_online` and `test_voice_team`
+pin English themselves at start.
 `test_building_fit.gd` (C-193) does not take the r4 set: it reads the two narrowest r8 starter
 parcels pinned in `fixtures/r8/` and asserts the cleared yard still holds the coop, the barn
 (8×6) and a pen up to 9×7; p-5402049 (r4) is its negative control. The statistic behind it and

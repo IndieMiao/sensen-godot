@@ -18,7 +18,7 @@ import { appleRevokerFromEnv } from './accounts/apple_revoke.js';
 import { googleClientIdsFromEnv, googleIdJwksFetcher } from './accounts/google_token.js';
 import { CachedJwks } from './accounts/firebase_token.js';
 import { PgParcelStore } from './parcels/pg_store.js';
-import { loadParcelRules } from './parcels/rules.js';
+import { loadPublishedRules } from './parcels/rules.js';
 import { parcelDebugCoinsFromEnv, parcelGuestWritesFromEnv, parcelReselectFromEnv } from './parcels/routes.js';
 import { parcelIdleDaysFromEnv, scheduleIdleReclaim } from './parcels/reclaim.js';
 import { loadStarterZones, starterZoneSwitchFromEnv } from './parcels/starter_zone.js';
@@ -41,6 +41,7 @@ import { PgSocialStore, scheduleDmPurge, socialFromEnv } from './parcels/social.
 import { PgVisitStore } from './parcels/visits.js';
 import { chatTermsFromEnv, PgChatTermsStore, VOICE_CHAT_TERMS_VERSION } from './parcels/chat_terms.js';
 import { dfVoiceFromEnv, PgAgeStore } from './parcels/voice_team.js';
+import { ParcelVersionGate } from './parcels/version_gate.js';
 
 const need = (k: string): string => {
   const v = process.env[k];
@@ -81,6 +82,16 @@ const guestAccountsClosed = guestAccountsClosedFromEnv(process.env);
 if (guestAccountsClosed === null) { console.error('GUEST_ACCOUNTS 只能是 open 或 closed'); process.exit(1); }
 const accountLimits = accountLimitsFromEnv(process.env);
 if ('invalid' in accountLimits) { console.error(`${accountLimits.invalid} 只能是 1–1000000 的整数`); process.exit(1); }
+// The dynamic farm's minimum client version (SEN-C-749): DF_MIN_VERSION / DF_UPDATE_URL are the floor, DF_GATE_FILE (ops.sh gate)
+// changes them at run time without a restart. A minimum without a download url is not enforced: said loudly at start.
+if (process.env.DF_MIN_VERSION && !/^\d+$/.test(process.env.DF_MIN_VERSION)) { console.error('DF_MIN_VERSION 只能是不小于 0 的整数（不设为 0，关）'); process.exit(1); }
+const parcelGate = new ParcelVersionGate(process.env.DF_GATE_FILE || undefined, process.env);
+if (parcelGate.loadError) console.log(JSON.stringify({ warn: 'df_gate_file_unreadable', error: parcelGate.loadError.slice(0, 200) }));
+if (parcelGate.ignoredFields.length > 0) console.log(JSON.stringify({ warn: 'df_gate_file_field_ignored', fields: parcelGate.ignoredFields }));
+{
+  const g = parcelGate.state();
+  if (g.min_version > 0 && !g.update_on) console.log(JSON.stringify({ warn: 'df_min_version_without_update_url', min_version: g.min_version }));
+}
 // Product analytics (C-203): off unless MIXPANEL_PROJECT_TOKEN and MIXPANEL_API_HOST are both set; MIXPANEL_GDPR_TOKEN adds deletion (C-205).
 const mixpanel = mixpanelConfigFromEnv(process.env);
 if (mixpanel && 'invalid' in mixpanel) { console.error(mixpanel.invalid); process.exit(1); }
@@ -110,7 +121,10 @@ const starterZones = loadStarterZones(CONTENT_DIR, starterZoneSwitch);
 // C-37: the server checks claims, buildings, tilling and outer gathering against the parcel geometry of the hosted
 // datasets (dynamic_farm_datasets.json pins each dataset's address and client-manifest SHA-256). The file must parse and
 // cover every dataset of dynamic_farm.json, or the server does not start.
-const parcelRules = loadParcelRules(CONTENT_DIR);
+// C-750: the same file, as read, is what clients download (GET /v1/parcels/rules) with its SHA-256 as the version; the
+// server judges by these rules whatever a client has.
+const { rules: parcelRules, published: parcelRulesPublished } = loadPublishedRules(CONTENT_DIR);
+console.log(`parcel rules version=${parcelRulesPublished.version.slice(0, 12)}`);
 const parcelGeometry = new ParcelGeometrySource(loadParcelDatasets(CONTENT_DIR, parcelRules), { log: line => console.log(line) });
 parcelGeometry.warm();
 // C-354: the server lays out each yard's own props from that geometry (dynamic_farm_yard.json: the client's recipe and
@@ -233,7 +247,7 @@ const app = await buildApp({
   // Starter zone (C-130): while on, players without a parcel may only claim inside it; PARCEL_STARTER_ZONE=0/1 overrides the file.
   // Debug coins (SEN-C-509, the internal test package's button): off unless DYNAMIC_FARM_DEBUG_COINS=1 on the internal test
   // server; production pins it to 0 (deploy/dynamicfarm/compose.yml), so the command is refused there with 403.
-  parcels: { store: parcelStore, rules: parcelRules, reselect: parcelReselectFromEnv(process.env), debugCoins: parcelDebugCoinsFromEnv(process.env),
+  parcels: { store: parcelStore, rules: parcelRules, published: parcelRulesPublished, reselect: parcelReselectFromEnv(process.env), debugCoins: parcelDebugCoinsFromEnv(process.env),
     guestWrites: parcelGuestWrites,
     starterZones, geometry: parcelGeometry, yardRecipe: parcelYardRecipe, wardrobe: parcelWardrobe },
   analytics,
@@ -261,6 +275,8 @@ const app = await buildApp({
   ...(dfVoice ? { dfVoice } : {}),
   parcelVoiceBans: voiceBans,
   parcelAges: new PgAgeStore(pool),
+  // Minimum client version on /v1/parcels and the two dynamic farm connections (SEN-C-749); minimum 0 refuses nothing.
+  parcelGate,
 });
 // Guests' parcels idle over PARCEL_IDLE_RECLAIM_DAYS (default 30, 0 = never) return to the map (C-100).
 const stopReclaim = scheduleIdleReclaim(parcelStore, parcelIdleDays, () => Date.now(), line => console.log(line));
@@ -303,4 +319,4 @@ if (process.env.REALTIME_ENABLED !== '0') {
 
 const port = Number(process.env.PORT ?? 3000);
 await app.listen({ port, host: '0.0.0.0' });
-console.log(`farm-server listening on ${port} content=${cv} cities=${cities.size} ip_city=${ipLocator ? 'on' : 'off'} guest_writes=${process.env.GUEST_WRITES === '1'} parcel_reselect=${parcelReselectFromEnv(process.env)} parcel_debug_coins=${parcelDebugCoinsFromEnv(process.env)} parcel_guest_writes=${parcelGuestWrites} parcel_idle_days=${parcelIdleDays} anonymous_signups=${anonymousSignupLimits.perNetwork}/${anonymousSignupLimits.perBlock}/${anonymousSignupLimits.total} starter_zone=${starterZones.enabled ? starterZones.zones.map(z => z.id).join(',') || 'none' : 'off'} signup=${signupClosed ? 'closed' : 'open'} guest_accounts=${guestAccountsClosed ? 'closed' : 'open'} analytics=${mixpanel ? new URL(mixpanel.host).host : 'off'} analytics_delete=${mixpanel?.gdprToken ? 'on' : 'off'} name_blocklist=${nameBlocklist.size} parcel_online=${parcelOnline && process.env.REALTIME_ENABLED !== '0' ? parcelOnline.rooms.map(r => `${r.id}/${r.capacity}`).join(',') : 'off'} room_chat=${roomChatLog(parcelOnline, parcelFriendsOn, process.env.REALTIME_ENABLED !== '0')} report_retention_days=${reportRetentionDays} friends=${parcelFriendsOn ? `${friendLimits.maxFriends}/${friendLimits.maxPending}/${friendLimits.perDay}/${friendLimits.declineMs / 86_400_000}d` : 'off'} dm_retention_days=${social.retentionDays} social_max=${parcelFriendsOn ? social.maxConnections : 'off'} chat_blocklist=${chatBlocklist.size} chat_contacts=${chatContacts ? 'on' : 'off'} chat_auto_mute=${chatAutoMuteReporters || 'off'} chat_terms=v${chatTerms.version}${chatTerms.url ? '' : '/no-url'} df_voice=${dfVoice ? `${dfVoice.voice.namespace}/${dfVoice.voice.maxParticipants}/${dfVoice.voice.maxTotalParticipants}/age_gate=${dfVoice.ageGate ? 'on' : 'off'}/auto_ban=${dfVoice.autoBanReporters || 'off'}` : 'off'}`);
+console.log(`farm-server listening on ${port} content=${cv} cities=${cities.size} ip_city=${ipLocator ? 'on' : 'off'} guest_writes=${process.env.GUEST_WRITES === '1'} parcel_reselect=${parcelReselectFromEnv(process.env)} parcel_debug_coins=${parcelDebugCoinsFromEnv(process.env)} parcel_guest_writes=${parcelGuestWrites} parcel_idle_days=${parcelIdleDays} anonymous_signups=${anonymousSignupLimits.perNetwork}/${anonymousSignupLimits.perBlock}/${anonymousSignupLimits.total} starter_zone=${starterZones.enabled ? starterZones.zones.map(z => z.id).join(',') || 'none' : 'off'} signup=${signupClosed ? 'closed' : 'open'} guest_accounts=${guestAccountsClosed ? 'closed' : 'open'} analytics=${mixpanel ? new URL(mixpanel.host).host : 'off'} analytics_delete=${mixpanel?.gdprToken ? 'on' : 'off'} name_blocklist=${nameBlocklist.size} parcel_online=${parcelOnline && process.env.REALTIME_ENABLED !== '0' ? parcelOnline.rooms.map(r => `${r.id}/${r.capacity}`).join(',') : 'off'} room_chat=${roomChatLog(parcelOnline, parcelFriendsOn, process.env.REALTIME_ENABLED !== '0')} report_retention_days=${reportRetentionDays} friends=${parcelFriendsOn ? `${friendLimits.maxFriends}/${friendLimits.maxPending}/${friendLimits.perDay}/${friendLimits.declineMs / 86_400_000}d` : 'off'} dm_retention_days=${social.retentionDays} social_max=${parcelFriendsOn ? social.maxConnections : 'off'} chat_blocklist=${chatBlocklist.size} chat_contacts=${chatContacts ? 'on' : 'off'} chat_auto_mute=${chatAutoMuteReporters || 'off'} chat_terms=v${chatTerms.version}${chatTerms.url ? '' : '/no-url'} df_min_version=${parcelGate.state().update_on ? parcelGate.state().min_version : 'off'} df_voice=${dfVoice ? `${dfVoice.voice.namespace}/${dfVoice.voice.maxParticipants}/${dfVoice.voice.maxTotalParticipants}/age_gate=${dfVoice.ageGate ? 'on' : 'off'}/auto_ban=${dfVoice.autoBanReporters || 'off'}` : 'off'}`);

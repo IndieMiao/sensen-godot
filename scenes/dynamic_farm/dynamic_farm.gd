@@ -2336,7 +2336,9 @@ func _on_tapped(at: Vector2) -> void:
 	var dir := _camera.project_ray_normal(at)
 	var hit = Plane(Vector3.UP, 0.0).intersects_ray(from, dir)
 	# C-398: a tap on the player's own figure opens the emote ring (walking, busy or under a card it does not)
-	if visits != null and can_emote() and visits.emote_tap(self_box(), at, _controls.tap_end, _controls.tap_held_ms): return
+	# (C-733: not when another player's name or figure in front is under the tap: the pick below opens their card)
+	if visits != null and can_emote() and visits.emote_tap(self_box(), at, _controls.tap_end, _controls.tap_held_ms,
+			_camera.global_position.distance_to(_actor.global_position)): return
 	if visits != null and visits.pick(at): return   # C-392 / C-391: another player's name card took the tap (R5)
 	if _door != null and _door.tap(at, from, dir): return
 	var cell: Vector2i = _walk.cell_at(hit) if hit is Vector3 else Vector2i(-1, -1)

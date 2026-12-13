@@ -52,12 +52,13 @@ if not re.fullmatch(rb'pk\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+', pk):
     sys.exit('iOS export: expected a public Mapbox pk token')
 Path(sys.argv[2]).write_bytes(pk + b'\n')
 PY
-(cd "$p/tools/android" && python3 -B - "$p/project.godot" <<'PYPROJECT'
+# SEN-C-749: with the Android preset's versionCode (the iOS build number below), sent as x-df-version.
+(cd "$p/tools/android" && python3 -B - "$p/project.godot" "$p/export_presets.cfg" <<'PYPROJECT'
 from pathlib import Path
 import sys
-from dynamic_farm_export import staged_project
+from dynamic_farm_export import android_version, staged_project
 p = Path(sys.argv[1])
-p.write_text(staged_project(p.read_text(), release=True))
+p.write_text(staged_project(p.read_text(), release=True, version_code=android_version(Path(sys.argv[2]).read_text())[1]))
 PYPROJECT
 )
 identity=$(python3 -B "$p/tools/android/dynamic_farm_export.py" ios-preset "$p/export_presets.cfg" ${version[@]+"${version[@]}"})

@@ -167,10 +167,13 @@ the 0.4.x series (started at 0.4.1 on 2026-11-23, q(337)); moving to 0.5.x
 waits for the owner to ask. The previous 0.16.x line was this preset's own Journey numbering,
 which had grown from the 0.4.0 local device builds of 2026-09-14.
 
-`version/code` is `YYYYMMDDNN`: the date the version changes, `NN` from 01 and
-+1 for another build that day. It must stay above 2026092405 (the 0.16.37
-test build) so installed phones can upgrade in place.
-`tests/journey/test_journey_export_preset.gd` checks both rules.
+`version/code` only goes up: each new version is the previous version's code
++1, and it must be greater than the previous version's code so installed phones
+can upgrade in place (`docs/plans/C-518.md` §3.3). The current codes still look
+like dates because they continue from an old date-based scheme; do not reset
+them to today's date. It must also stay above 2026092405 (the 0.16.37 test
+build). `tests/journey/test_journey_export_preset.gd` checks the 0.4.x name and
+the 2026092405 floor; +1 over the previous version is checked in review.
 
 ## Tailscale remote ADB
 
@@ -338,6 +341,53 @@ choose a production signing identity, install an app or authorize publication.
    slot count. The release and main packages refuse it at staging and readback, and the release package's
    `fixed_server` turns it off at run time. `unsigned.json` records `config.qa_outfit` (`docs/plans/C-430.md`).
 
+   **Local QA package with x86_64 (SEN-C-758).** `--dynamic-farm-local-qa LOCAL_QA_TARGET` builds the
+   internal package (same package `com.gensen.mapfarm.internal`, display name, user directory, version and
+   internal settings, `+1000` coins included) pointed at an in-memory QA server on the test machine itself
+   (`server/tools/dynamicfarm_qa_server.ts`), with **x86_64 beside arm64-v8a**, so the same APK installs on
+   the x86_64 emulators of steamdeck and local and on the arm64 devices. `LOCAL_QA_TARGET` is only
+   `http://127.0.0.1:<port>/v1` (the device reaches it through `adb reverse tcp:<port> tcp:<port>`) or
+   `http://10.0.2.2:<port>/v1` (an emulator's alias for the host's loopback), port 1024–65535 (unprivileged
+   ports; staging and readback both refuse 1000–1023, SEN-C-759); the C-38 service,
+   production and any other address are refused before staging. It replaces adding a local address to
+   `APPROVED_TARGETS` in a staging copy. Only the generated staging preset turns `architectures/x86_64` on:
+   `export_presets.cfg` and every other package (main farm, preview, internal, release, P0, Play) stay arm64-v8a
+   only, and their readback refuses x86_64 libraries. The readback of this package (`worker_apk.py --variant
+   dynamic-farm-internal --local-qa verify`) requires both ABIs, each with Godot, Mapbox and LiveKit, and both
+   Journey URLs at a local QA address; `unsigned.json` records `config.abis` (`["arm64-v8a", "x86_64"]`),
+   `config.local_qa` and the file name `mapfarm-internal-localqa-<version>-<code>-<commit 8>-unsigned.apk`.
+   `--load-trace` and `--qa-outfit` work as for the internal package. It is a test package only: sign it with
+   a one-time certificate for installation (project note managed-signing), never the release certificate; it
+   does not enter the release flow.
+
+   ```sh
+   tools/android/build_worker_apk.sh --dynamic-farm-local-qa http://127.0.0.1:4797/v1 "$TMPDIR/localqa"
+   ```
+
+   Before building and installing it (SEN-C-759):
+
+   - **Temporary directory on disk.** With both ABIs the staging and Gradle build need several GB under
+     `TMPDIR`. A build started through the private launcher inherits a `TMPDIR` on the small `/tmp` tmpfs
+     (7.3 GB on steamdeck) and stops with `No space left on device`. Point `TMPDIR` explicitly at a new
+     subdirectory of this Run's temporary directory on disk, outside any repository, e.g.
+     `mkdir "<disk temp dir>/localqa-tmp" && TMPDIR="<disk temp dir>/localqa-tmp" tools/android/build_worker_apk.sh ...`.
+   - **Same package as the real internal package.** It is `com.gensen.mapfarm.internal` with the same user
+     directory as the internal package for the C-38 service, so a device holds only one of them: switching
+     means uninstalling the other, with its sign-in and local data (signed with a different certificate, the
+     install over it fails, `INSTALL_FAILED_UPDATE_INCOMPATIBLE`). Use it only on a device without the real
+     internal package; check first (`adb shell pm list packages com.gensen.mapfarm.internal`) and confirm there
+     is no data to keep. Never uninstall someone else's internal package to make room.
+   - **`10.0.2.2` is for emulators only.** It reaches the host only from inside an Android emulator. On a phone
+     build with `http://127.0.0.1:<port>/v1` and run `adb reverse tcp:<port> tcp:<port>`; use `10.0.2.2` only
+     on an emulator where `adb reverse` does not work.
+
+   Which cases use it: pure-function cases against the local QA server (gameplay, UI, account flows on the
+   in-memory server, two clients on one QA server) can run on any device, so their test items need no
+   `arch: arm64` and may be dispatched to the steamdeck or local emulators. Still on arm64 devices (mac-mini's
+   emulator or a phone) with the ordinary packages: install-over of the signed release package (the release
+   certificate, `com.gensen.mapfarm`), phone-only checks (real performance, GPU, sensors, the real install
+   prompt), and cases against the C-38 service (`--dynamic-farm-internal`, arm64 only).
+
    **Release package (C-98, C-101).** `--dynamic-farm-release` builds the release of the
    dynamic farm from the same staging. It keeps the preview's package `com.gensen.mapfarm`,
    its user directory and the `Android` preset's version; only the display name becomes `Gensen`
@@ -377,7 +427,7 @@ choose a production signing identity, install an app or authorize publication.
    (`config/name`, otherwise `SensenAvatar`) to the display name and sets the launcher icon to farm-dev's
    P0 icon in `tools/app_icon/android` (from bcefa351, the Android P0 / Play presets' files). Deliver the
    APK under the name in `unsigned.json`'s `filename`
-   (`mapfarm[-internal|-preview]-<version>-<code>-<commit 8>-unsigned.apk`; a signed copy ends
+   (`mapfarm[-internal|-internal-localqa|-preview]-<version>-<code>-<commit 8>-unsigned.apk`; a signed copy ends
    `-signed.apk`). The domains, the `[sensen]` setting section and code identifiers (Kotlin packages
    `com.sensen.*` of the plugins) are internal and unchanged.
 
@@ -391,12 +441,17 @@ choose a production signing identity, install an app or authorize publication.
    else. `unsigned.json` records the
    result under `config`.
 
-   **No voice, WebView or notification plugin in a dynamic farm package (C-272).** Party voice, the
-   voice-match WebView and crop-ready notifications belong to the main farm (P0Runtime); the dynamic farm
-   packages are built with the Google sign-in plugin only (`dynamic_farm_export.py plugins <variant>`).
-   Their readback refuses `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`, `BLUETOOTH_CONNECT` and
-   `POST_NOTIFICATIONS` in the manifest and the voice SDK's `liblkjingle_peerconnection_so.so`;
-   `unsigned.json` lists the manifest's permissions under `permissions` (for the Play data safety form).
+   **Voice and Google sign-in, no WebView or notification plugin in a dynamic farm package (C-272,
+   SEN-C-542).** The voice-match WebView and crop-ready notifications belong to the main farm (P0Runtime);
+   the dynamic farm packages are built with the voice and Google sign-in plugins
+   (`dynamic_farm_export.py plugins <variant>`). Their readback refuses `POST_NOTIFICATIONS` and requires
+   the voice SDK's `liblkjingle_peerconnection_so.so` and `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`,
+   `BLUETOOTH_CONNECT` and `BLUETOOTH` (LiveKit audioswitch's, `maxSdkVersion` exactly 30). Since SEN-C-740
+   `prepare_voice_plugin.py` declares the microphone and Bluetooth those permissions imply not required, and
+   the readback refuses a package whose badging does not list `android.hardware.microphone` and
+   `android.hardware.bluetooth` as `uses-feature-not-required` (Play would hide it from devices without them).
+   `unsigned.json` lists the manifest's permissions under `permissions` and the hardware it does not require
+   under `optional_features` (for the Play data safety form and device filter).
 
    The script stages committed game sources in a disposable project, generates
    one non-runnable, `package/signed=false` APK preset, prepares the Gradle template + native

@@ -31,6 +31,8 @@ const GAMES := {
 const BAND_TOP := 0.29      # P0Kitchen's drawer band: the pot in the strip under the HUD to 29 %
 const FOCUS_SIZE := 0.42    # … the shot 42 % of the room's view
 const SEEN_PATH := "user://dynamic_farm_cook_seen.cfg"
+## C-692: the countdown's last tick, this much higher (SEN-C-690 K1: "最后一拍可以高一点"), a fourth up.
+const COUNT_LAST_PITCH := 1.335
 
 enum Phase { IDLE, COMPOSE, INTRO, PLAY, DONE, WAIT, REVEAL }
 
@@ -343,6 +345,8 @@ func _play() -> void:
 	for i in beats:
 		if phase != Phase.INTRO: return
 		(_banner.find_child("Count", true, false) as Label).text = str(beats - i)
+		# C-692 (SEN-C-690 K1): the tick on each beat, the last one a little higher.
+		if is_instance_valid(game): Sfx.play(Glyphs.sound("countdown_tick"), COUNT_LAST_PITCH if i == beats - 1 else 1.0)
 		await room.get_tree().create_timer(beat).timeout
 	if phase != Phase.INTRO or not is_instance_valid(game): return
 	if is_instance_valid(_banner): _banner.queue_free()

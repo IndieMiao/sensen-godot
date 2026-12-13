@@ -318,7 +318,7 @@ func _friend_row(r: Dictionary, when := "") -> Control:
 		line.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 		line.clip_text = true
 		line.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		ChatPage._fit_font(line, said)   # a friend's Chinese words: Nunito with Noto Sans SC behind it (C-525)
+		ChatPage.ChatFont.fit(line, said)   # a friend's Chinese words: Nunito with Noto Sans SC behind it (C-525)
 		col.add_child(line)
 		row.add_child(col)
 		row.move_child(col, 1)

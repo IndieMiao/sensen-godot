@@ -211,12 +211,14 @@ func _process(_delta: float) -> void:
 ## phone or a bad token: not again till the next resume or sign-in).
 func _keep_social() -> void:
 	if social == null: return
-	if _seen == "" or _paused or enabled != true or replaced():   # C-561: the friends switch off (or not read yet): no connection
-		if social.running(): social.stop()
+	if _seen == "" or _paused or enabled != true or replaced() or update_blocked():   # C-561: the friends switch off (or not read yet): no connection
+		if social.running(): social.stop()   # SEN-C-761: nor while Net's Update card is up (back when it goes)
 		return
 	if social.running() or social.stopped_for != "": return
 	var client = net.client if net != null else null
-	if client is ApiClient: social.start(Link.url_for(client), client.token)
+	if client is ApiClient:
+		social.version = client.version   # SEN-C-749
+		social.start(Link.url_for(client), client.token)
 	elif social.transport.is_valid(): social.start("test://social", "test")
 
 func social_connected() -> bool: return social != null and social.connected
@@ -230,6 +232,10 @@ func _on_refused() -> void:
 
 ## SEN-C-614: this sign-in was taken over (Net's `replaced`, until the next sign-in).
 func replaced() -> bool: return net != null and net.get("replaced") == true
+
+## SEN-C-761: Net's Update card is up (this build is below the server's minimum): the social connection stays closed
+## (its handshake would only get 426 again) and opens again when the card goes.
+func update_blocked() -> bool: return net != null and net.has_method("update_blocked") and bool(net.call("update_blocked"))
 
 ## SEN-C-614: the server stopped the connection or refused a read: Net puts up its card (once a sign-in).
 ## `token`: the one the connection or read carried (one from before a new sign-in, e.g. a password changed here, is not).
