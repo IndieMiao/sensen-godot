@@ -24,7 +24,7 @@ import { MemoryChatMuteStore } from '../../src/parcels/chat_safety.js';
 import { DM_PATHS, MemorySocialStore, ParcelSocial, PgSocialStore, SOCIAL_DEFAULTS, SOCIAL_PATH, scheduleDmPurge, socialFromEnv,
   type SocialStore } from '../../src/parcels/social.js';
 import { CHAT_TERMS_PATH, TERMS_REQUIRED } from '../../src/parcels/chat_terms.js';
-import { AGE_GATE, AGE_PATH } from '../../src/parcels/age.js';
+import { AGE_GATE, AGE_PATH, MemoryAgeStore, type AgeStore } from '../../src/parcels/age.js';
 import { publicPlayer } from '../../src/p0/online/hub.js';
 import { migrate, truncateAll } from '../../src/db/migrate.js';
 
@@ -79,7 +79,7 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const after = (c: Client, from: number, t: string) => c.json.slice(from).filter(m => m.t === t);
 const listen = async (a: FastifyInstance) => Number(new URL(await a.listen({ port: 0, host: '127.0.0.1' })).port);
 
-async function real(opts: { presence_ms?: number; watchMs?: number; chatAgeGate?: boolean } = {}) {
+async function real(opts: { presence_ms?: number; watchMs?: number; chatAgeGate?: boolean; ages?: AgeStore } = {}) {
   clock = Date.now();
   const store = new MemoryStore({ content, timezone: 'America/Los_Angeles', plot: plotFor(content), now: () => clock, contentVersion: contentVersion(DEFAULT_CONTENT_DIR) });
   safetyStore = new MemorySafetyStore(async id => store.displayNameOf(id));
@@ -91,6 +91,7 @@ async function real(opts: { presence_ms?: number; watchMs?: number; chatAgeGate?
     parcels: { store: new MemoryParcelStore(id => store.displayNameOf(id)), rules, reselect: false }, parcelOnline: config,
     parcelSafety: safetyStore, parcelFriends: friendStore, parcelSocial: socialStore, chat: { mutes, ...(opts.watchMs ? { watchMs: opts.watchMs } : {}) },
     parcelFriendsOn: true, ...(opts.chatAgeGate !== undefined ? { parcelChatAgeGate: opts.chatAgeGate } : {}),
+    ...(opts.ages ? { parcelAges: opts.ages } : {}),
     parcelSocialOptions: { timing: { presence_ms: opts.presence_ms ?? 200 } } });
   return listen(app);
 }
@@ -114,6 +115,12 @@ async function account(name: string, agree = true, age: boolean | null = true): 
 async function befriend(a: Who, b: Who) {
   expect(await friendStore.request(a.player, b.player, clock, DEFAULT_FRIEND_LIMITS)).toBe('requested');
   expect(await friendStore.accept(b.player, a.player, clock, DEFAULT_FRIEND_LIMITS)).toBe('friends');
+}
+/** SEN-C-785：直接写进存储的一条私聊（C-782 之前存下、那时不查收件人的旧消息）。 */
+async function stored(from: Who, to: Who, text: string) {
+  const out = await socialStore.send(from.player, to.player, text, clock, null);
+  if (out.kind !== 'sent') throw new Error(out.kind);
+  return out.row;
 }
 const call = (token: string | undefined, method: 'GET' | 'POST' | 'DELETE', url: string, payload?: object) =>
   app!.inject({ method, url, ...(payload ? { payload } : {}), headers: token ? { authorization: `Bearer ${token}` } : {} });
@@ -401,6 +408,87 @@ describe('过滤、限流、禁言对私聊生效；举报附私聊原文', () =
     expect(after(a, 0, 'dm').map(m => m.text)).toEqual(['one', 'two', 'three', 'four', 'five']);
     expect(after(c, 0, 'dm')).toEqual([]);
     expect(socialStore.dms.map(m => m.body)).toEqual(['one', 'two', 'three', 'four', 'five']);
+  });
+
+  it('SEN-C-785：没有年龄记录或没过的账号读不到存着的旧私聊：历史回 403 AGE_GATE，好友面板不带最近一条；过龄的照常；答“过”以后能读，答成“没过”马上读不到', async () => {
+    const port = await real();
+    const ann = await account('Ann', true, null), ben = await account('Ben'), cat = await account('Cat', true, false);
+    await befriend(ann, ben);
+    await befriend(cat, ben);
+    // C-782 之前存进库的旧私聊（那时不查收件人）：直接写进存储
+    clock += 1000;
+    const toAnn = { row: await stored(ben, ann, 'old to ann') }, toCat = { row: await stored(ben, cat, 'old to cat') };
+    const a = await social(port, ann.token), b = await social(port, ben.token), c = await social(port, cat.token);
+    const history = (who: Who, peer: Who, q = '') => call(who.token, 'GET', `${DM_PATHS.list}?with=${peer.handle}${q}`);
+    const friends = async (who: Who) => (await call(who.token, 'GET', FRIEND_PATHS.list)).json().friends as Record<string, unknown>[];
+    for (const [who, peer] of [[ann, ben], [cat, ben]] as const) {
+      for (const q of ['', '&before=999999']) {
+        const r = await history(who, peer, q);
+        expect([r.statusCode, r.json()]).toEqual([403, { ok: false, code: AGE_GATE }]);
+      }
+      // 好友面板照常（在线、未读数），只是不带原文
+      const row = (await friends(who))[0];
+      expect(row).toMatchObject({ handle: peer.handle, online: true, unread: 1 });
+      expect(row).not.toHaveProperty('last');
+    }
+    // 看的不是好友也一样（在找好友之前查，不说有没有这个人）
+    const r = await history(ann, cat);
+    expect([r.statusCode, r.json()]).toEqual([403, { ok: false, code: AGE_GATE }]);
+    // 过龄的 Ben 照常读两个会话，面板带最近一条
+    expect((await history(ben, ann)).json().messages).toEqual([{ id: toAnn.row.id, mine: true, text: 'old to ann', at: clock }]);
+    expect((await history(ben, cat)).json().messages).toEqual([{ id: toCat.row.id, mine: true, text: 'old to cat', at: clock }]);
+    expect(await friends(ben)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ handle: ann.handle, last: { id: toAnn.row.id, mine: true, text: 'old to ann', at: clock } }),
+      expect.objectContaining({ handle: cat.handle, last: { id: toCat.row.id, mine: true, text: 'old to cat', at: clock } })]));
+    // 社交连接上也没推过旧消息
+    await sleep(100);
+    expect([after(a, 0, 'dm'), after(c, 0, 'dm')]).toEqual([[], []]);
+    // Ann 答“过”：能读，面板带最近一条
+    expect(await call(ann.token, 'POST', AGE_PATH, { ok: true }).then(r => r.json())).toEqual({ ok: true, age_ok: true });
+    expect((await history(ann, ben)).json()).toEqual({ ok: true, more: false, last_read: 0,
+      messages: [{ id: toAnn.row.id, mine: false, text: 'old to ann', at: clock }] });
+    expect((await friends(ann))[0]).toMatchObject({ last: { id: toAnn.row.id, mine: false, text: 'old to ann', at: clock } });
+    // 又答成“没过”：下一次读就拦
+    expect(await call(ann.token, 'POST', AGE_PATH, { ok: false }).then(r => r.json())).toEqual({ ok: true, age_ok: false });
+    expect((await history(ann, ben)).statusCode).toBe(403);
+    expect((await friends(ann))[0]).not.toHaveProperty('last');
+    // “没过”改不成“过”：Cat 仍读不到
+    expect(await call(cat.token, 'POST', AGE_PATH, { ok: true }).then(r => r.json())).toEqual({ ok: true, age_ok: false });
+    expect((await history(cat, ben)).json()).toEqual({ ok: false, code: AGE_GATE });
+    expect(b.closed).toBeUndefined();
+  });
+
+  it('SEN-C-785：PARCEL_CHAT_AGE_GATE=0 时读历史不查年龄：没有记录、没过的照常读，面板带最近一条', async () => {
+    await real({ chatAgeGate: false });
+    const ann = await account('Ann', true, null), ben = await account('Ben'), cat = await account('Cat', true, false);
+    await befriend(ann, ben);
+    await befriend(cat, ben);
+    const toAnn = { row: await stored(ben, ann, 'to ann') }, toCat = { row: await stored(cat, ben, 'from cat') };
+    expect((await call(ann.token, 'GET', `${DM_PATHS.list}?with=${ben.handle}`)).json().messages)
+      .toEqual([{ id: toAnn.row.id, mine: false, text: 'to ann', at: clock }]);
+    expect((await call(cat.token, 'GET', `${DM_PATHS.list}?with=${ben.handle}`)).json().messages)
+      .toEqual([{ id: toCat.row.id, mine: true, text: 'from cat', at: clock }]);
+    expect((await call(ann.token, 'GET', FRIEND_PATHS.list)).json().friends[0])
+      .toMatchObject({ handle: ben.handle, last: { id: toAnn.row.id, mine: false, text: 'to ann', at: clock } });
+  });
+
+  it('SEN-C-785：读历史时查年龄出错：不给原文（历史回 500，好友面板不带最近一条，在线和未读数照常）', async () => {
+    const ages = new MemoryAgeStore(), get = ages.get.bind(ages);
+    let failing = false;
+    ages.get = async player => { if (failing) throw new Error('db down'); return get(player); };
+    await real({ ages });
+    const ann = await account('Ann'), ben = await account('Ben');
+    await befriend(ann, ben);
+    await stored(ben, ann, 'hello');
+    failing = true;
+    const r = await call(ann.token, 'GET', `${DM_PATHS.list}?with=${ben.handle}`);
+    expect(r.statusCode).toBe(500);
+    expect(r.body).not.toContain('hello');
+    const row = (await call(ann.token, 'GET', FRIEND_PATHS.list)).json().friends[0];
+    expect(row).toMatchObject({ handle: ben.handle, online: false, unread: 1 });
+    expect(row).not.toHaveProperty('last');
+    failing = false;
+    expect((await call(ann.token, 'GET', `${DM_PATHS.list}?with=${ben.handle}`)).json().messages).toEqual([expect.objectContaining({ text: 'hello' })]);
   });
 
   it('SEN-C-720：年龄比条款先查；PARCEL_CHAT_AGE_GATE=0 时不查年龄，条款照查', async () => {

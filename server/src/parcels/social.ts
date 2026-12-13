@@ -20,6 +20,8 @@
  * 只记在库里。同一个 nonce 重发不会重复写，回第一次的结果；首发还没答完时到的重发（首发卡住、客户端 10 秒后标没发出、玩家点了重发）
  * 等首发答完再按 nonce 查到它，不会走到 ChatGuard 的重复规则回 TOO_FAST（SEN-C-581，取证 V-2035 第 2 条）。历史里自己的消息带
  * 发送时的 nonce，客户端据此认出重连前没收到回执的那条已经发出去了。
+ * 读（SEN-C-785）：没有年龄记录或没过的账号读一个会话的历史（GET /v1/parcels/dms）回 403 AGE_GATE，好友面板里不带最近一条 last
+ * （不给原文，在线、未读数照常）；和发消息同一个开关 PARCEL_CHAT_AGE_GATE，关着时不查。存库的旧私聊（C-782 之前发给未满龄账号的）由此读不到。
  * 未读按会话记“读到哪一条”（parcel_dm_reads.last_read_id）。社交连接一连上就发 `{t:'unread', dms: {handle: n}, requests: n}`；
  * 之后每来一条消息推那条 dm，收到的申请数变了推 `{t:'requests', count}`。离线只记未读，不做手机系统推送（C-513 第 4 题）。
  * 删好友、屏蔽之后会话对两人都隐藏（hidden_before_id），不能再发；行留到保留期到了再删，供运维查后来的举报。
@@ -681,10 +683,11 @@ export class ParcelSocial implements SocialNotifier {
     } catch (e) { this.deps.log?.(`social requests failed: ${(e as Error).message}`); }
   }
 
-  /** 好友面板每行多给的：在线、地点、最后在线、未读数，和两人最近一条消息 last {id, mine, text, at}（SEN-C-582；没聊过不带）。 */
+  /** 好友面板每行多给的：在线、地点、最后在线、未读数，和两人最近一条消息 last {id, mine, text, at}（SEN-C-582；没聊过不带）。
+   * SEN-C-785：看的人没有年龄记录或没过时不带 last（不给消息原文，好友面板照常）；查年龄出错也不带。 */
   async describe(viewer: string, ids: string[]): Promise<Map<string, Record<string, unknown>>> {
     const [seen, unread, latest] = await Promise.all([this.deps.store.lastSeen(ids.filter(f => !this.conns.has(f))),
-      this.deps.store.unread(viewer, ids), this.deps.store.latest(viewer, ids)]);
+      this.deps.store.unread(viewer, ids), this.readable(viewer).then(ok => ok ? this.deps.store.latest(viewer, ids) : new Map<string, DmRow>())]);
     return new Map(ids.map(f => {
       const last = latest.get(f);
       return [f, { ...this.presenceOf(f), ...(seen.has(f) && !this.conns.has(f) ? { last_seen: seen.get(f) } : {}),
@@ -699,7 +702,17 @@ export class ParcelSocial implements SocialNotifier {
     return (await this.deps.friends.store.friendIds(player)).find(f => publicPlayer(f) === handle) ?? null;
   }
 
+  /** SEN-C-785：这个人能不能读私聊原文（年龄，和发消息同一个 check、同一个开关）；查不出来按不能。 */
+  private async readable(player: string): Promise<boolean> {
+    const refused = await this.deps.age?.check(player).catch(() => ({ code: 'ONLINE_UNAVAILABLE' }));
+    return !refused;
+  }
+
+  /** 一个会话的历史。SEN-C-785：没有年龄记录或没过回 403 AGE_GATE，不给原文（开关 PARCEL_CHAT_AGE_GATE 关着时不查）；
+   * 在找好友之前查。查年龄出错照常抛出（500），不给原文。 */
   async history(player: string, handle: string, before: number | null): Promise<Refusal | object> {
+    const age = await this.deps.age?.check(player);
+    if (age) return refuse(age.code, 403);
     const peer = await this.friendBy(player, handle);
     if (!peer) return refuse('NOT_FOUND', 404);
     const limit = SOCIAL_DEFAULTS.page;

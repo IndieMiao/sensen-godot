@@ -88,7 +88,22 @@ static func parse_rules(raw: Variant) -> Dictionary:
 	# SEN-C-753: the pizza skill, the recipes, the traits the clues are said by and each ingredient's placement.
 	for k in ["skill", "orders", "recipes", "traits", "placement"]:
 		out[k] = p.get(k) if p.get(k) is Dictionary else {}
+	# SEN-C-774 (R45): the 3-customer short shift's size and Energy, {} without one.
+	var ss = p.get("short_shift")
+	out.short_shift = {}
+	if ss is Dictionary and (ss.get("size") is float or ss.get("size") is int) and (ss.get("energy") is float or ss.get("energy") is int) \
+			and ss.size >= 1 and ss.energy >= 0:
+		out.short_shift = {"size": int(ss.size), "energy": int(ss.energy)}
 	return out
+
+## The rules' short shift (SEN-C-774): {size, energy}, {} when the rules have none.
+static func short_shift(r: Dictionary) -> Dictionary:
+	return r.get("short_shift") if r.get("short_shift") is Dictionary else {}
+
+## What opening a shift takes (SEN-C-774): the short shift's Energy when short and the rules have one, else open_energy.
+static func open_cost(r: Dictionary, short: bool) -> int:
+	var ss := short_shift(r)
+	return int(ss.energy) if short and not ss.is_empty() else int(r.get("open_energy", 0))
 
 ## The rules table in use as read (the bands and ingredient levels the trays need; C-750: ParcelRulesSource).
 static func raw_rules() -> Dictionary:
