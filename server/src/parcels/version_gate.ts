@@ -15,7 +15,9 @@
  * shape ({min_version, update_url}) changes them without a restart: ops.sh gate writes it (and logs who changed what in
  * gate.log beside it), and the server reads it again when its modification time or size changes, looked at no more than
  * once every RELOAD_MS. Each change it takes is logged as one JSON line. A file that cannot be read keeps the settings
- * in force (at start: the environment's) and is logged; a file that is removed drops back to the environment.
+ * in force (at start: the environment's) and is logged; a file that is removed drops back to the environment. So does
+ * one that is JSON but not a gate object — null, an array, a number, a wrong-typed field (P0Gate's gateFileProblem,
+ * SEN-C-761): it used to reach every /v1/parcels request and answer 500.
  * Maintenance and required features are P0-only and never apply here, whatever the file says.
  */
 import { statSync } from 'node:fs';

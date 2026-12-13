@@ -124,6 +124,48 @@ describe('ParcelVersionGate', () => {
     expect(broken.loadError).toBeTruthy();
     expect(broken.state()).toEqual({ min_version: 2, update_url: URL_A, update_on: true });
   });
+
+  // SEN-C-761: a file that is JSON but not a gate object used to reach state() and fail every parcel request with 500
+  const NOT_A_GATE = ['null', '[]', '[1,2]', '5', '"on"', 'true', '{"min_version":"9","update_url":"https://x.test/a.apk"}',
+    '{"min_version":-1}', '{"min_version":1.5}', '{"min_version":9,"update_url":7}', '{"maintenance":"on"}', '{"maintenance":null}'];
+
+  it('ignores a file that is JSON but not a gate object at start: the environment holds, and it is reported', () => {
+    const file = path.join(dir(), 'gate.json');
+    for (const [i, body] of NOT_A_GATE.entries()) {
+      writeGate(file, body, 1000 + i);
+      const gate = new ParcelVersionGate(file, { DF_MIN_VERSION: '2', DF_UPDATE_URL: URL_A });
+      expect(gate.loadError, body).toMatch(/^gate file /);
+      expect(gate.state(), body).toEqual({ min_version: 2, update_url: URL_A, update_on: true });
+      expect(gate.check(v(2)), body).toBeNull();
+      const off = new ParcelVersionGate(file, {});
+      expect(off.state(), body).toEqual({ min_version: 0, update_url: '', update_on: false });
+      expect(off.check({}), body).toBeNull();
+    }
+  });
+
+  it('keeps the last good settings when the file turns into JSON that is not a gate object, and logs it', () => {
+    const file = path.join(dir(), 'gate.json');
+    let now = 0;
+    const lines: string[] = [];
+    const gate = new ParcelVersionGate(file, {}, () => now, l => lines.push(l));
+    writeGate(file, { min_version: 10, update_url: URL_A }, 1000);
+    now += RELOAD_MS;
+    expect(gate.state()).toEqual({ min_version: 10, update_url: URL_A, update_on: true });
+    for (const [i, body] of NOT_A_GATE.entries()) {
+      writeGate(file, body, 2000 + i);
+      now += RELOAD_MS;
+      expect(gate.state(), body).toEqual({ min_version: 10, update_url: URL_A, update_on: true });
+      expect(gate.check(v(9)), body).toEqual({ status: 426, body: UPDATE() });
+      expect(gate.check(v(10)), body).toBeNull();
+    }
+    const unreadable = lines.map(l => JSON.parse(l)).filter(l => l.df_gate === 'unreadable');
+    expect(unreadable).toHaveLength(NOT_A_GATE.length);
+    for (const l of unreadable) expect(l.kept).toEqual({ min_version: 10, update_url: URL_A, update_on: true });
+    // fixed again: taken as usual
+    writeGate(file, { min_version: 0 }, 3000);
+    now += RELOAD_MS;
+    expect(gate.check({})).toBeNull();
+  });
 });
 
 describe('the gate on the dynamic farm server', () => {
@@ -199,6 +241,25 @@ describe('the gate on the dynamic farm server', () => {
       expect(await upgrade(port, pathname, auth)).toEqual({ status: 426, body: UPDATE() });
       expect(await upgrade(port, pathname, { ...auth, ...v(2026121200) })).toEqual({ status: 426, body: UPDATE() });
       expect(await upgrade(port, pathname, { ...auth, ...v(2026121201) })).toBe('open');
+    }
+  });
+
+  it('answers a parcel request, not 500, while the run-time file is JSON but not a gate object (SEN-C-761)', async () => {
+    const file = path.join(dir(), 'gate.json');
+    writeGate(file, 'null', 1000);
+    let now = Date.now();
+    const gate = new ParcelVersionGate(file, {}, () => now, () => {});
+    const { token } = await serve(gate);
+    expect((await get('/v1/parcels/mine', token)).statusCode).toBe(200);
+    writeGate(file, { min_version: 30, update_url: URL_A }, 2000);
+    now += RELOAD_MS;
+    expect((await get('/v1/parcels/mine', token, v(29))).statusCode).toBe(426);
+    for (const [i, body] of ['null', '[]', '7'].entries()) {
+      writeGate(file, body, 3000 + i);
+      now += RELOAD_MS;
+      expect((await get('/v1/parcels/mine', token, v(29))).statusCode, body).toBe(426);
+      expect((await get('/v1/parcels/mine', token, v(30))).statusCode, body).toBe(200);
+      expect((await get('/v1/healthz', token)).json(), body).toMatchObject({ df_min_version: 30, df_update_url: URL_A });
     }
   });
 
