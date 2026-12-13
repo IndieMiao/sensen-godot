@@ -3151,6 +3151,7 @@ func _exit_tree() -> void:
 	# The dough and the customer wait outside the tree between stations; they go with the page.
 	if is_instance_valid(_dough) and _dough.get_parent() == null: _dough.free()
 	if is_instance_valid(customer) and customer.get_parent() == null: customer.free()
+	Art.release()   # SEN-C-781: the placeholder pictures are not kept past the page
 
 # ---------------------------------------------------------------- the router's protocol
 func suspend() -> void:

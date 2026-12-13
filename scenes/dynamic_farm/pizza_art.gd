@@ -16,6 +16,11 @@ static func art(id: String) -> Texture2D:
 	if not _art.has(id): _art[id] = load(PIECES % id) if ResourceLoader.exists(PIECES % id) else placeholder(id)
 	return _art[id]
 
+## SEN-C-781: what art() has kept (the placeholders it drew among them) goes with the shift page, not held by this
+## static to the engine's exit; the next art() loads or draws it again.
+static func release() -> void:
+	_art.clear()
+
 ## SEN-C-781 (C-748 final §0: the second batch's ingredients and the shop looks are drawn by an art card later; the play
 ## first): a placeholder for an ingredient, its tray, its spoon or brush, or a shop look, by its id and colour. Only these;
 ## any other id without art is null as before.
