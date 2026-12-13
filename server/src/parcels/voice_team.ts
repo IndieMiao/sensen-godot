@@ -23,7 +23,8 @@
  * 语音证：改造后的 PartyVoice（realtime/voice.ts），队伍来源换成这里（partyOf），LiveKit 身份是单向句柄（publicPlayer），显示名是
  * 昵称。成员一变就换房间代际，离队、被移出的人手里的旧 token 进不了新房间。禁语音的队员只拿得到收听的证（canSpeak 为 false，
  * 证里 canPublish 为 false，回包 can_speak: false，SEN-C-638）：禁语音开始或到期后，下一次心跳（5 秒内）旧证作废、房间换代际，
- * 他重新拿证。
+ * 他重新拿证。没拿着语音证的人（不在队里、退了队）没有心跳：每 ban_watch_ms（30 秒）查一次连着社交连接的人的禁语音，变了
+ * （运维 ban / unban、到期）就推 voice_changed，客户端重读 status，好友页的邀请图标不用重进就回来（SEN-C-763）。
  * 禁语音表 parcel_voice_bans（运维命令 ops.sh voice）、年龄答案 parcel_age_answers 随 players 级联删除。
  * 对外只用单向句柄（handle）和队伍编号，不暴露账号编号。
  */
@@ -34,7 +35,7 @@ import { tokenHash } from '../http/auth.js';
 import type { PlayerRow, Store } from '../http/store.js';
 import { publicPlayer } from '../p0/online/hub.js';
 import { PartyVoice, voiceConfig, type VoiceConfig, type VoiceMedia, type VoiceParties } from '../realtime/voice.js';
-import type { AutoMuteConfig, ChatMuteStore } from './chat_safety.js';
+import { MUTE_WATCH_MS, MuteWatch, type AutoMuteConfig, type ChatMuteStore } from './chat_safety.js';
 import type { ParcelFriends } from './friends.js';
 import { DAY_MS, type ParcelSafety, type ReportReason } from './safety.js';
 import type { SocialNotifier } from './social.js';
@@ -80,6 +81,8 @@ export const VOICE_TEAM_DEFAULTS = {
   away_grace_ms: 3 * 60_000,
   /** 多久清一次过期的邀请、后台超时的人。 */
   sweep_ms: 5000,
+  /** 多久查一次连着社交连接、没拿着语音证的人的禁语音（运维命令直接写库，SEN-C-763）。 */
+  ban_watch_ms: MUTE_WATCH_MS,
   /** 自动禁语音（Q-871 第 5 点推荐，照 SEN-Q-835 D3）。 */
   auto_ban: { reporters: 3, window_ms: DAY_MS, duration_ms: DAY_MS, reasons: ['offensive_voice', 'harassment'] } satisfies AutoMuteConfig as AutoMuteConfig,
 };
@@ -183,8 +186,8 @@ interface Invite { team: string; from: string; to: string; expires: number }
 export interface VoiceTeamDeps {
   friends: ParcelFriends;
   safety: ParcelSafety;
-  /** 社交连接：在不在线、推送。 */
-  social: { online(player: string): boolean; notifier: SocialNotifier };
+  /** 社交连接：在不在线、推送；players 为连着的人（有它才查没拿语音证的人的禁语音，SEN-C-763）。 */
+  social: { online(player: string): boolean; notifier: SocialNotifier; players?(): Iterable<string> };
   bans: ChatMuteStore;
   ages: AgeStore;
   /** 聊天条款（C-526）：没同意当前版本的不能用语音。 */
@@ -195,7 +198,7 @@ export interface VoiceTeamDeps {
   /** 测试用：替代 LiveKit 管理接口。 */
   media?: VoiceMedia;
   /** 测试用：改 VOICE_TEAM_DEFAULTS 里的时间和次数。 */
-  limits?: Partial<Pick<typeof VOICE_TEAM_DEFAULTS, 'invite_ttl_ms' | 'invites_per_minute' | 'same_invitee_ms' | 'away_grace_ms' | 'sweep_ms'>>;
+  limits?: Partial<Pick<typeof VOICE_TEAM_DEFAULTS, 'invite_ttl_ms' | 'invites_per_minute' | 'same_invitee_ms' | 'away_grace_ms' | 'sweep_ms' | 'ban_watch_ms'>>;
   log?: (line: string) => void;
 }
 
@@ -211,6 +214,8 @@ export class VoiceTeams {
   private away = new Map<string, number>();
   private pending: Promise<unknown> = Promise.resolve();
   private timer?: ReturnType<typeof setInterval>;
+  /** 没拿着语音证的人中途被禁语音、解除时推 voice_changed（SEN-C-763）；start() 时建。 */
+  private banWatch?: MuteWatch;
   /** 启动时清掉上一个进程留下的本命名空间语音房间（队伍编号每次进程都是新的，PartyVoice 按队伍找不到它们）。 */
   private ready: Promise<void> = Promise.resolve();
   readonly voice: PartyVoice;
@@ -220,7 +225,7 @@ export class VoiceTeams {
   constructor(readonly deps: VoiceTeamDeps) {
     this.limits = { invite_ttl_ms: VOICE_TEAM_DEFAULTS.invite_ttl_ms, invites_per_minute: VOICE_TEAM_DEFAULTS.invites_per_minute,
       same_invitee_ms: VOICE_TEAM_DEFAULTS.same_invitee_ms, away_grace_ms: VOICE_TEAM_DEFAULTS.away_grace_ms,
-      sweep_ms: VOICE_TEAM_DEFAULTS.sweep_ms, ...deps.limits };
+      sweep_ms: VOICE_TEAM_DEFAULTS.sweep_ms, ban_watch_ms: VOICE_TEAM_DEFAULTS.ban_watch_ms, ...deps.limits };
     this.teamMax = deps.config.voice.maxParticipants;
     const parties: VoiceParties = {
       partyOf: async player => {
@@ -237,13 +242,20 @@ export class VoiceTeams {
       players => { for (const p of players) deps.social.notifier.tell(p, { t: 'voice_changed' }); }, deps.media, parties);
   }
 
-  /** 每 sweep_ms 清一次过期邀请、后台超时的人，并清理语音租约（PartyVoice.sweep）。 */
+  /**
+   * 每 sweep_ms 清一次过期邀请、后台超时的人，并清理语音租约（PartyVoice.sweep）。
+   * 每 ban_watch_ms 查一次连着的人的禁语音：拿着语音证的由心跳换证、推 voice_changed（在队里时照旧），这里只推没拿着的（SEN-C-763）。
+   */
   start(): void {
     if (this.timer) return;
     this.ready = this.reclaim();
     this.timer = setInterval(() => { void this.sweep().catch(e => this.deps.log?.(`voice team sweep failed: ${(e as Error).message}`)); },
       this.limits.sweep_ms);
     this.timer.unref();
+    const social = this.deps.social;
+    if (social.players) this.banWatch = new MuteWatch(this.deps.bans, this.deps.now, () => social.players!(),
+      player => { if (!this.voice.holds(player)) social.notifier.tell(player, { t: 'voice_changed' }); },
+      line => this.deps.log?.(`voice team: ${line}`), this.limits.ban_watch_ms);
   }
 
   private async reclaim(): Promise<void> {
@@ -257,6 +269,8 @@ export class VoiceTeams {
   async close(): Promise<void> {
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
+    this.banWatch?.close();
+    this.banWatch = undefined;
     await this.voice.close();
   }
 
@@ -330,6 +344,7 @@ export class VoiceTeams {
     const now = this.deps.now();
     const mine = [...this.invites.values()].filter(i => i.to === player && i.expires > now && this.teams.has(i.team));
     const ban = await this.deps.bans.active(player, now);
+    this.banWatch?.noted(player, ban?.muted_until ?? 0);   // 客户端从这里知道了，查到一样的不再推
     return {
       ok: true, available: true, max: this.teamMax, team: team ? await this.teamView(team) : null,
       invites: await Promise.all(mine.map(i => this.inviteView(i))),

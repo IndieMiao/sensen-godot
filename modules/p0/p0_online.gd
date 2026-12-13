@@ -47,6 +47,14 @@ var features := ""     # P0Session.features(), sent as x-p0-features: without sa
 ## once Net says the sign-in was taken over (its `replaced`, session_replaced) the room is left and start() / release()
 ## open nothing until the next sign-in. P0's rooms (no bearer) are as before.
 var bearer := ""
+## SEN-C-749: with a bearer, the build's versionCode (ApiClient.version), sent as `x-df-version`: the dynamic farm server's
+## minimum version turns an old build's handshake away (426) as it does its requests. 0 sends none; P0's rooms never send it.
+var df_version := 0
+## SEN-C-761: a dynamic farm room (bearer) waits out Net's Update card (its update_blocked(): this build is below the
+## server's minimum, whose handshake would only get 426 again): it leaves the room when the card comes up, opens nothing
+## while it is up, and comes back where it joined when the card goes (Net's update_cleared), as a reconnect does. A
+## handshake that fails asks Net to check (check_update): a WebSocketPeer cannot tell a 426 from a lost network.
+var _parked := false
 var outpost := ""
 ## The room kit this client draws there (the outpost's `art`), sent on join (SGODOT-218): the server puts a client that
 ## draws a kit which took a room's place (the market plaza) in that layout's instances, apart from older clients'.
@@ -134,6 +142,9 @@ static func frame_tick(data: PackedByteArray) -> int:
 func _ready() -> void:
 	var net := _net()
 	if net != null and net.has_signal(&"session_replaced"): net.session_replaced.connect(_on_session_replaced)
+	if net != null and net.has_signal(&"update_needed"):   # SEN-C-761
+		net.update_needed.connect(func(_url: String): _on_update_needed())
+		net.update_cleared.connect(_on_update_cleared)
 
 ## SEN-C-614: the Net autoload (null where there is none).
 func _net() -> Node:
@@ -143,6 +154,35 @@ func _net() -> Node:
 func replaced() -> bool:
 	var net := _net()
 	return bearer != "" and net != null and net.get(&"replaced") == true
+
+## SEN-C-761: Net's Update card is up (a dynamic farm room only).
+func update_blocked() -> bool:
+	var net := _net()
+	return bearer != "" and net != null and net.has_method(&"update_blocked") and bool(net.call(&"update_blocked"))
+
+func parked() -> bool: return _parked
+
+## The card came up: out of the room (no reconnect) until it goes.
+func _on_update_needed() -> void:
+	if bearer == "" or _stopped or _parked: return
+	_log("park update_required")
+	if socket and socket.get_ready_state() == WebSocketPeer.STATE_OPEN:
+		_send({"t": "leave"})
+		socket.close(1000, "LEAVING")
+		socket.poll()
+	socket = null
+	_retry_left = -1.0
+	_parked = true
+	_reset()
+
+## The card went: back in, as a reconnect (only if nobody stopped the room meanwhile).
+func _on_update_cleared() -> void:
+	if not _parked: return
+	_parked = false
+	if _stopped: return
+	_log("unpark")
+	_attempt = 0
+	_connect()
 
 func _on_session_replaced() -> void:
 	if bearer == "": return
@@ -172,6 +212,7 @@ func join_message() -> Dictionary:
 func stop() -> void:
 	_log("stop")
 	_stopped = true
+	_parked = false
 	if socket and socket.get_ready_state() == WebSocketPeer.STATE_OPEN:
 		_send({"t": "leave"})
 		socket.close(1000, "LEAVING")
@@ -233,13 +274,22 @@ func seat_of(id: int) -> String:
 
 func _connect() -> void:
 	_reset()
+	_retry_left = -1.0
+	if update_blocked():   # SEN-C-761: the handshake would only be refused (426): wait for the card to go
+		_log("park update_required")
+		_parked = true
+		return
 	socket = WebSocketPeer.new()
 	socket.handshake_headers = handshake_headers()
 	if socket.connect_to_url(url) != OK: _retry()
 
-## The upgrade's headers: the dynamic farm's Bearer token alone, else P0's player, key, version and features.
+## The upgrade's headers: the dynamic farm's Bearer token and its versionCode (`x-df-version`, SEN-C-749: an old build's
+## handshake gets 426 like its requests; none for 0), else P0's player, key, version and features.
 func handshake_headers() -> PackedStringArray:
-	if bearer != "": return PackedStringArray(["authorization: Bearer " + bearer])
+	if bearer != "":
+		var df := PackedStringArray(["authorization: Bearer " + bearer])
+		df.append_array(ApiClient.version_headers(df_version))
+		return df
 	var headers := PackedStringArray(["x-p0-player: " + player_id])
 	if access_key != "": headers.append("x-p0-key: " + access_key)
 	if version > 0: headers.append("x-p0-version: %d" % version)
@@ -302,13 +352,22 @@ func _process(dt: float) -> void:
 
 ## The socket closed with `code` (tests call it themselves): 4001 / 4002 / 4003 stop it, anything else is tried again.
 func closed_now(code: int) -> void:
+	var was_open := connected
 	if code == 4001: failed.emit("SESSION_REPLACED")   # another device took over: no reconnect
 	if code == 4003: failed.emit("UNAUTHENTICATED")    # the dynamic farm's token is no longer good: no reconnect
 	if code == 4001 or code == 4002 or code == 4003:
 		_stopped = true
 		_reset()
 		if bearer != "" and code != 4002: _session_lost("SESSION_REPLACED" if code == 4001 else "UNAUTHENTICATED")
-	else: _retry()
+	else:
+		_retry()
+		if bearer != "" and not was_open: _check_update()
+
+## SEN-C-761: a dynamic farm handshake failed (never open): Net asks the server whether this build is below its minimum
+## (rate-limited there); if so the card comes up and this room parks instead of retrying.
+func _check_update() -> void:
+	var net := _net()
+	if net != null and net.has_method(&"check_update"): net.call(&"check_update")
 
 ## SEN-C-614: a dynamic farm room closed 4001 / 4003: Net puts up its card (once a sign-in).
 func _session_lost(why: String) -> void:

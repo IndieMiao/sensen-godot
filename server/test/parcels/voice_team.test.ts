@@ -87,7 +87,8 @@ async function until<T>(fn: () => T | undefined, ms = 3000): Promise<T> {
 const last = (c: Client, t: string) => [...c.json].reverse().find(m => m.t === t);
 const listen = async (a: FastifyInstance) => Number(new URL(await a.listen({ port: 0, host: '127.0.0.1' })).port);
 
-async function real(opts: { voice?: DfVoiceConfig | null; media?: Media | null; sweepMs?: number; rooms?: string[]; voiceRevokeWaitMs?: number } = {}) {
+async function real(opts: { voice?: DfVoiceConfig | null; media?: Media | null; sweepMs?: number; banWatchMs?: number; rooms?: string[];
+  voiceRevokeWaitMs?: number } = {}) {
   clock = Date.now();
   const store = new MemoryStore({ content, timezone: 'America/Los_Angeles', plot: plotFor(content), now: () => clock, contentVersion: contentVersion(DEFAULT_CONTENT_DIR) });
   safetyStore = new MemorySafetyStore(async id => store.displayNameOf(id));
@@ -103,7 +104,7 @@ async function real(opts: { voice?: DfVoiceConfig | null; media?: Media | null; 
     parcels: { store: new MemoryParcelStore(id => store.displayNameOf(id)), rules, reselect: false }, parcelOnline: config,
     parcelSafety: safetyStore, parcelFriends: friendStore, parcelFriendsOn: true, chat: { mutes: chatMutes },
     ...(voice ? { dfVoice: voice } : {}), ...(opts.media === null ? {} : { dfVoiceMedia: media }),
-    parcelVoiceBans: bans, parcelAges: ages, dfVoiceLimits: { sweep_ms: opts.sweepMs ?? 600_000 },
+    parcelVoiceBans: bans, parcelAges: ages, dfVoiceLimits: { sweep_ms: opts.sweepMs ?? 600_000, ban_watch_ms: opts.banWatchMs ?? 600_000 },
     ...(opts.voiceRevokeWaitMs === undefined ? {} : { voiceRevokeWaitMs: opts.voiceRevokeWaitMs }) });
   return listen(app);
 }
@@ -427,6 +428,38 @@ describe('屏蔽拆队，禁语音和举报生效', () => {
     clock += 3_600_000 + 1;
     expect(await post(ben, VOICE_PATHS.heartbeat, { lease_id: listen.lease_id })).toMatchObject({ status: 409, code: 'VOICE_EXPIRED' });
     expect(await join(ben)).toMatchObject({ status: 200, can_speak: true });
+  });
+
+  it('SEN-C-763：没拿着语音证的人（退了队）被解除禁语音，社交连接马上收到 voice_changed，status 里没有禁语音；拿着证的人照旧等心跳', async () => {
+    const port = await real({ banWatchMs: 20 });
+    const ann = await account('Ann'), ben = await account('Ben'), cat = await account('Cat');
+    await befriend(ann, ben); await befriend(ann, cat);
+    await social(port, ann.token);
+    const b = await social(port, ben.token), c = await social(port, cat.token);
+    await team(ann, [ben, cat]);
+    const gc = await join(cat);
+    const run = (argv: string[]) => runChatMutesCli(argv, { store: bans, now: () => clock, stdout: () => {}, stderr: () => {} }, 'voice');
+    expect(await run(['ban', ben.player, '2', 'shouting', '--by', 'sj'])).toBe(0);
+    // 被禁的 Ben 退队（没有语音证、没有心跳），读一次 status 知道自己被禁
+    expect((await post(ben, VOICE_PATHS.leave)).ok).toBe(true);
+    expect((await call(ben, 'GET', VOICE_PATHS.team)).json()).toMatchObject({ team: null, voice_banned_until: clock + 2 * 3_600_000 });
+    await new Promise(r => setTimeout(r, 100));
+    b.json.length = 0;
+    // 已经告诉过的不再推
+    await new Promise(r => setTimeout(r, 100));
+    expect(last(b, 'voice_changed')).toBeUndefined();
+    // 运维解除：不用重进，几次检查之内就收到 voice_changed，重读 status 已没有禁语音，能邀请
+    expect(await run(['unban', ben.player])).toBe(0);
+    await until(() => last(b, 'voice_changed'));
+    expect((await call(ben, 'GET', VOICE_PATHS.team)).json()).toMatchObject({ team: null, voice_banned_until: null });
+    expect(await post(ben, VOICE_PATHS.invite, { handle: ann.handle })).toMatchObject({ status: 200, ok: true });
+    // 拿着语音证的 Cat 被禁、解除：这里不推，照旧由下一次心跳换证、推 voice_changed
+    c.json.length = 0;
+    expect(await run(['ban', cat.player, '2', 'shouting', '--by', 'sj'])).toBe(0);
+    await new Promise(r => setTimeout(r, 150));
+    expect(last(c, 'voice_changed')).toBeUndefined();
+    expect(await post(cat, VOICE_PATHS.heartbeat, { lease_id: gc.lease_id })).toMatchObject({ status: 409, code: 'VOICE_EXPIRED' });
+    await until(() => last(c, 'voice_changed'));
   });
 
   it('举报队友：offensive_voice 记下队伍和在队时长，不带原文；Offensive chat 照收但不计数；第 2 个计数的人不禁、第 3 个禁语音 24 小时并换成只收听的证', async () => {

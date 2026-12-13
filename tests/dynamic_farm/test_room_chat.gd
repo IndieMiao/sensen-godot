@@ -253,6 +253,19 @@ func _bubble_checks() -> void:
 		b.place(Vector2(180, 400), room)
 		await process_frame
 		_check(b.label.get_visible_line_count() == 2 and b.label.get_line_count() >= 2, "a wrapped line shows two lines (%d of %d)" % [b.label.get_visible_line_count(), b.label.get_line_count()])
+		_check(is_equal_approx(b.size.y, 45.0), "an English bubble two lines high as before (%s)" % b.size)
+		b.free()
+	# C-746: Chinese with full-width punctuation over two lines shows both whole (Noto Sans SC's taller line left room for
+	# one and an …); one too long for two still two and an …
+	for t in ["钓到了吗？好，走！时间：今天。", "钓到了吗？好，走！时间：今天。我们去北边的码头，带上鱼竿和鱼饵。"]:
+		b = Chat.Bubble.new(t)
+		b.theme = UiKit.theme()
+		root.add_child(b)
+		b.place(Vector2(180, 400), room)
+		await process_frame
+		var short: bool = t.length() < 20
+		_check(b.label.get_visible_line_count() == 2 and (b.label.get_line_count() == 2 if short else b.label.get_line_count() > 2),
+			"Chinese over two lines: both shown (%d of %d): %s" % [b.label.get_visible_line_count(), b.label.get_line_count(), t])
 		b.free()
 	await _stack_checks()
 
@@ -996,6 +1009,9 @@ func _pill_fits(chat: Control) -> void:
 	var noon := 1796731200000 - bias   # 2026-12-08 12:00 local
 	var late := noon + (10 * 60 + 57) * 60000
 	var real_now: Callable = chat.now_ms
+	# C-757: the join's own mute put back after, or the last fixed time (2026-12-12 22:57 local) is left in place, over
+	# by the real clock since then: the pill unlocks and opens.
+	var real_until: int = chat.muted_until
 	chat.now_ms = func() -> int: return noon
 	var drawn: Array = []
 	for at in [late, late + 86400000, late + 4 * 86400000]:
@@ -1007,6 +1023,8 @@ func _pill_fits(chat: Control) -> void:
 		_check(width.call(label.text) <= room_w and label.get_global_rect().end.x <= chat.pill.get_global_rect().end.x + 0.5
 			and is_equal_approx(chat.pill.size.x, 246.0), "the pill shows `%s` whole (%.1f of %.1f wide)" % [label.text, width.call(label.text), room_w])
 	chat.now_ms = real_now
+	chat.muted_until = real_until
+	chat._refresh_bar()
 	var widest := ""
 	for h in 24:
 		for m in 60:

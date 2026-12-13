@@ -21,6 +21,8 @@
 #   ops.sh smoke [--invite] [<入口地址>]        冒烟（只读，不建号、不认领地块）；带 --invite 时从标准输入读一行 email,password 核对登录
 #   ops.sh city3d-claims                      已认领地块的编号，一行 JSON 数组（SEN-C-725，只读；全城 3D 楼定时重生成用）
 #   ops.sh voice-check                        用 .env 的 DF_LIVEKIT_* 调一次 US-voice 的管理接口，核对内网和密钥（SEN-C-556，只读）
+#   ops.sh gate show                          动态农场最低版本门：现在生效的最低版本、下载地址和最近的改动（SEN-C-749，只读）
+#   ops.sh gate min-version <版本号> [<下载地址>] --by <缩写>  改最低版本（0 为关），不重启；记进 gate.log，等服务端读到新值
 #   ops.sh status                             容器、健康检查、最近的发布和备份
 set -euo pipefail
 umask 077
@@ -126,14 +128,14 @@ check_df_voice() {
   for k in PARCEL_FRIENDS PARCEL_ONLINE REALTIME_ENABLED CHAT_TERMS_VERSION CHAT_TERMS_URL; do env_one "$k"; done
   # 缺的项一次列全，不打印值。
   local lack=""
-  [ "$n" = 5 ] || lack="$lack；语音配置$missing"
-  [ "$(envget PARCEL_FRIENDS)" = 1 ] || lack="$lack；PARCEL_FRIENDS=1（组队只在好友之间）"
-  case "$(envget PARCEL_ONLINE)" in ''|1) ;; *) lack="$lack；房间：PARCEL_ONLINE 不写或写 1" ;; esac
-  case "$(envget REALTIME_ENABLED)" in ''|1) ;; *) lack="$lack；房间：REALTIME_ENABLED 不写或写 1" ;; esac
-  case "$(envget CHAT_TERMS_VERSION)" in ''|2) ;; *) lack="$lack；聊天条款第 2 版：CHAT_TERMS_VERSION 写 2 或不写" ;; esac
+  [ "$n" = 5 ] || lack="${lack}；语音配置$missing"
+  [ "$(envget PARCEL_FRIENDS)" = 1 ] || lack="${lack}；PARCEL_FRIENDS=1（组队只在好友之间）"
+  case "$(envget PARCEL_ONLINE)" in ''|1) ;; *) lack="${lack}；房间：PARCEL_ONLINE 不写或写 1" ;; esac
+  case "$(envget REALTIME_ENABLED)" in ''|1) ;; *) lack="${lack}；房间：REALTIME_ENABLED 不写或写 1" ;; esac
+  case "$(envget CHAT_TERMS_VERSION)" in ''|2) ;; *) lack="${lack}；聊天条款第 2 版：CHAT_TERMS_VERSION 写 2 或不写" ;; esac
   local url; url=$(envget CHAT_TERMS_URL)
   [[ "$url" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^[:space:]]*)?$ && "${#url}" -le 512 ]] ||
-    lack="$lack；CHAT_TERMS_URL 要是 https:// 条款页面地址"
+    lack="${lack}；CHAT_TERMS_URL 要是 https:// 条款页面地址"
   [ -z "$lack" ] || die "开语音（DF_VOICE=1）还缺：${lack#；}"
 }
 # 开放注册（C-101）后，验证邮箱、找回密码和站外删号的验证码都要真的发出去。只在 check 和 deploy 时核对：
@@ -258,7 +260,8 @@ do_restore() {
 }
 
 record_release() { printf '%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" "$3" >> "$RELEASES"; }
-start_app() { dc up -d --no-deps app >/dev/null; health; }
+# gate/ 先建好（755），免得 docker 替挂载点建一个 root 的目录，之后 ops.sh gate 写不进去（SEN-C-749）。
+start_app() { install -d -m 755 "$DIR/gate"; dc up -d --no-deps app >/dev/null; health; }
 
 do_deploy() {
   local sha="${1:-}" id="${2:-}"
@@ -442,6 +445,90 @@ do_voice_check() {
   dc run --rm --no-deps -T app node --input-type=module -e "$VOICE_CHECK_JS"
 }
 
+# 最低版本门（SEN-C-749，server/src/parcels/version_gate.ts）：部署目录的 gate/gate.json 只读挂进 app 容器（compose.yml，
+# DF_GATE_FILE），服务端发现文件改了就在 2 秒内重读，不重启。格式同 P0 的 gate.json：{"min_version": N, "update_url": "…"}。
+# .env 的 DF_MIN_VERSION / DF_UPDATE_URL 是下限：文件只能调高最低版本；文件里没有下载地址时用 .env 的。
+# 没有下载地址时最低版本不生效（玩家被挡住却没处下载）。每次改动在 gate.log 记一行：时间、谁、改前、改后。
+GATE_DIR="$DIR/gate"
+GATE_FILE="$GATE_DIR/gate.json"
+GATE_LOG="$DIR/gate.log"
+# 文件里的一项（min_version / update_url），没有为空。只认 ops.sh 自己写的那种单行格式。
+gate_get() {
+  [ -f "$GATE_FILE" ] || return 0
+  case "$1" in
+    min_version) sed -nE 's/.*"min_version": *([0-9]+).*/\1/p' "$GATE_FILE" | head -n1 ;;
+    update_url) sed -nE 's/.*"update_url": *"([^"]*)".*/\1/p' "$GATE_FILE" | head -n1 ;;
+  esac
+}
+# 服务端现在生效的最低版本和下载地址（健康检查的 df_min_version、df_update_url，最低版本 0 为关），一行“版本 地址”；连不上为空。
+gate_live() {
+  local h; h=$(curl --noproxy '*' -fsS --max-time 3 "http://127.0.0.1:$(port)/v1/healthz" 2>/dev/null) || return 0
+  printf '%s %s' "$(sed -nE 's/.*"df_min_version":([0-9]+).*/\1/p' <<<"$h")" "$(sed -nE 's/.*"df_update_url":"([^"]*)".*/\1/p' <<<"$h")"
+}
+gate_show() {
+  [ $# -eq 0 ] || die "用法：ops.sh gate show"
+  local live; live=$(gate_live)
+  echo "生效中：${live:-（健康检查不通）}（最低版本 0 为关）"
+  echo ".env 下限：DF_MIN_VERSION=$(envget DF_MIN_VERSION) DF_UPDATE_URL=$(envget DF_UPDATE_URL)"
+  echo "运行时文件：min_version=$(gate_get min_version) update_url=$(gate_get update_url)"
+  [ ! -f "$GATE_LOG" ] || { echo "最近的改动："; tail -n 5 "$GATE_LOG"; }
+}
+gate_set() {
+  local usage="用法：ops.sh gate min-version <版本号> [<下载地址>] --by <缩写>（版本号 0 为关；不给下载地址就沿用原来的）"
+  local version="" url="" by="" have_url=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --by) [ $# -ge 2 ] || die "$usage"; by=$2; shift 2 ;;
+      *) if [ -z "$version" ]; then version=$1; elif [ -z "$have_url" ]; then url=$1; have_url=1; else die "$usage"; fi; shift ;;
+    esac
+  done
+  [[ "$version" =~ ^(0|[1-9][0-9]{0,9})$ ]] || die "$usage"
+  [[ "$by" =~ ^[A-Za-z0-9._-]{1,32}$ ]] || die "要写 --by <缩写>（字母数字，记进 gate.log）"
+  if [ -n "$have_url" ]; then
+    # 只收简单的 https 地址：它原样进 JSON 和玩家的浏览器
+    [[ "$url" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~%/+=-]*)?$ && "${#url}" -le 512 ]] ||
+      die "下载地址要是 https:// 开头的简单地址（不带引号、空格、问号）"
+  else
+    url=$(gate_get update_url)
+  fi
+  if [ "$version" != 0 ] && [ -z "$url" ] && [ -z "$(envget DF_UPDATE_URL)" ]; then
+    die "开最低版本要有下载地址：命令里给，或 .env 写 DF_UPDATE_URL（没有地址时服务端不生效，玩家被挡住也没处下载）"
+  fi
+  local floor; floor=$(envget DF_MIN_VERSION)
+  if [[ "$floor" =~ ^[0-9]+$ ]] && [ "$version" -lt "$floor" ]; then
+    say "注意：.env 的 DF_MIN_VERSION=$floor 比 $version 高，生效的仍是 ${floor}（文件只能调高）"
+  fi
+  local before="min_version=$(gate_get min_version) update_url=$(gate_get update_url)"
+  local body="{\"min_version\": $version${url:+, \"update_url\": \"$url\"}}"
+  # 容器里的服务端用别的用户读：目录 755、文件 644（只有版本号和下载地址，不是秘密）
+  install -d -m 755 "$GATE_DIR"
+  local tmp; tmp=$(mktemp "$GATE_DIR/.gate.XXXXXX")
+  printf '%s\n' "$body" > "$tmp"; chmod 644 "$tmp"; mv "$tmp" "$GATE_FILE"
+  printf '%s\tby=%s\tfrom: %s\tto: min_version=%s update_url=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$by" "$before" "$version" "$url" >> "$GATE_LOG"
+  say "已写 ${GATE_FILE}：$body"
+  # 等服务端读到（它 2 秒内重读）；没有下载地址或低于 .env 下限时，生效值以健康检查为准
+  local want=0 want_url=${url:-$(envget DF_UPDATE_URL)}
+  if [ -n "$want_url" ]; then
+    want=$version
+    if [[ "$floor" =~ ^[0-9]+$ ]] && [ "$want" -lt "$floor" ]; then want=$floor; fi
+  fi
+  local i live=""
+  for i in $(seq 1 10); do
+    live=$(gate_live)
+    [ "$live" != "$want $want_url" ] || { say "服务端已生效：最低版本 ${want}（0 为关），下载地址 ${want_url:-无}"; return 0; }
+    sleep 1
+  done
+  die "文件已写、已记进 gate.log，但服务端 10 秒内没报出“$want ${want_url}”（健康检查报的是 ${live:-连不上}）：看 docker logs 里的 df_gate 行"
+}
+do_gate() {
+  local sub="${1:-}"; [ $# -gt 0 ] && shift
+  case "$sub" in
+    show) gate_show "$@" ;;
+    min-version) lock; gate_set "$@" ;;
+    *) die "用法：ops.sh gate show | gate min-version <版本号> [<下载地址>] --by <缩写>" ;;
+  esac
+}
+
 do_status() {
   dc ps
   curl --noproxy '*' -fsS "http://127.0.0.1:$(port)/v1/healthz" || echo "健康检查不通" >&2
@@ -466,6 +553,7 @@ case "$cmd" in
   smoke) do_smoke "$@" ;;
   city3d-claims) do_city3d_claims "$@" ;;
   voice-check) do_voice_check ;;
+  gate) do_gate "$@" ;;
   status) do_status ;;
-  *) sed -n '2,24p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,26p' "$0" >&2; exit 2 ;;
 esac

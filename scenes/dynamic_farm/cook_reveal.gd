@@ -9,6 +9,8 @@ const Glyphs = preload("res://scenes/dynamic_farm/cook_glyphs.gd")
 const KitchenCopy = preload("res://modules/dynamic_farm/kitchen_copy.gd")
 
 const OUTLINE := 6
+## The tiers' sounds (cook_minigame_fx.json sfx keys), Normal, Good, Perfect.
+const SOUNDS := ["reveal_normal", "reveal_good", "reveal_perfect"]
 
 var quality := 0
 var dish := ""
@@ -61,6 +63,8 @@ func _ready() -> void:
 	for i in quality:
 		tw.tween_property(self, "_stars", float(i + 1), float(fx.get("star_stamp_ms", 180)) / 1000.0)
 		tw.tween_interval(float(fx.get("star_gap_ms", 120)) / 1000.0)
+	# C-692 (SEN-C-690 K15–K17): the tier's sound as its word lights (Normal: the plate just settled).
+	tw.tween_callback(func(): Sfx.play(Glyphs.sound(SOUNDS[quality])))
 	tw.tween_property(_word, "modulate:a", 1.0, 0.15)
 	if quality == 2 and fx.get("perfect_rays", true):
 		tw.tween_callback(func():

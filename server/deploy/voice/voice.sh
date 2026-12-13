@@ -58,7 +58,7 @@ do_keys() {
     printf '%s\n' "DF_LIVEKIT_URL=wss://$host" "DF_LIVEKIT_ADMIN_URL=$(admin_url "$env" "$host" "$port")" \
       "DF_LIVEKIT_API_KEY=$key" "DF_LIVEKIT_API_SECRET=$secret" "DF_VOICE_NAMESPACE=$ns" > "$tmp"
     chmod 600 "$tmp"; mv "$tmp" "$DIR/private/df-$env.env"
-    say "$env：已写 $env.yaml 和 private/df-$env.env（密钥名 $key，密钥不打印）"
+    say "${env}：已写 $env.yaml 和 private/df-$env.env（密钥名 ${key}，密钥不打印）"
   done
 }
 
@@ -75,7 +75,7 @@ do_check() {
     grep -qx "DF_LIVEKIT_API_KEY=$key" "$DIR/private/df-$env.env" || die "private/df-$env.env 的密钥名和 $env.yaml 不一致"
     local host port admin; read -r host port _ <<< "$(spec "$env")"; admin=$(admin_url "$env" "$host" "$port")
     grep -qxF "DF_LIVEKIT_ADMIN_URL=$admin" "$DIR/private/df-$env.env" ||
-      die "private/df-$env.env 的 DF_LIVEKIT_ADMIN_URL 要是 $admin（见 README“测试服接语音”）"
+      die "private/df-$env.env 的 DF_LIVEKIT_ADMIN_URL 要是 ${admin}（见 README“测试服接语音”）"
     keys="$keys $key"
   done
   # shellcheck disable=SC2086
@@ -93,21 +93,21 @@ do_health() {
   done
   for env in $ENVS; do
     read -r host port tcp udp turn ns <<< "$(spec "$env")"
-    [ "$(curl --noproxy '*' -fsS -m 5 "http://127.0.0.1:$port/")" = OK ] || die "$env：127.0.0.1:$port 没回 OK"
-    [ "$(curl --noproxy '*' -fsS -m 5 "http://$PRIVATE_IP:$port/")" = OK ] || die "$env：内网 $PRIVATE_IP:$port 没回 OK"
+    [ "$(curl --noproxy '*' -fsS -m 5 "http://127.0.0.1:$port/")" = OK ] || die "${env}：127.0.0.1:$port 没回 OK"
+    [ "$(curl --noproxy '*' -fsS -m 5 "http://$PRIVATE_IP:$port/")" = OK ] || die "${env}：内网 $PRIVATE_IP:$port 没回 OK"
     # 不带凭据调管理接口：回 401 说明管理接口在内网可达、且要密钥。
     code=$(curl --noproxy '*' -sS -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' \
       "http://$PRIVATE_IP:$port/twirp/livekit.RoomService/ListRooms" || true)
-    [ "$code" = 401 ] || die "$env：内网管理接口不带凭据应回 401，实际 $code"
-    ss -Hltn "sport = :$tcp" | grep -q . || die "$env：TCP $tcp（ICE/TCP）没在听"
-    ss -Hlun "sport = :$udp" | grep -q . || die "$env：UDP $udp（ICE/UDP）没在听"
-    ss -Hlun "sport = :$turn" | grep -q . || die "$env：UDP $turn（TURN）没在听"
+    [ "$code" = 401 ] || die "${env}：内网管理接口不带凭据应回 401，实际 $code"
+    ss -Hltn "sport = :$tcp" | grep -q . || die "${env}：TCP ${tcp}（ICE/TCP）没在听"
+    ss -Hlun "sport = :$udp" | grep -q . || die "${env}：UDP ${udp}（ICE/UDP）没在听"
+    ss -Hlun "sport = :$turn" | grep -q . || die "${env}：UDP ${turn}（TURN）没在听"
     # 经本机 Caddy 走 HTTPS（核对证书已签好、信令转发通），不绕公网。
-    [ "$(curl --noproxy '*' -fsS -m 10 --resolve "$host:443:127.0.0.1" "https://$host/")" = OK ] || die "$env：https://$host/ 不通（证书没签好或转发不对，看 caddy 日志）"
+    [ "$(curl --noproxy '*' -fsS -m 10 --resolve "$host:443:127.0.0.1" "https://$host/")" = OK ] || die "${env}：https://$host/ 不通（证书没签好或转发不对，看 caddy 日志）"
     code=$(curl --noproxy '*' -sS -m 10 --resolve "$host:443:127.0.0.1" -o /dev/null -w '%{http_code}' -X POST \
       -H 'Content-Type: application/json' -d '{}' "https://$host/twirp/livekit.RoomService/ListRooms" || true)
-    [ "$code" = 404 ] || die "$env：公网域名上的管理接口应回 404，实际 $code"
-    say "$env 通过：$host（信令 $port、ICE TCP $tcp / UDP $udp、TURN UDP $turn、命名空间 $ns）"
+    [ "$code" = 404 ] || die "${env}：公网域名上的管理接口应回 404，实际 $code"
+    say "$env 通过：${host}（信令 ${port}、ICE TCP $tcp / UDP ${udp}、TURN UDP ${turn}、命名空间 ${ns}）"
   done
 }
 
