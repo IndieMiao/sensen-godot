@@ -3,8 +3,8 @@ extends SceneTree
 ## (ApiClient's transport):
 ## - unchanged: the bundled table, its version the SHA-256 of the file's bytes (the server's for the same file); a server
 ##   with the same version answers only it, nothing is downloaded or kept, every reader shows what it showed before;
-## - a number changed on the server (a carrot seed 9 → 13, the barn's blueprint 600 → 750): the new version is downloaded,
-##   kept, and every reader takes it at once (Jasmine's prices, the local judgement of a buy, the barn's blueprint, the
+## - a number changed on the server (a carrot seed 9 → 13, the barn's first price 600 → 750, SEN-C-776): the new version is
+##   downloaded, kept, and every reader takes it at once (Jasmine's prices, the local judgement of a buy, the barn's price, the
 ##   outer gathering, the pizzeria's level, the rooms, the map's miniatures); asked again, nothing is downloaded;
 ## - the next run (offline): the kept copy before any server; a copy from another package's bundle or a broken one is
 ##   dropped and the bundled table used;
@@ -62,7 +62,8 @@ func _kept() -> Variant:
 ## What the player sees and what the client judges, from the rules in use.
 func _seen() -> Dictionary:
 	var r := ParcelFarm.rules()
-	return {"seed_carrot": int(r.economy.buy_prices.seed_carrot), "barn": int(r.economy.blueprints.barn.coins),
+	# SEN-C-776: the barn's price is its first building's coins (no priced blueprint any more).
+	return {"seed_carrot": int(r.economy.buy_prices.seed_carrot), "barn": int(r.buildings.barn.coins),
 		"respawn_ms": int(Gather.rules().respawn_ms), "pizza_level": int(PizzaShop.rules().min_level),
 		"pizzeria_level": MapScript.pizzeria_level(), "room": RoomOnline.farm_room("sf-dynamic-farm-20261118-r4", "p-1"),
 		"seats": OutpostScript.room_seats(), "minis": _minis()}
@@ -114,7 +115,7 @@ func _run() -> void:
 	# ---- a number changed on the server
 	var served := _bundled()
 	served.economy.buy_prices.seed_carrot = 13.0
-	served.economy.blueprints.barn.coins = 750.0
+	served.buildings.barn.coins = 750.0
 	served.economy.gather.respawn_seconds = float(served.economy.gather.respawn_seconds) + 60.0
 	served.pizza.min_level = 3.0
 	served.online.rooms[_room_index(served)].seats = ["seat_stool_1", "seat_stool_2"]

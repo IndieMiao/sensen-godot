@@ -334,30 +334,35 @@ func _map_guide(page: Control, selector: Node, home_pick: Dictionary) -> void:
 	var claimed := {"sales": 1, "bag": {}, "blueprints_claimed": {"coop": 1}}
 	var barn := {"id": 3, "type": "barn", "model": "cow_barn", "x": 30, "y": 20, "width": 11, "depth": 6, "rotation": 0, "built_at": 1}
 	var pen := {"id": 4, "type": "sheep_pen", "model": "sheep_pen", "x": 30, "y": 30, "width": 6, "depth": 6, "rotation": 0, "built_at": 1}
+	# SEN-C-776 (final plan §9): no first-sale coop blueprint; the coop from the start, then Lv2, then its hens; the barn's
+	# blueprint free from Lv3 and its coins, Timber and Stone; the pen's from Lv5.
+	var lv2 := claimed.merged({"buildings": [coop], "level": 2}, true)
 	var lines := [[{}, "Tap Washington Square to sell your carrot."],
-		# SEN-C-754 (R6): the coop's blueprint waits for farm Lv2; Lv2 asks for crops (5 carrots, 5 wheat).
-		[{"sales": 1, "bag": {}}, "Enter my farm and grow crops for your upgrade."],
-		[{"sales": 1, "bag": {}, "level": 2}, "Tap Washington Square to get your coop blueprint."],
-		[claimed.merged({"bag": {"blueprint_coop": 1}}, true), page.PICK_HOME],
-		[claimed.merged({"buildings": [coop]}, true), "Tap Washington Square to buy Carrot Seeds."],
-		[claimed.merged({"buildings": [coop], "bag": {"crop_carrot": 1}}, true), page.PICK_HOME],
-		[claimed.merged({"buildings": [coop], "drop_seq": 1, "bag": {"egg": 1}}, true), "Tap Washington Square to sell your egg."],
-		[claimed.merged({"buildings": [coop], "drop_seq": 1}, true), "Enter my farm and grow crops for your upgrade."],
-		[claimed.merged({"buildings": [coop], "drop_seq": 1, "bag": {"crop_carrot": 5, "crop_wheat": 5}, "coins": 95}, true), "Enter my farm and grow carrots to sell."],
-		[claimed.merged({"buildings": [coop], "drop_seq": 1, "bag": {"crop_carrot": 7, "crop_wheat": 5}, "coins": 95}, true), "Tap Washington Square to sell farm goods."],
-		[claimed.merged({"buildings": [coop], "drop_seq": 1, "bag": {"crop_carrot": 5, "crop_wheat": 5}, "coins": 100}, true), "Tap Washington Square to upgrade your farm."],
-		[claimed.merged({"buildings": [coop], "drop_seq": 1, "level": 2}, true), "Tap Washington Square to deliver a request at the Request Board."],
-		# C-190: 0.4.6 past the upgrade: the barn's coins and blueprint, its Timber and Stone; the sheep pen's requests, Lv3, coins.
-		[claimed.merged({"buildings": [coop], "drop_seq": 1, "level": 2, "requests_done": 1, "coins": 599}, true), "Tap Washington Square to deliver requests and sell."],
-		[claimed.merged({"buildings": [coop], "drop_seq": 1, "level": 2, "requests_done": 1, "coins": 600}, true), "Tap Washington Square to buy the Barn Blueprint."],
-		[claimed.merged({"buildings": [coop], "drop_seq": 1, "level": 2, "requests_done": 1, "bag": {"blueprint_barn": 1}}, true), "Enter my farm and gather Timber and Stone."],
-		[claimed.merged({"buildings": [coop], "drop_seq": 1, "level": 2, "requests_done": 1, "bag": {"blueprint_barn": 1, "wood": 20, "stone": 10}}, true), page.PICK_HOME],
-		[claimed.merged({"buildings": [coop, barn], "drop_seq": 1, "level": 2, "requests_done": 1}, true), "Tap Washington Square to deliver requests at the Request Board."],
-		# SEN-C-754: Lv3 asks for eggs and fish, not Timber and Stone: nothing to name.
-		[claimed.merged({"buildings": [coop, barn], "drop_seq": 1, "level": 2, "requests_done": 15}, true), page.PICK_HOME],
-		[claimed.merged({"buildings": [coop, barn], "drop_seq": 1, "level": 3, "requests_done": 15, "coins": 1199}, true), "Tap Washington Square to deliver requests and sell."],
-		[claimed.merged({"buildings": [coop, barn], "drop_seq": 1, "level": 3, "requests_done": 15, "coins": 1200}, true), "Tap Washington Square to buy the Sheep Pen Blueprint."],
-		[claimed.merged({"buildings": [coop, barn, pen], "drop_seq": 1, "level": 3, "requests_done": 15}, true), page.PICK_HOME]]
+		[{"sales": 1, "bag": {}}, page.PICK_HOME],
+		[{"sales": 1, "bag": {}, "level": 2}, page.PICK_HOME],
+		[claimed.merged({"buildings": [coop]}, true), "Enter my farm and grow crops for your upgrade."],
+		[claimed.merged({"buildings": [coop], "bag": {"crop_carrot": 5, "crop_wheat": 5}, "coins": 95}, true), "Enter my farm and grow carrots to sell."],
+		[claimed.merged({"buildings": [coop], "bag": {"crop_carrot": 7, "crop_wheat": 5}, "coins": 95}, true), "Tap Washington Square to sell farm goods."],
+		[claimed.merged({"buildings": [coop], "bag": {"crop_carrot": 5, "crop_wheat": 5}, "coins": 100}, true), "Tap Washington Square to upgrade your farm."],
+		[claimed.merged({"buildings": [coop.merged({"animals": []})], "bag": {"crop_carrot": 5, "crop_wheat": 5}, "coins": 100}, true),
+			"Tap Washington Square to upgrade your farm."],
+		[lv2, "Tap Washington Square to buy Carrot Seeds."],
+		[lv2.merged({"bag": {"crop_carrot": 1}}, true), page.PICK_HOME],
+		[lv2.merged({"drop_seq": 1, "bag": {"egg": 1}}, true), "Tap Washington Square to sell your egg."],
+		[lv2.merged({"drop_seq": 1}, true), "Tap Washington Square to deliver a request at the Request Board."],
+		# Lv3 asks for eggs and fish (SEN-C-754): nothing to name off the parcel.
+		[lv2.merged({"drop_seq": 1, "requests_done": 1, "coins": 599}, true), page.PICK_HOME],
+		[lv2.merged({"drop_seq": 1, "level": 3, "requests_done": 1}, true), "Tap Washington Square for the Barn Blueprint."],
+		[lv2.merged({"drop_seq": 1, "level": 3, "requests_done": 1, "blueprints_claimed": {"barn": 1}}, true), "Enter my farm and gather Timber and Stone."],
+		[lv2.merged({"drop_seq": 1, "level": 3, "requests_done": 1, "blueprints_claimed": {"barn": 1}, "bag": {"wood": 20, "stone": 10}, "coins": 599}, true),
+			"Tap Washington Square to deliver requests and sell."],
+		[lv2.merged({"drop_seq": 1, "level": 3, "requests_done": 1, "blueprints_claimed": {"barn": 1}, "bag": {"wood": 20, "stone": 10}, "coins": 600}, true),
+			page.PICK_HOME],
+		[lv2.merged({"buildings": [coop, barn], "drop_seq": 1, "level": 3, "requests_done": 1}, true), "Enter my farm and grow crops for your upgrade."],
+		[lv2.merged({"buildings": [coop, barn], "drop_seq": 1, "level": 5, "requests_done": 1}, true), "Tap Washington Square for the Sheep Pen Blueprint."],
+		[lv2.merged({"buildings": [coop, barn], "drop_seq": 1, "level": 5, "requests_done": 1, "blueprints_claimed": {"sheep_pen": 1},
+			"bag": {"wood": 15, "stone": 15}, "coins": 1199}, true), "Tap Washington Square to deliver requests and sell."],
+		[lv2.merged({"buildings": [coop, barn, pen], "drop_seq": 1, "level": 5, "requests_done": 1}, true), page.PICK_HOME]]
 	for row: Array in lines:
 		var save: Dictionary = carrot.duplicate(true)
 		save.merge(row[0], true)
@@ -368,7 +373,7 @@ func _map_guide(page: Control, selector: Node, home_pick: Dictionary) -> void:
 	# dry for the well): the parcel would ask for Harvest / the well first, the map still sends the player to sell.
 	var sell_line := "Tap Washington Square to sell your carrot."
 	for ground: Array in [[{"crop": "crop_carrot", "planted_at": 1, "ripe_at": 2, "watered_at": 1}, {}, "a carrot ripe in the ground"],
-			[{"crop": "crop_carrot", "planted_at": 1, "ripe_at": Farm.NEVER, "watered_at": null}, {"blueprint_well": 1}, "a dry carrot and a well blueprint"]]:
+			[{"crop": "crop_carrot", "planted_at": 1, "ripe_at": Farm.NEVER, "watered_at": null}, {}, "a dry carrot (the well's blueprint from the start, SEN-C-776)"]]:
 		var save: Dictionary = carrot.duplicate(true)
 		save.tilled = ["10,10"]
 		save.crops = {"10,10": ground[0]}
@@ -382,7 +387,7 @@ func _map_guide(page: Control, selector: Node, home_pick: Dictionary) -> void:
 	# from this device's now is laid already when the server is two hours ahead.
 	var device_now := int(Time.get_unix_time_from_system() * 1000.0)
 	var egg_save: Dictionary = carrot.duplicate(true)
-	egg_save.merge(claimed.merged({"buildings": [coop], "drop_seq": 1, "bag": {"egg": 1},
+	egg_save.merge(claimed.merged({"buildings": [coop], "level": 2, "drop_seq": 1, "bag": {"egg": 1},
 		"drops": [{"id": 1, "item": "egg", "amount": 1, "building": 2, "animal": 0, "spot": 0, "ready_at": device_now + 3600000}]}, true), true)
 	page.home_farm = Farm.normalize(egg_save)
 	page._render()

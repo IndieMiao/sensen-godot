@@ -441,7 +441,7 @@ func _bag_fits(router: Node, store: RefCounted) -> void:
 	for i in 2: await process_frame
 
 ## C-353 (SEN-C-294 R2, owner SEN-Q-462, as C-302's farm bag): blueprints in the bag (a well that could be placed, a barn
-## short of Timber), materials and a crop. The Bag end opens the bag on Items: the farm's hero, `Items · Blueprints` tabs
+## short of Timber; SEN-C-776: read as kept, with the coop's kept from the start), materials and a crop. The Bag end opens the bag on Items: the farm's hero, `Items · Blueprints` tabs
 ## in the tag's place, no dot; the slots without the blueprints. Blueprints: the farm's book page, the well's key greyed
 ## `Place outdoors`, the barn's too (C-704: a gate before its Timber gap, which its amber tile shows), no Arrange; a tap on a grey key places nothing (it only shakes).
 ## Items again, Back closes the bag. The quick bar is the Bag end alone, without the blueprint disc.
@@ -500,7 +500,8 @@ func _bag_tabs(router: Node, store: RefCounted) -> void:
 		and not bag.scroll_box().visible and not room._bag_line.visible and not room._eat.visible,
 		"Blueprints: the book's page instead of the slots")
 	var types: Array = page.entries.map(func(e): return e.type)
-	_check(types == ["barn", "well"], "the farm's cards in the rules' order (%s)" % [types])
+	# SEN-C-776: the bag's blueprints read as kept (the barn's claimed); the coop's is kept from the start, so it is listed too.
+	_check(types == ["coop", "barn", "well"], "the farm's cards in the rules' order (%s)" % [types])
 	var well: UiCommandButton = page.keys.get("well")
 	var barn: UiCommandButton = page.keys.get("barn")
 	_check(well != null and well.reason == "Place outdoors", "the well, placeable on the farm: Place outdoors (%s)" % (well.reason if well else "none"))
@@ -512,7 +513,7 @@ func _bag_tabs(router: Node, store: RefCounted) -> void:
 		"the barn: Place outdoors, its Oak Timber tile amber (%s)" % (barn.reason if barn else "none"))
 	var barn_entry: Dictionary = page.entries.filter(func(e): return e.type == "barn")[0]
 	var materials: Array = barn_entry.materials.map(func(m): return m.name)
-	_check(materials == ["Oak Timber", "Stone"] and room.item_name("stone") == "Stone",
+	_check(materials == ["Coins", "Oak Timber", "Stone"] and room.item_name("stone") == "Stone",
 		"C-358: the barn's materials by the farm's table, the rest as the farm names them (%s)" % [materials])
 	_check(page.arrange_key == null, "no Arrange indoors")
 	var asked := []

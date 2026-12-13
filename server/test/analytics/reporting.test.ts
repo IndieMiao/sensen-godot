@@ -19,10 +19,10 @@ const content = loadContent(DEFAULT_CONTENT_DIR);
 const CV = contentVersion(DEFAULT_CONTENT_DIR);
 const ROOT = path.resolve(DEFAULT_CONTENT_DIR, '..', '..', '..');
 const base = loadParcelRules(DEFAULT_CONTENT_DIR);
-/** 好卖一次：让开局赠送的胡萝卜种子也能卖，卖一次就够领鸡舍蓝图。 */
-// SEN-C-754: the coop's blueprint waits for farm Lv2 in the shipped rules; this Lv1 flow claims it after a sale as before.
+/** 好卖一次：让开局赠送的胡萝卜种子也能卖。 */
+// SEN-C-776: the barn's blueprint waits for farm Lv3 in the shipped rules (the coop's comes from the start); this Lv1 flow claims it.
 const rules = { ...base, economy: { ...base.economy, sell_prices: { ...base.economy.sell_prices, seed_carrot: 3 },
-  blueprints: { ...base.economy.blueprints, coop: { ...base.economy.blueprints.coop, min_level: 1 } } } };
+  blueprints: { ...base.economy.blueprints, barn: { min_level: 1 } } } };
 const DATASET = 'sf-dynamic-farm-20261118-r4';
 const PARCEL = { parcel_id: 'p-3512001', center: [-122.4194, 37.7749] };
 const T0 = Date.UTC(2026, 10, 27, 4);
@@ -72,7 +72,7 @@ async function play(app: FastifyInstance): Promise<string> {
   expect((await app.inject({ method: 'POST', url: '/v1/parcels/mine/enter', headers: bearer(token), remoteAddress: IP })).json().granted).toBe(true);
   expect((await app.inject({ method: 'POST', url: '/v1/parcels/mine/enter', headers: bearer(token), remoteAddress: IP })).json().granted).toBe(false);
   expect((await command(app, token, 1, [{ type: 'till', cell: '1,1' }, { type: 'till', cell: '2,1' }, { type: 'sell', item: 'seed_carrot', count: 2 },
-    { type: 'claim_blueprint', blueprint: 'coop' }])).statusCode).toBe(200);
+    { type: 'claim_blueprint', blueprint: 'barn' }])).statusCode).toBe(200);
   const refused = await command(app, token, 2, [{ type: 'till', cell: '3,1' }, { type: 'sell', item: 'blueprint_cottage', count: 1 }]);
   expect(refused.json()).toMatchObject({ code: 'NOT_SELLABLE', index: 1 });
   expect((await command(app, token, 1, [{ type: 'till', cell: '3,1' }])).statusCode).toBe(409);
@@ -132,7 +132,7 @@ describe('analytics in the routes (C-203)', () => {
       { event: 'farm_command', distinct_id: userId, ...sf, command: 'sell', count: 1, outcome: 'applied' },
       { event: 'farm_command', distinct_id: userId, ...sf, command: 'claim_blueprint', count: 1, outcome: 'applied' },
       { event: 'market_sell', distinct_id: userId, ...sf, item: 'seed_carrot', count: 2, coins: 6 },
-      { event: 'blueprint_claimed', distinct_id: userId, ...sf, blueprint: 'coop', item: 'blueprint_coop' },
+      { event: 'blueprint_claimed', distinct_id: userId, ...sf, blueprint: 'barn', item: 'blueprint_barn' },
       { event: 'farm_command', distinct_id: userId, ...sf, command: 'sell', count: 1, outcome: 'rejected', reject_code: 'NOT_SELLABLE' },
       { event: 'farm_command', distinct_id: userId, ...sf, command: 'till', count: 1, outcome: 'version_conflict' },
     ]);

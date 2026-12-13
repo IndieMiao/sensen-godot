@@ -12,7 +12,8 @@
     "crops": {},
     "bag": {
      "hoe_starter": 1,
-     "blueprint_cottage": 1
+     "wood": 10,
+     "stone": 8
     },
     "welcomed_at": 1795406400000,
     "coins": 0,
@@ -32,7 +33,20 @@
      "bonus_today": 0
     },
     "requests_done": 0,
-    "seed_aid_day": null
+    "seed_aid_day": null,
+    "kitchen": {
+     "pots": [],
+     "upgrades": {},
+     "cook_seq": 0,
+     "meals": {
+      "day": null,
+      "energy": 0,
+      "eaten": {}
+     },
+     "cabinet": {},
+     "cooked": 0,
+     "cooked_at": null
+    }
    },
    "now": 1795406401000,
    "commands": [
@@ -44,7 +58,8 @@
     "ok": true,
     "bag": {
      "hoe_starter": 1,
-     "blueprint_cottage": 1,
+     "wood": 10,
+     "stone": 8,
      "seed_carrot": 3
     },
     "coins": 0,
@@ -62,7 +77,8 @@
     "crops": {},
     "bag": {
      "hoe_starter": 1,
-     "blueprint_cottage": 1
+     "wood": 10,
+     "stone": 8
     },
     "welcomed_at": 1795406400000,
     "coins": 0,
@@ -108,6 +124,19 @@
     },
     "requests_done": 0,
     "seed_aid_day": "2026-11-22",
+    "kitchen": {
+     "pots": [],
+     "upgrades": {},
+     "cook_seq": 0,
+     "meals": {
+      "day": null,
+      "energy": 0,
+      "eaten": {}
+     },
+     "cabinet": {},
+     "cooked": 0,
+     "cooked_at": null
+    },
     "energy": {
      "value": 200,
      "at": 1795406400000,
@@ -140,7 +169,8 @@
     "crops": {},
     "bag": {
      "hoe_starter": 1,
-     "blueprint_cottage": 1
+     "wood": 10,
+     "stone": 8
     },
     "welcomed_at": 1795406400000,
     "coins": 0,
@@ -160,7 +190,20 @@
      "bonus_today": 0
     },
     "requests_done": 0,
-    "seed_aid_day": null
+    "seed_aid_day": null,
+    "kitchen": {
+     "pots": [],
+     "upgrades": {},
+     "cook_seq": 0,
+     "meals": {
+      "day": null,
+      "energy": 0,
+      "eaten": {}
+     },
+     "cabinet": {},
+     "cooked": 0,
+     "cooked_at": null
+    }
    },
    "now": 1795406400000,
    "commands": [
@@ -191,7 +234,8 @@
     "crops": {},
     "bag": {
      "hoe_starter": 1,
-     "blueprint_cottage": 1
+     "wood": 10,
+     "stone": 8
     },
     "welcomed_at": 1795406400000,
     "coins": 0,
@@ -237,6 +281,19 @@
     },
     "requests_done": 0,
     "seed_aid_day": "2026-11-22",
+    "kitchen": {
+     "pots": [],
+     "upgrades": {},
+     "cook_seq": 0,
+     "meals": {
+      "day": null,
+      "energy": 0,
+      "eaten": {}
+     },
+     "cabinet": {},
+     "cooked": 0,
+     "cooked_at": null
+    },
     "energy": {
      "value": 200,
      "at": 1795406400000,
@@ -269,7 +326,8 @@
     "crops": {},
     "bag": {
      "hoe_starter": 1,
-     "blueprint_cottage": 1
+     "wood": 10,
+     "stone": 8
     },
     "welcomed_at": 1795406400000,
     "coins": 0,
@@ -315,6 +373,19 @@
     },
     "requests_done": 0,
     "seed_aid_day": "2026-11-22",
+    "kitchen": {
+     "pots": [],
+     "upgrades": {},
+     "cook_seq": 0,
+     "meals": {
+      "day": null,
+      "energy": 0,
+      "eaten": {}
+     },
+     "cabinet": {},
+     "cooked": 0,
+     "cooked_at": null
+    },
     "energy": {
      "value": 200,
      "at": 1795406400000,
@@ -331,7 +402,8 @@
     "ok": true,
     "bag": {
      "hoe_starter": 1,
-     "blueprint_cottage": 1,
+     "wood": 10,
+     "stone": 8,
      "seed_carrot": 3
     },
     "coins": 0,
@@ -349,7 +421,8 @@
     "crops": {},
     "bag": {
      "hoe_starter": 1,
-     "blueprint_cottage": 1
+     "wood": 10,
+     "stone": 8
     },
     "welcomed_at": 1795406400000,
     "coins": 8,
@@ -369,7 +442,20 @@
      "bonus_today": 0
     },
     "requests_done": 0,
-    "seed_aid_day": null
+    "seed_aid_day": null,
+    "kitchen": {
+     "pots": [],
+     "upgrades": {},
+     "cook_seq": 0,
+     "meals": {
+      "day": null,
+      "energy": 0,
+      "eaten": {}
+     },
+     "cabinet": {},
+     "cooked": 0,
+     "cooked_at": null
+    }
    },
    "now": 1795406400000,
    "commands": [
@@ -381,7 +467,8 @@
     "ok": true,
     "bag": {
      "hoe_starter": 1,
-     "blueprint_cottage": 1,
+     "wood": 10,
+     "stone": 8,
      "seed_carrot": 3
     },
     "coins": 8,
@@ -399,7 +486,8 @@
     "crops": {},
     "bag": {
      "hoe_starter": 1,
-     "blueprint_cottage": 1
+     "wood": 10,
+     "stone": 8
     },
     "welcomed_at": 1795406400000,
     "coins": 9,
@@ -419,7 +507,20 @@
      "bonus_today": 0
     },
     "requests_done": 0,
-    "seed_aid_day": null
+    "seed_aid_day": null,
+    "kitchen": {
+     "pots": [],
+     "upgrades": {},
+     "cook_seq": 0,
+     "meals": {
+      "day": null,
+      "energy": 0,
+      "eaten": {}
+     },
+     "cabinet": {},
+     "cooked": 0,
+     "cooked_at": null
+    }
    },
    "now": 1795406400000,
    "commands": [
@@ -469,7 +570,20 @@
      "bonus_today": 0
     },
     "requests_done": 0,
-    "seed_aid_day": null
+    "seed_aid_day": null,
+    "kitchen": {
+     "pots": [],
+     "upgrades": {},
+     "cook_seq": 0,
+     "meals": {
+      "day": null,
+      "energy": 0,
+      "eaten": {}
+     },
+     "cabinet": {},
+     "cooked": 0,
+     "cooked_at": null
+    }
    },
    "now": 1795406400000,
    "commands": [
@@ -518,7 +632,20 @@
      "bonus_today": 0
     },
     "requests_done": 0,
-    "seed_aid_day": null
+    "seed_aid_day": null,
+    "kitchen": {
+     "pots": [],
+     "upgrades": {},
+     "cook_seq": 0,
+     "meals": {
+      "day": null,
+      "energy": 0,
+      "eaten": {}
+     },
+     "cabinet": {},
+     "cooked": 0,
+     "cooked_at": null
+    }
    },
    "now": 1795406400000,
    "commands": [
@@ -556,7 +683,8 @@
     },
     "bag": {
      "hoe_starter": 1,
-     "blueprint_cottage": 1
+     "wood": 10,
+     "stone": 8
     },
     "welcomed_at": 1795406400000,
     "coins": 0,
@@ -576,7 +704,20 @@
      "bonus_today": 0
     },
     "requests_done": 0,
-    "seed_aid_day": null
+    "seed_aid_day": null,
+    "kitchen": {
+     "pots": [],
+     "upgrades": {},
+     "cook_seq": 0,
+     "meals": {
+      "day": null,
+      "energy": 0,
+      "eaten": {}
+     },
+     "cabinet": {},
+     "cooked": 0,
+     "cooked_at": null
+    }
    },
    "now": 1795406401000,
    "commands": [
@@ -614,7 +755,8 @@
     },
     "bag": {
      "hoe_starter": 1,
-     "blueprint_cottage": 1
+     "wood": 10,
+     "stone": 8
     },
     "welcomed_at": 1795406400000,
     "coins": 0,
@@ -634,7 +776,20 @@
      "bonus_today": 0
     },
     "requests_done": 0,
-    "seed_aid_day": null
+    "seed_aid_day": null,
+    "kitchen": {
+     "pots": [],
+     "upgrades": {},
+     "cook_seq": 0,
+     "meals": {
+      "day": null,
+      "energy": 0,
+      "eaten": {}
+     },
+     "cabinet": {},
+     "cooked": 0,
+     "cooked_at": null
+    }
    },
    "now": 1795406401000,
    "commands": [
@@ -685,7 +840,20 @@
      "bonus_today": 0
     },
     "requests_done": 0,
-    "seed_aid_day": null
+    "seed_aid_day": null,
+    "kitchen": {
+     "pots": [],
+     "upgrades": {},
+     "cook_seq": 0,
+     "meals": {
+      "day": null,
+      "energy": 0,
+      "eaten": {}
+     },
+     "cabinet": {},
+     "cooked": 0,
+     "cooked_at": null
+    }
    },
    "now": 1795406400000,
    "commands": [
@@ -717,56 +885,8 @@
     "crops": {},
     "bag": {
      "hoe_starter": 1,
-     "blueprint_cottage": 1
-    },
-    "welcomed_at": 1795406400000,
-    "coins": 0,
-    "sales": 0,
-    "gathered": {},
-    "blueprints_claimed": {},
-    "drops": [],
-    "drop_seq": 0,
-    "pail_water": 0,
-    "grants": {},
-    "level": 1,
-    "board": {
-     "slots": [],
-     "seq": 0,
-     "day": null,
-     "done_today": 0,
-     "bonus_today": 0
-    },
-    "requests_done": 0
-   },
-   "now": 1795406400000,
-   "commands": [
-    {
-     "type": "claim_seed_aid"
-    }
-   ],
-   "expect": {
-    "ok": true,
-    "bag": {
-     "hoe_starter": 1,
-     "blueprint_cottage": 1,
-     "seed_carrot": 3
-    },
-    "coins": 0,
-    "seed_aid_day": "2026-11-22"
-   }
-  },
-  {
-   "name": "an unreadable seed_aid_day reads as never given",
-   "farm": {
-    "v": 1,
-    "buildings": [],
-    "house": null,
-    "cleared": [],
-    "tilled": [],
-    "crops": {},
-    "bag": {
-     "hoe_starter": 1,
-     "blueprint_cottage": 1
+     "wood": 10,
+     "stone": 8
     },
     "welcomed_at": 1795406400000,
     "coins": 0,
@@ -786,7 +906,19 @@
      "bonus_today": 0
     },
     "requests_done": 0,
-    "seed_aid_day": "yesterday"
+    "kitchen": {
+     "pots": [],
+     "upgrades": {},
+     "cook_seq": 0,
+     "meals": {
+      "day": null,
+      "energy": 0,
+      "eaten": {}
+     },
+     "cabinet": {},
+     "cooked": 0,
+     "cooked_at": null
+    }
    },
    "now": 1795406400000,
    "commands": [
@@ -798,7 +930,73 @@
     "ok": true,
     "bag": {
      "hoe_starter": 1,
-     "blueprint_cottage": 1,
+     "wood": 10,
+     "stone": 8,
+     "seed_carrot": 3
+    },
+    "coins": 0,
+    "seed_aid_day": "2026-11-22"
+   }
+  },
+  {
+   "name": "an unreadable seed_aid_day reads as never given",
+   "farm": {
+    "v": 1,
+    "buildings": [],
+    "house": null,
+    "cleared": [],
+    "tilled": [],
+    "crops": {},
+    "bag": {
+     "hoe_starter": 1,
+     "wood": 10,
+     "stone": 8
+    },
+    "welcomed_at": 1795406400000,
+    "coins": 0,
+    "sales": 0,
+    "gathered": {},
+    "blueprints_claimed": {},
+    "drops": [],
+    "drop_seq": 0,
+    "pail_water": 0,
+    "grants": {},
+    "level": 1,
+    "board": {
+     "slots": [],
+     "seq": 0,
+     "day": null,
+     "done_today": 0,
+     "bonus_today": 0
+    },
+    "requests_done": 0,
+    "seed_aid_day": "yesterday",
+    "kitchen": {
+     "pots": [],
+     "upgrades": {},
+     "cook_seq": 0,
+     "meals": {
+      "day": null,
+      "energy": 0,
+      "eaten": {}
+     },
+     "cabinet": {},
+     "cooked": 0,
+     "cooked_at": null
+    }
+   },
+   "now": 1795406400000,
+   "commands": [
+    {
+     "type": "claim_seed_aid"
+    }
+   ],
+   "expect": {
+    "ok": true,
+    "bag": {
+     "hoe_starter": 1,
+     "wood": 10,
+     "stone": 8,
      "seed_carrot": 3
     },
     "coins": 0,

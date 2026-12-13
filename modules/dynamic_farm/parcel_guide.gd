@@ -155,7 +155,9 @@ static func step_past_water(farm: Dictionary, now_ms: int) -> String:
 	var crops: Dictionary = farm.get("crops", {})
 	var rules := ParcelFarm.rules()
 	match stage(farm, now_ms):
-		"build": return "build" if ParcelFarm.blueprint_owned(rules, farm, ParcelFarm.HOME_BUILDING) else ""
+		# SEN-C-776: the cottage's blueprint is kept from the start; before the first entry (V-2206: no blueprint in the bag
+		# then) the farm has not been visited, so the guide has no line yet and the map's stands in.
+		"build": return "build" if farm.get("welcomed_at") != null and ParcelFarm.blueprint_owned(rules, farm, ParcelFarm.HOME_BUILDING) else ""
 		"well": return "well"
 		"sell": return "sell"
 		"coop": return "coop" if ParcelFarm.blueprint_owned(rules, farm, COOP) else ""
