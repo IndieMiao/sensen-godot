@@ -9,7 +9,8 @@ extends "res://scenes/dynamic_farm/parcel_outpost.gd"
 ## every room is (P0Room.ROOM_PITCH_DEG) and framed on the keeper and the counter (frame_all).
 ## A tap on the pizzaiolo or the order counter walks to the order point in front of it and opens his greeting
 ## (pizzeria_greeting.gd; LOCK-16 增补 Q-698: the same NPC card, one primary key `Work`, no counter drawer). Work asks
-## for the shift: `work_requested`, and WORK_SCENE (SEN-C-439's pizza_shift.tscn) over the room.
+## for the shift: `work_requested`, and WORK_SCENE (SEN-C-439's pizza_shift.tscn) over the room. SEN-C-774: the
+## greeting's Short shift key opens the same page with `short` (its Open shop takes the short shift's Energy).
 ## Alone: the pizzeria has no room on the server yet (parcels/online.ts knows `df-pier` and `df-post` only), so no
 ## other players, people pill, Block / Report or seat; the player's own emotes stay as in the post's offline room.
 ## SEN-C-781 (C-748 final §13): the shop looks the recipe codex earned (a neon sign, patio seats, a stone oven, a menu
@@ -147,11 +148,14 @@ func open_town(_who: String) -> void:
 	town = Greeting.open(_town_root)
 	town.closed.connect(_town_closed.bind(town))
 	town.work_requested.connect(start_work)
+	town.short_requested.connect(start_work.bind(true))
 
-## Work: the shift starts (SEN-C-439's page over the room).
-func start_work() -> void:
+## Work: the shift starts (SEN-C-439's page over the room); Short shift (SEN-C-774): the same page, short.
+func start_work(short := false) -> void:
 	work_requested.emit()
 	if not ResourceLoader.exists(WORK_SCENE): return
 	var router := get_node_or_null("/root/AppRouter")
 	if router != null and router.has_method("open_instance"):
-		router.open_instance(WORK_SCENE, {"store": store, "parcel_id": parcel_id, "client": online_client})
+		var args := {"store": store, "parcel_id": parcel_id, "client": online_client}
+		if short: args.short = true
+		router.open_instance(WORK_SCENE, args)

@@ -556,6 +556,34 @@ describe('屏蔽拆队，禁语音和举报生效', () => {
     expect(await say(b, 'me?')).toEqual({ t: 'say_result', ok: false, code: 'AGE_GATE' });
   });
 
+  it('SEN-C-785：经 /v1/parcels/age 答成“没过”时房间那边查年龄出错：语音照样离队、收回语音证（两个钩子各自出错）', async () => {
+    const port = await real();
+    const ann = await account('Ann'), ben = await account('Ben'), cat = await account('Cat');
+    await befriend(ann, ben);
+    await befriend(ann, cat);
+    await social(port, ben.token);
+    await social(port, cat.token);
+    await team(ann, [ben, cat]);
+    // Ben 连着开着频道的房间：房间的钩子要查他的年龄
+    const pier = config.rooms.find(r => r.chat)!.id;
+    const ws = new WebSocket(`ws://127.0.0.1:${port}${ONLINE_PATH}`, { headers: { authorization: `Bearer ${ben.token}` } });
+    sockets.push(ws);
+    const c: Client = { ws, json: [] };
+    ws.on('message', (data, binary) => { if (!binary) c.json.push(JSON.parse(String(data))); });
+    await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
+    ws.send(JSON.stringify({ t: 'join', outpost: pier, chat: 1 }));
+    expect(await until(() => c.json.find(m => m.t === 'joined'))).toMatchObject({ chat: true });
+    const get = ages.get.bind(ages);
+    const asked: string[] = [];
+    ages.get = async player => { asked.push(player); throw new Error('db down'); };
+    expect(await post(ben, AGE_PATH, { ok: false })).toEqual({ status: 200, ok: true, age_ok: false });
+    expect(asked).toContain(ben.player);   // 房间的钩子确实查了、出错了
+    ages.get = get;
+    expect((await call(ann, 'GET', VOICE_PATHS.team)).json().team.members.map((m: { handle: string }) => m.handle).sort())
+      .toEqual([ann.handle, cat.handle].sort());
+    expect((await call(ben, 'GET', VOICE_PATHS.team)).json()).toMatchObject({ team: null, age_ok: false });
+  });
+
   it('SEN-C-720：经 /v1/parcels/age 答的和语音读的是同一份；在那里改成没过也离队，语音的 status 跟着变', async () => {
     const port = await real();
     const ann = await account('Ann'), ben = await account('Ben'), cat = await account('Cat', { age: null });

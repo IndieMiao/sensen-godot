@@ -171,6 +171,8 @@ const LINES := {
 }
 
 var store: RefCounted
+## SEN-C-774: opened from the greeting's Short shift key.
+var short := false
 var parcel_id := ""
 var farm := {}
 var farm_version := -1
@@ -326,6 +328,16 @@ var _carry_tween: Tween
 func setup(args: Dictionary) -> void:
 	store = args.get("store") as RefCounted
 	parcel_id = str(args.get("parcel_id", ""))
+	short = args.get("short", false) == true
+
+## SEN-C-774: this page came from the greeting's Short shift key: Open shop opens the 3-customer short shift at its
+## Energy (rules `pizza.short_shift`); without one in the rules, a full shift as from Work.
+func short_open() -> bool:
+	return short and not Shop.short_shift(rules).is_empty()
+
+## What Open shop takes here (SEN-C-774): 40, or the short shift's 24.
+func open_cost() -> int:
+	return Shop.open_cost(rules, short_open())
 
 func _ready() -> void:
 	name = "PizzaShift"
@@ -924,7 +936,7 @@ func _refresh_energy() -> void:
 	energy_chip.visible = not e.is_empty()
 	if e.is_empty(): return
 	var regen := "Full" if e.next_in == null else "+1 in " + P0Logic.duration(float(e.next_in))
-	energy_chip.show_energy(int(e.value), int(e.max), regen, int(rules.get("open_energy", 0)))
+	energy_chip.show_energy(int(e.value), int(e.max), regen, open_cost())
 	energy_chip.size = energy_chip.get_combined_minimum_size()
 
 ## The save's Energy now, settled on a copy (the pier's and the farm's way): {value, max, next_in}; {} unread.
@@ -1024,7 +1036,7 @@ func _show_counter_empty() -> void:
 	ticket.visible = true
 	_set_step_dot()
 	steps_view.current = -1
-	var counter_tools: Array = [{"id": "open", "art": Art.art("bell"), "text": LINES.open, "energy": int(rules.get("open_energy", 0)),
+	var counter_tools: Array = [{"id": "open", "art": Art.art("bell"), "text": LINES.open, "energy": open_cost(),
 		"recommended": true}]
 	# SEN-C-753: the recipe book on the counter (SEN-C-745: its entry is the counter's book and the shift's summary).
 	if not rules.get("recipes", {}).is_empty():
@@ -1066,7 +1078,8 @@ func _clear_extras() -> void:
 	_carry = ""
 	if _trail != null: _trail.visible = false
 
-## Open shop (SEN-Q-763): one `pizza_open`, the shift's 40 Energy taken once, its first customer in; short of the
+## Open shop (SEN-Q-763): one `pizza_open`, the shift's 40 Energy taken once (SEN-C-774: from Short shift, `short` and
+## the short shift's 24 for its 3 customers), its first customer in; short of the
 ## Energy, the Energy card and nothing sent. Safe to press again (C-435 §2.3): a lost answer is read back before anything
 ## is sent again, and a shift already open (another device, a stale screen) is continued, not paid for twice.
 func open_shop() -> void:
@@ -1087,14 +1100,14 @@ func open_shop() -> void:
 			_route(true)
 			return
 	var e := energy_now()
-	var cost := int(rules.get("open_energy", 0))
+	var cost := open_cost()
 	if not e.is_empty() and int(e.value) < cost:
 		busy = false
 		_open_text()
 		open_energy_card(cost)
 		return
 	for attempt in 2:
-		r = await send([{"type": "pizza_open"}])
+		r = await send([{"type": "pizza_open", "short": true} if short_open() else {"type": "pizza_open"}])
 		if not is_inside_tree(): return
 		if str(r.get("code", "")) != "VERSION_CONFLICT" or not Shop.order_of(farm).is_empty(): break
 	busy = false
