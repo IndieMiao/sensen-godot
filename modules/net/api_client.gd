@@ -37,6 +37,25 @@ var transport: Callable
 ## longer good (the account signed in on another device). Requests without a token and the /auth/ routes (Sign out sends
 ## this phone's own token to be revoked) are left out. Net decides what it means (NetService.session_lost).
 var unauthenticated := Callable()
+## SEN-C-749: this build's versionCode, sent as `x-df-version` on every request (the dynamic farm server's minimum version,
+## server/src/parcels/version_gate.ts). The package build stages it (VERSION_SETTING); 0 (the editor, desktop, tests) sends none.
+var version := build_version()
+## SEN-C-749: called with the download url when the server answers 426 {code: "update_required", url}: this build is older
+## than the server's minimum. Net puts up the whole-screen Update card (NetService._on_update_required).
+var update_required := Callable()
+
+const VERSION_HEADER := "x-df-version"
+## Written by tools/android/dynamic_farm_export.py into the dynamic farm packages: the Android preset's version/code.
+const VERSION_SETTING := "sensen/dynamic_farm/version_code"
+
+## This build's versionCode from the package's staged setting; 0 when there is none.
+static func build_version() -> int:
+	var v = ProjectSettings.get_setting(VERSION_SETTING, 0)
+	return maxi(0, int(v)) if (v is int or v is float) else 0
+
+## The versionCode header for the dynamic farm's requests and connection handshakes (none for 0).
+static func version_headers(p_version: int) -> PackedStringArray:
+	return PackedStringArray(["%s: %d" % [VERSION_HEADER, p_version]]) if p_version > 0 else PackedStringArray()
 
 func _init(p_base_url := DEFAULT_BASE, p_transport := Callable()) -> void:
 	base_url = p_base_url
@@ -67,6 +86,7 @@ func request(method: String, path: String, body: Variant = null) -> Response:
 	var headers := PackedStringArray() if body == null else PackedStringArray(["content-type: application/json"])
 	if not token.is_empty():
 		headers.append("authorization: Bearer %s" % token)
+	headers.append_array(version_headers(version))
 	var text := "" if body == null else JSON.stringify(body, "", true, true)
 	if not transport.is_valid():
 		return Response.new(false, 0, {}, "no transport")
@@ -76,6 +96,8 @@ func request(method: String, path: String, body: Variant = null) -> Response:
 	if response.ok and response.status == 401 and str(response.json.get("code", "")) == "UNAUTHENTICATED" \
 			and not sent.is_empty() and not path.begins_with("/auth/") and unauthenticated.is_valid():
 		unauthenticated.call(sent)
+	if response.ok and response.status == 426 and str(response.json.get("code", "")) == "update_required" and update_required.is_valid():
+		update_required.call(str(response.json.get("url", "")))
 	return response
 
 const DEBUG_LOG := "user://net_debug.log"

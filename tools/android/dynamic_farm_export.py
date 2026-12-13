@@ -97,6 +97,10 @@ GUEST_PLAY = 'dynamic_farm/guest_play'
 # C-98 also limited its account panel to invite accounts (account/invite_only); C-101 opened email sign-up and
 # hid Google sign-in (account/google_off), which C-172 opened again. No package carries an account/* setting.
 FIXED_SERVER = 'network/fixed_server'
+# SEN-C-749: the package's versionCode (the Android preset's version/code), staged into every dynamic farm package so the
+# client sends it as `x-df-version` (ApiClient.VERSION_SETTING) and the server's minimum version can turn an old build away.
+# A script cannot read the Android versionCode; the readback (worker_apk.inspect) requires it equal to the manifest's.
+VERSION_CODE = 'dynamic_farm/version_code'
 RELEASE_SETTINGS = ('dynamic_farm/account_restore', 'dynamic_farm/own_farm', FIXED_SERVER)
 URL_KEYS = ('network/base_url', 'network/mobile_base_url')
 # The 0.4.1 preview's user directory, kept by the release package (C-116). Since the package name changed (C-142)
@@ -226,7 +230,19 @@ def local_qa_target(url):
     return url
 
 
-def staged_project(text, target=None, release=False, load_trace=False, qa_outfit=None, local_qa=False):
+def android_version(presets):
+    """The Android release preset's (version name, version code) from an export_presets.cfg."""
+    android = [b for b in re.split(r'(?m)(?=^\[preset\.\d+\]$)', presets) if 'name="Android"' in b.splitlines()]
+    if len(android) != 1:
+        raise ValueError('expected one Android preset')
+    name = re.findall(r'^version/name="([^"\n]+)"$', android[0], re.M)
+    code = re.findall(r'^version/code=(\d+)$', android[0], re.M)
+    if len(name) != 1 or len(code) != 1:
+        raise ValueError('missing or ambiguous Android version')
+    return name[0], code[0]
+
+
+def staged_project(text, target=None, release=False, load_trace=False, qa_outfit=None, local_qa=False, version_code=None):
     # Net reads online_qa before the map scene starts, so it never boots or signs in anonymously.
     # Retain the real autoloads.
     if re.search(r'^(?:network/(?:online_qa|fixed_server)|config/(?:use_custom_user_dir|custom_user_dir_name)|dynamic_farm/\w+|'
@@ -258,6 +274,10 @@ def staged_project(text, target=None, release=False, load_trace=False, qa_outfit
         extra += f'\n{LOAD_TRACE}=true'
     if qa_outfit is not None:
         extra += f'\n{QA_OUTFIT}="{qa_outfit}"'
+    if version_code is not None:
+        if not re.fullmatch(r'[1-9][0-9]{0,9}', str(version_code)) or int(version_code) > 2100000000:
+            raise ValueError('the version code is an Android versionCode')
+        extra += f'\n{VERSION_CODE}={int(version_code)}'
     text = replace_one(text, r'^\[sensen\]$', '[sensen]\nnetwork/online_qa=true' + extra)
     for key in URL_KEYS:
         text = replace_one(text, rf'^{key}="[^"]+"$', f'{key}="{url}"')
@@ -550,7 +570,7 @@ def exported_config(settings, variant, local_qa=False):
     if any(OVERRIDDEN.match(key) for key in settings):
         raise ValueError('feature-tag override of a Journey setting in export')
     s = {key[len('sensen/'):]: value for key, value in settings.items() if key.startswith('sensen/')}
-    unknown = ({key for key in s if key.startswith('dynamic_farm/')} - set(INTERNAL_SETTINGS) |
+    unknown = ({key for key in s if key.startswith('dynamic_farm/')} - set(INTERNAL_SETTINGS) - {VERSION_CODE} |
                {key for key in s if key.startswith('account/')})
     urls = [s.get(key) for key in URL_KEYS]
     config = dict(variant=variant, online_qa=s.get('network/online_qa', False), journey_base_url=urls[0],
@@ -565,6 +585,10 @@ def exported_config(settings, variant, local_qa=False):
                 or not QA_OUTFIT_SPEC.fullmatch(s[QA_OUTFIT])):
             raise ValueError('QA outfit outside a preview or internal package')
         config['qa_outfit'] = s[QA_OUTFIT]
+    if VERSION_CODE in s:
+        if variant == 'android' or type(s[VERSION_CODE]) is not int or s[VERSION_CODE] <= 0:
+            raise ValueError('version code outside a dynamic farm package, or not a versionCode')
+        config['version_code'] = s[VERSION_CODE]
     if GUEST_PLAY in s:
         raise ValueError('guest entry (install-and-play) in a package; there is none since C-146')
     if unknown:
@@ -631,16 +655,10 @@ if __name__ == '__main__':
         elif len(sys.argv) in (3, 4) and sys.argv[1] == 'ios-preset':
             presets = Path(sys.argv[2])
             text = presets.read_text()
-            android = [b for b in re.split(r'(?m)(?=^\[preset\.\d+\]$)', text) if 'name="Android"' in b.splitlines()]
-            if len(android) != 1:
-                raise ValueError('expected one Android preset')
-            name = re.findall(r'^version/name="([^"\n]+)"$', android[0], re.M)
-            code = re.findall(r'^version/code=(\d+)$', android[0], re.M)
-            if len(name) != 1 or len(code) != 1:
-                raise ValueError('missing or ambiguous Android version')
-            version = sys.argv[3] if len(sys.argv) == 4 else name[0]
-            presets.write_text(ios_preset(text, version, code[0]))
-            print(json.dumps(dict(version=version, build=code[0], android_version=name[0]), sort_keys=True))
+            name, code = android_version(text)
+            version = sys.argv[3] if len(sys.argv) == 4 else name
+            presets.write_text(ios_preset(text, version, code))
+            print(json.dumps(dict(version=version, build=code, android_version=name), sort_keys=True))
         # `check-ios-pack PCK`: read back the iOS release game pack; prints what was checked.
         elif len(sys.argv) == 3 and sys.argv[1] == 'check-ios-pack':
             print(json.dumps(check_ios_pack(sys.argv[2]), sort_keys=True))
