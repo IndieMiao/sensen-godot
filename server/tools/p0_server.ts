@@ -47,6 +47,7 @@ const guard = guardOptionsFromEnv();
 // the admin routes and kept in the save's folder (the data volume), so a restart keeps maintenance on.
 const gate = new P0Gate(path.join(path.dirname(stateFile), 'gate.json'));
 if (gate.loadError) console.log(JSON.stringify({ warn: 'gate_json_unreadable', error: gate.loadError }));
+if (gate.ignoredFields.length > 0) console.log(JSON.stringify({ warn: 'gate_json_field_ignored', fields: gate.ignoredFields }));
 {
   const g = gate.state();
   // A minimum without a download url is not enforced (gate.ts): say so loudly at start rather than strand players.

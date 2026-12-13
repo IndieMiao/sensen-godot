@@ -87,6 +87,7 @@ if ('invalid' in accountLimits) { console.error(`${accountLimits.invalid} 只能
 if (process.env.DF_MIN_VERSION && !/^\d+$/.test(process.env.DF_MIN_VERSION)) { console.error('DF_MIN_VERSION 只能是不小于 0 的整数（不设为 0，关）'); process.exit(1); }
 const parcelGate = new ParcelVersionGate(process.env.DF_GATE_FILE || undefined, process.env);
 if (parcelGate.loadError) console.log(JSON.stringify({ warn: 'df_gate_file_unreadable', error: parcelGate.loadError.slice(0, 200) }));
+if (parcelGate.ignoredFields.length > 0) console.log(JSON.stringify({ warn: 'df_gate_file_field_ignored', fields: parcelGate.ignoredFields }));
 {
   const g = parcelGate.state();
   if (g.min_version > 0 && !g.update_on) console.log(JSON.stringify({ warn: 'df_min_version_without_update_url', min_version: g.min_version }));
