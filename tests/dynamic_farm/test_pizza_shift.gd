@@ -108,7 +108,7 @@ class FakeStore extends RefCounted:
 		t = test
 		farm = {"v": 1, "level": 2, "coins": 100, "bag": {}, "energy": {"value": 100, "at": int(t.ms), "rested_on": null},
 			"pizza": {"seq": 0, "order": null, "served": 0, "perfect_streak": 0, "recent": [], "day": {"key": null, "critic": 0},
-				"last": null, "sig": 0, "shifts": 0, "shift": null, "last_shift": null}}
+				"last": null, "sig": 0, "shifts": 0, "shift": null, "last_shift": null, "level": 2, "xp": 40, "recipes": {}, "uses": {}}}
 	func _now() -> int: return int(t.ms)
 	func _reply(ok: bool, code := "") -> Dictionary:
 		var r := {"ok": ok, "code": code, "index": 0, "farm": farm.duplicate(true), "farm_version": version, "server_time": _now()}
@@ -442,9 +442,28 @@ func _run() -> void:
 	var store := FakeStore.new(self)
 	# A: entering reads the save; the empty counter with the bell and its price; the Energy capsule.
 	var page := await _open(store)
-	_check(page.step == "counter" and page.tools.keys() == ["open"] and store.log == ["read"],
-		"entering reads the save once: the empty counter and Open shop, no key to call a customer")
+	_check(page.step == "counter" and page.tools.keys() == ["open", "book"] and store.log == ["read"],
+		"entering reads the save once: the empty counter, Open shop and the recipe book (SEN-C-753), no key to call a customer")
 	_check(page.energy_chip.visible and page.energy_now().value == 100, "the Energy capsule reads the save")
+	# SEN-C-753: the recipe book from the counter (the known recipes, how many are still to find at the level, the
+	# ingredients open), Close back to the counter; the dashed hint only for an ingredient in its first three uses.
+	page._tool_pressed("book")
+	await _frames(2)
+	var book := _find(page, "RecipeBook")
+	_check(book != null and _find(book, "Recipe_margherita") != null and _find(book, "Recipe_pepperoni") != null
+		and _find(book, "Recipe_forest_floor") == null and _find(book, "ToFind") != null and _find(book, "Item_corn") != null
+		and _find(book, "Item_pepper") == null, "SEN-C-753: the recipe book at level 2: the two known, the rest to find, the trays open")
+	book.closed.emit()
+	await _frames(2)
+	_check(_find(page, "RecipeBook") == null and page.step == "counter" and store.log == ["read"], "SEN-C-753: Close: back at the counter, nothing sent")
+	_check(page.hint_for({"kind": "topping", "id": "mushroom"}) == {"id": "mushroom", "where": "even", "n": 5}
+		and page.hint_for({"kind": "sauce", "id": "tomato"}) == {"id": "tomato", "where": "cover"}
+		and page.hint_for({"kind": "season", "id": "chili"}).n == 3 and page.hint_for({}).is_empty(),
+		"SEN-C-753: first uses: the area and a circle a piece (normal amount 5 a half; pinches at least 3)")
+	page.farm.pizza.uses = {"mushroom": 3}
+	_check(page.hint_for({"kind": "topping", "id": "mushroom"}).is_empty() and not page.hint_for({"kind": "topping", "id": "pepperoni"}).is_empty(),
+		"SEN-C-753: from the fourth use nothing is drawn")
+	page.farm.pizza.uses = {}
 	_check(page.tools.open.cost == 40 and page.tools.open.text == "Open shop" and page.energy_chip.visible,
 		"Open shop shows the rules' 40 Energy")
 	# B: opening the shop.
@@ -552,7 +571,7 @@ func _run() -> void:
 	_check(page.step == "top" and page._tray_list.size() == 5 and page.tool.is_empty() and page.ticket.number == "01" and page.talk == null
 		and page.work.dough == "ball" and page.bowl.visible and page.bowl.full and not page._dough.get_node("Dough").visible
 		and _find(page, "Bin") == null and _find(page, "Undo") == null,
-		"Okay!: the words into the ticket, the novice's five trays, nothing in hand, the dough a ball in its bowl, the board empty; SEN-C-694: no bin, no Undo")
+		"Okay!: the words into the ticket, a level-2 bench's five trays, nothing in hand, the dough a ball in its bowl, the board empty; SEN-C-694: no bin, no Undo")
 	page.show_receipt()
 	await _frames(2)
 	var receipt := _find(page, "Receipt")
@@ -1148,7 +1167,7 @@ func _run() -> void:
 	_check(not _label_texts(page).any(func(t): return "/5" in t or "/ 5" in t), "no count of the five anywhere")
 	(sum as Node).ok_pressed.emit()
 	await _frames(2)
-	_check(page.step == "counter" and page.tools.keys() == ["open"] and page.tools.open.cost == 40 and _find(page, "ShiftCard") == null,
+	_check(page.step == "counter" and page.tools.keys() == ["open", "book"] and page.tools.open.cost == 40 and _find(page, "ShiftCard") == null,
 		"OK: Open shop again, its 40 Energy")
 	# M2: Later, an offline visit, then back online: the kept hand-over is still sent (V-1575).
 	page.leave()
@@ -1653,6 +1672,7 @@ func _most_trays(view: Vector2) -> void:
 	next_order = MOST_TRAYS
 	var store := FakeStore.new(self)
 	store.farm.pizza.served = 50
+	store.farm.pizza.level = 10
 	var page := await _open(store)
 	page.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	page.size = view

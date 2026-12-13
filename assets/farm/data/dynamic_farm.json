@@ -797,7 +797,7 @@
     }
   },
   "pizza": {
-    "min_level": 2,
+    "min_level": 1,
     "open_energy": 40,
     "shift_size": 5,
     "arrival_ms": 1500,
@@ -813,7 +813,7 @@
     "wrong_slices_tier": "great",
     "mistake_tier": "great",
     "patience": {
-      "base_ms": 105000, "per_topping_ms": 6000, "split_ms": 10000, "grace_ms": 3600, "talk_max_ms": 12000, "walk_max_ms": 20000,
+      "base_ms": 105000, "per_topping_ms": 6000, "split_ms": 10000, "mystery_ms": 15000, "grace_ms": 3600, "talk_max_ms": 12000, "walk_max_ms": 20000,
       "moods": [0.5, 0.75, 1.0],
       "tips": { "happy": [4, 3, 1, 0], "calm": [2, 2, 1, 0], "impatient": [1, 1, 0, 0], "angry": [0, 0, 0, 0] }
     },
@@ -833,10 +833,77 @@
     "max_toppings": 60,
     "max_season": 20,
     "ingredients": {
-      "sauces": { "tomato": "novice", "cream": "skilled" },
-      "toppings": { "pepperoni": "novice", "mushroom": "novice", "corn": "novice", "pepper": "skilled", "onion": "skilled",
-        "pineapple": "skilled", "olive": "veteran", "tomato_slice": "veteran" },
-      "seasonings": { "chili": "skilled", "herbs": "skilled" }
+      "sauces": { "tomato": 1, "cream": 5 },
+      "toppings": { "pepperoni": 1, "mushroom": 1, "corn": 2, "pepper": 3, "onion": 6, "pineapple": 7, "olive": 9, "tomato_slice": 10 },
+      "seasonings": { "chili": 4, "herbs": 8 }
+    },
+    "skill": {
+      "max_level": 10,
+      "xp": [40, 85, 130, 195, 260, 325, 410, 495, 595, 735, 895, 1065, 1265, 1465, 1685, 1935, 2205, 2495, 2845],
+      "order_xp": [6, 5, 3, 1],
+      "first_xp": 10,
+      "decay": 2,
+      "shift_sizes": [[10, 6]],
+      "hint_uses": 3,
+      "recent_levels": 3
+    },
+    "orders": {
+      "kinds": { "plain": 39, "named": 39, "mystery": 22 },
+      "variant_chance": 0.5,
+      "mystery_per_shift": 2,
+      "named_step": 0.03,
+      "mystery_mult": 1.2,
+      "new_recipes": 3,
+      "new_weight": 3,
+      "named_split_level": 8,
+      "named_split_chance": 0.25,
+      "eight_slices": 0.25,
+      "tries_kept": 5
+    },
+    "recipes": {
+      "margherita": { "name": "Margherita", "level": 1, "sauce": "tomato", "items": [], "clues": [], "start": true },
+      "pepperoni": { "name": "Pepperoni", "level": 1, "sauce": "tomato", "items": ["pepperoni"], "clues": ["meaty"], "start": true },
+      "forest_floor": { "name": "Forest Floor", "level": 1, "sauce": "tomato", "items": ["mushroom"], "clues": ["from the forest"] },
+      "old_friends": { "name": "Old Friends", "level": 1, "sauce": "tomato", "items": ["mushroom", "pepperoni"], "clues": ["earthy", "meaty"] },
+      "sunny_day": { "name": "Sunny Day", "level": 2, "sauce": "tomato", "items": ["corn", "pepperoni"], "clues": ["sweet", "salty"] },
+      "golden_hour": { "name": "Golden Hour", "level": 2, "sauce": "tomato", "items": ["corn", "mushroom"], "clues": ["yellow", "earthy"] },
+      "crunch_time": { "name": "Crunch Time", "level": 3, "sauce": "tomato", "items": ["mushroom", "pepper", "pepperoni"], "clues": ["earthy", "crunchy", "meaty"] },
+      "traffic_light": { "name": "Traffic Light", "level": 3, "sauce": "tomato", "items": ["corn", "pepper", "pepperoni"], "clues": ["yellow", "green", "red"] },
+      "little_devil": { "name": "Little Devil", "level": 4, "sauce": "tomato", "items": ["chili", "pepperoni"], "clues": ["hot", "meaty"] },
+      "hot_corn": { "name": "Hot Corn", "level": 4, "sauce": "tomato", "items": ["chili", "corn", "pepper"], "clues": ["hot", "yellow", "crunchy"] },
+      "snowy_woods": { "name": "Snowy Woods", "level": 5, "sauce": "cream", "items": ["mushroom"], "clues": ["earthy"] },
+      "white_sun": { "name": "White Sun", "level": 5, "sauce": "cream", "items": ["corn", "pepperoni"], "clues": ["sweet", "round"] },
+      "rustic": { "name": "Rustic", "level": 6, "sauce": "tomato", "items": ["mushroom", "onion", "pepper"], "clues": ["from the forest", "sharp", "crunchy"] },
+      "ring_ring": { "name": "Ring Ring", "level": 6, "sauce": "cream", "items": ["onion", "pepperoni"], "clues": ["from the garden", "salty"] },
+      "tropical": { "name": "Tropical", "level": 7, "sauce": "tomato", "items": ["chili", "pepperoni", "pineapple"], "clues": ["hot", "salty", "sweet"] },
+      "sunny_isle": { "name": "Sunny Isle", "level": 7, "sauce": "cream", "items": ["onion", "pineapple"], "clues": ["crunchy", "yellow"] },
+      "herb_cottage": { "name": "Herb Cottage", "level": 8, "sauce": "cream", "items": ["herbs", "mushroom", "onion"], "clues": ["green", "earthy", "from the garden"] },
+      "green_day": { "name": "Green Day", "level": 8, "sauce": "tomato", "items": ["herbs", "pepper"], "clues": ["fragrant", "from the garden"] },
+      "mediterranean": { "name": "Mediterranean", "level": 9, "sauce": "tomato", "items": ["olive", "onion", "pepper"], "clues": ["salty", "sharp", "green"] },
+      "night_sky": { "name": "Night Sky", "level": 9, "sauce": "cream", "items": ["mushroom", "olive"], "clues": ["earthy", "round"] },
+      "summer_day": { "name": "Summer Day", "level": 10, "sauce": "tomato", "items": ["herbs", "olive", "tomato_slice"], "clues": ["fragrant", "round", "fresh"] },
+      "red_carpet": { "name": "Red Carpet", "level": 10, "sauce": "tomato", "items": ["chili", "pepperoni", "tomato_slice"], "clues": ["hot", "meaty", "from the garden"] }
+    },
+    "traits": {
+      "pepperoni": ["meaty", "salty", "round", "red"], "mushroom": ["from the forest", "earthy"], "corn": ["sweet", "yellow", "crunchy"],
+      "pepper": ["green", "crunchy", "from the garden"], "chili": ["hot", "red"], "onion": ["sharp", "from the garden", "crunchy"],
+      "pineapple": ["sweet", "tropical", "yellow"], "herbs": ["green", "fragrant", "from the garden"], "olive": ["salty", "round", "dark"],
+      "tomato_slice": ["red", "fresh", "from the garden", "round"]
+    },
+    "placement": {
+      "weight": 0.8, "inner": 0.55, "outer": 0.45, "piece": 0.27, "apart": 0.8, "sectors": 6,
+      "by": {
+        "pepperoni": { "where": "even", "layer": "over", "apart": true },
+        "mushroom": { "where": "even", "layer": "under", "apart": true },
+        "corn": { "where": "even", "layer": "under" },
+        "pepper": { "where": "even", "layer": "under", "apart": true },
+        "chili": { "where": "even", "layer": "over" },
+        "onion": { "where": "even", "layer": "under", "apart": true },
+        "pineapple": { "where": "inner", "layer": "over", "apart": true },
+        "herbs": { "where": "even", "layer": "over" },
+        "olive": { "where": "outer", "layer": "over", "apart": true },
+        "tomato_slice": { "where": "inner", "layer": "over", "apart": true }
+      }
     },
     "personalities": {
       "easygoing": { "weight": 30, "shift": -5 },
@@ -845,11 +912,11 @@
       "generous": { "weight": 12, "shift": 0, "mult_great_up": 1.4 },
       "hurry": { "weight": 8, "shift": 0, "mult": 1.2, "patience_mult": 0.7, "tip_mult": 1.5, "band": "skilled", "difficulty": 1 }
     },
-    "critic": { "chance": 0.02, "min_level": 3, "band": "veteran", "daily": 1, "shift": 8, "mult": 2.0, "difficulty": 2 },
-    "vague": { "chance": { "skilled": 0.10, "veteran": 0.15 }, "mult": 1.2, "difficulty": 2 },
+    "critic": { "chance": 0.02, "min_level": 8, "band": "veteran", "daily": 1, "shift": 8, "mult": 2.0, "difficulty": 2 },
+    "vague": { "chance": { "veteran": 0.15 }, "mult": 1.2, "difficulty": 2 },
     "twist": { "chance": 0.04, "band": "veteran", "amount": "few", "difficulty": 1 },
     "special": { "weight_mult": 1.5, "bonus": 2 },
-    "bands": [["novice", 0, 2, 4], ["skilled", 10, 3, 7], ["veteran", 50, 4, 9]],
+    "bands": [["novice", 1, 2, 4], ["skilled", 3, 3, 7], ["veteran", 8, 4, 9]],
     "moves": { "split": 25, "topping": 40, "amount": 15, "sauce": 10, "cheese": 10, "season": 10, "slices": 10 },
     "split_min_served": 2,
     "four_slices": 0.2,

@@ -17,6 +17,7 @@ import { newInstallKey } from '../../src/http/auth.js';
 import { DEFAULT_CONTENT_DIR, contentVersion, loadContent } from '../../src/domain/content.js';
 import { loadParcelRules } from '../../src/parcels/rules.js';
 import { MemoryParcelStore, type ParcelStore } from '../../src/parcels/store.js';
+import { farmFor, plotIds } from '../../src/parcels/plots.js';
 import { PgParcelStore } from '../../src/parcels/pg_store.js';
 import { parcelGuestWritesFromEnv } from '../../src/parcels/routes.js';
 import { DAY_MS, DEFAULT_IDLE_RECLAIM_DAYS, parcelIdleDaysFromEnv, reclaimIdleParcels, scheduleIdleReclaim } from '../../src/parcels/reclaim.js';
@@ -195,8 +196,10 @@ for (const [name, enabled, makeStores] of makers) {
       expect(await reclaimIdleParcels(stores.parcels, 30, T0 + IDLE + 1)).toBe(1);
       expect(await reclaimIdleParcels(stores.parcels, 30, T0 + IDLE + 2)).toBe(0);
       const [archived] = await stores.archived();
-      expect(archived).toMatchObject({ parcel_id: A.parcel_id, player_id: g.player, farm_version: saved.farm_version,
-        farm: saved.farm, claimed_at: T0, last_active_at: T0, reclaimed_at: T0 + IDLE + 1 });
+      // SEN-C-752：收回存档原样存按块存的存档；拼回这块地的扁平农场就是收回前读到的那份。
+      expect({ ...archived, farm: farmFor(archived.farm, A.parcel_id) }).toMatchObject({ parcel_id: A.parcel_id, player_id: g.player,
+        farm_version: saved.farm_version, farm: saved.farm, claimed_at: T0, last_active_at: T0, reclaimed_at: T0 + IDLE + 1 });
+      expect(plotIds(archived.farm, A.parcel_id)).toEqual([A.parcel_id]);
       clock = T0 + IDLE + 10;
       const newcomer = await install(app);
       expect(await ownerOf(app, newcomer.token, A.parcel_id)).toBe('none');

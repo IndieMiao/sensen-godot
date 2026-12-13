@@ -108,9 +108,9 @@ func _painted(painted: Callable) -> Work:
 
 func _run() -> void:
 	var r := Shop.rules()
-	_check(r.open_energy == 40 and r.shift_size == 5 and r.order_ttl_ms == 86400000 and r.bake_ms == 4000 and r.min_level == 2
+	_check(r.open_energy == 40 and r.shift_size == 5 and r.order_ttl_ms == 86400000 and r.bake_ms == 4000 and r.min_level == 1
 		and not r.has("call_energy") and not r.has("drop_refund"),
-		"the rules' numbers (SEN-Q-763: 40 Energy opens a shift of 5; 24 hours, 4 s a bake, farm Lv2)")
+		"the rules' numbers (SEN-Q-763: 40 Energy opens a shift of 5; 24 hours, 4 s a bake, open from farm Lv1: SEN-Q-1231)")
 	_check(r.bake_right == 1 and r.season_amount == "few", "SEN-C-478: one bake is right; a seasoning counts by a few pinches")
 	_check(r.sauces == ["tomato", "cream"] and Shop.sauce_code(r, "tomato") == 1 and Shop.sauce_code(r, "cream") == 2
 		and Shop.sauce_code(r, null) == 0, "sauce codes follow ingredients.sauces: tomato 1, cream 2")
@@ -162,6 +162,19 @@ func _run() -> void:
 	var copy := Work.from_dict(JSON.parse_string(JSON.stringify(w.to_dict())), 2) as Work
 	_check(copy.sauce_grid() == w.sauce_grid() and copy.cheese_grid() == w.cheese_grid() and copy.points("top") == w.points("top"),
 		"the snapshot's actions give the same pizza back")
+	# SEN-C-753: a piece the cheese is spread over is under it (sent as 1, kept through a snapshot); moved, it is on top.
+	var layered := Work.new(2)
+	var mush := layered.place("mushroom", 0.5, 0.0)
+	var pep := layered.place("pepperoni", -0.5, 0.0)
+	layered.begin_stroke("cheese")
+	for k in 9: layered.add_point(0.3 + 0.05 * k, 0.0)
+	layered.end_stroke()
+	var back := Work.from_dict(JSON.parse_string(JSON.stringify(layered.to_dict())), 2) as Work
+	_check(layered.under_cheese(mush) and not layered.under_cheese(pep) and layered.points("top")[0] == ["mushroom", 0.5, 0.0, 1]
+		and layered.points("top")[1][3] == 0 and back.points("top") == layered.points("top"),
+		"SEN-C-753: the mushroom under the cheese is sent as under; the pepperoni beside it on top; the same read back")
+	layered.move(mush, 0.6, 0.1)
+	_check(not layered.under_cheese(mush), "SEN-C-753: a piece moved again lies on top")
 	w.clear()
 	_check(w.is_empty() and w.actions.is_empty(), "Clear empties the step")
 	_sauce_shares()
@@ -204,27 +217,41 @@ func _run() -> void:
 	twist.twist = {"after": "sauce", "half": "R", "topping": "mushroom", "amount": "few"}
 	_check(Shop.want(twist, "R").toppings == {"mushroom": "few"}, "a changed mind counts in that half's wants (server `wanted`)")
 
-	# The trays on the bench (SEN-C-480, GEN-008): every one the player's band has, in the rules' order, whatever the order.
+	# The trays on the bench (SEN-C-480, GEN-008): every one the pizza level has opened (SEN-C-753: one a level, only in the
+	# shop), in the rules' order, whatever the order.
 	var raw := Shop.raw_rules()
-	_check(Shop.open_of(raw, "toppings", 0) == ["pepperoni", "mushroom", "corn"] and Shop.open_of(raw, "sauces", 0) == ["tomato"]
-		and Shop.open_of(raw, "seasonings", 0).is_empty() and Shop.open_of(raw, "toppings", 10).has("pepper")
-		and Shop.open_of(raw, "sauces", 10) == ["tomato", "cream"], "the novice band's sauce and toppings; the skilled band's more")
-	var trays := Shop.bench(r, HALF_HALF, raw, 0)
+	_check(Shop.open_of(raw, "toppings", 1) == ["pepperoni", "mushroom"] and Shop.open_of(raw, "sauces", 1) == ["tomato"]
+		and Shop.open_of(raw, "seasonings", 3).is_empty() and Shop.open_of(raw, "toppings", 2) == ["pepperoni", "mushroom", "corn"]
+		and Shop.open_of(raw, "sauces", 5) == ["tomato", "cream"] and Shop.open_of(raw, "seasonings", 4) == ["chili"],
+		"SEN-C-753: level 1 the tomato sauce, pepperoni and mushroom; corn at 2, the cream sauce at 5, chili at 4")
+	var trays := Shop.bench(r, HALF_HALF, raw, 1)
 	_check(trays == [{"kind": "sauce", "id": "tomato"}, {"kind": "cheese", "id": "mozzarella"}, {"kind": "topping", "id": "pepperoni"},
-		{"kind": "topping", "id": "mushroom"}, {"kind": "topping", "id": "corn"}], "a novice's bench: the sauce, the cheese, the three toppings")
+		{"kind": "topping", "id": "mushroom"}], "a level-1 bench: the sauce, the cheese, the two toppings")
 	var plain := HALF_HALF.duplicate(true)
 	plain.halves.L.toppings = {}
-	_check(Shop.bench(r, plain, raw, 0) == trays, "the same bench whatever the order asks for: nothing told by which trays are there")
-	var skilled := Shop.bench(r, HALF_HALF, raw, 10)
+	_check(Shop.bench(r, plain, raw, 1) == trays, "the same bench whatever the order asks for: nothing told by which trays are there")
+	var skilled := Shop.bench(r, HALF_HALF, raw, 8)
 	_check(skilled.size() == 11 and skilled[1] == {"kind": "sauce", "id": "cream"} and skilled[2].kind == "cheese"
-		and skilled.slice(-2) == [{"kind": "season", "id": "chili"}, {"kind": "season", "id": "herbs"}], "a skilled player's bench: 11 trays")
-	# SEN-C-449: a veteran's bench has every tray, the 11 the largest order asks for among them.
-	var most := Shop.bench(r, MOST_TRAYS, raw, 50)
+		and skilled.slice(-2) == [{"kind": "season", "id": "chili"}, {"kind": "season", "id": "herbs"}], "a level-8 bench: 11 trays")
+	# SEN-C-449: a level-10 bench has every tray, the 11 the largest order asks for among them.
+	var most := Shop.bench(r, MOST_TRAYS, raw, 10)
 	var wanted := most.filter(func(t): return Shop.asks(MOST_TRAYS, t.kind, t.id))
-	_check(most.size() == 13 and wanted.size() == 11 and most[0] == {"kind": "sauce", "id": "tomato"}, "a veteran's bench: 13 trays, the order's 11 among them")
+	_check(most.size() == 13 and wanted.size() == 11 and most[0] == {"kind": "sauce", "id": "tomato"}, "a level-10 bench: 13 trays, the order's 11 among them")
 	var early := HALF_HALF.duplicate(true)
 	early.halves.R.sauce = "cream"
-	_check(Shop.bench(r, early, raw, 0).has({"kind": "sauce", "id": "cream"}), "what an order asks for is there even before its band")
+	_check(Shop.bench(r, early, raw, 1).has({"kind": "sauce", "id": "cream"}), "what an order asks for is there even before its level")
+	# SEN-C-753: the pizza level, the recipes known at the start, the hint while an ingredient has had fewer than 3 uses,
+	# what a level up opened.
+	var lv1 := {"pizza": {"level": 1, "uses": {"pepperoni": 2, "cheese": 3}}}
+	_check(Shop.level_of(lv1) == 1 and Shop.level_of({}) == 1 and Shop.known_recipes(r, lv1) == ["margherita", "pepperoni"]
+		and Shop.hints(r, lv1, "pepperoni") and not Shop.hints(r, lv1, "mozzarella") and Shop.hints(r, lv1, "mushroom"),
+		"SEN-C-753: level 1 knows Margherita and Pepperoni; pepperoni hinted after 2 uses, the cheese not after 3")
+	_check(Shop.opened_between(raw, 1, 3) == ["pepper", "corn"] or Shop.opened_between(raw, 1, 3) == ["corn", "pepper"],
+		"SEN-C-753: from level 1 to 3 the corn and the peppers open")
+	_check(Shop.recipes_between(r, 1, 2) == ["sunny_day", "golden_hour"] and Shop.next_xp(r, 1) == 40 and Shop.next_xp(r, 10) == -1,
+		"SEN-C-753: level 2 brings two recipes; 40 XP to level 2; none past level 10 this batch")
+	_check(Shop.placement(r, "mushroom") == {"where": "even", "layer": "under", "apart": true} and Shop.placement(r, "tomato").is_empty(),
+		"SEN-C-753: each topping's placement from the rules; the sauce has none")
 	# SEN-C-481 (T-01, GEN-009): what is on the dough is counted piece by piece, the same for every topping and seasoning,
 	# never held at an amount; taken off, the piece and its half count one fewer.
 	var counted := Work.new(2)

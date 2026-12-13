@@ -10,7 +10,7 @@ extends Control
 ## C-232 (0.4.7): a second fixed place pin, the Aquatic Park pier (TownEntry.pier()), carded and travelled to the same
 ## way; Go opens the pier (parcel_pier.tscn), where the player fishes into the home's parcel save. One place card at a time.
 ## C-438 (SEN-C-431, LOCK-19 增补 Q-698): a third, the North Beach Pizzeria (TownEntry.pizzeria()), shown from the rules'
-## `pizza.min_level` (2) by the home's save as last read, giving way to Washington Square's pin where they would overlap;
+## `pizza.min_level` (1 since SEN-Q-1231: from the start) by the home's save as last read, giving way to Washington Square's pin where they would overlap;
 ## Go opens parcel_pizzeria.tscn, where the pizzaiolo greets (Work).
 ## C-110: the map frames the player's home on entry and has a "My home" key; the account chip (Sign in, or the name
 ## with Sign out behind it) stays at the top right whether or not a parcel is selected.
@@ -95,7 +95,8 @@ const PIER := "pier"
 const PIZZERIA_ROOM := "res://scenes/dynamic_farm/parcel_pizzeria.tscn"
 const PIZZERIA := "pizzeria"
 ## C-438: the farm level the pizzeria opens at when the rules do not say (`pizza.min_level`, SEN-C-437; owner Q-697).
-const PIZZERIA_MIN_LEVEL := 2
+## SEN-C-753: 1 since LOCK-19's review (SEN-Q-1231): the pizzeria is open from the start.
+const PIZZERIA_MIN_LEVEL := 1
 const RULES_PATH := "res://assets/farm/data/dynamic_farm.json"
 const PROFILE := "res://scenes/dynamic_farm/parcel_profile.gd"
 const FriendUi = preload("res://scenes/dynamic_farm/friend_ui.gd")

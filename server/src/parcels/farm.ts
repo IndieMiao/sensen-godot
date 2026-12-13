@@ -106,6 +106,10 @@
  * 装扮部件（SEN-C-507，规则 SEN-C-497#4，见 wardrobe.ts）：buy 的 item 是 wardrobe.prices 里的部件时按部件买（一次一件，
  * 记进 parts_bought，不进背包）；save_outfit 存穿搭（outfit），每件都要已拥有（内置的默认拥有）。都不花体力。
  * parts_bought、outfit 是在 v1 上追加的可选字段：没买过、没存过的存档没有；换数据集不动。
+ *
+ * 多块地（SEN-C-752，见 plots.ts）：这里的 ParcelFarmState 是一块地的扁平农场（人身上的东西加这块地上的东西），命令都在它上面做，
+ * 客户端拿到的也是它，和以前逐字段相同。库里按块存：地上的东西（plots.ts PLOT_FIELDS）在 plots 里每块一项，每座建筑记所在地块，
+ * 其余跟人走；存储层读出时拼、写回时拆。旧格式的存档就是第一块地的扁平农场，下次写入时存成按块存。
  */
 import { energyCost, nextTickIn, settleEnergy, spendEnergy, type EnergyState } from './energy.js';
 import { boardOf, emptyBoard, requestCommand, settleBoard, type BoardState } from './requests.js';
@@ -438,7 +442,7 @@ function withBuildings(s: Partial<ParcelFarmState> & ParcelFarmState): void {
 }
 
 /** buildings 里第一栋 cottage 去掉 id 和类型，即旧存档的 house；没有为 null。 */
-function homeOf(buildings: BuildingState[]): HouseState | null {
+export function homeOf(buildings: BuildingState[]): HouseState | null {
   const home = buildings.find(b => b.type === HOME_BUILDING);
   if (!home) return null;
   const { id: _id, type: _type, ...house } = home;

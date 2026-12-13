@@ -85,6 +85,9 @@ static func parse_rules(raw: Variant) -> Dictionary:
 	out.patience = p.get("patience", {}) if p.get("patience") is Dictionary else {}
 	out.oven = p.get("oven", {}) if p.get("oven") is Dictionary else {}
 	out.bands = Array(p.get("bands", [])).map(func(b): return str(b[0]) if b is Array and not b.is_empty() else "")
+	# SEN-C-753: the pizza skill, the recipes, the traits the clues are said by and each ingredient's placement.
+	for k in ["skill", "orders", "recipes", "traits", "placement"]:
+		out[k] = p.get(k) if p.get(k) is Dictionary else {}
 	return out
 
 ## The rules table in use as read (the bands and ingredient levels the trays need; C-750: ParcelRulesSource).
@@ -248,33 +251,112 @@ static func asks(order: Dictionary, kind: String, id: String) -> bool:
 	return false
 
 ## The trays on the prep bench (GEN-003, GEN-008: the bins the player has, never only what the order asks for): every
-## sauce, the cheese, every topping and every seasoning open at `served` customers (SEN-C-437 bands), in the rules' order;
-## what an order asks for that is not open yet (an order from before) is there too. The bench slides when they do not
-## fit (SEN-C-449).
-static func bench(r: Dictionary, order: Dictionary, raw_rules: Dictionary, served: int) -> Array:
+## sauce, the cheese, every topping and every seasoning open at the pizza `level` (SEN-C-753: one more a level, only in
+## the shop: nothing from the farm's bag or store), in the rules' order; what an order asks for that is not open yet (an
+## order from before) is there too. The bench slides when they do not fit (SEN-C-449).
+static func bench(r: Dictionary, order: Dictionary, raw_rules: Dictionary, level: int) -> Array:
 	var out: Array = []
 	for group: Array in [["sauce", "sauces"], ["cheese", ""], ["topping", "toppings"], ["season", "seasonings"]]:
 		if group[0] == "cheese":
 			out.append({"kind": "cheese", "id": "mozzarella"})
 			continue
-		var open := open_of(raw_rules, group[1], served)
+		var open := open_of(raw_rules, group[1], level)
 		for id: String in r.get(group[1], []):
 			if open.has(id) or asks(order, group[0], id): out.append({"kind": group[0], "id": id})
 	return out
 
-## The ingredients of a group (`sauces`, `toppings`, `seasonings`) a player at `served` customers has (SEN-C-437 bands; the
-## server refuses other toppings as `bad_topping`).
-static func open_of(raw_rules: Dictionary, group: String, served: int) -> Array:
+## The ingredients of a group (`sauces`, `toppings`, `seasonings`) open at the pizza `level` (SEN-C-753: each opens at its
+## level in the rules; the server refuses others as `bad_topping`).
+static func open_of(raw_rules: Dictionary, group: String, level: int) -> Array:
 	var p = raw_rules.get("pizza", {})
-	var bands: Array = p.get("bands", [])
-	var at := 0
-	for i in bands.size(): if served >= int(bands[i][1]): at = i
-	var names := bands.slice(0, at + 1).map(func(b): return str(b[0]))
 	var out: Array = []
-	var ing: Dictionary = p.get("ingredients", {}).get(group, {})
+	var ing = p.get("ingredients", {}).get(group, {}) if p is Dictionary else {}
+	if not ing is Dictionary: return out
 	for id in ing:
-		if names.has(str(ing[id])): out.append(str(id))
+		var at = ing[id]
+		if (at is float or at is int) and int(at) <= level: out.append(str(id))
 	return out
+
+## The level an ingredient opens at (99 when the rules have none).
+static func item_level(raw_rules: Dictionary, id: String) -> int:
+	var ing = raw_rules.get("pizza", {}).get("ingredients", {})
+	if not ing is Dictionary: return 99
+	for group in ["sauces", "toppings", "seasonings"]:
+		var g = ing.get(group, {})
+		if g is Dictionary and g.has(id): return int(g[id])
+	return 99
+
+# ---------------------------------------------------------------- the pizza skill (SEN-C-753)
+## The pizza level in the save (`pizza.level`, settled when a shift closes), at least 1.
+static func level_of(farm: Dictionary) -> int:
+	return maxi(1, int(state_of(farm).get("level", 1)))
+
+static func xp_of(farm: Dictionary) -> float:
+	return float(state_of(farm).get("xp", 0.0))
+
+## The XP the next level needs in all, -1 at the batch's top level.
+static func next_xp(r: Dictionary, level: int) -> int:
+	var table: Array = r.get("skill", {}).get("xp", [])
+	if level >= int(r.get("skill", {}).get("max_level", 1)) or level - 1 >= table.size(): return -1
+	return int(table[level - 1])
+
+## The recipes known (those at the start and those found out): ids in the rules' order.
+static func known_recipes(r: Dictionary, farm: Dictionary) -> Array:
+	var logs: Dictionary = recipe_logs(farm)
+	return Array(r.get("recipes", {}).keys()).filter(func(id): return knows(r, logs, id))
+
+static func knows(r: Dictionary, logs: Dictionary, id: String) -> bool:
+	var rec = r.get("recipes", {}).get(id)
+	if not rec is Dictionary: return false
+	return rec.get("start") == true or (logs.get(id) is Dictionary and logs[id].get("learned") == true)
+
+## The save's recipe records (`pizza.recipes`: learned, the combinations tried and how many were right, made, best).
+static func recipe_logs(farm: Dictionary) -> Dictionary:
+	var l = state_of(farm).get("recipes")
+	return l if l is Dictionary else {}
+
+## How many served pizzas an ingredient has been on (`pizza.uses`; the cheese is `cheese`).
+static func uses_of(farm: Dictionary, id: String) -> int:
+	var u = state_of(farm).get("uses")
+	return int(u.get(id, 0)) if u is Dictionary else 0
+
+## The dashed placement hint shows while an ingredient has been on fewer served pizzas than the rules' hint_uses (3):
+## only by what is in hand, never by what the order asks for (SEN-C-745 call 19).
+static func hints(r: Dictionary, farm: Dictionary, id: String) -> bool:
+	return uses_of(farm, "cheese" if id == "mozzarella" else id) < int(r.get("skill", {}).get("hint_uses", 0))
+
+## An ingredient's placement (the rules' `placement.by`): {where: even | inner | outer, layer: under | over, apart}; {} for
+## the sauces and the cheese (spread over the face).
+static func placement(r: Dictionary, id: String) -> Dictionary:
+	var by = r.get("placement", {}).get("by", {})
+	return by.get(id, {}) if by is Dictionary and by.get(id) is Dictionary else {}
+
+## The ingredients the levels from `from` (exclusive) to `to` opened, in the rules' order (the level-up card).
+static func opened_between(raw_rules: Dictionary, from: int, to: int) -> Array:
+	var out: Array = []
+	for group in ["sauces", "toppings", "seasonings"]:
+		for id in open_of(raw_rules, group, to):
+			if item_level(raw_rules, id) > from: out.append(id)
+	return out
+
+## The recipes a level up made orderable (their level from `from` exclusive to `to`).
+static func recipes_between(r: Dictionary, from: int, to: int) -> Array:
+	return Array(r.get("recipes", {}).keys()).filter(func(id):
+		var lv := int(r.recipes[id].get("level", 99))
+		return lv > from and lv <= to)
+
+static func recipe_name(r: Dictionary, id: String) -> String:
+	return str(r.get("recipes", {}).get(id, {}).get("name", id.capitalize()))
+
+## The order's kind (SEN-C-753): plain, named, guess or variant (an order from before is plain).
+static func kind_of(order: Dictionary) -> String:
+	var k := str(order.get("kind", "plain"))
+	return k if k in ["plain", "named", "guess", "variant"] else "plain"
+
+## Any ingredient's name as the trays show it.
+static func item_name(id: String) -> String:
+	if id == "mozzarella" or id == "cheese": return "Mozzarella"
+	return str(TOPPING_NAMES.get(id, SEASONING_NAMES.get(id, SAUCE_NAMES.get(id, id.capitalize()))))
 
 ## The share of half `h` (its 18 cells) a grid has at `value` (0 counts any non-zero value as itself).
 static func cover(grid: Array, h: String, value: int) -> float:

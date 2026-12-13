@@ -120,6 +120,10 @@ var _cheese: Array[Sprite2D] = []
 var _pieces: Node2D
 var _cuts: Node2D
 var _guide: Node2D
+## SEN-C-753 (SEN-C-745 §5.5): the dashed placement hint for the ingredient in hand in its first uses: {id, where (cover,
+## even, inner, outer), n (circles a half)}; {} draws none.
+var hint := {}
+var _hint: Node2D
 ## SEN-C-483: each sector's doneness (the oven's model, target OVEN_TARGET) and the two layers that show it.
 var sectors: Array = []
 var _crust: Node2D
@@ -180,6 +184,10 @@ func _init(sauce_kinds := 1) -> void:
 	_guide.name = "Guide"
 	_guide.dough = self
 	add_child(_guide)
+	_hint = Hint.new()
+	_hint.name = "Hint"
+	_hint.dough = self
+	add_child(_hint)
 	set_radius(radius)
 
 static var _noise: Texture2D
@@ -256,6 +264,23 @@ func _fit(s: Sprite2D, px: float) -> void:
 func show_work(w: Shop.Work) -> void:
 	work = w
 	set_radius(radius)
+	if _hint != null: _hint.queue_redraw()
+
+## The dashed hint for what is in hand ({} for none, SEN-C-753).
+func set_hint(h: Dictionary) -> void:
+	hint = h
+	_hint.queue_redraw()
+
+## Where the hint's circles go (dough coordinates): n a half, spread round each half (the inner ring's inside it, the outer
+## ring's out by the rim), at two radii in turn so neighbours never overlap; the same spots the server takes as right.
+static func hint_spots(where: String, n: int) -> Array:
+	var out: Array = []
+	var radii: Array = [0.28, 0.46] if where == "inner" else [0.66, 0.8] if where == "outer" else [0.42, 0.66]
+	for h in 2:
+		for k in n:
+			var a := deg_to_rad((90.0 if h == 0 else 270.0) + (k + 0.5) * 180.0 / n)
+			out.append(Vector2(cos(a), sin(a)) * float(radii[k % 2]))
+	return out
 
 ## Only the dough's rolling changed.
 func show_dough() -> void:
@@ -407,7 +432,8 @@ class Pieces extends Node2D:
 			# A pinch has no stored rotation; turn successive pinches without changing the recipe or save.
 			var angle := float(p.i) * 137.5 if p.k == "season" else float(p.r)
 			draw_set_transform(at, deg_to_rad(angle), Vector2.ONE)
-			draw_texture_rect(tex, Rect2(-side * 0.5, -side * 0.5, side, side), false)
+			# SEN-C-753 (SEN-C-745 call 16): a piece under the cheese shows through it, faded.
+			draw_texture_rect(tex, Rect2(-side * 0.5, -side * 0.5, side, side), false, Color(1, 1, 1, 0.55) if p.get("u") == true else Color.WHITE)
 		draw_set_transform(Vector2.ZERO)
 
 ## The cuts across the pizza and the dashed guide lines not cut yet (C-435 §5).
@@ -433,6 +459,34 @@ class Cuts extends Node2D:
 	## A line's direction in this node's space (y down; the line's angle is the dough's, y up).
 	func _dir(deg: float) -> Vector2:
 		return Vector2(cos(deg_to_rad(deg)), -sin(deg_to_rad(deg)))
+
+## The first uses' hint (SEN-C-745 call 19): the area the ingredient in hand goes in (a dashed ring: the face's edge for a
+## sauce or the cheese, the inner ring's edge, the outer ring's), and a dashed circle a piece wide for each piece; a circle
+## with a piece of it already there is gone. Only by what is in hand: the same whatever the order wants.
+class Hint extends Node2D:
+	var dough: Node2D
+	const INK := Color(1, 1, 1, 0.85)
+	func _draw() -> void:
+		var h: Dictionary = dough.hint
+		if h.is_empty() or dough.work == null or not dough.work.is_flat(): return
+		var r: float = dough.radius
+		var where := str(h.get("where", "cover"))
+		match where:
+			"cover": _dashed(Vector2.ZERO, r * 0.93, 3.0)
+			"inner": _dashed(Vector2.ZERO, r * 0.55, 2.5)
+			"outer": _dashed(Vector2.ZERO, r * 0.45, 2.5)
+		if where == "cover": return
+		var id := str(h.get("id", ""))
+		var mine: Array = dough.work.pieces.filter(func(p): return str(p.id) == id)
+		var side: float = PIECE * 0.5
+		for at: Vector2 in dough.hint_spots(where, int(h.get("n", 5))):
+			if mine.any(func(p): return Vector2(float(p.x), float(p.y)).distance_to(at) < side): continue
+			_dashed(dough.from_dough(at), r * side, 2.0)
+	func _dashed(c: Vector2, rad: float, w: float) -> void:
+		var steps := maxi(12, int(rad / 3.0))
+		for i in steps:
+			if i % 2 == 1: continue
+			draw_arc(c, rad, TAU * i / steps, TAU * (i + 1) / steps, 4, INK, w, true)
 
 ## The half-and-half divider: a dashed line down the rolled-out dough's middle, both halves as bright as each other.
 class Guide extends Node2D:
