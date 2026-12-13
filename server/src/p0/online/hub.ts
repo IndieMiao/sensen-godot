@@ -74,6 +74,8 @@ interface Conn { ws: WebSocket; player: string; epoch: number; appearance: Appea
   /** SEN-C-782: why the channel is withheld from this connection though its join named `chat` (RoomChat.barred's code, as
    * AGE_GATE), null when it is not: withheld, it is sent no lines, its `say` answers this code, its joined says `chat: false`. */
   barred: string | null;
+  /** SEN-C-785: the turn in which chatBarred last withheld it: a join that waited on its lookup in that same turn keeps it. */
+  barredTurn: number;
   /** Its `say`s, one after another (each waits on the chat check), so they go out in the order sent. */
   saying: Promise<void>;
   /** SEN-C-568: counts its joins and leaves; a join that waited on a lookup goes on only if nothing came after it. */
@@ -196,7 +198,7 @@ export class P0OnlineHub {
     if (old) { this.depart(old, true); old.ws.close(4001, 'SESSION_REPLACED'); }
     const c: Conn = { ws, player, epoch: 0, appearance: defaultAppearance(), tokens: LIMITS.burst, tokenAt: now, lastSeen: now, dressedAt: 0, casts: 0,
       ...(who.name ? { name: who.name } : {}), credential: who.credential, still: who.still, checkedAt: now, owned: new Set(who.owned ?? []),
-      known: this.deps.baseActions ?? P0_ACTIONS.length, emotes: new Set(), emotedAt: Number.NEGATIVE_INFINITY, chat: 0, barred: null, saying: Promise.resolve(), turn: 0 };
+      known: this.deps.baseActions ?? P0_ACTIONS.length, emotes: new Set(), emotedAt: Number.NEGATIVE_INFINITY, chat: 0, barred: null, barredTurn: -1, saying: Promise.resolve(), turn: 0 };
     this.conns.add(c);
     this.byPlayer.set(player, c);
     ws.on('error', () => {});
@@ -302,7 +304,8 @@ export class P0OnlineHub {
     const placed = this.deps.rooms.join(c.player, b.outpost, at, layout, spawns);
     const me = this.deps.rooms.occupant(c.player)!;
     c.epoch++;
-    c.barred = barred;
+    // SEN-C-785: withheld (chatBarred) while this join waited on its lookup: kept, whatever the lookup, read before, answered
+    c.barred = c.barred && c.barredTurn === c.turn ? c.barred : barred;
     // SEN-C-529: a client that shows the channel is told whether this room has one open; the others' joined is as before.
     // SEN-C-568: in an open one, a muted player's joined says till when (ms), so the pill is locked from the start;
     // SEN-C-590: one not muted says 0 (a failed lookup says nothing), and the mute watch is told what was said.
@@ -535,7 +538,7 @@ export class P0OnlineHub {
    * their connection and its `say` answers the code at once. Only their next join asks RoomChat.barred again. */
   chatBarred(player: string, code: string): void {
     const c = this.byPlayer.get(player);
-    if (c) c.barred = code;
+    if (c) { c.barred = code; c.barredTurn = c.turn; }
   }
 
   /** The channel's lines go to this connection: its join named `chat` and the channel is not withheld (SEN-C-782). */

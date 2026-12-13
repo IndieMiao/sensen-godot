@@ -670,6 +670,40 @@ describe('房间公共频道（SEN-C-529，桩身份）', () => {
     expect(asked).toEqual(['player-a']);
   });
 
+  it('SEN-C-785：进房等年龄查询时正好被收回频道：查询回来（读的是收回之前的答案）也不覆盖收回，joined 回 chat: false、发言 AGE_GATE；下一次进房照新查的答案', async () => {
+    let hold: Promise<void> | undefined, waiting = false;
+    const no = new Set<string>();
+    const age = { check: async (player: string) => {
+      if (hold) { const h = hold; hold = undefined; waiting = true; await h; return null; }   // 读到的是收回之前的“过”
+      return no.has(player) ? { code: 'AGE_GATE' } : null;
+    } };
+    const { port, online } = await stubServer({}, undefined, undefined, guard(), undefined, age);
+    const a = await connect(port, 'tok-a'), b = await connect(port, 'tok-b');
+    const jb = await join(b, PIER, { chat: 1 });
+    expect(jb).toMatchObject({ chat: true });
+    let release!: () => void;
+    hold = new Promise(r => { release = r; });
+    const from = a.json.length;
+    send(a, { t: 'join', outpost: PIER, chat: 1 });
+    await until(() => waiting || undefined);
+    no.add('player-a');
+    await online.ageAnswered('player-a');   // 查询还没回来时答成“没过”，收回频道
+    release();
+    const ja = await until(() => a.json.slice(from).find(x => x.t === 'joined'));
+    expect(ja).toMatchObject({ chat: false });
+    expect(await say(a, ja.epoch, 'hi', 1)).toEqual({ t: 'say_result', nonce: 1, ok: false, code: 'AGE_GATE' });
+    expect(await say(b, jb.epoch, 'hello', 2)).toMatchObject({ ok: true });
+    await until(() => said(b).length === 1 || undefined);
+    await quiet();
+    expect(said(a)).toEqual([]);
+    // 下一次进房重新查（桩里改回“过”，看标记不会一直留着）
+    no.delete('player-a');
+    const again = await join(a, PIER, { chat: 1 });
+    expect(again).toMatchObject({ chat: true });
+    expect(await say(b, jb.epoch, 'again', 3)).toMatchObject({ ok: true });
+    expect((await until(() => said(a)[0])).text).toBe('again');
+  });
+
   it('没同意聊天条款（C-526，SEN-C-557）：回 TERMS_REQUIRED 和当前版本，别人收不到，也不占限流；同意以后照常发', async () => {
     const terms = new ChatTerms(new MemoryChatTermsStore(), { version: 2, url: '' });
     const { port } = await stubServer({}, undefined, undefined, guard(), terms);
