@@ -772,6 +772,7 @@
     "min_level": 1,
     "open_energy": 40,
     "shift_size": 5,
+    "short_shift": { "size": 3, "energy": 24, "mystery_per_shift": 1 },
     "arrival_ms": 1500,
     "order_ttl_ms": 86400000,
     "bake_ms": 4000,
