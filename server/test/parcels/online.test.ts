@@ -29,6 +29,7 @@ import { ChatFilter, defaultChatBlocklist } from '../../src/parcels/chat_filter.
 import { ChatGuard, MemoryChatMuteStore } from '../../src/parcels/chat_safety.js';
 import { MemorySafetyStore, SAFETY_PATHS } from '../../src/parcels/safety.js';
 import { CHAT_TERMS_PATH, ChatTerms, MemoryChatTermsStore, TERMS_REQUIRED } from '../../src/parcels/chat_terms.js';
+import { AGE_GATE, AGE_PATH } from '../../src/parcels/age.js';
 
 const ROOT = path.resolve(DEFAULT_CONTENT_DIR, '..', '..', '..');
 const PIER = 'df-pier:aquatic_park', POST = 'df-post:washington_square';
@@ -700,12 +701,16 @@ describe('动态农场服务里的房间（buildApp，真实账号）', () => {
     return { port, writes: parcels.writes };
   }
   let network = 0;
-  async function account(name: string): Promise<string> {
+  /** age：报给服务端的年龄页答案（SEN-C-720，频道发言要“过”）；null 为不报。 */
+  async function account(name: string, age: boolean | null = true): Promise<string> {
     const res = await app!.inject({ method: 'POST', url: '/v1/auth/email/register', remoteAddress: `203.0.113.${++network}`,
       payload: { email: `${name.toLowerCase()}@example.com`, password: 'correct horse', display_name: name } });
     expect(res.statusCode).toBe(201);
+    if (age !== null) await answerAge(res.json().token, age);
     return res.json().token;
   }
+  const answerAge = async (token: string, ok: boolean) => (await app!.inject({ method: 'POST', url: AGE_PATH,
+    headers: { authorization: `Bearer ${token}` }, payload: { ok } })).json();
 
   it('登录 token 进码头、驿站；别人名牌上是昵称；房间里走动、钓鱼都不写地块存档', async () => {
     const { port, writes } = await real();
@@ -859,6 +864,39 @@ describe('动态农场服务里的房间（buildApp，真实账号）', () => {
     await agree(tm);
     expect(await say(m, jm.epoch, 'now I can')).toMatchObject({ ok: true });
     expect((await until(() => b.json.find(e => e.t === 'said'))).text).toBe('now I can');
+    expect((await app!.inject({ method: 'POST', url: SAFETY_PATHS.report, headers: { authorization: `Bearer ${tb}` },
+      payload: { peer: jm.self, reason: 'offensive_message' } })).json()).toEqual({ ok: true, already: false });
+    expect(safety.reports[0]!.context!.map(l => l.text)).toEqual(['now I can']);
+  });
+
+  it('SEN-C-720：服务端没有年龄记录、或答的是“没过”：直接连房间、声明 chat 也发不了言，回 AGE_GATE，同层收不到，举报也取不到；答“过”以后照常发', async () => {
+    const safety = new MemorySafetyStore();
+    const { port } = await real({ parcelSafety: safety, friendsOn: true });
+    const tm = await account('Mallory', null), tb = await account('Bob'), tc = await account('Carol', false);
+    for (const t of [tm, tb, tc]) await agree(t);
+    const m = await connect(port, tm), b = await connect(port, tb), c = await connect(port, tc);
+    // 改过的客户端照样声明 chat：服务端不因年龄拒绝进房或收别人的话，只拒绝他发
+    const jm = await join(m, PIER, { chat: 1 });
+    expect(jm).toMatchObject({ chat: true });
+    await join(b, PIER, { chat: 1 });
+    const jc = await join(c, PIER, { chat: 1 });
+    const say = async (x: Client, epoch: number, text: string) => {
+      const from = x.json.filter(e => e.t === 'say_result').length;
+      send(x, { t: 'say', epoch, text });
+      return until(() => x.json.filter(e => e.t === 'say_result')[from]);
+    };
+    // 频道最多攒 3 条：被年龄拦下的 5 条不算
+    for (let i = 0; i < 5; i++) expect(await say(m, jm.epoch, `not yet ${i}`)).toEqual({ t: 'say_result', ok: false, code: AGE_GATE });
+    expect(await say(c, jc.epoch, 'me neither')).toEqual({ t: 'say_result', ok: false, code: AGE_GATE });
+    await new Promise(r => setTimeout(r, 250));
+    expect(b.json.filter(e => e.t === 'said')).toEqual([]);
+    expect(m.closed).toBeUndefined();
+    expect(await answerAge(tm, true)).toEqual({ ok: true, age_ok: true });
+    expect(await say(m, jm.epoch, 'now I can')).toMatchObject({ ok: true });
+    expect((await until(() => b.json.find(e => e.t === 'said'))).text).toBe('now I can');
+    // “没过”改不成“过”
+    expect(await answerAge(tc, true)).toEqual({ ok: true, age_ok: false });
+    expect(await say(c, jc.epoch, 'still no')).toMatchObject({ ok: false, code: AGE_GATE });
     expect((await app!.inject({ method: 'POST', url: SAFETY_PATHS.report, headers: { authorization: `Bearer ${tb}` },
       payload: { peer: jm.self, reason: 'offensive_message' } })).json()).toEqual({ ok: true, already: false });
     expect(safety.reports[0]!.context!.map(l => l.text)).toEqual(['now I can']);

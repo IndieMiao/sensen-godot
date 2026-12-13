@@ -40,7 +40,8 @@ import { PgFriendStore, friendLimitsFromEnv, parcelFriendsFromEnv, scheduleFrien
 import { PgSocialStore, scheduleDmPurge, socialFromEnv } from './parcels/social.js';
 import { PgVisitStore } from './parcels/visits.js';
 import { chatTermsFromEnv, PgChatTermsStore, VOICE_CHAT_TERMS_VERSION } from './parcels/chat_terms.js';
-import { dfVoiceFromEnv, PgAgeStore } from './parcels/voice_team.js';
+import { chatAgeGateFromEnv, PgAgeStore } from './parcels/age.js';
+import { dfVoiceFromEnv } from './parcels/voice_team.js';
 import { ParcelVersionGate } from './parcels/version_gate.js';
 
 const need = (k: string): string => {
@@ -76,6 +77,9 @@ const dfVoice = dfVoiceFromEnv(process.env);
 if (typeof dfVoice === 'string') { console.error(dfVoice); process.exit(1); }
 if (dfVoice && (!parcelFriendsOn || !parcelOnlineOn)) { console.error('DF_VOICE 要和 PARCEL_FRIENDS=1、PARCEL_ONLINE 一起开（组队只在好友之间，推送走社交连接）'); process.exit(1); }
 // Chat terms (C-526): the terms that cover voice (version 2, SEN-C-559) go live with voice, so DF_VOICE=1 moves the default to 2.
+// SEN-C-720: private messages and room chat ask the server's age answer too (PARCEL_CHAT_AGE_GATE, default on)
+const chatAgeGate = chatAgeGateFromEnv(process.env);
+if (chatAgeGate === null) { console.error('PARCEL_CHAT_AGE_GATE 只能是 0 或 1（不设为开）'); process.exit(1); }
 const chatTerms = chatTermsFromEnv(process.env, Boolean(dfVoice));
 if (chatTerms === null) { console.error(`CHAT_TERMS_VERSION 只能是 1–9999 的整数（不设为 1；开语音时不设为 ${VOICE_CHAT_TERMS_VERSION}，也不能比它低），CHAT_TERMS_URL 只能是空或 https 地址`); process.exit(1); }
 const guestAccountsClosed = guestAccountsClosedFromEnv(process.env);
@@ -271,10 +275,12 @@ const app = await buildApp({
   // Chat terms (C-526): who agreed to which version and when, in parcel_chat_terms; CHAT_TERMS_VERSION / CHAT_TERMS_URL.
   parcelChatTerms: new PgChatTermsStore(pool),
   chatTerms,
-  // Friend-team voice (SEN-C-541): teams in memory; voice bans in parcel_voice_bans (ops.sh voice), age answers in parcel_age_answers.
+  // Friend-team voice (SEN-C-541): teams in memory; voice bans in parcel_voice_bans (ops.sh voice).
+  // Age answers in parcel_age_answers (SEN-C-541), kept on /v1/parcels/age with voice off too and asked by chat (SEN-C-720).
   ...(dfVoice ? { dfVoice } : {}),
   parcelVoiceBans: voiceBans,
   parcelAges: new PgAgeStore(pool),
+  parcelChatAgeGate: chatAgeGate,
   // Minimum client version on /v1/parcels and the two dynamic farm connections (SEN-C-749); minimum 0 refuses nothing.
   parcelGate,
 });
@@ -319,4 +325,4 @@ if (process.env.REALTIME_ENABLED !== '0') {
 
 const port = Number(process.env.PORT ?? 3000);
 await app.listen({ port, host: '0.0.0.0' });
-console.log(`farm-server listening on ${port} content=${cv} cities=${cities.size} ip_city=${ipLocator ? 'on' : 'off'} guest_writes=${process.env.GUEST_WRITES === '1'} parcel_reselect=${parcelReselectFromEnv(process.env)} parcel_debug_coins=${parcelDebugCoinsFromEnv(process.env)} parcel_guest_writes=${parcelGuestWrites} parcel_idle_days=${parcelIdleDays} anonymous_signups=${anonymousSignupLimits.perNetwork}/${anonymousSignupLimits.perBlock}/${anonymousSignupLimits.total} starter_zone=${starterZones.enabled ? starterZones.zones.map(z => z.id).join(',') || 'none' : 'off'} signup=${signupClosed ? 'closed' : 'open'} guest_accounts=${guestAccountsClosed ? 'closed' : 'open'} analytics=${mixpanel ? new URL(mixpanel.host).host : 'off'} analytics_delete=${mixpanel?.gdprToken ? 'on' : 'off'} name_blocklist=${nameBlocklist.size} parcel_online=${parcelOnline && process.env.REALTIME_ENABLED !== '0' ? parcelOnline.rooms.map(r => `${r.id}/${r.capacity}`).join(',') : 'off'} room_chat=${roomChatLog(parcelOnline, parcelFriendsOn, process.env.REALTIME_ENABLED !== '0')} report_retention_days=${reportRetentionDays} friends=${parcelFriendsOn ? `${friendLimits.maxFriends}/${friendLimits.maxPending}/${friendLimits.perDay}/${friendLimits.declineMs / 86_400_000}d` : 'off'} dm_retention_days=${social.retentionDays} social_max=${parcelFriendsOn ? social.maxConnections : 'off'} chat_blocklist=${chatBlocklist.size} chat_contacts=${chatContacts ? 'on' : 'off'} chat_auto_mute=${chatAutoMuteReporters || 'off'} chat_terms=v${chatTerms.version}${chatTerms.url ? '' : '/no-url'} df_min_version=${parcelGate.state().update_on ? parcelGate.state().min_version : 'off'} df_voice=${dfVoice ? `${dfVoice.voice.namespace}/${dfVoice.voice.maxParticipants}/${dfVoice.voice.maxTotalParticipants}/age_gate=${dfVoice.ageGate ? 'on' : 'off'}/auto_ban=${dfVoice.autoBanReporters || 'off'}` : 'off'}`);
+console.log(`farm-server listening on ${port} content=${cv} cities=${cities.size} ip_city=${ipLocator ? 'on' : 'off'} guest_writes=${process.env.GUEST_WRITES === '1'} parcel_reselect=${parcelReselectFromEnv(process.env)} parcel_debug_coins=${parcelDebugCoinsFromEnv(process.env)} parcel_guest_writes=${parcelGuestWrites} parcel_idle_days=${parcelIdleDays} anonymous_signups=${anonymousSignupLimits.perNetwork}/${anonymousSignupLimits.perBlock}/${anonymousSignupLimits.total} starter_zone=${starterZones.enabled ? starterZones.zones.map(z => z.id).join(',') || 'none' : 'off'} signup=${signupClosed ? 'closed' : 'open'} guest_accounts=${guestAccountsClosed ? 'closed' : 'open'} analytics=${mixpanel ? new URL(mixpanel.host).host : 'off'} analytics_delete=${mixpanel?.gdprToken ? 'on' : 'off'} name_blocklist=${nameBlocklist.size} parcel_online=${parcelOnline && process.env.REALTIME_ENABLED !== '0' ? parcelOnline.rooms.map(r => `${r.id}/${r.capacity}`).join(',') : 'off'} room_chat=${roomChatLog(parcelOnline, parcelFriendsOn, process.env.REALTIME_ENABLED !== '0')} report_retention_days=${reportRetentionDays} friends=${parcelFriendsOn ? `${friendLimits.maxFriends}/${friendLimits.maxPending}/${friendLimits.perDay}/${friendLimits.declineMs / 86_400_000}d` : 'off'} dm_retention_days=${social.retentionDays} social_max=${parcelFriendsOn ? social.maxConnections : 'off'} chat_blocklist=${chatBlocklist.size} chat_contacts=${chatContacts ? 'on' : 'off'} chat_auto_mute=${chatAutoMuteReporters || 'off'} chat_terms=v${chatTerms.version}${chatTerms.url ? '' : '/no-url'} chat_age_gate=${chatAgeGate ? 'on' : 'off'} df_min_version=${parcelGate.state().update_on ? parcelGate.state().min_version : 'off'} df_voice=${dfVoice ? `${dfVoice.voice.namespace}/${dfVoice.voice.maxParticipants}/${dfVoice.voice.maxTotalParticipants}/age_gate=${dfVoice.ageGate ? 'on' : 'off'}/auto_ban=${dfVoice.autoBanReporters || 'off'}` : 'off'}`);

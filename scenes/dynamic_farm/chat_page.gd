@@ -18,7 +18,9 @@ extends Control
 ##   cleaned it. Refused (the server decides, the client never guesses): FILTERED → no message, `Can't send that · try
 ##   rewording`, the words back in the field (3D); TOO_FAST → no message, `Slow down · try again in <n>s`, the words back,
 ##   the send key counting down (3E); MUTED → no message, the field a grey strip with a lock, `You can't chat until
-##   <time>` (3F); TERMS_REQUIRED → no message, the words back, the terms card again; NOT_FRIEND → no message, the strip
+##   <time>` (3F); TERMS_REQUIRED → no message, the words back, the terms card again; AGE_GATE (SEN-C-720: the server
+##   keeps no age answer for the account, or a no) → no message, the words back, `Chat isn't available for this
+##   account.`, this phone's answer sent to the server again (ParcelAgeApi.sync_signed_in); NOT_FRIEND → no message, the strip
 ##   `You're no longer friends` (3H, as when the friend removes or blocks the player while it is open); anything else,
 ##   no answer within SEND_WAIT_S or the social connection away → `Not sent · tap to retry` under it with the red "!"
 ##   (a tap sends it again, the same nonce: never twice on the server). A message not sent goes with the page.
@@ -51,6 +53,7 @@ const FriendUi := preload("res://scenes/dynamic_farm/friend_ui.gd")
 const ChatDrawer := preload("res://scenes/dynamic_farm/room_chat_drawer.gd")
 const ChatFont := preload("res://modules/dynamic_farm/chat_font.gd")
 const RoomChat := preload("res://modules/dynamic_farm/parcel_room_chat.gd")
+const AgeApi := preload("res://modules/dynamic_farm/parcel_age_api.gd")
 const ReportDrawer := preload("res://scenes/dynamic_farm/report_drawer.gd")
 const AgeGate := preload("res://modules/dynamic_farm/age_gate.gd")
 const Confirm := preload("res://scenes/p0/panels/p0_home_move_confirm.gd")
@@ -115,6 +118,9 @@ var send_ready_at := 0
 ## Device clock (unix ms) and ticks (ms); tests set their own.
 var now_ms := func() -> int: return int(Time.get_unix_time_from_system() * 1000.0)
 var ticks_ms := func() -> int: return Time.get_ticks_msec()
+## SEN-C-720: what an AGE_GATE answer starts besides its toast: this phone's age answer sent to the server again when it
+## has none (not waited for); tests count the calls.
+var age_refused := func() -> void: AgeApi.sync_signed_in()
 ## Tests: () -> float, the keyboard's height in view units.
 var keyboard := Callable()
 
@@ -767,6 +773,11 @@ func _on_answer(r: Dictionary) -> void:
 			messages.erase(m)
 			keep_text(str(m.text))
 			_ask_terms_again()
+		"AGE_GATE":
+			messages.erase(m)
+			keep_text(str(m.text))
+			toast.show_toast(RoomChat.AGE_REFUSED, ToastLayer.Severity.REFUSED)
+			age_refused.call()
 		"NOT_FRIEND":
 			messages.erase(m)
 			if friends != null: friends.drop(handle)
