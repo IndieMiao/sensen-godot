@@ -14,6 +14,9 @@ const DIR := "user://dynamic_farm_local"
 var block_id: String
 ## C-307: the yard map (ParcelRegrow.map_of) the next entry keeps, as the server does; {} keeps the saved one.
 var yard := {}
+## SEN-C-776: the parcel's core cells (the farm scene's geometry), -1 unknown: the land's cap, noted on entering as the
+## server's enter notes it (`land_cap`), and the commands' land (ParcelFarm.apply's `core`).
+var core := -1
 ## Milliseconds since the epoch; tests replace it to move time.
 var now_ms := func() -> int: return int(Time.get_unix_time_from_system() * 1000.0)
 var _path: String
@@ -47,6 +50,12 @@ func _enter() -> Dictionary:
 		settled.yard = yard.duplicate(true)
 		regrown = true
 	if ParcelFarm.settle_regrow(rules, settled, now, block_id): regrown = true
+	# SEN-C-776 (R30): the land's cap from the geometry, as the server's enter writes it.
+	if core >= 1 and not rules.get("land", {}).is_empty():
+		var cap := ParcelFarm.Land.cap(rules.land, core)
+		if int(settled.get("land_cap", -1)) != cap:
+			settled.land_cap = cap
+			regrown = true
 	if regrown: next = settled
 	if next == null:
 		return {"ok": true, "granted": false, "gift": {}, "farm": ParcelFarm.view(rules, saved.farm, now, block_id), "farm_version": saved.version,
@@ -71,7 +80,7 @@ func _send(base_version: int, commands: Array) -> Dictionary:
 	var now: int = now_ms.call()
 	if base_version != saved.version:
 		return _failure("VERSION_CONFLICT", 0, {}, saved.farm, saved.version)
-	var outcome := ParcelFarm.apply(ParcelFarm.rules(), saved.farm, commands, now, block_id)
+	var outcome := ParcelFarm.apply(ParcelFarm.rules(), saved.farm, commands, now, block_id, -1, core)
 	if not outcome.ok:
 		return _failure(outcome.code, outcome.index, outcome.get("detail", {}), saved.farm, saved.version)
 	if not _save(outcome.state, saved.version + 1): return _failure("SAVE", 0, {}, saved.farm, saved.version)

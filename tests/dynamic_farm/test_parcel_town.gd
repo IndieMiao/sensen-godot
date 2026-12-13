@@ -2,11 +2,9 @@ extends SceneTree
 ## C-59: the market (Jasmine) and the carpenter (Scott), on the local stand-in for the
 ## parcel save (C-58 rules mirrored in parcel_farm.gd). Headless: portraits stay blank, the flow and saves are real.
 ## C-152: Scott upgrades the farm (Upgrade Farm → the upgrade sheet → upgrade_farm).
-## C-181: Scott sells the barn blueprint for 600 coins from farm level 2 (C-192, SEN-Q-282; Buy Barn Blueprint · 600 coins →
-## claim_blueprint); below level 2 the key reads `Farm Lv2 needed`.
-## C-182: Scott sells the sheep pen blueprint for 1,200 coins after 15 delivered requests at farm level 3 (SEN-Q-282): short of
-## requests the key reads `Need N more requests` (with ` · Farm Lv3` while the level is short too, C-264), then
-## `Farm Lv3 needed`, then the coins. C-264: a locked key on Scott's card is the grey bar, not the lime one.
+## SEN-C-776 (final plan §9–10; replaces C-181 / C-182's priced blueprints and C-58's first-sale coop blueprint): Scott gives
+## the barn's blueprint from Lv3 and the pen's from Lv5, free and once (`Take Barn Blueprint`, grey `Farm Lv3 needed` below),
+## and sells the land steps through Expand Land (the land sheet). C-264: a locked key on Scott's card is the grey bar.
 ## C-197: Jasmine's seed aid (owner SEN-Q-281): the client rules against the server's on the shared cases
 ## (fixtures/seed_aid_cases.json, also run by server/test/parcels/seed_aid.test.ts) and her greeting giving the seeds.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
@@ -49,8 +47,7 @@ func _run() -> void:
 	await _carpenter()
 	await _upgrade()
 	await _level_card_first_frame()
-	await _barn_blueprint()
-	await _sheep_pen_blueprint()
+	await _expand_land()
 	await _kitchen_upgrades()
 	await _hand_in_rows()
 	await _failures()
@@ -75,15 +72,13 @@ func _rules() -> void:
 		"fish_crucian": 3, "fish_carp": 4, "fish_mullet": 4, "fish_perch": 7, "fish_bass": 7, "fish_mackerel": 8, "fish_seabass": 14,
 		"fish_trout": 8, "fish_arctic_char": 9, "fish_koi": 13, "fish_catfish": 14, "fish_sturgeon": 28, "fish_eel": 30, "fish_salmon": 32},
 		"C-30#36 prices: carrot 12, wood 2, herb 1, stone 2; C-154 egg 20; C-181 milk 45; C-182 wool 30; C-231 the new crops (SEN-Q-342); C-232 the seven fish at P0's; C-309 the 0.4.8 crops (SEN-Q-468); C-310 seven more at P0's (SEN-Q-468)")
-	# C-181: every blueprint reads a price in coins (0 when the rules give none) and, since C-192, the farm level it is sold
-	# from (1 when the rules give none); the barn's is bought for 600 from level 2 (SEN-Q-282). C-182: and how many requests
-	# the farm has delivered first (0 when the rules give none); the sheep pen's 1,200 after 15 at level 3 (SEN-Q-282).
-	_check(eco.blueprints.coop == {"item": "blueprint_coop", "amount": 1, "min_sales": 1, "min_level": 2, "min_requests": 0, "coins": 0},
-		"one coop blueprint after the first sale, from farm Lv2 (SEN-C-754 R6)")
-	_check(eco.blueprints.barn == {"item": "blueprint_barn", "amount": 1, "min_sales": 0, "min_level": 2, "min_requests": 0, "coins": 600},
-		"the barn blueprint for 600 coins from farm level 2")
-	_check(eco.blueprints.sheep_pen == {"item": "blueprint_sheep_pen", "amount": 1, "min_sales": 0, "min_level": 3, "min_requests": 15,
-		"coins": 1200}, "the sheep pen blueprint for 1,200 coins after 15 requests at farm level 3")
+	# SEN-C-776 (R23–R26): the cottage, well and coop blueprints from the start; the barn's from Lv3, the pen's from Lv5,
+	# free at Scott's (their old prices are their first building's coins now).
+	_check(eco.blueprints == {"cottage": {"start": true, "min_level": 1}, "well": {"start": true, "min_level": 1},
+		"coop": {"start": true, "min_level": 1}, "barn": {"start": false, "min_level": 3}, "sheep_pen": {"start": false, "min_level": 5}},
+		"the blueprints: three from the start, the barn's at Lv3 and the pen's at Lv5 (%s)" % eco.blueprints)
+	_check(ParcelFarm.rules().buildings.barn.coins == 600 and ParcelFarm.rules().buildings.sheep_pen.coins == 1200,
+		"the barn's first one 600 coins, the pen's 1,200")
 	_check(eco.buy_prices == {"seed_carrot": 9, "seed_wheat": 4, "seed_potato": 9, "seed_cabbage": 10, "seed_corn": 11, "seed_pumpkin": 17,
 		"seed_pineapple": 20, "seed_sweet_potato": 15, "seed_strawberry": 17, "seed_melon": 20,
 		"rod_reed": 80, "rod_carbon": 600, "bait_worm": 2, "bait_lure": 6},
@@ -106,8 +101,11 @@ func _rules() -> void:
 
 func _commands() -> void:
 	var rules := ParcelFarm.rules()
-	var state := ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {"crop_carrot": 3, "seed_carrot": 1}, "welcomed_at": T0, "level": 2})   # SEN-C-754: the coop from Lv2
-	_check(ParcelFarm.apply(rules, state, [{"type": "claim_blueprint", "blueprint": "coop"}], T0).code == "CONDITION_NOT_MET", "no blueprint before a sale")
+	var state := ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {"crop_carrot": 3, "seed_carrot": 1}, "welcomed_at": T0, "level": 2})
+	# SEN-C-776: the coop's blueprint is there from the start; the barn's waits for Lv3.
+	_check(ParcelFarm.apply(rules, state, [{"type": "claim_blueprint", "blueprint": "coop"}], T0).code == "BLUEPRINT_CLAIMED", "the coop's from the start")
+	var low := ParcelFarm.apply(rules, state, [{"type": "claim_blueprint", "blueprint": "barn"}], T0)
+	_check(low.code == "CONDITION_NOT_MET" and low.detail == {"level": 2, "min_level": 3}, "the barn's from Lv3")
 	_check(ParcelFarm.apply(rules, state, [{"type": "sell", "item": "seed_carrot", "count": 1}], T0).code == "NOT_SELLABLE", "seeds are not sold")
 	var short := ParcelFarm.apply(rules, state, [{"type": "sell", "item": "crop_carrot", "count": 4}], T0)
 	_check(short.code == "NOT_ENOUGH" and short.detail.have == 3, "cannot sell more than the bag holds")
@@ -115,11 +113,14 @@ func _commands() -> void:
 	var sold := ParcelFarm.apply(rules, state, [{"type": "sell", "item": "crop_carrot", "count": 2, "price": 5000}], T0)
 	_check(sold.ok and sold.state.coins == 24 and sold.state.bag.crop_carrot == 1 and sold.state.sales == 1, "2 carrots sell for 24; a price in the command is ignored")
 	_check(state.coins == 0, "apply does not touch its input")
-	var batch := ParcelFarm.apply(rules, state, [{"type": "sell", "item": "crop_carrot", "count": 1}, {"type": "claim_blueprint", "blueprint": "coop"}, {"type": "claim_blueprint", "blueprint": "coop"}], T0)
+	var lv3: Dictionary = sold.state.duplicate(true)
+	lv3.level = 3
+	var batch := ParcelFarm.apply(rules, lv3, [{"type": "sell", "item": "crop_carrot", "count": 1}, {"type": "claim_blueprint", "blueprint": "barn"}, {"type": "claim_blueprint", "blueprint": "barn"}], T0)
 	_check(not batch.ok and batch.code == "BLUEPRINT_CLAIMED" and batch.index == 2, "a batch claiming twice fails whole")
-	var claimed := ParcelFarm.apply(rules, sold.state, [{"type": "claim_blueprint", "blueprint": "coop"}], T0 + 1)
-	_check(claimed.ok and claimed.state.bag.blueprint_coop == 1 and claimed.state.blueprints_claimed.coop == T0 + 1, "the coop blueprint goes into the bag")
-	_check(ParcelFarm.apply(rules, claimed.state, [{"type": "claim_blueprint", "blueprint": "coop"}], T0).code == "BLUEPRINT_CLAIMED", "only once")
+	var claimed := ParcelFarm.apply(rules, lv3, [{"type": "claim_blueprint", "blueprint": "barn"}], T0 + 1)
+	_check(claimed.ok and claimed.state.bag == lv3.bag and claimed.state.coins == lv3.coins and claimed.state.blueprints_claimed.barn == T0 + 1,
+		"the barn's blueprint is kept for good: nothing into the bag, no coins")
+	_check(ParcelFarm.apply(rules, claimed.state, [{"type": "claim_blueprint", "blueprint": "barn"}], T0).code == "BLUEPRINT_CLAIMED", "only once")
 	_check(ParcelFarm.apply(rules, sold.state, [{"type": "claim_blueprint", "blueprint": "chicken"}], T0).code == "UNKNOWN_BLUEPRINT", "unknown blueprints are refused")
 	# C-149 buy, as the server's farm.ts: 9 a seed from the rules, too few coins refuses the whole batch.
 	var bought := ParcelFarm.apply(rules, sold.state, [{"type": "buy", "item": "seed_carrot", "count": 2, "price": 0}], T0)
@@ -487,31 +488,40 @@ func _carpenter() -> void:
 	var town := await _open(Town.CARPENTER, store)
 	_check(town.card.title == "Carpenter · Scott", "Scott greets")
 	_arched(town.card, "Scott")
-	_check(town.card.line == Town.LINES.scott_wait and not town.keys.has("take"), "no blueprint before a sale")
+	# SEN-C-776 (R23–R26): no blueprint to take at Lv1 (the cottage, well and coop come from the start); the barn's and the
+	# pen's keys wait grey for Lv3 and Lv5, Upgrade Farm leads.
+	_check(town.card.line == Town.LINES.scott_done and not town.keys.has("take") and not town.keys.has("take_coop"),
+		"Lv1: nothing to take, no coop key")
+	_check(town.keys.has("take_barn") and town.keys.take_barn.label == "Take Barn Blueprint" and town.keys.take_barn.reason == "Farm Lv3 needed"
+		and town.keys.take_barn.kind == UiCommandButton.Kind.SECONDARY, "the barn's key: `Take Barn Blueprint`, grey `Farm Lv3 needed`")
+	_check(town.keys.has("take_sheep_pen") and town.keys.take_sheep_pen.reason == "Farm Lv5 needed", "the pen's key: grey `Farm Lv5 needed`")
+	_grey_bar(town.keys.take_barn, "the barn key below Lv3")
+	_check(town.keys.upgrade.kind == UiCommandButton.Kind.PRIMARY, "below the level Upgrade Farm is the primary key")
+	town.keys.take_barn.unavailable_pressed.emit(town.keys.take_barn.reason)
+	_check(town.toast.current_text() != "Farm Lv3 needed" and town.keys.take_barn.has_meta(&"_ui_shake"),
+		"a tap on it shakes the key; the key already says why, so no repeat toast (C-185 MS-02)")
+	var low: Dictionary = await town.claim_blueprint("barn")
+	_check(not low.ok and low.code == "CONDITION_NOT_MET" and low.get("detail", {}).get("min_level") == 3 \
+		and not store.read().farm.blueprints_claimed.has("barn"), "the store refuses below Lv3")
 	town.close()
 	await process_frame
-	store.send(3, [{"type": "sell", "item": "crop_carrot", "count": 1}])
+	var lv3: Dictionary = store.read()
+	store._save(ParcelFarm.normalize(lv3.farm).merged({"level": 3, "coins": 40}, true), int(lv3.farm_version))
 	town = await _open(Town.CARPENTER, store)
-	_check(town.card.line == Town.LINES.scott_give and town.keys.has("take"), "after a sale Scott offers the blueprint")
-	# SEN-C-754 (R6): Ranching opens at farm Lv2; below it the key is grey with the level.
-	_check(town.keys.take.reason == "Farm Lv2 needed", "below farm Lv2 the key is grey `Farm Lv2 needed`: " + town.keys.take.reason)
-	town.close()
-	await process_frame
-	var lv2: Dictionary = store.read()
-	store._save(ParcelFarm.normalize(lv2.farm).merged({"level": 2}, true), int(lv2.farm_version))
-	town = await _open(Town.CARPENTER, store)
-	_check(town.keys.has("take") and town.keys.take.reason == "", "at farm Lv2 the key can go")
-	_check(town.keys.take.text == "Take Blueprint", "the key names it")
-	await town.claim_blueprint()
-	_check(town.farm.bag.get("blueprint_coop") == 1, "one coop blueprint in the bag")
-	_check(town.toast.current_text() == "Received Coop Blueprint ×1", "the gift is announced")
-	_check(town.card.line == Town.LINES.scott_done and not town.keys.has("take"), "no second offer")
-	var second: Dictionary = await town.claim_blueprint()
-	_check(not second.ok and second.code == "BLUEPRINT_CLAIMED" and town.farm.bag.blueprint_coop == 1, "claiming again gives nothing")
+	_check(town.card.line == Town.LINES.scott_give and town.keys.take_barn.reason == "" and town.keys.take_barn.kind == UiCommandButton.Kind.PRIMARY
+		and town.keys.upgrade.kind == UiCommandButton.Kind.SECONDARY, "at Lv3 Scott offers the barn's: the primary key, Upgrade Farm secondary")
+	town.keys.take_barn.activated.emit()
+	for i in 3: await process_frame
+	_check(town.farm.blueprints_claimed.has("barn") and town.farm.coins == 40 and not town.farm.bag.has("blueprint_barn"),
+		"kept for good: free, nothing into the bag")
+	_check(town.toast.current_text() == "Received Barn Blueprint ×1", "the gift is announced")
+	_check(not town.keys.has("take_barn") and town.keys.has("take_sheep_pen") and town.card.line == Town.LINES.scott_done, "no second offer")
+	var second: Dictionary = await town.claim_blueprint("barn")
+	_check(not second.ok and second.code == "BLUEPRINT_CLAIMED", "claiming again gives nothing")
 	town.close()
 	await process_frame
 	town = await _open(Town.CARPENTER, store)
-	_check(town.card.line == Town.LINES.scott_done and store.read().farm.bag.blueprint_coop == 1, "kept after reopening")
+	_check(not town.keys.has("take_barn") and store.read().farm.blueprints_claimed.has("barn"), "kept after reopening")
 	town.close()
 	await process_frame
 
@@ -559,18 +569,22 @@ func _upgrade() -> void:
 	_check(Sfx.played.count(Sfx.LEVEL_UP) == 1, "C-691 (SEN-C-690 R3): the level-up card comes with the level-up sound, once (%s)" % [Sfx.played])
 	var card: UiRewardMoment = town.level_card
 	_check(card != null and card.event == "Farm Lv2" and card.primary == "OK" and card.hero != null, "the level-up card: Farm Lv2, hero_home, OK (C-185 MS-17)")
-	_check(card != null and card.rows.size() == 3 and card.rows[0].label == "Max Energy" and " → " in str(card.rows[0].value) and card.strip == ""
-		and card.rows[1].label == "Ranching" and card.rows[2].label == "Fishing" and card.rows[2].value == "Opens",
-		"what changes as `from → to`, Ranching and Fishing open, no gift at Lv2 (%s)" % [card.rows if card != null else []])
+	# SEN-C-776 (R29): Lv2 opens the first land step (+30 on a median parcel), bought at Scott's.
+	_check(card != null and card.rows.size() == 4 and card.rows[0].label == "Max Energy" and " → " in str(card.rows[0].value) and card.strip == ""
+		and card.rows[1].label == "Land" and card.rows[1].value == "+30"
+		and card.rows[2].label == "Ranching" and card.rows[3].label == "Fishing" and card.rows[3].value == "Opens",
+		"what changes as `from → to`, Land +30, Ranching and Fishing open, no gift at Lv2 (%s)" % [card.rows if card != null else []])
 	_check(town.toast.current_text() != "Farm Lv2", "no level toast any more: the card says it")
 	_check(sheet.title.text == "Farm Lv1 → Lv2", "the sheet keeps its level while the card shows")
 	card.primary_pressed.emit()
 	_check(town.level_card == null and sheet.title.text == "Farm Lv2 → Lv3" and sheet.button.reason == "", "OK closes it: the sheet moves on to Lv3")
 	await town.upgrade()
-	_check(town.farm.level == 3 and town.farm.bag == {"blueprint_well": 1} and town.farm.coins == 0, "Lv3: its price taken, a well blueprint given")
+	# SEN-C-776 (R23): no well blueprint as a level reward any more.
+	_check(town.farm.level == 3 and town.farm.bag == {} and town.farm.coins == 0, "Lv3: its price taken, nothing given")
 	card = town.level_card
-	_check(card != null and card.event == "Farm Lv3" and card.strip == "+1 Well Blueprint" and card.rows.size() == 3,
-		"Lv3's card: Max Energy, Wells and Cooking opens, the well blueprint as its strip")
+	_check(card != null and card.event == "Farm Lv3" and card.strip == "" and card.rows.size() == 3 and card.rows[1].label == "Land"
+		and card.rows[1].value == "+40" and card.rows[2].label == "Cooking",
+		"Lv3's card: Max Energy, Land +40 and Cooking opens, no strip (%s)" % [card.rows if card != null else []])
 	_check(town.step_back() and town.level_card == null and town.upgrade_sheet == sheet, "Back closes the card first, the sheet stays")
 	# C-704 (SEN-Q-1125): short of corn the key is a grey `Upgrade`, no gap written; the corn tile is amber.
 	_check(sheet.title.text == "Farm Lv3 → Lv4" and sheet.button.reason == "Upgrade" and sheet.button.text == "Upgrade"
@@ -590,15 +604,9 @@ func _upgrade() -> void:
 	town.close()
 	await process_frame
 	town = await _open(Town.CARPENTER, store)
-	_check(town.farm.level == 3 and store.read().farm.bag == {"blueprint_well": 1}, "kept after reopening")
-	town.close()
-	await process_frame
-	# After a sale Scott offers the blueprint first; Upgrade Farm stays, second.
-	_clean()
-	store = _store_with({"crop_carrot": 1})
-	store.send(3, [{"type": "sell", "item": "crop_carrot", "count": 1}])
-	town = await _open(Town.CARPENTER, store)
-	_check(town.keys.has("take") and town.keys.upgrade.kind == UiCommandButton.Kind.SECONDARY, "beside Take Blueprint, Upgrade Farm is secondary")
+	_check(town.farm.level == 3 and store.read().farm.bag == {}, "kept after reopening")
+	# SEN-C-776: at Lv3 Scott offers the barn's blueprint first; Upgrade Farm stays, second.
+	_check(town.keys.has("take_barn") and town.keys.upgrade.kind == UiCommandButton.Kind.SECONDARY, "beside Take Barn Blueprint, Upgrade Farm is secondary")
 	town.close()
 	await process_frame
 	UiMotion.reduced = false
@@ -640,137 +648,68 @@ func _level_card_first_frame() -> void:
 		await process_frame
 	UiMotion.reduced = false
 
-## C-181: Scott sells the barn blueprint. Below farm level 2 (C-192, SEN-Q-282) the key reads `Farm Lv2 needed` whatever the
-## coins, short of coins it reads the gap (secondary, Upgrade Farm stays primary), a tap says why and the store refuses; with
-## the level and the coins it is the primary key, takes 600, gives the blueprint once.
-func _barn_blueprint() -> void:
+## SEN-C-776 (R29–R31; LOCK-16 reconsidered, owner SEN-Q-1231): Scott's `Expand Land` key (secondary, after Upgrade Farm)
+## opens the land sheet: `Land 120 → 150` with the step's Timber, Stone and Coins as NEED-TILEs and Expand. Below the step's
+## level the key is grey `Farm Lv2 needed` (a tap says so) and the store refuses; at the level Expand buys it (`Land +30`)
+## and the sheet moves on to the next step; short of a need the key is a grey `Expand`; every step bought `Land 300`, no key.
+func _expand_land() -> void:
 	_clean()
+	UiMotion.reduced = true
 	var store := LocalStore.new(PARCEL, DIR)
 	store.now_ms = func() -> int: return T0
-	store._save(ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {"crop_carrot": 1},
-		"welcomed_at": T0, "coins": 999, "sales": 1, "blueprints_claimed": {"coop": T0}}), 3)
+	store._save(ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {"wood": 50, "stone": 50},
+		"welcomed_at": T0, "coins": 5000}), 3)
 	var town := await _open(Town.CARPENTER, store)
-	_check(town.card.line == Town.LINES.scott_done, "the coop blueprint already taken: Scott's line as before")
-	_check(town.keys.has("buy_barn") and town.keys.buy_barn.label == "Buy Barn Blueprint · 600 coins", "Scott sells the barn blueprint for 600 coins")
-	_check(town.keys.buy_barn.reason == "Farm Lv2 needed" and town.keys.buy_barn.kind == UiCommandButton.Kind.SECONDARY,
-		"farm level 1 with 999 coins: the key reads `Farm Lv2 needed`, secondary")
-	_grey_bar(town.keys.buy_barn, "the barn key below level 2")
-	_check(town.keys.upgrade.kind == UiCommandButton.Kind.PRIMARY, "below the level Upgrade Farm is the primary key")
-	town.keys.buy_barn.unavailable_pressed.emit(town.keys.buy_barn.reason)
-	_check(town.toast.current_text() != "Farm Lv2 needed" and town.keys.buy_barn.has_meta(&"_ui_shake"),
-		"a tap on it shakes the key; the key already says why, so no repeat toast (C-185 MS-02)")
-	var low: Dictionary = await town.claim_blueprint("barn")
-	_check(not low.ok and low.code == "CONDITION_NOT_MET" and low.get("detail", {}).get("min_level") == 2 and store.read().farm.coins == 999 \
-		and not store.read().farm.bag.has("blueprint_barn"), "the store refuses below level 2: coins and bag unchanged")
+	_check(town.keys.has("land") and town.keys.land.label == "Expand Land" and town.keys.land.kind == UiCommandButton.Kind.SECONDARY,
+		"Scott offers Expand Land, secondary")
+	town.keys.land.activated.emit()
+	await process_frame
+	var sheet = town.land_sheet
+	_check(sheet != null and town.stack.drawer() == sheet and sheet.title.text == "Land 120 → 150", "the sheet: Land 120 → 150 (%s)" % [sheet.title.text if sheet else ""])
+	_check(sheet.find_child("Need_wood", true, false) != null and sheet.find_child("Need_stone", true, false) != null
+		and sheet.find_child("Need_coins", true, false) != null, "its needs: Timber, Stone, Coins")
+	_check(sheet.button.reason == "Farm Lv2 needed", "Lv1: grey `Farm Lv2 needed`")
+	var toast_before: String = town.toast.current_text()
+	sheet.button.unavailable_pressed.emit(sheet.button.reason)
+	_check(sheet.button.text == "Farm Lv2 needed" and town.toast.current_text() == toast_before, "the key says why; a tap adds no toast (MS-02)")
+	var low: Dictionary = await town.expand_land()
+	_check(not low.ok and low.code == "CONDITION_NOT_MET" and not store.read().farm.has("land_steps"), "the store refuses below Lv2")
+	sheet.close_requested.emit()
+	for i in 2: await process_frame
 	town.close()
 	await process_frame
-	var leveled: Dictionary = store.read().farm
-	leveled.level = 2
-	leveled.coins = 570
-	store._save(leveled, store.read().farm_version)
-	town = await _open(Town.CARPENTER, store)
-	_check(town.keys.buy_barn.reason == "Need 30 more coins" and town.keys.buy_barn.kind == UiCommandButton.Kind.SECONDARY,
-		"short of 30 coins: the key reads the gap, secondary")
-	_check(town.keys.upgrade.kind == UiCommandButton.Kind.PRIMARY, "Upgrade Farm stays the primary key")
-	town.keys.buy_barn.unavailable_pressed.emit(town.keys.buy_barn.reason)
-	_check(town.toast.current_text() != "Need 30 more coins" and town.keys.buy_barn.has_meta(&"_ui_shake"),
-		"a tap on the short key shakes it, no repeat toast (MS-02)")
-	var refused: Dictionary = await town.claim_blueprint("barn")
-	_check(not refused.ok and refused.code == "NOT_ENOUGH_COINS" and store.read().farm.coins == 570 \
-		and not store.read().farm.bag.has("blueprint_barn"), "the store refuses: coins and bag unchanged")
-	town.close()
-	await process_frame
-	store.send(store.read().farm_version, [{"type": "sell", "item": "crop_carrot", "count": 1}])
 	var saved: Dictionary = store.read().farm
-	saved.coins = 620
+	saved.level = 2
 	store._save(saved, store.read().farm_version)
 	town = await _open(Town.CARPENTER, store)
-	_check(town.keys.buy_barn.reason == "" and town.keys.buy_barn.kind == UiCommandButton.Kind.PRIMARY \
-		and town.keys.upgrade.kind == UiCommandButton.Kind.SECONDARY, "with the coins it is the primary key, Upgrade Farm secondary")
-	town.keys.buy_barn.activated.emit()
+	town.keys.land.activated.emit()
+	await process_frame
+	sheet = town.land_sheet
+	_check(sheet.button.reason == "", "Lv2: Expand can go")
+	sheet.button.activated.emit()
 	for i in 3: await process_frame
-	_check(town.farm.coins == 20 and town.farm.bag.get("blueprint_barn") == 1 and town.farm.blueprints_claimed.has("barn"),
-		"600 coins taken, one barn blueprint in the bag")
-	_check(town.toast.current_text() == "Received Barn Blueprint ×1", "the purchase is announced")
-	_check(not town.keys.has("buy_barn"), "bought: no second offer")
-	var again: Dictionary = await town.claim_blueprint("barn")
-	_check(not again.ok and again.code == "BLUEPRINT_CLAIMED" and store.read().farm.coins == 20, "buying again is refused, nothing more taken")
+	_check(town.farm.land_steps == 1 and town.farm.coins == 4900 and town.farm.bag == {"wood": 44, "stone": 46},
+		"the step bought: 100 coins, 6 Timber, 4 Stone (%s)" % [town.farm])
+	_check(town.toast.current_text() == "Land +30", "it says `Land +30`")
+	_check(sheet.title.text == "Land 150 → 190" and sheet.button.reason == "Farm Lv3 needed", "the sheet moves on to Lv3's step")
+	sheet.close_requested.emit()
+	for i in 2: await process_frame
 	town.close()
 	await process_frame
-	town = await _open(Town.CARPENTER, store)
-	_check(not town.keys.has("buy_barn") and store.read().farm.bag.blueprint_barn == 1, "kept after reopening")
-	town.close()
-	await process_frame
+	saved = store.read().farm
+	saved.level = 8
+	saved.coins = 50
+	store._save(saved, store.read().farm_version)
+	_check(_land_sheet().model(ParcelFarm.rules(), store.read().farm).reason == "Expand", "short of coins: a grey Expand")
+	saved = store.read().farm
+	saved.land_steps = 7
+	store._save(saved, store.read().farm_version)
+	var top: Dictionary = _land_sheet().model(ParcelFarm.rules(), store.read().farm)
+	_check(top.top and top.title == "Land 300" and top.tiles.is_empty(), "every step bought: `Land 300`, no needs")
+	UiMotion.reduced = false
 
-## C-182: the sheep pen's blueprint, beside the barn's. Locked (secondary, a tap shakes the key, the store refuses) while the
-## farm has delivered fewer than 15 requests (`Need N more requests`, the server's first check) or is below level 3
-## (`Farm Lv3 needed`), then short of coins; with all three the primary key takes 1,200 and gives the blueprint once.
-func _sheep_pen_blueprint() -> void:
-	_clean()
-	var store := LocalStore.new(PARCEL, DIR)
-	store.now_ms = func() -> int: return T0
-	store._save(ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {"crop_carrot": 1},
-		"welcomed_at": T0, "coins": 5000, "sales": 1, "blueprints_claimed": {"coop": T0, "barn": T0}, "level": 1, "requests_done": 0}), 3)
-	var town := await _open(Town.CARPENTER, store)
-	_check(town.keys.has("buy_sheep_pen") and town.keys.buy_sheep_pen.label == "Buy Sheep Pen Blueprint · 1200 coins",
-		"Scott sells the sheep pen blueprint for 1,200 coins (%s)" % town.keys.buy_sheep_pen.label)
-	_check(town.keys.buy_sheep_pen.reason == "Need 15 more requests · Farm Lv3" and town.keys.buy_sheep_pen.kind == UiCommandButton.Kind.SECONDARY \
-		and town.keys.upgrade.kind == UiCommandButton.Kind.PRIMARY,
-		"no request delivered, level 1, 5,000 coins: the key reads `Need 15 more requests · Farm Lv3` (C-264: both), secondary; Upgrade Farm primary")
-	_grey_bar(town.keys.buy_sheep_pen, "the locked sheep pen key")
-	_check(not _greyed(town.keys.upgrade), "C-264: Upgrade Farm, which acts, keeps the bar's lime")
-	var pen_key: UiCommandButton = town.keys.buy_sheep_pen
-	_check(pen_key.get_theme_font("font").get_string_size(pen_key.text, HORIZONTAL_ALIGNMENT_LEFT, -1, pen_key.get_theme_font_size("font_size")).x
-		<= pen_key.size.x - pen_key.get_theme_stylebox(&"normal").get_margin(SIDE_LEFT) - pen_key.get_theme_stylebox(&"normal").get_margin(SIDE_RIGHT),
-		"C-264: `%s` fits its bar (%.0f wide)" % [pen_key.text, pen_key.size.x])
-	town.keys.buy_sheep_pen.unavailable_pressed.emit(town.keys.buy_sheep_pen.reason)
-	_check(town.toast.current_text() != "Need 15 more requests · Farm Lv3" and town.keys.buy_sheep_pen.has_meta(&"_ui_shake"),
-		"a tap on it shakes the key; the key already says why, so no repeat toast (C-185 MS-02)")
-	var locked: Dictionary = await town.claim_blueprint("sheep_pen")
-	_check(not locked.ok and locked.code == "CONDITION_NOT_MET" and locked.get("detail", {}) == {"requests_done": 0, "min_requests": 15} \
-		and store.read().farm.coins == 5000 and not store.read().farm.bag.has("blueprint_sheep_pen"),
-		"the store refuses short of requests: coins and bag unchanged")
-	town.close()
-	await process_frame
-	var reason := func(requests: int, level: int, coins: int) -> String:
-		var saved: Dictionary = store.read().farm
-		saved.requests_done = requests
-		saved.level = level
-		saved.coins = coins
-		store._save(saved, store.read().farm_version)
-		var t: Control = await _open(Town.CARPENTER, store)
-		var why: String = t.keys.buy_sheep_pen.reason
-		t.close()
-		await process_frame
-		return why
-	_check(await reason.call(14, 3, 5000) == "Need 1 more request", "14 requests at level 3: `Need 1 more request`")
-	_check(await reason.call(15, 2, 5000) == "Farm Lv3 needed", "15 requests at level 2: `Farm Lv3 needed`")
-	_check(await reason.call(3, 2, 5000) == "Need 12 more requests · Farm Lv3", "short of both: the requests first, then the level (C-264)")
-	_check(await reason.call(14, 2, 5000) == "Need 1 more request · Farm Lv3", "one request and the level short: both")
-	_check(await reason.call(15, 3, 1100) == "Need 100 more coins", "15 requests at level 3, 1,100 coins: `Need 100 more coins`")
-	var leveled: Dictionary = store.read().farm
-	_check(leveled.requests_done == 15 and leveled.level == 3, "the save read back with 15 requests at level 3")
-	town = await _open(Town.CARPENTER, store)
-	var low: Dictionary = await town.claim_blueprint("sheep_pen")
-	_check(not low.ok and low.code == "NOT_ENOUGH_COINS" and store.read().farm.coins == 1100, "the store refuses short of coins")
-	town.close()
-	await process_frame
-	var saved: Dictionary = store.read().farm
-	saved.coins = 1250
-	store._save(saved, store.read().farm_version)
-	town = await _open(Town.CARPENTER, store)
-	_check(town.keys.buy_sheep_pen.reason == "" and town.keys.buy_sheep_pen.kind == UiCommandButton.Kind.PRIMARY \
-		and town.keys.upgrade.kind == UiCommandButton.Kind.SECONDARY, "with all three it is the primary key, Upgrade Farm secondary")
-	town.keys.buy_sheep_pen.activated.emit()
-	for i in 3: await process_frame
-	_check(town.farm.coins == 50 and town.farm.bag.get("blueprint_sheep_pen") == 1 and town.farm.blueprints_claimed.has("sheep_pen"),
-		"1,200 coins taken, one sheep pen blueprint in the bag")
-	_check(town.toast.current_text() == "Received Sheep Pen Blueprint ×1", "the purchase is announced")
-	_check(not town.keys.has("buy_sheep_pen"), "bought: no second offer")
-	var again: Dictionary = await town.claim_blueprint("sheep_pen")
-	_check(not again.ok and again.code == "BLUEPRINT_CLAIMED" and store.read().farm.coins == 50, "buying again is refused, nothing more taken")
-	town.close()
-	await process_frame
+func _land_sheet() -> GDScript:
+	return load("res://scenes/dynamic_farm/land_sheet.gd")
 
 ## A read that fails offers Retry; Scott without a coop rule does not wait on "…" (V-122, C-59#29).
 class FlakyStore extends RefCounted:
@@ -805,7 +744,8 @@ func _kitchen_upgrades() -> void:
 	_check(town.keys.has("kitchen") and town.keys.kitchen.label == "Kitchen" and town.keys.kitchen.kind == UiCommandButton.Kind.SECONDARY \
 		and names[-2] == "Kitchen" and names.back() == "Animals", "Scott's greeting ends with the secondary Kitchen, then Animals (SEN-C-601) (%s)" % [names])
 	var primaries: Array = town.keys.keys().filter(func(n): return town.keys[n].kind == UiCommandButton.Kind.PRIMARY)
-	_check(primaries == ["buy_barn"], "the primary key stays the one his other keys choose, the barn's here (%s)" % [primaries])
+	# SEN-C-776: nothing to take at Lv2 (the barn's waits for Lv3), so Upgrade Farm leads.
+	_check(primaries.map(func(n): return str(n)) == ["upgrade"], "the primary key stays the one his other keys choose, Upgrade Farm here (%s)" % [primaries])
 	town.keys.kitchen.activated.emit()
 	for i in 4: await process_frame
 	var sheet: Node = town.kitchen_sheet
@@ -982,12 +922,12 @@ func _failures() -> void:
 	_check(town.keys.has("trade") and not town.keys.has("retry") and town.farm.bag.crop_carrot == 1, "Retry reads the farm")
 	town.close()
 	await process_frame
-	var blueprints: Dictionary = ParcelFarm.rules().economy.blueprints
-	var coop = blueprints.coop
-	blueprints.erase("coop")
+	var eco: Dictionary = ParcelFarm.rules().economy
+	var blueprints: Dictionary = eco.blueprints
+	eco.blueprints = {}
 	town = await _open(Town.CARPENTER, _store_with({}))
-	_check(town.card.line == Town.LINES.scott_none and not town.keys.has("take"), "no coop rule: Scott says a line, no key")
-	blueprints.coop = coop
+	_check(town.card.line == Town.LINES.scott_none and not town.keys.has("take_barn"), "no blueprint rules: Scott says a line, no key")
+	eco.blueprints = blueprints
 	town.close()
 	await process_frame
 

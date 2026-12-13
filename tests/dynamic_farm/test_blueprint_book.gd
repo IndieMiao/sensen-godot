@@ -10,6 +10,9 @@ extends SceneTree
 ## (none at 0) and the tab carries a dot; the Bag end opens on Blueprints while they are new to the page, on Items once
 ## seen (V-991 S2); the Seeds end opens Items. The bag's Items page has no blueprint. Place fades the bag into the preview;
 ## Cancel and Android Back in a preview go back to the Blueprints page where it was; Back there closes the bag.
+## SEN-C-776 (LOCK-12 reconsidered, owner SEN-Q-1231; final plan §9): blueprints are kept for good — the cottage, well and
+## coop from the start, the barn's claimed — so building one uses none up. A card's tiles are this parcel's price for one
+## more (the barn's 600 Coins first), the paper's badge how many stand here. An older save's bag blueprints read as kept.
 ## Run in the private preview project (README), optionally with `-- <farm.json>`.
 const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
@@ -138,8 +141,10 @@ func _build() -> void:
 
 func _any_order() -> void:
 	var store := LocalStore.new(raw.block_id, dir)
-	await _seed(store, {"hoe_starter": 1, "pail": 1, "blueprint_cottage": 1, "blueprint_coop": 1, "blueprint_well": 1, "blueprint_barn": 1,
-		"wood": 12, "stone": 10})
+	var seeded := await _seed(store, {"hoe_starter": 1, "pail": 1, "wood": 12, "stone": 10})
+	# SEN-C-776: the barn's blueprint claimed at Scott's; the cottage, well and coop are there from the start.
+	seeded.blueprints_claimed = {"barn": 0}
+	store._save(seeded, 4)
 	var farming := await _open(store)
 	farming.blueprints_seen_path = dir.path_join("blueprints_seen.json")
 	# R1: no Blueprints key, nothing in the stick's corner; D2: the disc counts what can be placed (not the barn: short).
@@ -163,19 +168,19 @@ func _any_order() -> void:
 		and scene._book.keys.well.label == "Place", "short of Timber the barn's key is a grey Place; the others read Place (%s)" % barn.reason)
 	var barn_card: Control = scene._book.card_of("barn")
 	var tiles: Array = barn_card.find_children("Need_*", "", true, false)
-	_check(tiles.size() == 2 and tiles[0].have == 12 and tiles[0].need == 20 and tiles[1].have == 10,
-		"the barn card's NEED-TILEs: Timber 12/20, Stone 10/10")
+	_check(tiles.size() == 3 and tiles[0].have == 0 and tiles[0].need == 600 and tiles[1].have == 12 and tiles[1].need == 20 and tiles[2].have == 10,
+		"the barn card's NEED-TILEs (SEN-C-776): Coins 0/600, Timber 12/20, Stone 10/10")
 	# C-704: the card's 124-wide column takes two equal columns: both tiles on one line, each centred in its column; the
 	# card stays 248 wide.
 	var grid: UiNeedGrid = barn_card.find_child("Materials", true, false)
-	var centred: bool = grid != null and range(tiles.size()).all(func(i: int) -> bool:
+	var centred: bool = grid != null and range(2).all(func(i: int) -> bool:
 		return absf(tiles[i].position.x + tiles[i].size.x * 0.5 - grid.column_width() * (i + 0.5)) <= 0.5)
 	_check(grid != null and grid.column_count() == 2 and is_equal_approx(grid.size.x, 124.0) and is_equal_approx(tiles[0].position.y, tiles[1].position.y)
-		and centred and is_equal_approx(barn_card.size.x, 248.0),
-		"the barn card: two columns of 62 in its 124 column, Timber and Stone side by side, 248 wide (%s)" % [grid.size if grid else null])
+		and tiles[2].position.y > tiles[0].position.y and centred and is_equal_approx(barn_card.size.x, 248.0),
+		"the barn card: two columns of 62 in its 124 column, Coins and Timber side by side, Stone below, 248 wide (%s)" % [grid.size if grid else null])
 	barn.pressed.emit()
-	_check((UiMotion.reduced or barn.has_meta(&"_ui_shake")) and tiles[0].modulate == UiTokens.COLOR_AMBER and tiles[1].modulate == Color.WHITE,
-		"a tap on the grey key shakes it and flashes the short Timber tile amber")
+	_check((UiMotion.reduced or barn.has_meta(&"_ui_shake")) and tiles[0].modulate == UiTokens.COLOR_AMBER and tiles[2].modulate == Color.WHITE,
+		"a tap on the grey key shakes it and flashes the first short tile (Coins) amber")
 	await process_frame
 	_check(scene.book_open() and scene._placement == null, "the barn's grey key places nothing; the page stays")
 	# R2: the Items page has the bag's items but no blueprint; the Blueprints tab back.
@@ -272,27 +277,29 @@ func _any_order() -> void:
 	var built: Array = scene.buildings_state()
 	_check(built.size() == 1 and built[0].type == "coop" and int(built[0].rotation) == turned, "the coop stands first, turned %d: %s" % [turned, built])
 	_check(not scene.book_open() and not farming.bag_open() and _disc(farming) == 2, "built: back on the farm, the disc counts 2")
-	_check(int(farming._blueprints_seen().get("blueprint_coop", -1)) == 0 and int(farming._blueprints_seen().get("blueprint_well", -1)) == 1,
-		"V-1178: the coop's blueprint used, its seen count drops to the bag's 0 (a new one counts as new): %s" % [farming._blueprints_seen()])
+	_check(int(farming._blueprints_seen().get("blueprint_coop", -1)) == 1 and int(farming._blueprints_seen().get("blueprint_well", -1)) == 1,
+		"SEN-C-776: built, the coop's blueprint is still kept and still seen: %s" % [farming._blueprints_seen()])
+	_check(scene.book_entries().filter(func(e): return e.type == "coop")[0].count == 1, "the coop's card counts the one built here")
 	_check(await _place("well"), "then the well")
 	await _build()
 	_check(await _place("cottage"), "then the cottage")
 	await _build()
 	built = scene.buildings_state()
 	_check(_types(built) == ["coop", "well", "cottage"] and farming.farm.house is Dictionary, "coop, well, cottage stand in the order placed: %s" % [_types(built)])
-	_check(_disc(farming) == -1 and not farming.blueprints_fresh(), "the barn's blueprint is left but short of Timber: no disc")
+	_check(_disc(farming) == -1 and not farming.blueprints_fresh(), "everything left is short (the 2nd coop ×1.25, the barn, a well's Stone): no disc")
 	scene.open_book()
 	await process_frame
-	_check(_book_types() == ["barn"] and not farming._bag.tabs().has_dot(1), "the page holds the barn alone, the tab without its dot: %s" % [_book_types()])
+	# SEN-C-776 (R24): kept for good; only the cottage (one per parcel) leaves the page.
+	_check(_book_types() == ["coop", "barn", "well"] and not farming._bag.tabs().has_dot(1),
+		"the page keeps the coop, barn and well (the cottage stands, one only), the tab without its dot: %s" % [_book_types()])
+	var coop_tiles: Array = scene._book.card_of("coop").find_children("Need_*", "", true, false)
+	_check(coop_tiles.size() == 2 and coop_tiles[0].need == 10 and coop_tiles[1].need == 5, "R28: the 2nd coop here asks 10 Timber, 5 Stone")
 	scene.close_book()
-	# Every blueprint used: the empty page.
-	farming.farm.bag.erase("blueprint_barn")
-	scene._refresh_build()
-	scene.open_book()
-	await process_frame
-	var empty: Node = scene._book.find_child("Empty", true, false)
-	_check(empty is Label and (empty as Label).text == "No blueprints" and scene._book.cards.is_empty(), "the empty page says No blueprints")
-	scene.close_book()
+	# No blueprint kept at all (rules without start ones): the empty page.
+	var empty_page = load("res://scenes/dynamic_farm/blueprint_book.gd").new([], Callable(), false)
+	var empty: Node = empty_page.find_child("Empty", true, false)
+	_check(empty is Label and (empty as Label).text == "No blueprints" and empty_page.cards.is_empty(), "the empty page says No blueprints")
+	empty_page.free()
 	await _close()
 	# Reopened, they all stand where they were.
 	await _open(store)
@@ -300,7 +307,8 @@ func _any_order() -> void:
 	await _close()
 
 ## A save from before C-228 (the cottage and a well built with the Build key, a spare Lv1 well blueprint and a coop
-## blueprint in the bag): it opens with both buildings and both blueprints; the well's card reads Farm Lv3 needed.
+## blueprint in the bag): it opens with both buildings. SEN-C-776: the bag's blueprints read as kept (start ones) and leave
+## the bag; the coop's and a second well's cards ask their price (none in the bag here: grey Place, no disc).
 func _older_save() -> void:
 	var old_dir := dir + "_old"
 	DirAccess.make_dir_recursive_absolute(old_dir)
@@ -318,13 +326,13 @@ func _older_save() -> void:
 	store._save(seeded, 9)
 	farming = await _open(store)
 	_check(_types(scene.buildings_state()) == ["cottage", "well"] and scene._buildings.size() == 2, "the older save's cottage and well stand")
-	_check(farming.farm.bag.get("blueprint_well") == 1 and farming.farm.bag.get("blueprint_coop") == 1, "its blueprints are still in the bag")
-	_check(_disc(farming) == 1, "the Bag end's disc counts the coop's (the spare well waits for Lv3)")
+	_check(not farming.farm.bag.has("blueprint_well") and not farming.farm.bag.has("blueprint_coop"), "its bag blueprints read as kept, out of the bag")
+	_check(_disc(farming) == -1, "nothing to pay with: no disc")
 	scene.open_book()
 	await process_frame
 	var entries: Array = scene._book.entries
-	_check(_types(entries) == ["coop", "well"] and entries[1].reason == "Farm Lv3 needed" and scene._book.keys.well.reason == "Farm Lv3 needed",
-		"the book: the coop to place, the spare well waiting for Lv3: %s" % [entries])
+	_check(_types(entries) == ["coop", "well"] and entries[0].reason == "Place" and entries[1].reason == "Place" and int(entries[1].count) == 1,
+		"the book: the coop and a second well, both grey Place (no Timber, no Stone), one well here: %s" % [entries])
 	scene.close_book()
 	await _close()
 	for name in DirAccess.get_files_at(old_dir): DirAccess.remove_absolute(old_dir.path_join(name))
