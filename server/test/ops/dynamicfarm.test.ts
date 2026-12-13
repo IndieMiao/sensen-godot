@@ -157,6 +157,16 @@ describe('dynamic farm deploy files', () => {
     QA_EMAIL_DOMAIN: '""', QA_EMAIL_CODE: '""', QA_PLAYER_IDS: '""', EMAIL_LOG_CODES: '"0"',
   };
 
+  it('braces every variable that is directly followed by a non-ASCII character in the deploy scripts (SEN-C-760)', () => {
+    // macOS 自带 bash 3.2 在 UTF-8 下把全角字符的首字节算进变量名，set -u 时报 unbound variable；${变量} 写法不受影响。
+    for (const script of ['dynamicfarm/ops.sh', 'deploy.sh', 'voice/voice.sh']) {
+      const text = readFileSync(path.join(ROOT, 'server', 'deploy', script), 'utf8');
+      const unbraced = text.split('\n').flatMap((line, i) =>
+        /\$(?:[A-Za-z_][A-Za-z0-9_]*|[0-9#?@*!$-])(?=[^\x00-\x7f])/.test(line) ? [`${i + 1}: ${line.trim()}`] : []);
+      expect(unbraced, script).toEqual([]);
+    }
+  });
+
   it('pins the production switches in compose and keeps them out of the .env template', () => {
     for (const [key, value] of Object.entries(FORCED)) {
       expect(compose).toMatch(new RegExp(`^ {6}${key}: ${value.replace(/"/g, '"')}$`, 'm'));
@@ -508,6 +518,28 @@ cp "$1" "$out"
     expect(voiceCheck.run.status, voiceCheck.run.stderr).toBe(0);
     expect(voiceCheck.calls).toMatch(/ run --rm --no-deps -T app node --input-type=module -e /);
   }, 120_000);
+
+  // SEN-C-760：macOS 自带 bash 3.2 在 UTF-8 下把“$lack；”的全角分号首字节算进变量名，set -u 报 unbound variable；改成 ${lack} 后照常列出缺项。
+  it.skipIf(realTools)('lists every missing DF_VOICE item under a UTF-8 locale without an unbound variable', () => {
+    const r = stage(plainOps, 'check', [...MAIL, 'DF_VOICE=1', 'PARCEL_ONLINE=0', 'CHAT_TERMS_VERSION=1'], ['LANG=en_US.UTF-8', 'LC_ALL=en_US.UTF-8']);
+    expect(r.run.stderr).not.toContain('unbound variable');
+    expect(r.run.status).not.toBe(0);
+    for (const m of ['开语音（DF_VOICE=1）还缺：语音配置 DF_LIVEKIT_URL', '；PARCEL_FRIENDS=1（组队只在好友之间）', '；房间：PARCEL_ONLINE 不写或写 1',
+      '；聊天条款第 2 版：CHAT_TERMS_VERSION 写 2 或不写', '；CHAT_TERMS_URL 要是 https:// 条款页面地址']) expect(r.run.stderr).toContain(m);
+    expect(r.calls).toBe('');
+  });
+
+  // 复现依据：只在 macOS 的 /bin/bash 3.2 上跑，未加花括号的写法确实出错，${…} 写法正常。
+  const bash32 = process.platform === 'darwin' && /version 3\.2\./.test(spawnSync('/bin/bash', ['--version'], { encoding: 'utf8' }).stdout ?? '');
+  it.runIf(bash32)('macOS /bin/bash 3.2 reads a full-width character after $name as part of the name, but not after ${name}', () => {
+    const env = { PATH: '/usr/bin:/bin', LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' };
+    const bare = spawnSync('/bin/bash', ['-c', 'set -u; lack=a; echo "$lack；b"'], { encoding: 'utf8', env });
+    expect(bare.status).not.toBe(0);
+    expect(bare.stderr).toContain('unbound variable');
+    const braced = spawnSync('/bin/bash', ['-c', 'set -u; lack=a; echo "${lack}；b"'], { encoding: 'utf8', env });
+    expect(braced.status, braced.stderr).toBe(0);
+    expect(braced.stdout).toBe('a；b\n');
+  });
 
   it.skipIf(realTools)('takes the five lines voice.sh keys writes for production as they are, and refuses the test ones', () => {
     const voiceDir = mkdtempSync(path.join(os.tmpdir(), 'df-voice-keys-'));
