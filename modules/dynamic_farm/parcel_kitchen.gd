@@ -25,6 +25,8 @@ extends RefCounted
 const CookGames = preload("res://modules/dynamic_farm/cook_games.gd")
 const UPGRADES := ["spice_rack", "warming_cabinet", "extension"]
 const COMMANDS := ["cook", "cook_inputs", "collect_dish", "eat", "buy_kitchen_upgrade", "cabinet_take"]
+## SEN-C-754: Cooking opens at farm Lv3 (R6); a dish out of the pot is Cooking experience (server kitchen.ts, skills.ts).
+const Skills = preload("res://modules/dynamic_farm/parcel_skills.gd")
 const MAX_STOVES := 8
 const MAX_INPUTS := 200
 const QUALITY_SUFFIX := ["", "@good", "@perfect"]
@@ -356,6 +358,8 @@ static func apply_command(rules: Dictionary, next: Dictionary, c: Dictionary, no
 	match str(c.type):
 		"cook":
 			if not has_home: return {"code": "NO_HOUSE", "detail": {}}
+			var locked := Skills.open_refusal(rules, next, "cooking")
+			if not locked.code.is_empty(): return locked
 			var recipe := str(c.recipe)
 			if not k.recipes.has(recipe): return {"code": "UNKNOWN_RECIPE", "detail": {"recipe": recipe}}
 			var rec: Dictionary = k.recipes[recipe]
@@ -402,6 +406,7 @@ static func apply_command(rules: Dictionary, next: Dictionary, c: Dictionary, no
 			next.kitchen.pots = (next.kitchen.pots as Array).filter(func(x): return int(x.stove) != int(c.stove))
 			next.kitchen.cooked = int(next.kitchen.cooked) + 1
 			next.kitchen.cooked_at = now
+			Skills.on_dish(rules, next, str(p.recipe), int(k.recipes.get(str(p.recipe), {}).get("tier", 1)), day)
 		"eat":
 			var item := str(c.item)
 			var dish := parse_dish(item)

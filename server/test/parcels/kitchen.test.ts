@@ -17,7 +17,13 @@ import { loadParcelRules, parseParcelRules } from '../../src/parcels/rules.js';
 import { MemoryParcelStore } from '../../src/parcels/store.js';
 import { botInputs } from '../../tools/cook_bot.js';
 
-const rules = loadParcelRules(DEFAULT_CONTENT_DIR);
+/** 规则表原样（SEN-C-754：烹饪农场 3 级开）。 */
+const shipped = loadParcelRules(DEFAULT_CONTENT_DIR);
+/**
+ * 下面的用例只看厨房本身，用的是 1 级农场：规则里把烹饪改成农场 1 级就开（SEN-C-754 R6 的开放等级在 skills.test.ts 里测）。
+ * 共用用例（kitchen_cases.json）按原样的规则生成、在 3 级农场上做菜，用原样的规则跑。
+ */
+const rules = (() => { const r = structuredClone(shipped); r.skills!.list.cooking.open = 1; return r; })();
 const k = rules.kitchen!;
 const T0 = 1795406400000;
 const raw = () => JSON.parse(readFileSync(path.join(DEFAULT_CONTENT_DIR, 'dynamic_farm.json'), 'utf8'));
@@ -278,7 +284,7 @@ describe('C-224 the client runs the same kitchen cases (shared fixture)', () => 
   for (const c of shared.cases) {
     it(c.name, () => {
       const frozen = structuredClone(c.farm);
-      const r = applyFarmCommands(rules, c.farm, c.commands, c.now);
+      const r = applyFarmCommands(shipped, c.farm, c.commands, c.now);
       expect(r.ok ? { ok: true, bag: r.state.bag, energy: r.state.energy, coins: r.state.coins, kitchen: r.state.kitchen }
         : { ok: false, index: r.index, code: r.code, detail: r.detail ?? {} }).toEqual(c.expect);
       expect(c.farm).toEqual(frozen);

@@ -138,7 +138,7 @@
   },
   "energy": {
     "max_base": 200,
-    "per_level": 10,
+    "per_level": 15,
     "regen_ms": 240000,
     "blessing": {
       "days": 7,
@@ -363,62 +363,89 @@
     {
       "level": 2,
       "coins": 100,
-      "items": {
-        "wood": 6,
-        "stone": 4
-      }
+      "items": { "crop_carrot": 5, "crop_wheat": 5 }
     },
     {
       "level": 3,
-      "coins": 300,
-      "items": {
-        "wood": 10,
-        "stone": 8
-      },
-      "buildings": {
-        "well": 2
-      },
-      "gift": {
-        "blueprint_well": 1
-      }
+      "coins": 310,
+      "items": { "egg": 6, "@fish": 3 },
+      "skills": { "farming": 2, "ranching": 2 },
+      "buildings": { "well": 2 },
+      "gift": { "blueprint_well": 1 }
     },
     {
       "level": 4,
-      "coins": 600,
-      "items": {
-        "wood": 14,
-        "stone": 12
-      }
+      "coins": 350,
+      "items": { "crop_corn": 6, "egg": 10, "wood": 15, "stone": 11 },
+      "skills": { "ranching": 3 }
     },
     {
       "level": 5,
-      "coins": 1000,
-      "items": {
-        "wood": 20,
-        "stone": 16
-      },
-      "buildings": {
-        "well": 3
-      },
-      "gift": {
-        "blueprint_well": 1
-      }
+      "coins": 380,
+      "items": { "milk": 4, "beet_sugar": 6, "wood": 22, "stone": 17 },
+      "skills": { "cooking": 2, "farming": 4 },
+      "buildings": { "well": 3 },
+      "gift": { "blueprint_well": 1 }
     },
     {
       "level": 6,
-      "coins": 1500,
-      "items": {
-        "wood": 26,
-        "stone": 20
-      }
+      "coins": 1100,
+      "items": { "lettuce_salad": 4, "bread": 6, "wood": 29, "stone": 23 },
+      "skills": { "cooking": 5, "foraging": 7, "ranching": 7 }
     },
     {
       "level": 7,
-      "coins": 2000,
-      "items": {
-        "wood": 32,
-        "stone": 24
-      }
+      "coins": 1400,
+      "items": { "@fish": 5, "wool": 6, "wood": 36, "stone": 29 },
+      "skills": { "farming": 5, "fishing": 5, "ranching": 8 }
+    },
+    {
+      "level": 8,
+      "coins": 1400,
+      "items": { "lemon_jam": 4, "ketchup": 6, "wood": 43, "stone": 35 },
+      "skills": { "cooking": 9, "farming": 6, "mining": 4 }
+    },
+    {
+      "level": 9,
+      "coins": 2600,
+      "items": { "honey": 6, "cheese": 6, "wood": 50, "stone": 41 },
+      "skills": { "farming": 7 }
+    },
+    {
+      "level": 10,
+      "coins": 4100,
+      "items": { "lemon_jam": 12, "cotton_cloth": 6, "wood": 57, "stone": 47 },
+      "skills": { "crafting": 5, "foraging": 10, "ranching": 10 }
+    },
+    {
+      "level": 11,
+      "coins": 5100,
+      "items": { "duck_egg": 81, "@fish": 10, "wood": 64, "stone": 53 },
+      "skills": { "cooking": 10, "farming": 8, "fishing": 8 }
+    },
+    {
+      "level": 12,
+      "coins": 11000,
+      "items": { "tea_cake": 6, "raisins": 10, "wood": 71, "stone": 59 },
+      "skills": { "cooking": 13, "farming": 12, "ranching": 12 }
+    },
+    {
+      "level": 13,
+      "coins": 17000,
+      "items": { "goat_milk": 48, "apple_juice": 17, "wood": 78, "stone": 65 },
+      "skills": { "cooking": 14, "foraging": 12 }
+    },
+    {
+      "level": 14,
+      "coins": 21000,
+      "items": { "guacamole": 7, "honey_cake": 6, "wood": 85, "stone": 71 },
+      "skills": { "cooking": 15, "farming": 13, "ranching": 14 }
+    },
+    {
+      "level": 15,
+      "coins": 27000,
+      "items": { "alpaca_wool": 6, "@fish": 15, "juice": 6, "wood": 92, "stone": 77 },
+      "skills": { "fishing": 10 }
     }
   ],
   "economy": {
@@ -512,7 +539,8 @@
       "coop": {
         "item": "blueprint_coop",
         "amount": 1,
-        "min_sales": 1
+        "min_sales": 1,
+        "min_level": 2
       },
       "barn": {
         "item": "blueprint_barn",
@@ -995,5 +1023,28 @@
       "tree_small": { "clear": "bush", "tree": true, "solid": true, "grow": "tree_big", "after": 9 },
       "tree_big": { "clear": "tree", "tree": true, "solid": true, "seed": 0.1, "seed_radius": 2, "seed_kind": "sapling" }
     }
+  },
+  "skills": {
+    "max_level": 20,
+    "decay": 2,
+    "stuck_mult": 3,
+    "first_xp": 10,
+    "list": {
+      "farming": { "open": 1, "xp": [72, 160, 280, 430, 620, 870, 1200, 1600, 2100, 2800, 3600, 4700, 6100, 7900, 10000, 13000, 17000, 22000, 28000] },
+      "ranching": { "open": 2, "xp": [40, 91, 160, 240, 350, 490, 670, 900, 1200, 1600, 2100, 2700, 3500, 4500, 5800, 7400, 9500, 12000, 15000] },
+      "foraging": { "open": 1, "shown": 5, "xp": [10, 23, 39, 60, 87, 120, 160, 220, 290, 380, 500, 650, 840, 1100, 1400, 1800, 2300, 3000, 3900] },
+      "fishing": { "open": 2, "xp": [16, 37, 64, 98, 140, 200, 270, 360, 480, 630, 820, 1100, 1400, 1800, 2300, 3000, 3800, 4900, 6300] },
+      "cooking": { "open": 3, "xp": [47, 110, 190, 290, 420, 580, 790, 1100, 1400, 1800, 2400, 3100, 4000, 5200, 6700, 8600, 11000, 14000, 18000] },
+      "pizza": { "open": 1, "xp": [20, 38, 51, 75, 95, 120, 150, 170, 200, 240, 290, 340, 370, 440, 500, 590, 680, 810, 930] },
+      "crafting": { "open": 4, "xp": [18, 41, 71, 110, 160, 220, 300, 400, 530, 700, 920, 1200, 1600, 2100, 2700, 3400, 4300, 5500, 7000] },
+      "mining": { "open": 1, "shown": 7, "max_level": 5, "xp": [10, 23, 39, 60, 87, 120, 160, 220, 290, 380, 500, 650, 840, 1100, 1400, 1800, 2300, 3000, 3900] },
+      "smelting": { "xp": [30, 70, 120, 180, 260, 360, 480, 620, 800, 1000, 1250, 1550, 1900, 2300, 2800, 3400, 4100, 4900, 5800] }
+    },
+    "farming": { "crop_carrot": 1, "crop_wheat": 1, "crop_potato": 1, "crop_cabbage": 2, "crop_corn": 2, "crop_pumpkin": 5, "crop_pineapple": 6, "crop_sweet_potato": 6, "crop_strawberry": 8, "crop_melon": 10 },
+    "products": { "egg": [1, 3], "milk": [3, 6], "wool": [6, 6] },
+    "gather": { "tree": ["foraging", 1], "flower": ["foraging", 1], "rock": ["mining", 1] },
+    "clear": { "weed": ["foraging", 1], "bush": ["foraging", 1], "tree": ["foraging", 1], "stone": ["mining", 1] },
+    "fishing": { "xp": 8, "fish": { "fish_crucian": 1, "fish_carp": 1, "fish_mullet": 1, "fish_perch": 3, "fish_bass": 3, "fish_mackerel": 5, "fish_trout": 5, "fish_arctic_char": 7, "fish_seabass": 9, "fish_koi": 11, "fish_catfish": 13, "fish_sturgeon": 15, "fish_eel": 17, "fish_salmon": 19 } },
+    "cooking": { "xp": 10, "daily": 12, "tiers": { "1": 1, "2": 3, "3": 10 } }
   }
 }

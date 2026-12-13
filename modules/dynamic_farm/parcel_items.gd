@@ -23,7 +23,12 @@ const NAMES := {"hoe_starter": "Starter Spade", "blueprint_cottage": "Cottage Bl
 	"crop_cabbage": "Cabbage", "seed_cabbage": "Cabbage Seeds", "crop_corn": "Corn", "seed_corn": "Corn Seeds",
 	"crop_pumpkin": "Pumpkin", "seed_pumpkin": "Pumpkin Seeds", "crop_pineapple": "Pineapple", "seed_pineapple": "Pineapple Seeds",
 	"crop_sweet_potato": "Sweet Potato", "seed_sweet_potato": "Sweet Potato Seeds", "crop_strawberry": "Strawberry",
-	"seed_strawberry": "Strawberry Seeds", "crop_melon": "Melon", "seed_melon": "Melon Seeds", "drink_coffee": "Coffee"}
+	"seed_strawberry": "Strawberry Seeds", "crop_melon": "Melon", "seed_melon": "Melon Seeds", "drink_coffee": "Coffee",
+	# SEN-C-754: goods the farm levels ask for that later batches make (C-748 §4); names until PM finalises them (C-45).
+	"beet_sugar": "Beet Sugar", "lettuce_salad": "Lettuce Salad", "bread": "Bread", "lemon_jam": "Lemon Jam", "ketchup": "Ketchup",
+	"honey": "Honey", "cheese": "Cheese", "cotton_cloth": "Cotton Cloth", "duck_egg": "Duck Egg", "tea_cake": "Tea Cake",
+	"raisins": "Raisins", "goat_milk": "Goat Milk", "apple_juice": "Apple Juice", "guacamole": "Guacamole", "honey_cake": "Honey Cake",
+	"alpaca_wool": "Alpaca Wool", "juice": "Juice"}
 const ICONS := {"blueprint_cottage": "recipe_card", "blueprint_coop": "recipe_card", "blueprint_well": "recipe_card",
 	"blueprint_barn": "recipe_card", "blueprint_sheep_pen": "recipe_card", "pail": "water"}
 ## Parcel item → UiArt item art. The till tool is the spade (C-649: icon_item_spade, rendered from Spade.glb by

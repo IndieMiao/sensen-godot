@@ -2436,7 +2436,8 @@ func profile_home() -> Dictionary:
 	if _args.get("own_parcel") != true or _data.is_empty(): return {}
 	var status := home_status(_farming.farm if _farming != null else {}, _farming.server_now() if _farming != null else 0)
 	return {"name": _data.address if not str(_data.get("address", "")).is_empty() else str(_data.get("name", "")),
-		"status": status.text, "ready": status.ready, "pressed": Callable()}
+		"status": status.text, "ready": status.ready, "pressed": Callable(),
+		"farm": _farming.farm if _farming != null else {}}   # SEN-C-754: the profile's skills
 
 ## The earliest crop on the parcel, as the main farm's profile words it (P0ProfilePage._farm_status); "" with none.
 static func home_status(farm: Dictionary, now_ms: int) -> Dictionary:

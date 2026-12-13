@@ -64,6 +64,7 @@ func _run() -> void:
 	seeded.bag = {"hoe_starter": 1, "crop_carrot": 2, "dish_herbal_tea@good": 1}
 	seeded.energy = {"value": 100, "at": now, "rested_on": null}
 	seeded.grants = {"watering": now}
+	seeded.level = 3   # SEN-C-754 (R6): Cooking opens at farm Lv3
 	var file := FileAccess.open(dir.path_join(raw.block_id.validate_filename() + ".json"), FileAccess.WRITE)
 	file.store_string(JSON.stringify({"block_id": raw.block_id, "farm_version": 3, "farm": seeded}))
 	file.close()

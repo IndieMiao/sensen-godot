@@ -129,6 +129,10 @@ const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const Regrow = preload("res://modules/dynamic_farm/parcel_regrow.gd")
 ## C-750: the rules in use, the server's when it sent them (else this package's RULES_PATH).
 const RulesSource = preload("res://modules/dynamic_farm/parcel_rules_source.gd")
+## SEN-C-754: the nine skills, their experience and the opening order (server skills.ts).
+const Skills = preload("res://modules/dynamic_farm/parcel_skills.gd")
+## SEN-C-754: a farm level's "any fish" (server rules.ts FISH_ANY).
+const FISH_ANY := "@fish"
 
 static var _rules := {}
 static var _rules_generation := -1
@@ -211,9 +215,16 @@ static func parse_rules(raw: Variant) -> Dictionary:
 		if parsed.buildings[id].has("livestock"):
 			parsed.buildings[id].livestock = _parse_livestock(parsed.buildings[id].livestock, parsed.buildings[id])
 	parsed["economy"] = _parse_economy(raw.get("economy"))
-	var levels = _parse_levels(raw.get("farm_levels", []), parsed.buildings)
+	var has_fish: bool = raw.get("fishing") is Dictionary and raw.fishing.get("fish") is Dictionary
+	var levels = _parse_levels(raw.get("farm_levels", []), parsed.buildings, has_fish)
 	if levels == null: return {}
 	parsed["farm_levels"] = levels
+	# SEN-C-754: no `skills`, no skills ({}); out of the server's bounds (skills.ts parseSkillRules), the rules are refused.
+	parsed["skills"] = {}
+	if raw.has("skills"):
+		var skills = Skills.parse_rules(raw.skills, parsed.crops)
+		if skills == null: return {}
+		parsed.skills = skills
 	# C-197: no `seed_aid`, no aid ({}); out of the server's bounds (seed_aid.ts parseSeedAidRules), the rules are refused.
 	parsed["seed_aid"] = {}
 	if raw.has("seed_aid"):
@@ -457,7 +468,8 @@ static func _cutout_ints(raw: Array) -> Array:
 ## C-152 `farm_levels` with the server's bounds (rules.ts parseFarmLevels): from Lv2 on, one entry a level, coins 0–100000,
 ## materials and gifts 1–999 each, a level's building limits for known types and never below the one before; null when
 ## out of them. Integers made ints.
-static func _parse_levels(raw: Variant, buildings: Dictionary) -> Variant:
+## SEN-C-754: `items` may name FISH_ANY (any fish, only with fishing rules); `skills` {skill: 1–99}, a known skill each.
+static func _parse_levels(raw: Variant, buildings: Dictionary, has_fish := true) -> Variant:
 	if not raw is Array or raw.size() > MAX_FARM_LEVEL - 1: return null
 	var most := {}
 	for type: String in buildings: most[type] = int(buildings[type].max)
@@ -473,7 +485,15 @@ static func _parse_levels(raw: Variant, buildings: Dictionary) -> Variant:
 			level[field] = {}
 			for id in items:
 				if not id is String or not whole_in(items[id], 1, 999): return null
+				if field == "items" and id == FISH_ANY and not has_fish: return null
+				if id != FISH_ANY and not _is_id(id): return null
 				level[field][id] = int(items[id])
+		if l.has("skills"):
+			if not l.skills is Dictionary: return null
+			level.skills = {}
+			for id in l.skills:
+				if not id in Skills.SKILLS or not whole_in(l.skills[id], 1, 99): return null
+				level.skills[id] = int(l.skills[id])
 		if l.has("buildings"):
 			if not l.buildings is Dictionary: return null
 			level.buildings = {}
@@ -641,6 +661,8 @@ static func normalize(raw: Variant) -> Dictionary:
 		state.energy = {"value": int(energy.value), "at": int(energy.at), "rested_on": energy.get("rested_on")}
 	# C-232: the pier's fishing, kept only when the save has it (as the server reads it, fishingOf).
 	if raw.has("fishing") and raw.fishing != null: state.fishing = Fishing.fishing_of(raw.fishing)
+	# SEN-C-754: the skills' experience, kept only when the save has it (as the server reads it, skillsOf).
+	if raw.has("skills"): state.skills = Skills.skills_of(raw.skills)
 	# C-290: the drops yard clearing has given, per role, kept only when the save has them; malformed entries are dropped.
 	if raw.get("cleared_drops") is Dictionary:
 		state.cleared_drops = {}
@@ -819,6 +841,26 @@ static func next_level(rule_set: Dictionary, level: int) -> Dictionary:
 	for l: Dictionary in rule_set.get("farm_levels", []):
 		if int(l.level) == level + 1: return l
 	return {}
+
+## SEN-C-754 (server farm.ts levelItemIds): the bag items a farm level's `item` is taken from, in order: the item itself,
+## or for FISH_ANY every fish of the fishing rules, cheapest at Jasmine's first, then in the fishing table's order.
+static func level_item_ids(rule_set: Dictionary, item: String) -> Array:
+	if item != FISH_ANY: return [item]
+	var prices: Dictionary = rule_set.get("economy", {}).get("sell_prices", {})
+	var fish: Array = rule_set.get("fishing", {}).get("fish", {}).keys()
+	var order: Array = []
+	for i in fish.size(): order.append([fish[i], i])
+	order.sort_custom(func(a, b):
+		var pa := int(prices.get(a[0], 1 << 52))
+		var pb := int(prices.get(b[0], 1 << 52))
+		return pa < pb or (pa == pb and int(a[1]) < int(b[1])))
+	return order.map(func(x): return x[0])
+
+## SEN-C-754: how many of a farm level's `item` the bag holds (FISH_ANY: all the fish together).
+static func level_item_have(rule_set: Dictionary, bag: Dictionary, item: String) -> int:
+	var n := 0
+	for id: String in level_item_ids(rule_set, item): n += int(bag.get(id, 0))
+	return n
 
 ## How many of a building type may stand at `level`: its `buildings.<type>.max`, or the last level up to `level` that
 ## names it (server rules.ts buildingMax: wells 1, 2 from Lv3, 3 from Lv5).
@@ -1495,6 +1537,8 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 				else:
 					_spend(rule_set, next, now, cost)
 					next.cleared.append(cell)
+					# SEN-C-754: a point a point of Energy, weeds, bushes and trees Foraging, stones Mining (no kind, none).
+					Skills.on_clear(rule_set, next, command.get("role"), cost)
 					if not drop.is_empty():
 						var given: Dictionary = next.get("cleared_drops", {})
 						if int(given.get(command.role, 0)) < int(drop.max_objects):
@@ -1516,6 +1560,7 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 				else:
 					_spend(rule_set, next, now, cost)
 					next.wild.erase(cell)
+					Skills.on_clear(rule_set, next, kind.clear if kind is Dictionary else null, cost)
 					if not drop.is_empty(): next.bag[drop.item] = int(next.bag.get(drop.item, 0)) + int(drop.amount)
 			"till":
 				if int(next.bag.get(rule_set.till_tool, 0)) <= 0:
@@ -1611,6 +1656,8 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 					if not rule_set.get("regrow", {}).is_empty(): _mark_idle(next, cell, now)
 					var amount := int(rule_set.crops[planted.crop]["yield"]) if rule_set.crops.has(planted.crop) else 1
 					next.bag[planted.crop] = int(next.bag.get(planted.crop, 0)) + amount
+					# SEN-C-754: the crop's sowing Energy as Farming experience; the first of a crop 10 more.
+					Skills.on_harvest(rule_set, next, planted.crop)
 			"sell":
 				# The price is the rules' only (the server ignores any price in a request).
 				var item: String = command.item
@@ -1687,7 +1734,10 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 				var outcome := Gather.take(Gather.rules(), next, command.object, parcel_id, in_core, now, short)
 				failure = outcome.code
 				detail = outcome.detail
-				if failure.is_empty(): _spend(rule_set, next, now, cost)
+				if failure.is_empty():
+					_spend(rule_set, next, now, cost)
+					# SEN-C-754: trees and flowers Foraging, rocks Mining, a point a point of Energy.
+					Skills.on_gather(rule_set, next, str(Gather.rules().get("kind_of", {}).get(o.model, "")), cost)
 			"feed":
 				var b := {}
 				for x: Dictionary in next.buildings:
@@ -1747,6 +1797,7 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 					var d: Dictionary = next.drops[at]
 					next.drops.remove_at(at)
 					next.bag[d.item] = int(next.bag.get(d.item, 0)) + int(d.amount)
+					Skills.on_pick_up(rule_set, next, str(d.item))   # SEN-C-754: egg 3, milk 6, wool 6 Ranching
 			"upgrade_farm":
 				# At Scott's (the town keeps the key there): materials in the rules' order, then coins; no Energy.
 				var up := next_level(rule_set, int(next.level))
@@ -1754,17 +1805,28 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 					failure = "MAX_LEVEL"
 					detail = {"level": int(next.level)}
 				else:
+					# SEN-C-754: goods of other skills too (FISH_ANY: any fish), then the skills' levels, then coins.
 					for item: String in up.items:
-						var have := int(next.bag.get(item, 0))
+						var have := level_item_have(rule_set, next.bag, item)
 						if have < int(up.items[item]):
 							failure = "NOT_ENOUGH"
 							detail = {"item": item, "have": have, "need": int(up.items[item])}
 							break
+					if failure.is_empty():
+						var low := Skills.short_of(rule_set, next, up.get("skills", {}))
+						if not low.is_empty():
+							failure = "SKILL_LOW"
+							detail = low
 					if failure.is_empty() and int(next.coins) < int(up.coins):
 						failure = "NOT_ENOUGH_COINS"
 						detail = {"coins": int(next.coins), "need": int(up.coins)}
 					if failure.is_empty():
-						for item: String in up.items: _take(next.bag, item, int(up.items[item]))
+						for item: String in up.items:
+							var left := int(up.items[item])
+							for id: String in level_item_ids(rule_set, item):
+								var give := mini(left, int(next.bag.get(id, 0)))
+								if give > 0: _take(next.bag, id, give)
+								left -= give
 						next.coins = int(next.coins) - int(up.coins)
 						for item: String in up.get("gift", {}): next.bag[item] = int(next.bag.get(item, 0)) + int(up.gift[item])
 						# Energy was settled to now above, so the higher top fills from the upgrade on.
@@ -1782,7 +1844,9 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 				detail = outcome.detail
 			"visit_pier", "cast_line", "reel_line", "cancel_line":
 				# At the pier's edge (the pier scene sends them); the server decides the fish (fishing.ts).
-				var outcome := Fishing.command(rule_set, next, command, now, parcel_id)
+				# SEN-C-754 (R6): Fishing opens at farm Lv2, no cast before.
+				var outcome := Skills.open_refusal(rule_set, next, "fishing") if command.type == "cast_line" else {"code": ""}
+				if outcome.code.is_empty(): outcome = Fishing.command(rule_set, next, command, now, parcel_id)
 				failure = outcome.code
 				detail = outcome.detail
 			"claim_seed_aid":

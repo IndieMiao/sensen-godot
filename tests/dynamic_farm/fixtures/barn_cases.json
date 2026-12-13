@@ -311,7 +311,7 @@
    }
   },
   {
-   "name": "the coop blueprint stays free after the first sale",
+   "name": "the coop blueprint stays free after the first sale (from farm Lv2, SEN-C-754)",
    "farm": {
     "v": 1,
     "buildings": [],
@@ -337,7 +337,7 @@
     "drop_seq": 0,
     "pail_water": 0,
     "grants": {},
-    "level": 1
+    "level": 2
    },
    "commands": [
     {

@@ -128,8 +128,9 @@ describe('drink_coffee from the bag (SEN-C-628)', () => {
 
   it('never past the top: what fits, the timer stops at the top', () => {
     expect(run(farm(180, 1), DRINK).energy).toEqual({ value: 200, at: T0, rested_on: null });
-    // A higher farm level raises the top (C-152): Lv5 is 240.
-    expect(run({ ...farm(190, 1), level: 5 }, DRINK).energy!.value).toBe(240);
+    // A higher farm level raises the top (C-152; SEN-C-754 R39: +15 a level): Lv5 is 260.
+    expect(run({ ...farm(190, 1), level: 5 }, DRINK).energy!.value).toBe(250);
+    expect(run({ ...farm(210, 1), level: 5 }, DRINK).energy!.value).toBe(260);
   });
 
   it('full: ENERGY_FULL, the cup kept and the save unchanged; none in the bag: NO_COFFEE', () => {

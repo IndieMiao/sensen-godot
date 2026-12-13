@@ -1877,8 +1877,8 @@ func _level_wells() -> void:
 	scene.queue_free()
 	await process_frame
 	farming = await _open(store)
-	# The save's 200 (full at Lv1) stays; the top is now Lv3's 220, and the 20 come back with time.
-	_check(scene._header.get_node("Energy").value_label.text == "200/220", "Lv3: the chip tops at 220: " + scene._header.get_node("Energy").value_label.text)
+	# The save's 200 (full at Lv1) stays; the top is now Lv3's 230 (SEN-C-754: +15 a level), and the 30 come back with time.
+	_check(scene._header.get_node("Energy").value_label.text == "200/230", "Lv3: the chip tops at 230: " + scene._header.get_node("Energy").value_label.text)
 	_check(scene.book_entries().size() == 1 and scene.book_entries()[0].reason == "", "Lv3: the spare blueprint places the second well")
 	await _place_from_book("well")
 	scene._placement._bar.confirmed.emit()

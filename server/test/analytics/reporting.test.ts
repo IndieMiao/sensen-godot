@@ -20,7 +20,9 @@ const CV = contentVersion(DEFAULT_CONTENT_DIR);
 const ROOT = path.resolve(DEFAULT_CONTENT_DIR, '..', '..', '..');
 const base = loadParcelRules(DEFAULT_CONTENT_DIR);
 /** 好卖一次：让开局赠送的胡萝卜种子也能卖，卖一次就够领鸡舍蓝图。 */
-const rules = { ...base, economy: { ...base.economy, sell_prices: { ...base.economy.sell_prices, seed_carrot: 3 } } };
+// SEN-C-754: the coop's blueprint waits for farm Lv2 in the shipped rules; this Lv1 flow claims it after a sale as before.
+const rules = { ...base, economy: { ...base.economy, sell_prices: { ...base.economy.sell_prices, seed_carrot: 3 },
+  blueprints: { ...base.economy.blueprints, coop: { ...base.economy.blueprints.coop, min_level: 1 } } } };
 const DATASET = 'sf-dynamic-farm-20261118-r4';
 const PARCEL = { parcel_id: 'p-3512001', center: [-122.4194, 37.7749] };
 const T0 = Date.UTC(2026, 10, 27, 4);

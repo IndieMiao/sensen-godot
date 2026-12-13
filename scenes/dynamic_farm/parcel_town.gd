@@ -445,6 +445,11 @@ func _greet_carpenter() -> void:
 		var take := UiCommandButton.new("Take Blueprint")
 		take.name = "Take"
 		take.sends = true
+		# SEN-C-754 (R6: Ranching opens at farm Lv2): below the coop's level the key is grey `Farm Lv2 needed` (LOCK-10).
+		var need := int(rule.get("min_level", 1))
+		if ParcelFarm.farm_level(farm) < need:
+			take.reason = "Farm Lv%d needed" % need
+			take.unavailable_pressed.connect(func(reason: String): refused(take, reason))
 		take.activated.connect(claim_blueprint)
 		card.content.add_child(take)
 		keys.take = take

@@ -81,9 +81,9 @@ func _rules() -> void:
 		var row: Array = table[crop]
 		_check([int(rules.economy.buy_prices[c.seed]), int(rules.economy.sell_prices[crop]), int(c.yield), int(c.energy), int(c.grow_seconds)] == row,
 			"rules: %s as SEN-C-306 §4.1: %s" % [crop, row])
-	# C-309 (SEN-C-306 §4.3): Lv6 and Lv7.
-	var levels_67: Array = rules.farm_levels.slice(4).map(func(l): return [int(l.level), int(l.coins), int(l.items.wood), int(l.items.stone)])
-	_check(levels_67 == [[6, 1500, 26, 20], [7, 2000, 32, 24]] and rules.farm_levels.size() == 6, "rules: Lv6 1,500 + 26 + 20, Lv7 2,000 + 32 + 24: %s" % [levels_67])
+	# C-309 (SEN-C-306 §4.3) had Lv6 and Lv7; SEN-C-754 (C-748 §4, farm-levels-v9) runs to Lv15: Lv6 1,100 + 29 + 23, Lv7 1,400 + 36 + 29.
+	var levels_67: Array = rules.farm_levels.slice(4, 6).map(func(l): return [int(l.level), int(l.coins), int(l.items.wood), int(l.items.stone)])
+	_check(levels_67 == [[6, 1100, 29, 23], [7, 1400, 36, 29]] and rules.farm_levels.size() == 14, "rules: Lv6 1,100 + 29 + 23, Lv7 1,400 + 36 + 29, up to Lv15: %s" % [levels_67])
 	_check(rules.building_grants == {"barn_corn": {"building": "barn", "items": {"crop_corn": 10}}}, "rules: a barn's owner gets 10 corn once")
 	_check(rules.buildings.barn.livestock.feed == "crop_corn" and rules.buildings.barn.livestock.feed_amount == 5, "rules: the cows eat 5 corn")
 	_check(ParcelFarm.seed_level(rules, "seed_pumpkin") == 4 and ParcelFarm.seed_level(rules, "seed_wheat") == 1

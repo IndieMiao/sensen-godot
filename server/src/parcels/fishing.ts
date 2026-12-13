@@ -50,6 +50,7 @@
  *   重放判定脱钩、提竿晚过窗口（客户端错过咬钩时交 hook_ms 大过窗口的一条）、过了最晚时刻才交，新手期退 cast_energy、
  *   过了退 refund_fail。声称提竿晚过窗口时，服务端时钟也要真的过了窗口（REEL_INPUT），不然一咬钩就能报晚拿全退。
  */
+import { onLanded } from './skills.js';
 import { blessed, dayKey, maxEnergy, nextTickIn, settleEnergy } from './energy.js';
 import { hash32 } from './requests.js';
 import type { ParcelFarmState } from './farm.js';
@@ -443,6 +444,8 @@ function settle(rules: ParcelRules, s: ParcelFarmState, fs: FishingState, now: n
     s.bag[fish] = (s.bag[fish] ?? 0) + 1;
     fs.caught[fish] = (fs.caught[fish] ?? 0) + 1;
     fs.landed_at = now;
+    // SEN-C-754：钓上一条给钓鱼经验。
+    onLanded(rules, s, fish);
   } else back = refund(rules, s, now, result === 'cancelled' ? f.cast_energy : gaveUp ? 0 : blessed(rules, s, now) ? f.cast_energy : f.refund_fail);
   if (result !== 'cancelled') fs.bites += 1;
   if (result !== 'cancelled' && c.bait && (s.bag[c.bait] ?? 0) > 0) {

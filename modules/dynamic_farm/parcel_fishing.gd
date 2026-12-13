@@ -27,6 +27,7 @@ extends RefCounted
 ## local x/z metres, as SEN-C-233's model has them) and how near is near enough (reach_m); `cast_line` names the spot it
 ## stands on ([x, z]) and is refused SPOT_FAR off it (fishable_spot), NO_SPOT without one when require_spot. Players may
 ## stand close together or on one spot (owner SEN-Q-465: no set gap); the spot changes no fish, Energy or result.
+const Skills = preload("res://modules/dynamic_farm/parcel_skills.gd")
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const COMMANDS := ["visit_pier", "cast_line", "reel_line", "cancel_line"]
 ## A trace may last this much longer than the server counts since the bite (server REPLAY_SLACK_MS).
@@ -418,6 +419,7 @@ static func _settle(rule_set: Dictionary, next: Dictionary, fs: Dictionary, now:
 		next.bag[fish] = int(next.bag.get(fish, 0)) + 1
 		fs.caught[fish] = int(fs.caught.get(fish, 0)) + 1
 		fs.landed_at = now
+		Skills.on_landed(rule_set, next, fish)   # SEN-C-754: a landed fish is Fishing experience
 	else:
 		var n := int(f.refund_fail)
 		if result == "cancelled": n = int(f.cast_energy)

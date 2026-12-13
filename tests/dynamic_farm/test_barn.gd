@@ -67,8 +67,8 @@ func _rules() -> void:
 		"barn: one cow (SEN-C-600, more bought at Scott's), 5 corn (C-231, SEN-Q-342) give a milk in 15 min, 4 on the ground (Q-957)")
 	_check(rules.buildings.coop.livestock.feed_amount == 1, "coop: a hen still eats one carrot (feed_amount defaults to 1)")
 	_check(rules.economy.blueprints.barn == {"item": "blueprint_barn", "amount": 1, "min_sales": 0, "min_level": 2, "min_requests": 0, "coins": 600}
-		and rules.economy.blueprints.coop.coins == 0 and rules.economy.blueprints.coop.min_level == 1,
-		"Scott: the barn blueprint 600 coins from farm level 2 (SEN-Q-282), the coop's still free at any level")
+		and rules.economy.blueprints.coop.coins == 0 and rules.economy.blueprints.coop.min_level == 2,
+		"Scott: the barn blueprint 600 coins from farm level 2 (SEN-Q-282), the coop's still free, from farm level 2 (SEN-C-754 R6)")
 	_check(rules.economy.sell_prices.milk == 45 and rules.energy.costs.feed == 1, "milk sells for 45; feeding 1 Energy")
 	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(ParcelFarm.RULES_PATH))
 	var bad := func(change: Callable) -> bool:

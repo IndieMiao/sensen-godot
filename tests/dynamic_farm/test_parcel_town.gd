@@ -78,8 +78,8 @@ func _rules() -> void:
 	# C-181: every blueprint reads a price in coins (0 when the rules give none) and, since C-192, the farm level it is sold
 	# from (1 when the rules give none); the barn's is bought for 600 from level 2 (SEN-Q-282). C-182: and how many requests
 	# the farm has delivered first (0 when the rules give none); the sheep pen's 1,200 after 15 at level 3 (SEN-Q-282).
-	_check(eco.blueprints.coop == {"item": "blueprint_coop", "amount": 1, "min_sales": 1, "min_level": 1, "min_requests": 0, "coins": 0},
-		"one coop blueprint after the first sale")
+	_check(eco.blueprints.coop == {"item": "blueprint_coop", "amount": 1, "min_sales": 1, "min_level": 2, "min_requests": 0, "coins": 0},
+		"one coop blueprint after the first sale, from farm Lv2 (SEN-C-754 R6)")
 	_check(eco.blueprints.barn == {"item": "blueprint_barn", "amount": 1, "min_sales": 0, "min_level": 2, "min_requests": 0, "coins": 600},
 		"the barn blueprint for 600 coins from farm level 2")
 	_check(eco.blueprints.sheep_pen == {"item": "blueprint_sheep_pen", "amount": 1, "min_sales": 0, "min_level": 3, "min_requests": 15,
@@ -106,7 +106,7 @@ func _rules() -> void:
 
 func _commands() -> void:
 	var rules := ParcelFarm.rules()
-	var state := ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {"crop_carrot": 3, "seed_carrot": 1}, "welcomed_at": T0})
+	var state := ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {"crop_carrot": 3, "seed_carrot": 1}, "welcomed_at": T0, "level": 2})   # SEN-C-754: the coop from Lv2
 	_check(ParcelFarm.apply(rules, state, [{"type": "claim_blueprint", "blueprint": "coop"}], T0).code == "CONDITION_NOT_MET", "no blueprint before a sale")
 	_check(ParcelFarm.apply(rules, state, [{"type": "sell", "item": "seed_carrot", "count": 1}], T0).code == "NOT_SELLABLE", "seeds are not sold")
 	var short := ParcelFarm.apply(rules, state, [{"type": "sell", "item": "crop_carrot", "count": 4}], T0)
@@ -493,6 +493,14 @@ func _carpenter() -> void:
 	store.send(3, [{"type": "sell", "item": "crop_carrot", "count": 1}])
 	town = await _open(Town.CARPENTER, store)
 	_check(town.card.line == Town.LINES.scott_give and town.keys.has("take"), "after a sale Scott offers the blueprint")
+	# SEN-C-754 (R6): Ranching opens at farm Lv2; below it the key is grey with the level.
+	_check(town.keys.take.reason == "Farm Lv2 needed", "below farm Lv2 the key is grey `Farm Lv2 needed`: " + town.keys.take.reason)
+	town.close()
+	await process_frame
+	var lv2: Dictionary = store.read()
+	store._save(ParcelFarm.normalize(lv2.farm).merged({"level": 2}, true), int(lv2.farm_version))
+	town = await _open(Town.CARPENTER, store)
+	_check(town.keys.has("take") and town.keys.take.reason == "", "at farm Lv2 the key can go")
 	_check(town.keys.take.text == "Take Blueprint", "the key names it")
 	await town.claim_blueprint()
 	_check(town.farm.bag.get("blueprint_coop") == 1, "one coop blueprint in the bag")
@@ -529,8 +537,9 @@ func _upgrade() -> void:
 	UiMotion.reduced = true
 	var store := LocalStore.new(PARCEL, DIR)
 	store.now_ms = func() -> int: return T0
-	store._save(ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {"wood": 16, "stone": 12},
-		"welcomed_at": T0, "coins": 400}), 3)
+	# SEN-C-754: Lv2 takes 5 carrots, 5 wheat and 100 coins; Lv3 6 eggs, 3 of any fish, Farming 2, Ranching 2 and 310 coins.
+	store._save(ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {"crop_carrot": 5, "crop_wheat": 5,
+		"egg": 6, "fish_carp": 3}, "welcomed_at": T0, "coins": 410, "skills": {"xp": {"farming": 72, "ranching": 40}, "firsts": []}}), 3)
 	var town := await _open(Town.CARPENTER, store)
 	_check(town.keys.has("upgrade") and town.keys.upgrade.label == "Upgrade Farm" and not town.keys.has("take"), "Scott offers Upgrade Farm")
 	_check(town.keys.upgrade.kind == UiCommandButton.Kind.PRIMARY, "alone it is the primary key")
@@ -546,12 +555,13 @@ func _upgrade() -> void:
 	sheet.button.activated.emit()
 	_check(asked[0], "Upgrade reports")
 	for i in 3: await process_frame
-	_check(town.farm.level == 2 and town.farm.coins == 300 and town.farm.bag == {"wood": 10, "stone": 8}, "Lv2: 100 coins, 6 Timber, 4 Stone taken")
+	_check(town.farm.level == 2 and town.farm.coins == 310 and town.farm.bag == {"egg": 6, "fish_carp": 3}, "Lv2: 100 coins, 5 carrots, 5 wheat taken")
 	_check(Sfx.played.count(Sfx.LEVEL_UP) == 1, "C-691 (SEN-C-690 R3): the level-up card comes with the level-up sound, once (%s)" % [Sfx.played])
 	var card: UiRewardMoment = town.level_card
 	_check(card != null and card.event == "Farm Lv2" and card.primary == "OK" and card.hero != null, "the level-up card: Farm Lv2, hero_home, OK (C-185 MS-17)")
-	_check(card != null and card.rows.size() == 1 and card.rows[0].label == "Max Energy" and " → " in str(card.rows[0].value) and card.strip == "",
-		"what changes as `from → to`, no gift at Lv2 (%s)" % [card.rows if card != null else []])
+	_check(card != null and card.rows.size() == 3 and card.rows[0].label == "Max Energy" and " → " in str(card.rows[0].value) and card.strip == ""
+		and card.rows[1].label == "Ranching" and card.rows[2].label == "Fishing" and card.rows[2].value == "Opens",
+		"what changes as `from → to`, Ranching and Fishing open, no gift at Lv2 (%s)" % [card.rows if card != null else []])
 	_check(town.toast.current_text() != "Farm Lv2", "no level toast any more: the card says it")
 	_check(sheet.title.text == "Farm Lv1 → Lv2", "the sheet keeps its level while the card shows")
 	card.primary_pressed.emit()
@@ -559,12 +569,14 @@ func _upgrade() -> void:
 	await town.upgrade()
 	_check(town.farm.level == 3 and town.farm.bag == {"blueprint_well": 1} and town.farm.coins == 0, "Lv3: its price taken, a well blueprint given")
 	card = town.level_card
-	_check(card != null and card.event == "Farm Lv3" and card.strip == "+1 Well Blueprint" and card.rows.size() == 2,
-		"Lv3's card: Max Energy and Wells, the well blueprint as its strip")
+	_check(card != null and card.event == "Farm Lv3" and card.strip == "+1 Well Blueprint" and card.rows.size() == 3,
+		"Lv3's card: Max Energy, Wells and Cooking opens, the well blueprint as its strip")
 	_check(town.step_back() and town.level_card == null and town.upgrade_sheet == sheet, "Back closes the card first, the sheet stays")
-	# C-704 (SEN-Q-1125): short of Timber the key is a grey `Upgrade`, no gap written; the Timber tile is amber.
+	# C-704 (SEN-Q-1125): short of corn the key is a grey `Upgrade`, no gap written; the corn tile is amber.
 	_check(sheet.title.text == "Farm Lv3 → Lv4" and sheet.button.reason == "Upgrade" and sheet.button.text == "Upgrade"
-		and sheet.find_child("Need_wood", true, false).state() == UiNeedTile.State.SHORT, "short for Lv4: a grey Upgrade, the Timber tile amber")
+		and sheet.find_child("Need_crop_corn", true, false).state() == UiNeedTile.State.SHORT
+		and sheet.find_child("Need_skill_ranching", true, false).state() == UiNeedTile.State.SHORT,
+		"short for Lv4: a grey Upgrade, the corn and Ranching tiles amber")
 	var toast_before: String = town.toast.current_text()
 	Sfx.reset()
 	sheet.button.unavailable_pressed.emit(sheet.button.reason)
@@ -935,9 +947,9 @@ func _hand_in_rows() -> void:
 		and store.read().farm.coins == 640, "a tap on the grey Buy flashes the first short tile (Timber) amber, no toast, nothing sent")
 	town.close()
 	await process_frame
-	# Upgrade Farm, Lv3 → Lv4 (14 Timber, 12 Stone, 600 coins): Timber short.
-	farm.bag = {"wood": 6, "stone": 12}
-	store._save(farm.merged({"level": 3}, true), int(store.read().farm_version) + 1)
+	# Upgrade Farm, Lv1 → Lv2 (5 carrots, 5 wheat, 100 coins): carrots short (SEN-C-754).
+	farm.bag = {"crop_carrot": 2, "crop_wheat": 5}
+	store._save(farm.merged({"level": 1}, true), int(store.read().farm_version) + 1)
 	town = await _open(Town.CARPENTER, store)
 	town.open_upgrade()
 	await create_timer(0.3).timeout
@@ -950,11 +962,11 @@ func _hand_in_rows() -> void:
 		and range(3).all(func(i: int) -> bool: return absf(mid.call(i) - grid.column_width() * (i + 0.5)) < 1.0)
 		and tiles.all(func(t): return (t as UiNeedTile).size_class == UiNeedTile.Size.L),
 		"upgrade: its L tiles in four equal columns across the page (%.0f each)" % grid.column_width())
-	_check(not tiles[0].stacked() and tiles[2].item_name == "Coins" and tiles[2].stacked(), "upgrade: `Timber 6/14` one line, `Coins 640/600` folded (%s)" % [tiles.map(func(t): return [t.item_name, t.have, t.need, t.size.x, t.stacked()]) + [grid.size.x]])
+	_check(not tiles[0].stacked() and tiles[2].item_name == "Coins" and tiles[2].stacked(), "upgrade: `Carrot 2/5` one line, `Coins 640/100` folded (%s)" % [tiles.map(func(t): return [t.item_name, t.have, t.need, t.size.x, t.stacked()]) + [grid.size.x]])
 	_check(up.button.text == "Upgrade" and up.button.is_unavailable() and up.button.size.x > grid.size.x - 1.0, "upgrade: a grey Upgrade, the page's full-width key")
 	toast_before = town.toast.current_text()
 	up.button.pressed.emit()
-	_check(tiles[0].modulate == UiTokens.COLOR_AMBER and town.toast.current_text() == toast_before, "upgrade: a tap flashes the short Timber tile amber, no toast")
+	_check(tiles[0].modulate == UiTokens.COLOR_AMBER and town.toast.current_text() == toast_before, "upgrade: a tap flashes the short carrot tile amber, no toast")
 	town.close()
 	await process_frame
 	root.size = was
