@@ -94,7 +94,7 @@ const LINES := {
 	"hello": "Got something to sell?",
 	"thanks": "Thanks! +%d coins",
 	# SEN-C-776: Scott's lines now that blueprints come with farm levels (drafts for PM, C-45).
-	"scott_give": "Your farm has grown. New plans are ready.",
+	"scott_give": "Your farm has grown. New blueprints are ready.",
 	"scott_done": "What are we building today?",
 	"scott_none": "Come back later.",
 	"take_key": "Take %s",
