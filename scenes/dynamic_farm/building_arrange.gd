@@ -15,9 +15,10 @@ extends Control
 ## A drag on the scene pans the camera (LOCK-01's modal edit exception: no stick). The host (dynamic_farm.gd) does the
 ## sending, the move preview and the building's going; this node asks it through the signals. C-254: a marker keeps
 ## off the top bar (LOCK-06): the host puts it just under the bar, or none once its building is up behind it.
-## SEN-C-776 (owner SEN-Q-1245 rules 7–8: no storing, demolishing gives back a fifth): Store became Demolish, its question
-## `Demolish <name>?` listing what comes back (a fifth of what building it again would cost: its coins and materials, the
-## laid drops) and the animals kept for the next one; the command is still `store_building`. Copy for PM (C-45).
+## SEN-C-776 (owner SEN-Q-1245 rules 7–8: no storing, demolishing gives back a fifth): Store is gone from the card (Move
+## only). The server's `store_building` now demolishes; its entry belongs to the edit mode (SEN-C-783, which puts
+## demolishing in its Save), so the Demolish key and its question (`Demolish <name>?`, what comes back: a fifth of building
+## it again, the laid drops, the animals kept for the next one) stay behind `demolish_entry`, off. Copy for PM (C-45).
 ## C-288 (G05): two fingers pinch and pan (host.camera_gesture), as in the placement preview; once a second finger is down the
 ## touch never ends in a tap, so a pinch never picks a building.
 
@@ -58,6 +59,8 @@ const ANIMALS := {"hen_white": ["Hen", "Hens"], "hen_brown": ["Hen", "Hens"], "c
 ## item_name(id), item_icon(id), now_ms(), building_at_screen(screen) -> id or 0, pan(from, to).
 var host: Node
 var tray: UiPlaceBar
+## SEN-C-776: the Demolish key on a building's card; off until the edit mode (SEN-C-783) takes it in.
+var demolish_entry := false
 ## Building id -> its marker.
 var markers := {}
 ## The selected building's id, 0 for none.
@@ -225,7 +228,7 @@ func _new_card() -> VBoxContainer:
 		tw.tween_property(card, "modulate:a", 1.0, UiMotion.secs(CARD_MS))
 	return col
 
-## The building's card: picture, name, facts, Store + Move (the cottage: Move).
+## The building's card: picture, name, facts, Move (SEN-C-776: Demolish beside it only with `demolish_entry`).
 func _fill_card() -> void:
 	var b := building()
 	if b.is_empty():
@@ -255,7 +258,7 @@ func _fill_card() -> void:
 	keys.add_theme_constant_override(&"separation", 8)
 	col.add_child(keys)
 	store_key = null
-	if str(b.type) != ParcelFarm.HOME_BUILDING:
+	if demolish_entry and str(b.type) != ParcelFarm.HOME_BUILDING:
 		store_key = UiCommandButton.new(STORE, UiCommandButton.Kind.SECONDARY)
 		store_key.name = "Store"
 		store_key.size_flags_horizontal = Control.SIZE_EXPAND_FILL

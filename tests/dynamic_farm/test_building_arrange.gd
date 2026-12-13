@@ -12,8 +12,9 @@ extends SceneTree
 ## Energy countdown goes on under the Move preview; the cottage moved over the player leaves them where the camera
 ## sees them, not behind its roof. C-254 (V-798): a building panned up to the top bar keeps its marker just under the
 ## bar (LOCK-06 as it was), still tappable, and loses it once up behind the bar.
-## SEN-C-776 (owner SEN-Q-1245 rules 7–8: no storing, demolishing gives back a fifth): Store reads Demolish; the well's
-## question lists what comes back (a fifth of building it again: 1 Stone) and the well goes, its blueprint kept for good.
+## SEN-C-776 (owner SEN-Q-1245 rules 7–8: no storing, demolishing gives back a fifth): no Store on the cards (Move only);
+## behind `demolish_entry` (the edit mode's, SEN-C-783) the Demolish key's question lists what comes back (a fifth of
+## building it again: 1 Stone) and the well goes, its blueprint kept for good.
 ## The farm is Lv2 (its coop has hens: R25) with the welcome gift's Timber and Stone for the coop and the well.
 ## Run in the private preview project (README), optionally with `-- <farm.json>`.
 const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
@@ -282,6 +283,13 @@ func _arrange() -> void:
 	arrange.select(coop_id)
 	await process_frame
 	_check(arrange.card != null and arrange.facts == ["3 Hens", "1 Egg on the ground"], "the coop's card: %s" % [arrange.facts])
+	# SEN-C-776 (owner SEN-Q-1245 rule 7: no storing): Move only; Demolish waits for the edit mode (SEN-C-783).
+	_check(arrange.store_key == null and arrange.move_key != null and arrange.card.find_child("Store", true, false) == null,
+		"no Store on the card, Move only")
+	# The Demolish key behind its switch (the edit mode's to take in): it waits for the egg as Store did (D2).
+	arrange.demolish_entry = true
+	arrange.select(coop_id)
+	await process_frame
 	_check(arrange.store_key != null and arrange.store_key.reason.begins_with("Ready in") and arrange.move_key.label == "Move",
 		"an egg on its way: Store reads %s; Move is there" % (arrange.store_key.reason if arrange.store_key != null else "?"))
 	arrange.store_key.pressed.emit()

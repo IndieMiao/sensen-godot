@@ -2,7 +2,7 @@ extends SceneTree
 ## SEN-C-776 review captures, drawn by the product code against a local stand-in of the server's save (a scratch store;
 ## nothing goes to a server): Scott's greeting at Lv1 and Lv3 (the barn's and the pen's Take keys, Upgrade Farm, Expand
 ## Land), the land sheet ready at Lv2 and short at Lv3, every step bought, and in the farm scene the bag's Blueprints page
-## (blueprints kept for good; the coop's second at ×1.25, `1 built`; the barn's Coins tile) and the Demolish question.
+## (blueprints kept for good; the coop's second at ×1.25, `1 built`; the barn's Coins tile) and the arrange card (Move only).
 ##   xvfb-run -s "-screen 0 1200x2500x24" godot --path . --rendering-driver opengl3 --resolution 1080x2400 \
 ##     --script res://tools/dev/c776_shots.gd -- <out_dir>
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
@@ -95,7 +95,7 @@ func _scott(name: String, state: Dictionary, sheet: String) -> void:
 
 ## The fixture farm at Lv3 with the barn's blueprint claimed: the cottage, the coop and the well placed from the book; the
 ## bag's Blueprints page then shows the coop's second at ×1.25 (`1 built`), the barn with its Coins tile and the well; then
-## the arrange mode's Demolish question for the well.
+## the arrange mode's card for the well (Move only, no Store).
 func _farm_scene() -> void:
 	var raw: Dictionary = Fixture.farm()
 	var store := LocalStore.new(raw.block_id, dir)
@@ -130,11 +130,9 @@ func _farm_scene() -> void:
 	for b: Dictionary in scene.buildings_state():
 		if b.type == "well": well = int(b.id)
 	arrange.select(well)
-	await _frames(10)
-	arrange.store_key.pressed.emit()
 	await _frames(30)
-	print("DEMOLISH %s" % [arrange.returns])
-	await _shot("c776_demolish_question")
+	print("ARRANGE store_key=%s move=%s" % [arrange.store_key != null, arrange.move_key != null])
+	await _shot("c776_arrange_card")
 	await _close()
 
 func _open(raw: Dictionary, store: RefCounted) -> void:
