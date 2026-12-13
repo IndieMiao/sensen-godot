@@ -29,7 +29,7 @@ import { ChatFilter, defaultChatBlocklist } from '../../src/parcels/chat_filter.
 import { ChatGuard, MemoryChatMuteStore } from '../../src/parcels/chat_safety.js';
 import { MemorySafetyStore, SAFETY_PATHS } from '../../src/parcels/safety.js';
 import { CHAT_TERMS_PATH, ChatTerms, MemoryChatTermsStore, TERMS_REQUIRED } from '../../src/parcels/chat_terms.js';
-import { AGE_GATE, AGE_PATH } from '../../src/parcels/age.js';
+import { AGE_GATE, AGE_PATH, MemoryAgeStore, type AgeStore } from '../../src/parcels/age.js';
 
 const ROOT = path.resolve(DEFAULT_CONTENT_DIR, '..', '..', '..');
 const PIER = 'df-pier:aquatic_park', POST = 'df-post:washington_square';
@@ -687,7 +687,7 @@ describe('房间公共频道（SEN-C-529，桩身份）', () => {
     send(a, { t: 'join', outpost: PIER, chat: 1 });
     await until(() => waiting || undefined);
     no.add('player-a');
-    await online.ageAnswered('player-a');   // 查询还没回来时答成“没过”，收回频道
+    await online.ageAnswered('player-a', false);   // 查询还没回来时答成“没过”，收回频道
     release();
     const ja = await until(() => a.json.slice(from).find(x => x.t === 'joined'));
     expect(ja).toMatchObject({ chat: false });
@@ -750,7 +750,7 @@ describe('动态农场服务里的房间（buildApp，真实账号）', () => {
 
   async function real(over: { guestWrites?: boolean; parcelOnline?: ParcelOnlineConfig | undefined; nameBlocklist?: NameBlocklist;
     wardrobe?: WardrobeCatalog; debugCoins?: boolean; parcelSafety?: MemorySafetyStore; mutes?: MemoryChatMuteStore; friendsOn?: boolean;
-    chatAgeGate?: boolean } = {}) {
+    chatAgeGate?: boolean; ages?: AgeStore } = {}) {
     const store = new MemoryStore({ content, timezone: 'America/Los_Angeles', plot: plotFor(content), now: Date.now, contentVersion: contentVersion(DEFAULT_CONTENT_DIR) });
     const parcels = watched(new MemoryParcelStore(id => store.displayNameOf(id)));
     app = await buildApp({ store, content, contentVersion: contentVersion(DEFAULT_CONTENT_DIR), blueprintDir: path.join(ROOT, 'assets', 'blueprints'),
@@ -758,7 +758,7 @@ describe('动态农场服务里的房间（buildApp，真实账号）', () => {
       parcels: { store: parcels.proxy, rules, reselect: false, ...(over.wardrobe ? { wardrobe: over.wardrobe } : {}), debugCoins: over.debugCoins },
       parcelOnline: 'parcelOnline' in over ? over.parcelOnline : config, nameBlocklist: over.nameBlocklist,
       parcelSafety: over.parcelSafety, ...(over.mutes ? { chat: { mutes: over.mutes } } : {}), parcelFriendsOn: over.friendsOn,
-      ...(over.chatAgeGate !== undefined ? { parcelChatAgeGate: over.chatAgeGate } : {}) });
+      ...(over.chatAgeGate !== undefined ? { parcelChatAgeGate: over.chatAgeGate } : {}), ...(over.ages ? { parcelAges: over.ages } : {}) });
     const port = await listen(app);
     return { port, writes: parcels.writes };
   }
@@ -1006,6 +1006,41 @@ describe('动态农场服务里的房间（buildApp，真实账号）', () => {
     expect(said(m).map(e => e.text)).toEqual(['one']);
     expect(await say(m, jm.epoch, 'me?')).toEqual({ t: 'say_result', ok: false, code: AGE_GATE });
     expect(await join(m, PIER, { chat: 1 })).toMatchObject({ t: 'joined', chat: false });
+    expect(m.closed).toBeUndefined();
+  });
+
+  it('SEN-C-791：连着频道时答成“没过”、之后读年龄的库出错：频道照样马上收回，收不到同层的发言，发言回 AGE_GATE', async () => {
+    // 存下“没过”以后，这个人的年龄就读不出来了（库出错）：收回不能靠再读一次
+    const ages = new class extends MemoryAgeStore {
+      readonly broken = new Set<string>();
+      override async get(player: string) { if (this.broken.has(player)) throw new Error('age read failed'); return super.get(player); }
+      override async set(player: string, ok: boolean, now: number) {
+        const stored = await super.set(player, ok, now);
+        if (!stored) this.broken.add(player);
+        return stored;
+      }
+    }();
+    const { port } = await real({ friendsOn: true, ages });
+    const tm = await account('Mallory'), tb = await account('Bob');
+    for (const t of [tm, tb]) await agree(t);
+    const m = await connect(port, tm), b = await connect(port, tb);
+    const jm = await join(m, PIER, { chat: 1 }), jb = await join(b, PIER, { chat: 1 });
+    expect([jm.chat, jb.chat]).toEqual([true, true]);
+    const said = (x: Client) => x.json.filter(e => e.t === 'said');
+    const say = async (x: Client, epoch: number, text: string) => {
+      const from = x.json.filter(e => e.t === 'say_result').length;
+      send(x, { t: 'say', epoch, text });
+      return until(() => x.json.filter(e => e.t === 'say_result')[from]);
+    };
+    expect(await say(b, jb.epoch, 'one')).toMatchObject({ ok: true });
+    await until(() => said(m).find(e => e.text === 'one'));
+    expect(await answerAge(tm, false)).toEqual({ ok: true, age_ok: false });
+    expect(ages.broken.size).toBe(1);
+    expect(await say(b, jb.epoch, 'two')).toMatchObject({ ok: true });
+    await until(() => said(b).find(e => e.text === 'two'));
+    await new Promise(r => setTimeout(r, 250));
+    expect(said(m).map(e => e.text)).toEqual(['one']);
+    expect(await say(m, jm.epoch, 'me?')).toEqual({ t: 'say_result', ok: false, code: AGE_GATE });
     expect(m.closed).toBeUndefined();
   });
 

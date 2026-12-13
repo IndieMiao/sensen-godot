@@ -52,10 +52,15 @@ static func sync(api: RefCounted) -> Variant:
 ## sync() over the signed-in account's client (Net's), when there is one: a chat refused with AGE_GATE although this
 ## phone passed sends the answer again. Not waited for.
 static func sync_signed_in() -> void:
+	await synced_signed_in()
+
+## SEN-C-791: sync_signed_in() waited for: the answer kept on the server after it (true / false), null when not signed in
+## or as sync() (a private chat's history refused with AGE_GATE reads it again only after a yes).
+static func synced_signed_in() -> Variant:
 	var tree := Engine.get_main_loop() as SceneTree
 	var net: Node = tree.root.get_node_or_null("/root/Net") if tree != null else null
-	if net == null or net.get("account") == null or not net.account.signed_in() or not (net.get("client") is ApiClient): return
-	await sync(load("res://modules/dynamic_farm/parcel_age_api.gd").new(net.client))
+	if net == null or net.get("account") == null or not net.account.signed_in() or not (net.get("client") is ApiClient): return null
+	return await sync(load("res://modules/dynamic_farm/parcel_age_api.gd").new(net.client))
 
 func _call(method: String, path: String, body: Variant) -> Dictionary:
 	if request.is_valid(): return await request.call(method, path, body)
