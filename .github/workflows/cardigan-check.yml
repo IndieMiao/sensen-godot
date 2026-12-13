@@ -267,8 +267,9 @@ jobs:
             "${apt[@]}" install --no-install-recommends gdb >/dev/null ||
               { "${apt[@]}" update >/dev/null && "${apt[@]}" install --no-install-recommends gdb >/dev/null; } || true
           fi
-          if command -v gdb >/dev/null; then
-            gdb --version | head -n 1
+          # A gdb that does not run (an install cut off half way) is the same as none.
+          if gdb --version 2>/dev/null | head -n 1; then
+            :
           else
             echo "::warning title=crash_tools::gdb could not be installed; a dynamic_farm crash keeps its core without a stack (没有 gdb，未打栈)"
           fi

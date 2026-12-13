@@ -267,7 +267,7 @@ collect_crash() {
   for ((slot = 1; slot <= core_keep; slot++)); do
     mkdir "$work/kept/$slot" 2>/dev/null && { kept=1; break; }
   done
-  if ! command -v gdb >/dev/null; then
+  if ! gdb --version >/dev/null 2>&1; then # none, or one that does not run
     if [[ -n $kept ]]; then
       echo "core saved as $dest; no gdb, stack not printed (没有 gdb，未打栈)"
     else

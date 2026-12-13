@@ -472,7 +472,6 @@ echo "godot import key: $pass cases passed"
 # apt-get either fails or "installs" a fake gdb. gdb that cannot be installed is a warning.
 ct=$root/ct
 mkdir -p "$ct/bin"
-for tool in bash mkdir head chmod; do ln -s "$(command -v "$tool")" "$ct/bin/$tool"; done
 printf '#!/bin/sh\nexec "$@"\n' >"$ct/bin/sudo"
 printf '#!/bin/sh\nexit 0\n' >"$ct/bin/sysctl"
 printf '#!/bin/sh\nshift 3\nexec "$@"\n' >"$ct/bin/timeout" # timeout -k 10 80 COMMAND...
@@ -485,7 +484,9 @@ echo "$last" >>"$CT_LOG"
 [ "$last" = gdb ] && printf '#!/bin/sh\necho "GNU gdb (fake) 1"\n' >"$CT_BIN/gdb" && chmod +x "$CT_BIN/gdb"
 exit 0
 EOF
+# Only the fakes: chmod through a link would change the system's own tool (EPERM, V-2823).
 chmod +x "$ct/bin"/*
+for tool in bash mkdir head chmod; do ln -s "$(command -v "$tool")" "$ct/bin/$tool"; done
 pass=0
 #   ctcase <apt ok|down> <expected apt-get calls> <expected line>
 ctcase() {

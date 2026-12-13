@@ -62,7 +62,7 @@ pass=0
 # stack when there is gdb; crash_tools only warns when it cannot install gdb, C-794).
 want_stacks=${DYNAMIC_FARM_CORE_DIR:-}
 have_gdb=
-command -v gdb >/dev/null && have_gdb=1
+gdb --version >/dev/null 2>&1 && have_gdb=1
 # path_without DIR NAME...: DIR gets a link to every executable on PATH except the NAMEs.
 path_without() {
   local farm=$1 d f n skip path_dirs
