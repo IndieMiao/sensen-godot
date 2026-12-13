@@ -172,6 +172,8 @@ if fail:
 (root / 'godot_key.sh').write_text(block.group(1) + 'echo "$godot_import_key"\n')
 (root / 'verify.sh').write_text(verify['run'])
 (root / 'crash_tools.sh').write_text(by['crash_tools']['run'])
+# The options GitHub runs it with: bash -e without a shell key, -eo pipefail with shell: bash.
+(root / 'crash_tools_opts').write_text({None: '-e', 'bash': '-eo pipefail'}[by['crash_tools'].get('shell')])
 (root / 'lc_all').write_text(verify['env'].get('LC_ALL', ''))
 (root / 'godot_sha256').write_text(job['env']['GODOT_SHA256'])
 (root / 'cache_write').write_text(verify['env']['GODOT_CACHE_WRITE'])
@@ -469,7 +471,8 @@ echo "godot import key: $pass cases passed"
 
 # ---- 4. behaviour of the extracted crash_tools script (C-794) ----
 # On a PATH of fakes only: sudo runs its command, sysctl and timeout pass through, and
-# apt-get either fails or "installs" a fake gdb. gdb that cannot be installed is a warning.
+# apt-get either fails or "installs" a fake gdb (one that runs, or one that does not). The
+# script runs with the step's own shell options. gdb that cannot be installed is a warning.
 ct=$root/ct
 mkdir -p "$ct/bin"
 printf '#!/bin/sh\nexec "$@"\n' >"$ct/bin/sudo"
@@ -480,20 +483,24 @@ cat >"$ct/bin/apt-get" <<'EOF'
 #!/bin/sh
 for arg; do last=$arg; done
 echo "$last" >>"$CT_LOG"
-[ "$CT_APT" = ok ] || exit 100
-[ "$last" = gdb ] && printf '#!/bin/sh\necho "GNU gdb (fake) 1"\n' >"$CT_BIN/gdb" && chmod +x "$CT_BIN/gdb"
+case $CT_APT in
+  ok) [ "$last" = gdb ] && printf '#!/bin/sh\necho "GNU gdb (fake) 1"\necho "second line"\n' >"$CT_BIN/gdb" ;;
+  half) [ "$last" = gdb ] && printf '#!/bin/sh\necho "gdb: missing libraries" >&2\nexit 127\n' >"$CT_BIN/gdb" ;;
+  *) exit 100 ;;
+esac
+[ -f "$CT_BIN/gdb" ] && chmod +x "$CT_BIN/gdb"
 exit 0
 EOF
 # Only the fakes: chmod through a link would change the system's own tool (EPERM, V-2823).
 chmod +x "$ct/bin"/*
 for tool in bash mkdir head chmod; do ln -s "$(command -v "$tool")" "$ct/bin/$tool"; done
 pass=0
-#   ctcase <apt ok|down> <expected apt-get calls> <expected line>
+#   ctcase <apt ok|half|down> <expected apt-get calls> <expected line>
 ctcase() {
   local rc=0
   rm -f "$ct/bin/gdb" "$ct/log"
   env -i PATH="$ct/bin" RUNNER_TEMP="$ct/tmp" CT_LOG="$ct/log" CT_BIN="$ct/bin" CT_APT="$1" \
-    "$ct/bin/bash" -eo pipefail "$root/crash_tools.sh" >"$ct/out" 2>&1 || rc=$?
+    "$ct/bin/bash" $(cat "$root/crash_tools_opts") "$root/crash_tools.sh" >"$ct/out" 2>&1 || rc=$?
   local calls
   calls=$(tr '\n' ' ' <"$ct/log" 2>/dev/null || true)
   if [[ $rc != 0 || $calls != "$2" ]] || ! grep -Fxq -- "$3" "$ct/out"; then
@@ -504,6 +511,9 @@ ctcase() {
   pass=$((pass + 1))
 }
 ctcase ok 'gdb ' 'GNU gdb (fake) 1'
+! grep -Fq 'second line' "$ct/out" || { echo "FAIL: crash_tools printed more than gdb's first line" >&2; exit 1; }
+# A gdb left half installed (an apt cut off by its time limit) does not run: also a warning.
+ctcase half 'gdb ' '::warning title=crash_tools::gdb could not be installed; a dynamic_farm crash keeps its core without a stack (没有 gdb，未打栈)'
 ctcase down 'gdb update ' '::warning title=crash_tools::gdb could not be installed; a dynamic_farm crash keeps its core without a stack (没有 gdb，未打栈)'
 [[ -d $ct/tmp/cores ]] || { echo "FAIL: crash_tools made no core directory" >&2; exit 1; }
 echo "crash_tools: $pass cases passed"

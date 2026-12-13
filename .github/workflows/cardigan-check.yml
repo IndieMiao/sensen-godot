@@ -267,9 +267,10 @@ jobs:
             "${apt[@]}" install --no-install-recommends gdb >/dev/null ||
               { "${apt[@]}" update >/dev/null && "${apt[@]}" install --no-install-recommends gdb >/dev/null; } || true
           fi
-          # A gdb that does not run (an install cut off half way) is the same as none.
-          if gdb --version 2>/dev/null | head -n 1; then
-            :
+          # A gdb that does not run (an install cut off half way) is the same as none. No pipe:
+          # this step's shell is bash -e without pipefail (V-2824).
+          if version=$(gdb --version 2>/dev/null); then
+            echo "${version%%$'\n'*}"
           else
             echo "::warning title=crash_tools::gdb could not be installed; a dynamic_farm crash keeps its core without a stack (没有 gdb，未打栈)"
           fi
