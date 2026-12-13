@@ -199,6 +199,8 @@ export interface ParcelOnlineDeps {
   chat?: ChatGuard;
   /** 聊天条款（C-526 ChatTerms.check，SEN-C-557）：没同意当前版本的不让在频道发言。不传就不查（只有 buildApp 没配 parcels 时）。 */
   terms?: { check(player: string): Promise<{ code: string; version?: number } | null> };
+  /** 年龄（SEN-C-720 ParcelAges.check）：没有记录或没过的不让在频道发言，回 AGE_GATE。在条款之前查。不传就不查。 */
+  age?: { check(player: string): Promise<{ code: string } | null> };
   /** 最低版本门（SEN-C-749，version_gate.ts）：版本低于最低版本的握手回 426 update_required，不升级。不传就不查。 */
   gate?: Pick<P0Gate, 'check'>;
 }
@@ -218,11 +220,14 @@ export function registerParcelOnline(app: FastifyInstance, deps: ParcelOnlineDep
   const chatRooms = new Set(deps.config.rooms.filter(r => r.chat).map(r => r.id)), farmChat = deps.config.farm?.chat === true;
   // 频道原文记在屏蔽和举报那一层（举报从那里取）；没接屏蔽时只记在这里，没人取
   const recent = deps.safety?.roomChat ?? new RecentChat(), now = deps.now ?? Date.now;
-  const guard = deps.chat, terms = deps.terms;
+  const guard = deps.chat, terms = deps.terms, age = deps.age;
   const chat: RoomChat | undefined = guard && {
     open: id => chatRooms.has(id) || (farmChat && !!visits?.isFarmRoom(id)),
-    // 条款在 ChatGuard 之前查（SEN-C-557）：没同意时这句不算进限流和重复，回 TERMS_REQUIRED 和当前版本
+    // 年龄（SEN-C-720）、条款在 ChatGuard 之前查（SEN-C-557）：没过、没同意时这句不算进限流和重复，回 AGE_GATE，
+    // 或 TERMS_REQUIRED 和当前版本
     check: async (player, at, raw) => {
+      const tooYoung = await age?.check(player);
+      if (tooYoung) return { ok: false, code: tooYoung.code };
       const refused = await terms?.check(player);
       if (refused) return { ok: false, code: refused.code, version: refused.version };
       return guard.check(player, 'channel', roomChatKey(at), raw);

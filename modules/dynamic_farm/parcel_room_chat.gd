@@ -22,6 +22,8 @@ extends Control
 ##   Refused: FILTERED → no line, `Can't send that · try rewording`, the words kept in the field; TOO_FAST → no line,
 ##   `Slow down · try again in <n>s` and the send key counts down; MUTED → no line, the field a grey strip (lock +
 ##   `You can't chat until <time>`); TERMS_REQUIRED (the terms moved on) → no line, the words kept, the terms card again;
+##   AGE_GATE (SEN-C-720: the server keeps no age answer for the account, or a no) → no line, the words kept,
+##   `Chat isn't available for this account.`, and this phone's answer sent to the server again (ParcelAgeApi);
 ##   CHAT_CLOSED → the channel is gone (bar and drawer); anything else, or no answer within SEND_WAIT_S, or a send while
 ##   the room is away → the line stays marked `Not sent · tap to retry` (a tap sends it again). The server decides all of
 ##   them; the client never guesses (a line past MAX_CHARS cannot be typed).
@@ -61,6 +63,7 @@ const Drawer := preload("res://scenes/dynamic_farm/room_chat_drawer.gd")
 const ChatFont := preload("res://modules/dynamic_farm/chat_font.gd")
 const AgeGate := preload("res://modules/dynamic_farm/age_gate.gd")
 const Terms := preload("res://modules/dynamic_farm/parcel_chat_terms.gd")
+const AgeApi := preload("res://modules/dynamic_farm/parcel_age_api.gd")
 const RoomOnline := preload("res://modules/dynamic_farm/parcel_room_online.gd")
 const CHAT_ICON := preload("res://assets/ui/icons/lucide/message-circle.svg")
 const LOCK_ICON := preload("res://assets/ui/icons/lucide/lock-keyhole.svg")
@@ -77,6 +80,9 @@ const MUTED_UNTIL := "You can't chat until %s"
 const PILL_MUTED_UNTIL := "Muted until %s"
 const MUTED := "You can't chat right now"
 const NOT_SENT := "Not sent · tap to retry"
+## SEN-C-720: the server's AGE_GATE (no age answer kept with the account, or a no). A short line for now; PM settles it
+## under SEN-C-45 on SEN-C-720.
+const AGE_REFUSED := "Chat isn't available for this account."
 
 ## Sizes (D-1388 README §2, 4A).
 const BAR_W := 246.0
@@ -105,6 +111,9 @@ const SELF_COLOR := Color("C9E59A")
 ## A name takes at most this share of a line (a longer one is cut with …).
 const NAME_SHARE := 0.7
 
+## SEN-C-720: what an AGE_GATE answer starts besides its line: this phone's answer sent to the server again when it has
+## none (ParcelAgeApi.sync_signed_in, not waited for); tests count the calls.
+var age_refused := func() -> void: AgeApi.sync_signed_in()
 ## The room (null before attach), the safety layer whose stack the drawer opens in and whose Report it uses, the terms
 ## gate (one a sign-in), the place for the drawer's title (`Aquatic Park`), and the scene's name tags and emotes (where
 ## the bubbles go).
@@ -347,7 +356,7 @@ func _on_answer(r: Dictionary) -> void:
 	if line.state == "failed" and not code_removes(str(r.get("code", ""))): return   # already marked as not sent
 	var code := str(r.get("code", ""))
 	match code:
-		"FILTERED", "TOO_FAST", "MUTED", "TERMS_REQUIRED", "EMPTY":
+		"FILTERED", "TOO_FAST", "MUTED", "TERMS_REQUIRED", "EMPTY", "AGE_GATE":
 			lines.erase(line)
 			_refused(code, r, str(line.text))
 		"CHAT_CLOSED":
@@ -361,7 +370,7 @@ func _on_answer(r: Dictionary) -> void:
 
 ## A refusal that takes the line away (the words go back to the field or the channel closes) rather than marking it.
 static func code_removes(code: String) -> bool:
-	return code in ["FILTERED", "TOO_FAST", "MUTED", "TERMS_REQUIRED", "EMPTY", "CHAT_CLOSED"]
+	return code in ["FILTERED", "TOO_FAST", "MUTED", "TERMS_REQUIRED", "EMPTY", "CHAT_CLOSED", "AGE_GATE"]
 
 func _refused(code: String, r: Dictionary, text: String) -> void:
 	match code:
@@ -379,6 +388,9 @@ func _refused(code: String, r: Dictionary, text: String) -> void:
 		"TERMS_REQUIRED":
 			if terms != null: terms.call("refused")
 			_ask_terms_again()
+		"AGE_GATE":
+			say(AGE_REFUSED, ToastLayer.Severity.REFUSED)
+			age_refused.call()
 	if is_instance_valid(drawer) and code != "MUTED": drawer.call("keep_text", text)
 
 func _ask_terms_again() -> void:

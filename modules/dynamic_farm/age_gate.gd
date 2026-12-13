@@ -4,9 +4,11 @@ extends RefCounted
 ## SEN-C-526). The first time the map opens on this phone — a new install, or an older one updated — it asks the birth
 ## year before anything else (C-718: after sign-in, in a package that signs in); `this year − birth year ≥ 14` passes
 ## (P0AgeCard.ok_for). Only the answer is kept, on this phone (RECORD: {age_ok: true} or {age_ok: false}); the year never is, and once answered it is
-## not asked again. Signed in, the yes / no also goes to the server, kept with the account (SEN-C-541, SEN-Q-871 point 6).
+## not asked again. Signed in, the yes / no also goes to the server, kept with the account (SEN-C-541, SEN-Q-871 point 6;
+## SEN-C-720: on /v1/parcels/age, voice on or off, ParcelAgeApi), which asks it before every private message and room
+## channel line too, so a changed client cannot chat past the page.
 ## C-718: so another phone signed in to the same account is not asked again: the map signs in first and takes the
-## server's answer (adopt()) before it would show the page; the server having none (or no voice, or no network), the
+## server's answer (adopt()) before it would show the page; the server having none (or no network), the
 ## page is asked as before. A no keeps the game open but not chat or voice: the chat and voice entries
 ## (SEN-C-525, SEN-C-530, SEN-C-520) open only when chat_allowed() / voice_allowed() say so.
 ## Off at first (owner SEN-Q-835 D4, C-531#11): the first batch (friends and private messages) shipped without the page.

@@ -4,9 +4,11 @@ extends SceneTree
 ## a no closes chat and voice, an answered phone is not asked again, Back closes Born in …? first. Off by default
 ## (SEN-Q-835 D4: the second batch turns it on): off, nobody is asked and chat / voice are not restricted.
 ## C-718 (SEN-Q-871 point 6): signed in, the map takes the server's answer for the account before the page, so another
-## phone of the same account is not asked again; none there (a new account, voice off) or no network: the page as before.
+## phone of the same account is not asked again; none there (a new account) or no network: the page as before.
+## SEN-C-720: the answer on /v1/parcels/age, voice on or off (ParcelAgeApi; an older server's voice routes on a 404); a
+## phone that answered before sends its answer when the server has none, and takes the server's no, as the map opens.
 const AgeGate := preload("res://modules/dynamic_farm/age_gate.gd")
-const VoiceTeamApi := preload("res://modules/dynamic_farm/parcel_voice_team_api.gd")
+const AgeApi := preload("res://modules/dynamic_farm/parcel_age_api.gd")
 const Android := preload("res://scenes/map_poc/map_bridge_android.gd")
 class JavaWrapper extends Node:
 	var calls := 0
@@ -48,22 +50,23 @@ func _answer(page: MapPage, year: int) -> void:
 func _age(page: MapPage):
 	return page._age_page
 
-## C-718: a server for the age answer: `team` is GET /parcels/voice/team's reply ({ok, status, json}); every request is
-## logged in `sent` as [method, path, body].
+## C-718, SEN-C-720: a server for the age answer: `team` is GET /parcels/age's reply ({ok, status, json}); a POST keeps
+## the answer as the server does (a no never turns into a yes). Every request is logged in `sent` as [method, path, body].
 func _server(team: Dictionary, sent: Array) -> RefCounted:
-	var api := VoiceTeamApi.new()
+	var api := AgeApi.new()
+	var kept := [team.get("json", {}).get("age_ok")]
 	api.request = func(method: String, path: String, body: Variant) -> Dictionary:
 		sent.append([method, path, body])
 		await process_frame
-		if path == "/parcels/voice/team": return team
-		if path == "/parcels/voice/age":
-			return {"ok": true, "status": 200, "json": {"ok": true, "age_ok": body.ok}}
+		if path == "/parcels/age" and method == "GET": return team
+		if path == "/parcels/age" and method == "POST":
+			if kept[0] != false: kept[0] = body.ok
+			return {"ok": true, "status": 200, "json": {"ok": true, "age_ok": kept[0]}}
 		return {"ok": false, "status": 404, "json": {}}
 	return api
 
 func _team_reply(age_ok: Variant) -> Dictionary:
-	return {"ok": true, "status": 200, "json": {"ok": true, "available": true, "max": 8, "team": null, "invites": [],
-		"age_ok": age_ok, "age_gate": true, "voice_banned_until": null}}
+	return {"ok": true, "status": 200, "json": {"ok": true, "age_ok": age_ok}}
 
 ## A map signed in to an account whose server answers `team`; age_first() started. [page, done, sent].
 func _signed_in_map(team: Dictionary) -> Array:
@@ -78,7 +81,7 @@ func _signed_in_map(team: Dictionary) -> Array:
 	return [page, done, sent]
 
 func _posts(sent: Array) -> Array:
-	return sent.filter(func(r): return r[0] == "POST" and r[1] == "/parcels/voice/age")
+	return sent.filter(func(r): return r[0] == "POST" and r[1] == "/parcels/age")
 
 func _c718() -> void:
 	ProjectSettings.set_setting(AgeGate.SETTING, true)
@@ -93,7 +96,7 @@ func _c718() -> void:
 	var page: MapPage = r[0]
 	verify(r[1] == [true] and page._age_page == null and page.get_node_or_null("AgeLayer") == null and page._hud.visible,
 		"another phone, the server has a yes: no age page")
-	verify(r[2].size() == 1 and r[2][0][0] == "GET" and r[2][0][1] == "/parcels/voice/team", "the server's answer read once")
+	verify(r[2].size() == 1 and r[2][0][0] == "GET" and r[2][0][1] == "/parcels/age", "the server's answer read once")
 	verify(JSON.parse_string(_raw()) == {"age_ok": true} and AgeGate.chat_allowed() and AgeGate.voice_allowed(),
 		"the server's yes kept on this phone: chat and voice open")
 	verify(_posts(r[2]).is_empty(), "nothing sent back")
@@ -134,25 +137,86 @@ func _c718() -> void:
 	for i in 3: await process_frame
 	verify(r[1] == [true] and JSON.parse_string(_raw()) == {"age_ok": true}, "answered with no network: kept, the map goes on")
 	page.queue_free(); await process_frame
-	# A server error and the server's voice off (no answer kept there): the page.
-	for reply in [{"ok": false, "status": 500, "json": {"ok": false}}, {"ok": false, "status": 503, "json": {"ok": false, "code": "VOICE_UNAVAILABLE"}}]:
+	# A server error or unavailable (no answer read): the page.
+	for reply in [{"ok": false, "status": 500, "json": {"ok": false}}, {"ok": false, "status": 503, "json": {"ok": false}}]:
 		_fresh()
 		r = await _signed_in_map(reply)
 		page = r[0]
 		verify(r[1].is_empty() and page._age_page != null, "server %d: the age page" % reply.status)
 		page.queue_free(); await process_frame
-	# Answered on this phone: the server is not asked.
+	# Answered on this phone: no page, the map goes on at once; SEN-C-720: the server read in the background, its no
+	# taken here (chat closed), the answer not sent back.
 	AgeGate.keep(true)
 	r = await _signed_in_map(_team_reply(false))
 	page = r[0]
-	verify(r[1] == [true] and r[2].is_empty() and page._age_page == null, "answered on this phone: no page, the server not read here")
+	verify(r[1] == [true] and page._age_page == null, "answered on this phone: no page")
+	verify(r[2].size() == 1 and r[2][0][1] == "/parcels/age" and _posts(r[2]).is_empty() and JSON.parse_string(_raw()) == {"age_ok": false}
+		and not AgeGate.chat_allowed(), "SEN-C-720: and the server's no taken in the background")
 	page.queue_free(); await process_frame
+	# SEN-C-720: answered on this phone before (voice off: the server kept nothing): this phone's answer sent.
+	for ok in [true, false]:
+		AgeGate.keep(ok)
+		r = await _signed_in_map(_team_reply(null))
+		page = r[0]
+		for i in 3: await process_frame
+		verify(r[1] == [true] and page._age_page == null and _posts(r[2]).size() == 1 and _posts(r[2])[0][2] == {"ok": ok}
+			and JSON.parse_string(_raw()) == {"age_ok": ok}, "SEN-C-720: answered %s here, none on the server: sent" % ok)
+		page.queue_free(); await process_frame
+	# The server has the same: nothing sent. No network: nothing changes here, the map goes on.
+	AgeGate.keep(true)
+	r = await _signed_in_map(_team_reply(true))
+	page = r[0]
+	verify(r[1] == [true] and _posts(r[2]).is_empty() and AgeGate.passed(), "SEN-C-720: the server has the same: nothing sent")
+	page.queue_free(); await process_frame
+	r = await _signed_in_map({"ok": false, "status": 0, "json": {}})
+	page = r[0]
+	verify(r[1] == [true] and _posts(r[2]).is_empty() and AgeGate.passed(), "SEN-C-720: no network: this phone's answer kept, the map goes on")
+	page.queue_free(); await process_frame
+	await _age_api()
 	# adopt(): the server's answer kept when this phone has none or it is a no; a server yes never undoes this phone's no.
 	_fresh()
 	verify(not AgeGate.adopt(null) and not AgeGate.answered(), "adopt: no answer on the server changes nothing")
 	verify(AgeGate.adopt(true) and AgeGate.passed(), "adopt: none here, the server's yes")
 	verify(AgeGate.adopt(false) and AgeGate.answered() and not AgeGate.passed(), "adopt: a yes here, the server's no wins")
 	verify(not AgeGate.adopt(true) and not AgeGate.passed(), "adopt: a no here stays a no")
+	_fresh()
+
+## SEN-C-720: ParcelAgeApi itself — /parcels/age, an older server's voice routes on a 404, sync().
+func _age_api() -> void:
+	var calls := []
+	var replies := {}
+	var api := AgeApi.new()
+	api.request = func(method: String, path: String, body: Variant) -> Dictionary:
+		calls.append([method, path, body])
+		await process_frame
+		return replies.get("%s %s" % [method, path], {"ok": false, "status": 404, "json": {}})
+	replies["GET /parcels/age"] = {"ok": true, "status": 200, "json": {"ok": true, "age_ok": null}}
+	verify(await api.status() == {"age_ok": null} and calls.size() == 1, "status: none kept is null")
+	replies["GET /parcels/age"] = {"ok": true, "status": 200, "json": {"ok": true, "age_ok": true}}
+	verify(await api.status() == {"age_ok": true}, "status: a yes")
+	replies["GET /parcels/age"] = {"ok": false, "status": 401, "json": {"ok": false, "code": "UNAUTHENTICATED"}}
+	verify(await api.status() == null, "status: refused is null")
+	replies["POST /parcels/age"] = {"ok": true, "status": 200, "json": {"ok": true, "age_ok": false}}
+	verify(await api.age(true) == {"ok": true, "age_ok": false}, "age: the one the server keeps")
+	replies["POST /parcels/age"] = {"ok": false, "status": 400, "json": {"ok": false, "code": "SCHEMA"}}
+	verify(await api.age(true) == {"ok": false, "code": "SCHEMA"}, "age: a refusal's code")
+	replies.erase("POST /parcels/age")
+	replies["POST /parcels/age"] = {"ok": false, "status": 0, "json": {}}
+	verify(await api.age(true) == {"ok": false, "code": "NETWORK"}, "age: nothing back is NETWORK")
+	# An older server (no /parcels/age): its voice routes, as C-718.
+	replies.clear(); calls.clear()
+	replies["GET /parcels/voice/team"] = {"ok": true, "status": 200, "json": {"ok": true, "age_ok": true, "team": null}}
+	replies["POST /parcels/voice/age"] = {"ok": true, "status": 200, "json": {"ok": true, "age_ok": true}}
+	verify(await api.status() == {"age_ok": true} and calls.map(func(c): return c[1]) == ["/parcels/age", "/parcels/voice/team"],
+		"an older server: status from the voice team")
+	verify(await api.age(true) == {"ok": true, "age_ok": true} and calls[-1][1] == "/parcels/voice/age", "an older server: age to the voice route")
+	replies.clear()
+	replies["GET /parcels/voice/team"] = {"ok": false, "status": 503, "json": {"ok": false, "code": "VOICE_UNAVAILABLE"}}
+	verify(await api.status() == null, "an older server with voice off: nothing")
+	# sync(): nothing answered here, nothing asked.
+	_fresh(); calls.clear()
+	verify(await AgeApi.sync(api) == null and calls.is_empty(), "sync: nothing answered on this phone, the server not asked")
+	verify(await AgeApi.sync(null) == null, "sync: no server")
 	_fresh()
 
 func _run() -> void:

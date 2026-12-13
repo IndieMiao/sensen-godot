@@ -879,6 +879,15 @@ func _refusals(pier: Node3D, room: RoomStub, terms: TermsStub) -> void:
 	room.say({"t": "say_result", "nonce": room.sent.back().nonce, "ok": false, "code": "TERMS_REQUIRED"})
 	await _frames(3)
 	_check(terms.refusals == 1 and terms.asked >= 4 and chat.lines.size() == count and d.field.text != "", "TERMS_REQUIRED: the terms again, the words kept, no line")
+	# SEN-C-720: the server keeps no age answer for this account (or a no)
+	var age_again := [0]
+	chat.age_refused = func() -> void: age_again[0] += 1
+	d.send_key.pressed.emit()
+	room.say({"t": "say_result", "nonce": room.sent.back().nonce, "ok": false, "code": "AGE_GATE"})
+	await _frames(3)
+	_check(chat.lines.size() == count and d.field.text != "" and chat.toast.current_text() == "Chat isn't available for this account."
+		and age_again[0] == 1 and terms.refusals == 1, "AGE_GATE: no line, the words kept, `%s`, the age sent again" % chat.toast.current_text())
+	_check(Chat.code_removes("AGE_GATE"), "AGE_GATE takes a line marked not sent away too")
 	d.send_key.pressed.emit()
 	var until := int(Time.get_unix_time_from_system() * 1000.0) + 3600000
 	room.say({"t": "say_result", "nonce": room.sent.back().nonce, "ok": false, "code": "MUTED", "until": until})

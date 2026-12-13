@@ -25,6 +25,7 @@ import { MemoryParcelStore } from '../../src/parcels/store.js';
 import { DEFAULT_FARM_ROOM, loadParcelOnline, ONLINE_PATH, parseParcelOnline, PRESENCE_PATH } from '../../src/parcels/online.js';
 import { MemorySafetyStore, SAFETY_PATHS } from '../../src/parcels/safety.js';
 import { CHAT_TERMS_PATH, TERMS_REQUIRED } from '../../src/parcels/chat_terms.js';
+import { AGE_PATH } from '../../src/parcels/age.js';
 import { farmRoomId, MemoryVisitStore, parseFarmRoom, PgVisitStore, VISIT_FARM_FIELDS, VISIT_PATHS } from '../../src/parcels/visits.js';
 import { EMOTES, LIMITS, publicPlayer } from '../../src/p0/online/hub.js';
 import { migrate, truncateAll } from '../../src/db/migrate.js';
@@ -160,6 +161,9 @@ async function account(name: string): Promise<{ token: string; player: string; n
   const res = await app!.inject({ method: 'POST', url: '/v1/auth/email/register', remoteAddress: `198.51.${(++network >> 8) & 255}.${network & 255}`,
     payload: { email: `${name.toLowerCase()}@example.com`, password: 'correct horse', display_name: name } });
   expect(res.statusCode).toBe(201);
+  // SEN-C-720：频道发言要服务端有年龄页的答案“过”
+  expect((await app!.inject({ method: 'POST', url: AGE_PATH, headers: { authorization: `Bearer ${res.json().token}` },
+    payload: { ok: true } })).statusCode).toBe(200);
   return { token: res.json().token, player: res.json().player_id, name };
 }
 const call = (token: string | undefined, method: 'GET' | 'POST' | 'PUT', url: string, payload?: object) =>
