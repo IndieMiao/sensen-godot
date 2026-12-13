@@ -606,7 +606,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       // SEN-C-720: a no kept through /v1/parcels/age takes the player out of the team, as one through /v1/parcels/voice/age
       if (parcelAges) {
         const rooms = parcelAges.answered;
-        parcelAges.answered = async (player, stored) => { await rooms?.(player, stored); await teams.ageAnswered(player, stored); };
+        // SEN-C-785: each hook's failure is its own (logged): a room lookup that fails does not skip the voice leave and revoke
+        const each = (what: string, run: () => Promise<void> | undefined) => Promise.resolve().then(run)
+          .catch(e => app.log.warn(`age answer ${what} hook failed: ${(e as Error).message}`));
+        parcelAges.answered = async (player, stored) => {
+          await Promise.all([each('room', () => rooms?.(player, stored)), each('voice', () => teams.ageAnswered(player, stored))]);
+        };
         teams.ageStored = player => parcelOnline!.ageAnswered(player);
       }
       // A Block between two teammates splits them (after the rooms' own hook: visits, friends).

@@ -456,8 +456,9 @@ export class VoiceTeams {
   /** 年龄页的答案：存下，回存着的（答过“没过”的改不成“过”）。改成没过时离队、收回语音证。 */
   async answerAge(player: string, ok: boolean): Promise<object> {
     const stored = await this.deps.ages.set(player, ok, this.deps.now());
-    await this.ageAnswered(player, stored);
-    await this.ageStored?.(player).catch(e => this.deps.log?.(`age answer hook failed: ${(e as Error).message}`));
+    // SEN-C-785: the room hook runs even when leaving the team fails (that failure still answers as before)
+    try { await this.ageAnswered(player, stored); }
+    finally { await this.ageStored?.(player).catch(e => this.deps.log?.(`age answer hook failed: ${(e as Error).message}`)); }
     return { ok: true, age_ok: stored };
   }
 
