@@ -32,6 +32,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import type pg from 'pg';
 import { emptyFarm, generationOf, MAX_COINS, MAX_ID, withEconomy, type ParcelFarmState } from '../parcels/farm.js';
+import { farmFor, isPlotSave } from '../parcels/plots.js';
 import { parseOutfit, partsBoughtOf, SLOTS } from '../parcels/wardrobe.js';
 import { backupOutRefusal } from './guest_purge.js';
 
@@ -122,27 +123,47 @@ export const emptyCensus = (): Census => ({ ...Object.fromEntries(CENSUS_KEYS.ma
 
 const sum = (v: Record<string, unknown> | undefined) => Object.values(v ?? {}).reduce<number>((n, x) => n + (Number.isInteger(x) && (x as number) > 0 ? x as number : 0), 0);
 
-/** 把一份存档 raw 的条数加进 into。fields 是存档里出现的每个顶层字段 → 有它的存档份数（以后加的字段也看得到）。 */
+/**
+ * 把一份存档 raw 的条数加进 into。fields 是存档里出现的每个顶层字段 → 有它的存档份数（以后加的字段也看得到）；
+ * 按块存的存档（SEN-C-752，plots.ts）另记地块上出现的字段（plots.<字段>，一份存档记一次）。
+ * 人身上的东西（等级、金币、背包、厨房、委托、钓鱼、披萨、衣柜、收回的动物……）每份存档算一次；地上的东西（建筑和里面的动物、
+ * 作物、开垦格、清过的格子、掉落）按块存时每块地各算一次再加起来，旧格式（没有 plots）就是第一块地。
+ */
 export function addCensus(into: Census, raw: unknown): Census {
   const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
   into.farms += 1;
   if (!obj) return into;
   for (const key of Object.keys(obj)) if (key !== 'v') into.fields[key] = (into.fields[key] ?? 0) + 1;
-  let s: ParcelFarmState;
-  try { s = withEconomy(obj as unknown as ParcelFarmState); } catch { return into; }
   const list = (v: unknown) => Array.isArray(v) ? v : [];
+  const plots = isPlotSave(obj) ? list(obj.plots).filter((p): p is Record<string, unknown> => Boolean(p) && typeof p === 'object' && !Array.isArray(p)) : [];
+  if (isPlotSave(obj)) {
+    const seen = new Set<string>();
+    for (const plot of plots) for (const key of Object.keys(plot)) if (key !== 'parcel_id') seen.add(`plots.${key}`);
+    for (const key of seen) into.fields[key] = (into.fields[key] ?? 0) + 1;
+  }
+  // 每块地的扁平农场：按块存的按 plots 逐块拼（plots.ts farmFor），旧格式就是它自己；人身上的东西取第一块（每块都一样）。
+  const ids = plots.map(p => typeof p.parcel_id === 'string' ? p.parcel_id : '');
+  let lands: ParcelFarmState[];
+  try {
+    lands = isPlotSave(obj)
+      ? (ids.length ? ids : ['']).map(id => withEconomy(farmFor(obj, id)))
+      : [withEconomy(obj as unknown as ParcelFarmState)];
+  } catch { return into; }
+  const s = lands[0];
+  for (const land of lands) {
+    into.buildings += list(land.buildings).length;
+    into.animals += list(land.buildings).reduce((n, b) => n + list((b as { animals?: unknown }).animals).length, 0);
+    into.crops += land.crops && typeof land.crops === 'object' ? Object.keys(land.crops).length : 0;
+    into.tilled += list(land.tilled).length;
+    into.cleared += list(land.cleared).length;
+    into.drops += list(land.drops).length;
+  }
   if (s.level > 1) into.level_up += 1;
   into.coins += s.coins;
   const bag = s.bag && typeof s.bag === 'object' ? s.bag : {};
   into.bag_stacks += Object.values(bag).filter(n => Number.isInteger(n) && n > 0).length;
   into.bag_items += sum(bag);
-  into.buildings += list(s.buildings).length;
-  into.animals += list(s.buildings).reduce((n, b) => n + list((b as { animals?: unknown }).animals).length, 0)
-    + Object.values(s.stored_animals ?? {}).reduce((n, herds) => n + list(herds).reduce((m, h) => m + list(h).length, 0), 0);
-  into.crops += s.crops && typeof s.crops === 'object' ? Object.keys(s.crops).length : 0;
-  into.tilled += list(s.tilled).length;
-  into.cleared += list(s.cleared).length;
-  into.drops += list(s.drops).length;
+  into.animals += Object.values(s.stored_animals ?? {}).reduce((n, herds) => n + list(herds).reduce((m, h) => m + list(h).length, 0), 0);
   into.blueprints += Object.keys(s.blueprints_claimed).length;
   into.kitchen_upgrades += Object.keys(s.kitchen.upgrades ?? {}).length;
   into.kitchen_pots += list(s.kitchen.pots).length;

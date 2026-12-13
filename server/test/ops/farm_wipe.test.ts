@@ -20,6 +20,7 @@ import { DEFAULT_CONTENT_DIR, contentVersion, loadContent } from '../../src/doma
 import { communityOf, loadParcelRules } from '../../src/parcels/rules.js';
 import { newInstallKey } from '../../src/http/auth.js';
 import { PgParcelStore } from '../../src/parcels/pg_store.js';
+import { addPlot, farmFor, saveFor } from '../../src/parcels/plots.js';
 import { DAY_MS, reclaimIdleParcels } from '../../src/parcels/reclaim.js';
 import { applyFarmCommands, emptyFarm, generationOf, welcome, withEconomy, type ParcelFarmState } from '../../src/parcels/farm.js';
 import {
@@ -125,6 +126,36 @@ describe('the new save', () => {
     expect(census.fields.skills).toBe(1);
     expect(census.fields.bag).toBe(2);
   });
+
+  it('reads a save stored by plot (SEN-C-752): land items of every plot counted, the person once; the wardrobe comes back', () => {
+    // A save as the store now writes it: the person at the top, the land in plots; a second (empty) plot added after it.
+    const one = saveFor(null, 'p-home', richFarm() as never);
+    const two = addPlot(one, 'p-home', 'p-second');
+    expect(two.ok).toBe(true);
+    const save = two.ok ? two.save : one;
+    const census = addCensus(emptyCensus(), save);
+    expect(census).toMatchObject({ farms: 1, level_up: 1, coins: 1234, bag_stacks: 3, bag_items: 47, buildings: 2, animals: 2, crops: 1, tilled: 2,
+      cleared: 1, drops: 1, blueprints: 1, kitchen_upgrades: 1, kitchen_dishes: 2, requests_done: 17, fishing: 1, wardrobe_parts: 2, outfits: 1 });
+    expect(census.fields.plots).toBe(1);
+    expect(census.fields['plots.tilled']).toBe(1);
+    expect(census.fields.skills).toBe(1);
+    // The same land counted on both formats.
+    expect(addCensus(emptyCensus(), richFarm())).toMatchObject({ buildings: 2, animals: 2, crops: 1, tilled: 2, cleared: 1, drops: 1 });
+    // Land on the second plot is counted too.
+    const second = saveFor(save, 'p-second', { ...farmFor(save, 'p-second'), tilled: ['5,5', '5,6', '5,7'] });
+    expect(addCensus(emptyCensus(), second).tilled).toBe(5);
+
+    const { state, carry } = wipeFarmState(save, 4, 'keep', PRICES);
+    expect(state).toEqual({ ...emptyFarm(), generation: 4, parts_bought: richFarm().parts_bought, outfit: withEconomy(richFarm() as never).outfit });
+    expect(carry).toEqual({ parts: 2, outfit: true, coins: 0, unpriced: 0 });
+    // The new save (flat, the format the store reads as the first plot) reads back as an empty farm with the generation on any plot.
+    for (const id of ['p-home', 'p-second']) {
+      const read = withEconomy(farmFor(state, id));
+      expect(read.generation).toBe(4);
+      expect(read.tilled).toEqual([]);
+      expect(read.parts_bought).toEqual(richFarm().parts_bought);
+    }
+  });
 });
 
 let pool: pg.Pool | undefined;
@@ -171,8 +202,9 @@ async function untouched(): Promise<Record<string, string[]>> {
   out.reclaims = (await pool!.query(`SELECT (to_jsonb(r) - 'farm_state')::text AS row FROM parcel_reclaims r ORDER BY id`)).rows.map(r => r.row as string);
   return out;
 }
+/** Each claim's farm as the server reads it (SEN-C-752: plots.ts farmFor joins a save stored by plot; a flat one reads as it is). */
 const farms = async () => Object.fromEntries((await pool!.query('SELECT parcel_id, farm_state, farm_version FROM parcel_claims ORDER BY parcel_id')).rows
-  .map(r => [r.parcel_id as string, { farm: r.farm_state, version: r.farm_version as number }]));
+  .map(r => [r.parcel_id as string, { farm: farmFor(r.farm_state, r.parcel_id as string), version: r.farm_version as number }]));
 const archives = async () => (await pool!.query('SELECT id, farm_state FROM parcel_reclaims ORDER BY id')).rows.map(r => r.farm_state);
 const allRows = async () => (await pool!.query(`SELECT (SELECT coalesce(jsonb_agg(to_jsonb(c) ORDER BY parcel_id), '[]') FROM parcel_claims c)::text
   || (SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY id), '[]') FROM parcel_reclaims r)::text
@@ -239,7 +271,7 @@ describe.skipIf(!DSN)('farm wipe (PostgreSQL)', () => {
     expect(done).toMatchObject({ generation: 1, counts: { parcel_claims: 2, parcel_reclaims: 1 }, backup_sha256: backup.header.sha256 });
     // R49's list is gone; the claim row, the wardrobe and a new generation stay.
     const after = await farms();
-    const ada0 = old[A.parcel_id]!.farm as Record<string, unknown>;
+    const ada0 = old[A.parcel_id]!.farm as unknown as Record<string, unknown>;
     expect(after[A.parcel_id]).toEqual({ farm: { ...emptyFarm(), generation: 1, parts_bought: ada0.parts_bought, outfit: withEconomy(ada0 as never).outfit },
       version: old[A.parcel_id]!.version + 1 });
     expect(after[B.parcel_id]).toEqual({ farm: { ...emptyFarm(), generation: 1 }, version: old[B.parcel_id]!.version + 1 });
