@@ -71,6 +71,9 @@ interface Conn { ws: WebSocket; player: string; epoch: number; appearance: Appea
   emotedAt: number;
   /** SEN-C-529: the room channel version this client shows (its join's `chat`); 0: it is sent no channel lines. */
   chat: number;
+  /** SEN-C-782: why the channel is withheld from this connection though its join named `chat` (RoomChat.barred's code, as
+   * AGE_GATE), null when it is not: withheld, it is sent no lines, its `say` answers this code, its joined says `chat: false`. */
+  barred: string | null;
   /** Its `say`s, one after another (each waits on the chat check), so they go out in the order sent. */
   saying: Promise<void>;
   /** SEN-C-568: counts its joins and leaves; a join that waited on a lookup goes on only if nothing came after it. */
@@ -90,6 +93,10 @@ export interface RoomChat {
   mutedUntil?(player: string): Promise<number | null>;
   /** SEN-C-590: what that joined told (`until` ms, 0: not muted; null: the lookup failed, nothing told). */
   told?(player: string, until: number | null): void;
+  /** SEN-C-782: asked on each join to an open channel by a client that shows it: a code (AGE_GATE) withholds the channel
+   * from this connection for that join (no lines, `say` answers the code, joined says `chat: false`), null lets it take
+   * part. A lookup that fails withholds it too (ONLINE_UNAVAILABLE). Absent: never withheld. */
+  barred?(player: string): Promise<string | null>;
 }
 
 /** Who an upgrade is (an identify hook's answer, the dynamic farm's sign-in token, C-326): the player key rooms use, the
@@ -189,7 +196,7 @@ export class P0OnlineHub {
     if (old) { this.depart(old, true); old.ws.close(4001, 'SESSION_REPLACED'); }
     const c: Conn = { ws, player, epoch: 0, appearance: defaultAppearance(), tokens: LIMITS.burst, tokenAt: now, lastSeen: now, dressedAt: 0, casts: 0,
       ...(who.name ? { name: who.name } : {}), credential: who.credential, still: who.still, checkedAt: now, owned: new Set(who.owned ?? []),
-      known: this.deps.baseActions ?? P0_ACTIONS.length, emotes: new Set(), emotedAt: Number.NEGATIVE_INFINITY, chat: 0, saying: Promise.resolve(), turn: 0 };
+      known: this.deps.baseActions ?? P0_ACTIONS.length, emotes: new Set(), emotedAt: Number.NEGATIVE_INFINITY, chat: 0, barred: null, saying: Promise.resolve(), turn: 0 };
     this.conns.add(c);
     this.byPlayer.set(player, c);
     ws.on('error', () => {});
@@ -246,18 +253,22 @@ export class P0OnlineHub {
     const turn = ++c.turn;
     const admitting = this.deps.admit?.(c.player, b.outpost);
     const chat = this.deps.chat;
-    const muting = (b.chat ?? c.chat) && chat?.mutedUntil && chat.open(b.outpost) ? chat.mutedUntil(c.player) : undefined;
-    if (!admitting && !muting) { this.join(c, b); return; }
+    const shows = (b.chat ?? c.chat) && chat?.open(b.outpost);
+    const muting = shows && chat?.mutedUntil ? chat.mutedUntil(c.player) : undefined;
+    // SEN-C-782: whether the channel is withheld from this player (the dynamic farm's age), asked as the mute is
+    const barring = shows && chat?.barred ? chat.barred(c.player) : undefined;
+    if (!admitting && !muting && !barring) { this.join(c, b); return; }
     const live = () => this.byPlayer.get(c.player) === c && c.ws.readyState === WebSocket.OPEN && c.turn === turn;
-    Promise.all([admitting, muting?.then(until => until ?? 0, () => null)]).then(([code, until]) => {
+    Promise.all([admitting, muting?.then(until => until ?? 0, () => null), barring?.catch(() => 'ONLINE_UNAVAILABLE')]).then(([code, until, barred]) => {
       if (!live()) return;
       if (code) { this.send(c, { t: 'error', code }); return; }
-      try { this.join(c, b, until); } catch (error) { this.failed(c, error); }
+      try { this.join(c, b, until, barred ?? null); } catch (error) { this.failed(c, error); }
     }, () => { if (live()) this.send(c, { t: 'error', code: 'ONLINE_UNAVAILABLE' }); });
   }
 
-  /** `mutedUntil`: the player's mute as looked up (0: none; null: the lookup failed; undefined: not looked up). */
-  private join(c: Conn, b: Record<string, unknown>, mutedUntil?: number | null): void {
+  /** `mutedUntil`: the player's mute as looked up (0: none; null: the lookup failed; undefined: not looked up).
+   * `barred`: why the channel is withheld from this join (RoomChat.barred; null: it is not, or it was not asked). */
+  private join(c: Conn, b: Record<string, unknown>, mutedUntil?: number | null, barred: string | null = null): void {
     if (typeof b.outpost !== 'string') throw new Error('SCHEMA');
     const at = Array.isArray(b.at) && b.at.length === 2 && b.at.every(v => typeof v === 'number' && Number.isFinite(v))
       ? b.at as [number, number] : undefined;
@@ -291,10 +302,12 @@ export class P0OnlineHub {
     const placed = this.deps.rooms.join(c.player, b.outpost, at, layout, spawns);
     const me = this.deps.rooms.occupant(c.player)!;
     c.epoch++;
+    c.barred = barred;
     // SEN-C-529: a client that shows the channel is told whether this room has one open; the others' joined is as before.
     // SEN-C-568: in an open one, a muted player's joined says till when (ms), so the pill is locked from the start;
     // SEN-C-590: one not muted says 0 (a failed lookup says nothing), and the mute watch is told what was said.
-    const open = !!c.chat && !!this.deps.chat?.open(placed.outpost);
+    // SEN-C-782: one the channel is withheld from (barred) is told it is not open, as a room without one.
+    const open = this.shows(c) && !!this.deps.chat?.open(placed.outpost);
     const told = open && mutedUntil !== undefined;
     this.send(c, { t: 'joined', protocol: 1, outpost: placed.outpost, room: placed.room, capacity: placed.capacity,
       rejoined: placed.rejoined, self: me.id, epoch: c.epoch, spawn: [me.x, me.z], snapshot_hz: 1000 / LIMITS.snapshot_ms,
@@ -450,6 +463,7 @@ export class P0OnlineHub {
     const me = this.deps.rooms.occupant(c.player);
     if (!me || b.epoch !== c.epoch) { reply({ ok: false, code: 'NOT_IN_ROOM' }); return; }
     if (!c.chat || !chat.open(me.outpost)) { reply({ ok: false, code: 'CHAT_CLOSED' }); return; }
+    if (c.barred) { reply({ ok: false, code: c.barred }); return; }
     const epoch = c.epoch;
     c.saying = c.saying.then(() => chat.check(c.player, me, b.text)).then(verdict => {
       if (this.byPlayer.get(c.player) !== c) return;
@@ -460,7 +474,7 @@ export class P0OnlineHub {
       for (const m of this.deps.rooms.members(me.outpost, me.room, me.layout)) {
         if (!this.sees(m.player, c.player)) continue;
         const to = this.byPlayer.get(m.player);
-        if (to?.chat) this.send(to, { t: 'said', epoch: to.epoch, id: me.id, msg: line.id, text: verdict.text, at: line.at });
+        if (to && this.shows(to)) this.send(to, { t: 'said', epoch: to.epoch, id: me.id, msg: line.id, text: verdict.text, at: line.at });
       }
     }, () => { if (this.byPlayer.get(c.player) === c) reply({ ok: false, code: 'ONLINE_UNAVAILABLE' }); }).catch(() => undefined);
   }
@@ -517,8 +531,18 @@ export class P0OnlineHub {
     if (c && this.inChat(c)) this.send(c, { t: 'chat_mute', until });
   }
 
+  /** SEN-C-782: a player's channel is withheld mid-session (`code`: as RoomChat.barred's, AGE_GATE): no more lines reach
+   * their connection and its `say` answers the code at once. Only their next join asks RoomChat.barred again. */
+  chatBarred(player: string, code: string): void {
+    const c = this.byPlayer.get(player);
+    if (c) c.barred = code;
+  }
+
+  /** The channel's lines go to this connection: its join named `chat` and the channel is not withheld (SEN-C-782). */
+  private shows(c: Conn): boolean { return !!c.chat && !c.barred; }
+
   private inChat(c: Conn): boolean {
-    const at = c.chat && this.deps.chat ? this.deps.rooms.occupant(c.player) : null;
+    const at = this.shows(c) && this.deps.chat ? this.deps.rooms.occupant(c.player) : null;
     return !!at && !!this.deps.chat?.open(at.outpost);
   }
 

@@ -85,14 +85,15 @@ const listen = async (a: FastifyInstance) => {
 };
 
 /** 桩身份：token 就是 "tok-<玩家>"，昵称 "Name <玩家>"；revoked 里的 token 失效。 */
-async function stubServer(over: Partial<ParcelOnlineConfig> = {}, recheckMs?: number, safety?: ParcelSafety, chat?: ChatGuard, terms?: ChatTerms) {
+async function stubServer(over: Partial<ParcelOnlineConfig> = {}, recheckMs?: number, safety?: ParcelSafety, chat?: ChatGuard, terms?: ChatTerms,
+  age?: { check(player: string): Promise<{ code: string } | null> }) {
   const revoked = new Set<string>();
   app = Fastify({ logger: false });
   const account = async (raw: string | undefined): Promise<PlayerRow | null> => {
     const token = raw?.startsWith('Bearer ') ? raw.slice(7) : '';
     return token.startsWith('tok-') && !revoked.has(token) ? { id: 'player-' + token.slice(4), install_key_hmac: '', user_id: 'u' } : null;
   };
-  const online = registerParcelOnline(app, { config: { ...config, ...over }, account, recheckMs, safety, chat, terms,
+  const online = registerParcelOnline(app, { config: { ...config, ...over }, account, recheckMs, safety, chat, terms, ...(age ? { age } : {}),
     nameOf: async p => p.id === 'player-noname' ? null : 'Name ' + p.id.slice(7),
     appearances: new AppearanceCatalog(path.join(ROOT, 'assets', 'avatar')) });
   return { port: await listen(app), revoked, online };
@@ -644,6 +645,31 @@ describe('房间公共频道（SEN-C-529，桩身份）', () => {
     expect(online.rooms.occupant('player-a')?.outpost).toBe(POST);
   });
 
+  it('SEN-C-782：进房时查年龄出错也不给频道（joined 回 chat: false，收不到同层的发言，发言回 ONLINE_UNAVAILABLE）；不声明 chat、房间没开频道时不查', async () => {
+    const asked: string[] = [];
+    let fail = true;
+    const age = { check: async (player: string) => { asked.push(player); if (fail) throw new Error('db down'); return null; } };
+    const { port } = await stubServer({ rooms: config.rooms.map(r => r.id === POST ? { ...r, chat: false } : r) }, undefined, undefined, guard(), undefined, age);
+    const a = await connect(port, 'tok-a'), b = await connect(port, 'tok-b');
+    const ja = await join(a, PIER, { chat: 1 });
+    expect(ja).toMatchObject({ t: 'joined', chat: false });
+    fail = false;
+    const jb = await join(b, PIER, { chat: 1 });
+    expect(jb).toMatchObject({ chat: true });
+    expect(await say(a, ja.epoch, 'hi', 1)).toEqual({ t: 'say_result', nonce: 1, ok: false, code: 'ONLINE_UNAVAILABLE' });
+    expect(await say(b, jb.epoch, 'hello', 2)).toMatchObject({ ok: true });
+    await until(() => said(b).length === 1 || undefined);
+    await quiet();
+    expect(said(a)).toEqual([]);
+    expect(asked).toEqual(['player-a', 'player-b', 'player-b']);   // b 的发言照 C-720 再查一次
+    asked.length = 0;
+    expect(await join(a, POST, { chat: 1 })).toMatchObject({ chat: false });
+    expect(await join(a, PIER, { chat: 0 })).not.toHaveProperty('chat');
+    expect(asked).toEqual([]);
+    expect(await join(a, PIER, { chat: 1 })).toMatchObject({ chat: true });
+    expect(asked).toEqual(['player-a']);
+  });
+
   it('没同意聊天条款（C-526，SEN-C-557）：回 TERMS_REQUIRED 和当前版本，别人收不到，也不占限流；同意以后照常发', async () => {
     const terms = new ChatTerms(new MemoryChatTermsStore(), { version: 2, url: '' });
     const { port } = await stubServer({}, undefined, undefined, guard(), terms);
@@ -689,14 +715,16 @@ describe('动态农场服务里的房间（buildApp，真实账号）', () => {
   }
 
   async function real(over: { guestWrites?: boolean; parcelOnline?: ParcelOnlineConfig | undefined; nameBlocklist?: NameBlocklist;
-    wardrobe?: WardrobeCatalog; debugCoins?: boolean; parcelSafety?: MemorySafetyStore; mutes?: MemoryChatMuteStore; friendsOn?: boolean } = {}) {
+    wardrobe?: WardrobeCatalog; debugCoins?: boolean; parcelSafety?: MemorySafetyStore; mutes?: MemoryChatMuteStore; friendsOn?: boolean;
+    chatAgeGate?: boolean } = {}) {
     const store = new MemoryStore({ content, timezone: 'America/Los_Angeles', plot: plotFor(content), now: Date.now, contentVersion: contentVersion(DEFAULT_CONTENT_DIR) });
     const parcels = watched(new MemoryParcelStore(id => store.displayNameOf(id)));
     app = await buildApp({ store, content, contentVersion: contentVersion(DEFAULT_CONTENT_DIR), blueprintDir: path.join(ROOT, 'assets', 'blueprints'),
       regionsFile: path.join(DEFAULT_CONTENT_DIR, 'regions.json'), pepper: 'test-pepper', now: Date.now, guestWrites: over.guestWrites,
       parcels: { store: parcels.proxy, rules, reselect: false, ...(over.wardrobe ? { wardrobe: over.wardrobe } : {}), debugCoins: over.debugCoins },
       parcelOnline: 'parcelOnline' in over ? over.parcelOnline : config, nameBlocklist: over.nameBlocklist,
-      parcelSafety: over.parcelSafety, ...(over.mutes ? { chat: { mutes: over.mutes } } : {}), parcelFriendsOn: over.friendsOn });
+      parcelSafety: over.parcelSafety, ...(over.mutes ? { chat: { mutes: over.mutes } } : {}), parcelFriendsOn: over.friendsOn,
+      ...(over.chatAgeGate !== undefined ? { parcelChatAgeGate: over.chatAgeGate } : {}) });
     const port = await listen(app);
     return { port, writes: parcels.writes };
   }
@@ -869,17 +897,21 @@ describe('动态农场服务里的房间（buildApp，真实账号）', () => {
     expect(safety.reports[0]!.context!.map(l => l.text)).toEqual(['now I can']);
   });
 
-  it('SEN-C-720：服务端没有年龄记录、或答的是“没过”：直接连房间、声明 chat 也发不了言，回 AGE_GATE，同层收不到，举报也取不到；答“过”以后照常发', async () => {
+  it('SEN-C-720、SEN-C-782：服务端没有年龄记录、或答的是“没过”：直接连房间、声明 chat 也不给频道（joined 回 chat: false），同层的发言收不到，发言回 AGE_GATE，举报也取不到；答“过”以后从下一次进房起照常收发', async () => {
     const safety = new MemorySafetyStore();
     const { port } = await real({ parcelSafety: safety, friendsOn: true });
     const tm = await account('Mallory', null), tb = await account('Bob'), tc = await account('Carol', false);
     for (const t of [tm, tb, tc]) await agree(t);
     const m = await connect(port, tm), b = await connect(port, tb), c = await connect(port, tc);
-    // 改过的客户端照样声明 chat：服务端不因年龄拒绝进房或收别人的话，只拒绝他发
+    // 改过的客户端照样声明 chat：服务端照常让他进房，但不给频道
     const jm = await join(m, PIER, { chat: 1 });
-    expect(jm).toMatchObject({ chat: true });
-    await join(b, PIER, { chat: 1 });
+    expect(jm).toMatchObject({ t: 'joined', chat: false });
+    expect(jm).not.toHaveProperty('muted_until');
+    const jb = await join(b, PIER, { chat: 1 });
+    expect(jb).toMatchObject({ chat: true });
     const jc = await join(c, PIER, { chat: 1 });
+    expect(jc).toMatchObject({ t: 'joined', chat: false });
+    const said = (x: Client) => x.json.filter(e => e.t === 'said');
     const say = async (x: Client, epoch: number, text: string) => {
       const from = x.json.filter(e => e.t === 'say_result').length;
       send(x, { t: 'say', epoch, text });
@@ -888,18 +920,82 @@ describe('动态农场服务里的房间（buildApp，真实账号）', () => {
     // 频道最多攒 3 条：被年龄拦下的 5 条不算
     for (let i = 0; i < 5; i++) expect(await say(m, jm.epoch, `not yet ${i}`)).toEqual({ t: 'say_result', ok: false, code: AGE_GATE });
     expect(await say(c, jc.epoch, 'me neither')).toEqual({ t: 'say_result', ok: false, code: AGE_GATE });
+    // 同层过龄的人说的话：他自己收得到，没记录、没过的两个人收不到
+    expect(await say(b, jb.epoch, 'hello pier')).toMatchObject({ ok: true });
+    await until(() => said(b).length === 1 || undefined);
     await new Promise(r => setTimeout(r, 250));
-    expect(b.json.filter(e => e.t === 'said')).toEqual([]);
+    expect([said(m), said(c)]).toEqual([[], []]);
     expect(m.closed).toBeUndefined();
+    // 连着时答“过”：这次进房仍不给，下一次进房起给
     expect(await answerAge(tm, true)).toEqual({ ok: true, age_ok: true });
-    expect(await say(m, jm.epoch, 'now I can')).toMatchObject({ ok: true });
-    expect((await until(() => b.json.find(e => e.t === 'said'))).text).toBe('now I can');
-    // “没过”改不成“过”
+    expect(await say(m, jm.epoch, 'too soon')).toMatchObject({ ok: false, code: AGE_GATE });
+    const again = await join(m, PIER, { chat: 1 });
+    expect(again).toMatchObject({ t: 'joined', chat: true, muted_until: 0 });
+    expect(await say(m, again.epoch, 'now I can')).toMatchObject({ ok: true });
+    expect((await until(() => said(b).find(e => e.text === 'now I can'))).text).toBe('now I can');
+    expect(said(m).map(e => e.text)).toEqual(['now I can']);
+    expect(await say(b, jb.epoch, 'welcome')).toMatchObject({ ok: true });
+    await until(() => said(m).find(e => e.text === 'welcome'));
+    // “没过”改不成“过”：再进房也不给
     expect(await answerAge(tc, true)).toEqual({ ok: true, age_ok: false });
-    expect(await say(c, jc.epoch, 'still no')).toMatchObject({ ok: false, code: AGE_GATE });
+    const jc2 = await join(c, PIER, { chat: 1 });
+    expect(jc2).toMatchObject({ chat: false });
+    expect(await say(c, jc2.epoch, 'still no')).toMatchObject({ ok: false, code: AGE_GATE });
+    // 不再写 chat 的进房沿用上一次的声明，照样查
+    expect(await join(c, PIER)).toMatchObject({ chat: false });
+    await new Promise(r => setTimeout(r, 250));
+    expect(said(c)).toEqual([]);
     expect((await app!.inject({ method: 'POST', url: SAFETY_PATHS.report, headers: { authorization: `Bearer ${tb}` },
       payload: { peer: jm.self, reason: 'offensive_message' } })).json()).toEqual({ ok: true, already: false });
     expect(safety.reports[0]!.context!.map(l => l.text)).toEqual(['now I can']);
+  });
+
+  it('SEN-C-782：连着频道时答成“没过”：马上收不到同层的发言，发言回 AGE_GATE；再进房 joined 回 chat: false', async () => {
+    const { port } = await real({ friendsOn: true });
+    const tm = await account('Mallory'), tb = await account('Bob');
+    for (const t of [tm, tb]) await agree(t);
+    const m = await connect(port, tm), b = await connect(port, tb);
+    const jm = await join(m, PIER, { chat: 1 }), jb = await join(b, PIER, { chat: 1 });
+    expect([jm.chat, jb.chat]).toEqual([true, true]);
+    const said = (x: Client) => x.json.filter(e => e.t === 'said');
+    const say = async (x: Client, epoch: number, text: string) => {
+      const from = x.json.filter(e => e.t === 'say_result').length;
+      send(x, { t: 'say', epoch, text });
+      return until(() => x.json.filter(e => e.t === 'say_result')[from]);
+    };
+    expect(await say(b, jb.epoch, 'one')).toMatchObject({ ok: true });
+    await until(() => said(m).find(e => e.text === 'one'));
+    expect(await answerAge(tm, false)).toEqual({ ok: true, age_ok: false });
+    expect(await say(b, jb.epoch, 'two')).toMatchObject({ ok: true });
+    await until(() => said(b).find(e => e.text === 'two'));
+    await new Promise(r => setTimeout(r, 250));
+    expect(said(m).map(e => e.text)).toEqual(['one']);
+    expect(await say(m, jm.epoch, 'me?')).toEqual({ t: 'say_result', ok: false, code: AGE_GATE });
+    expect(await join(m, PIER, { chat: 1 })).toMatchObject({ t: 'joined', chat: false });
+    expect(m.closed).toBeUndefined();
+  });
+
+  it('SEN-C-782：PARCEL_CHAT_AGE_GATE=0 时不查年龄：没有记录、答“没过”的都给频道，收发照常', async () => {
+    const { port } = await real({ friendsOn: true, chatAgeGate: false });
+    const tm = await account('Mallory', null), tb = await account('Bob'), tc = await account('Carol', false);
+    for (const t of [tm, tb, tc]) await agree(t);
+    const m = await connect(port, tm), b = await connect(port, tb), c = await connect(port, tc);
+    const jm = await join(m, PIER, { chat: 1 }), jb = await join(b, PIER, { chat: 1 }), jc = await join(c, PIER, { chat: 1 });
+    expect([jm.chat, jb.chat, jc.chat]).toEqual([true, true, true]);
+    const said = (x: Client) => x.json.filter(e => e.t === 'said');
+    const say = async (x: Client, epoch: number, text: string) => {
+      const from = x.json.filter(e => e.t === 'say_result').length;
+      send(x, { t: 'say', epoch, text });
+      return until(() => x.json.filter(e => e.t === 'say_result')[from]);
+    };
+    expect(await say(b, jb.epoch, 'hi all')).toMatchObject({ ok: true });
+    expect(await say(m, jm.epoch, 'hi bob')).toMatchObject({ ok: true });
+    expect(await say(c, jc.epoch, 'hi too')).toMatchObject({ ok: true });
+    for (const x of [m, b, c]) await until(() => said(x).length === 3 || undefined);
+    // 开关关着时答成“没过”也不收回
+    expect(await answerAge(tm, false)).toEqual({ ok: true, age_ok: false });
+    expect(await say(b, jb.epoch, 'still here')).toMatchObject({ ok: true });
+    await until(() => said(m).find(e => e.text === 'still here'));
   });
 
   it('游客 token、没有 token：401（只认正式账号）', async () => {
