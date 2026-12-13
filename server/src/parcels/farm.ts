@@ -112,7 +112,7 @@
  * 蓝图、价钱和开垦区（SEN-C-776，最终版第 9、10 节 R23–R31，见 blueprints.ts、land.ts）：蓝图是“领过一直能建”的清单，开局就有小屋、
  * 井、鸡舍（economy.blueprints.<类>.start），其余到级在 Scott 处免费领（claim_blueprint 只记 blueprints_claimed，不进背包），放建筑
  * 不再扣蓝图；除小屋外不限座数（井不再随等级），同一块地上同种建筑每多一座金币和材料 ×1.25（井、小屋不涨）。旧存档背包里剩的
- * 蓝图读档时记成领过、从背包去掉（withEconomy）。收回（store_building，C-229）按所有者 SEN-Q-1245 改成拆掉：退再盖回来的价的 1/5，
+ * 蓝图读档时记成领过、从背包去掉（retireDraftBuildings 里的 bagBlueprintsToClaimed）。收回（store_building，C-229）按所有者 SEN-Q-1245 改成拆掉：退再盖回来的价的 1/5，
  * 命令名不变。能用的地 = 开垦区（开垦格 + 建筑占地），开局 120 格，2–8 级在 Scott 处买扩地（expand_land），买了几块记在 land_steps。
  * 多块地（SEN-C-752，见 plots.ts）：这里的 ParcelFarmState 是一块地的扁平农场（人身上的东西加这块地上的东西），命令都在它上面做，
  * 客户端拿到的也是它，和以前逐字段相同。库里按块存：地上的东西（plots.ts PLOT_FIELDS）在 plots 里每块一项，每座建筑记所在地块，

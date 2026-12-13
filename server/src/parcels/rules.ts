@@ -68,7 +68,7 @@ export interface ClearDrop { item: string; amount: number; energy: number; max_o
  * 一种可摆放的建筑（C-150）：模型名、蓝图编号、未转向时的占地（宽沿格 x、深沿格 y）和一块地上最多几栋。
  * 转 90°/270° 时宽深互换。客户端按同一个类型编号取模型和碰撞（modules/dynamic_farm/farm_building.gd）。
  * SEN-C-776（R23、R24）：蓝图是“领过一直能建”的清单（economy.blueprints、存档 blueprints_claimed），不再是背包里放一次少一张的物品；
- * blueprint 只是蓝图的名字和图（客户端），旧存档背包里剩的蓝图读档时记成领过（farm.ts withEconomy）。max 可选，不写不限（只受
+ * blueprint 只是蓝图的名字和图（客户端），旧存档背包里剩的蓝图读档时记成领过（farm.ts bagBlueprintsToClaimed）。max 可选，不写不限（只受
  * MAX_BUILDINGS 和地限制），小屋写 1。
  */
 export interface BuildingRule {
