@@ -594,7 +594,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     // SEN-C-782: a no kept mid-session (either age route) takes the room channel from that player's connection at once
     if (parcelAges) {
       const online = parcelOnline;
-      parcelAges.answered = player => online.ageAnswered(player);
+      parcelAges.answered = (player, stored) => online.ageAnswered(player, stored);
     }
     if (social && parcelFriends && deps.dfVoice) {
       const bans = deps.parcelVoiceBans ?? new MemoryChatMuteStore(async id => seen.get(id) ?? null);
@@ -612,7 +612,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         parcelAges.answered = async (player, stored) => {
           await Promise.all([each('room', () => rooms?.(player, stored)), each('voice', () => teams.ageAnswered(player, stored))]);
         };
-        teams.ageStored = player => parcelOnline!.ageAnswered(player);
+        teams.ageStored = (player, stored) => parcelOnline!.ageAnswered(player, stored);
       }
       // A Block between two teammates splits them (after the rooms' own hook: visits, friends).
       const roomBlocked = parcelSafety.blocked;

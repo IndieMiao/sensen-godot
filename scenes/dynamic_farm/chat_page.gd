@@ -21,7 +21,9 @@ extends Control
 ##   <time>` (3F); TERMS_REQUIRED → no message, the words back, the terms card again; AGE_GATE (SEN-C-720: the server
 ##   keeps no age answer for the account, or a no) → no message, the words back, `Chat isn't available for this
 ##   account.`, this phone's answer sent to the server again (ParcelAgeApi.sync_signed_in); SEN-C-782: AGE_GATE with
-##   `recipient` (the friend's account has no age answer, or a no) → the same, but this phone's answer is not sent again; NOT_FRIEND → no message, the strip
+##   `recipient` (the friend's account has no age answer, or a no) → the same, but this phone's answer is not sent again; SEN-C-791:
+##   the history refused with AGE_GATE → this phone's yes sent first and the page asked once more, still refused the same
+##   line (not the failure); NOT_FRIEND → no message, the strip
 ##   `You're no longer friends` (3H, as when the friend removes or blocks the player while it is open); anything else,
 ##   no answer within SEND_WAIT_S or the social connection away → `Not sent · tap to retry` under it with the red "!"
 ##   (a tap sends it again, the same nonce: never twice on the server). A message not sent goes with the page.
@@ -122,6 +124,9 @@ var ticks_ms := func() -> int: return Time.get_ticks_msec()
 ## SEN-C-720: what an AGE_GATE answer starts besides its toast: this phone's age answer sent to the server again when it
 ## has none (not waited for); tests count the calls.
 var age_refused := func() -> void: AgeApi.sync_signed_in()
+## SEN-C-791: what a history read refused with AGE_GATE waits for when this phone passed the age page: this phone's
+## answer made the account's (ParcelAgeApi.sync), the answer the server keeps after it; tests count the calls.
+var age_synced := func() -> Variant: return await AgeApi.synced_signed_in()
 ## Tests: () -> float, the keyboard's height in view units.
 var keyboard := Callable()
 
@@ -461,7 +466,7 @@ func load_latest() -> void:
 	var api: RefCounted = friends.dms_api() if friends != null else null
 	if api == null: return
 	_loading = true
-	var r = await api.history(handle)
+	var r = await _history(api)
 	_loading = false
 	if not is_inside_tree(): return
 	if _reload and r != null and r.get("gone") != true:
@@ -474,6 +479,9 @@ func load_latest() -> void:
 		return
 	if r.get("gone") == true:
 		no_longer_friends()
+		return
+	if r.get("age_gate") == true:
+		toast.show_toast(RoomChat.AGE_REFUSED, ToastLayer.Severity.REFUSED)
 		return
 	var kept := {}   # the nonces of the player's own the server has (SEN-C-581: sent, its answer missed while away)
 	for m in r.messages: if bool(m.mine) and str(m.get("nonce", "")) != "": kept[str(m.nonce)] = true
@@ -502,11 +510,12 @@ func load_older() -> void:
 	var api: RefCounted = friends.dms_api() if friends != null else null
 	if first == 0 or api == null or int(ticks_ms.call()) < _older_at: return
 	_loading = true
-	var r = await api.history(handle, first)
+	var r = await _history(api, first)
 	_loading = false
 	if not is_inside_tree(): return
-	if r == null:
+	if r == null or r.get("age_gate") == true:
 		_older_at = int(ticks_ms.call()) + 5000   # not read: not asked again at once (the list stays at the top)
+		if r != null: toast.show_toast(RoomChat.AGE_REFUSED, ToastLayer.Severity.REFUSED)
 		return
 	if r.get("gone") == true:
 		no_longer_friends()
@@ -519,6 +528,16 @@ func load_older() -> void:
 	messages = older + messages
 	_render()
 	_hold_from_end.call_deferred(from_end)
+
+## A history page (ParcelDmsApi.history). SEN-C-791: refused with AGE_GATE although this phone passed the age page (the
+## server keeps none for the account, or its answer did not get there): this phone's answer sent first (age_synced), the
+## page asked once more after a yes; still refused, the caller shows the age line, as a message refused on sending.
+func _history(api: RefCounted, before := 0) -> Variant:
+	var r = await api.history(handle, before)
+	if not (r is Dictionary) or r.get("age_gate") != true or not AgeGate.passed(): return r
+	var kept = await age_synced.call()
+	if kept != true or not is_inside_tree(): return r
+	return await api.history(handle, before)
 
 func _hold_from_end(from_end: float) -> void:
 	if not is_inside_tree(): return

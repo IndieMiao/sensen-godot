@@ -556,7 +556,7 @@ describe('屏蔽拆队，禁语音和举报生效', () => {
     expect(await say(b, 'me?')).toEqual({ t: 'say_result', ok: false, code: 'AGE_GATE' });
   });
 
-  it('SEN-C-785：经 /v1/parcels/age 答成“没过”时房间那边查年龄出错：语音照样离队、收回语音证（两个钩子各自出错）', async () => {
+  it('SEN-C-785、SEN-C-791：经 /v1/parcels/age 答成“没过”时读年龄的库出错：房间频道照样收回，语音照样离队、收回语音证', async () => {
     const port = await real();
     const ann = await account('Ann'), ben = await account('Ben'), cat = await account('Cat');
     await befriend(ann, ben);
@@ -572,12 +572,14 @@ describe('屏蔽拆队，禁语音和举报生效', () => {
     ws.on('message', (data, binary) => { if (!binary) c.json.push(JSON.parse(String(data))); });
     await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
     ws.send(JSON.stringify({ t: 'join', outpost: pier, chat: 1 }));
-    expect(await until(() => c.json.find(m => m.t === 'joined'))).toMatchObject({ chat: true });
+    const joined = await until(() => c.json.find(m => m.t === 'joined'));
+    expect(joined).toMatchObject({ chat: true });
     const get = ages.get.bind(ages);
-    const asked: string[] = [];
-    ages.get = async player => { asked.push(player); throw new Error('db down'); };
+    ages.get = async () => { throw new Error('db down'); };
     expect(await post(ben, AGE_PATH, { ok: false })).toEqual({ status: 200, ok: true, age_ok: false });
-    expect(asked).toContain(ben.player);   // 房间的钩子确实查了、出错了
+    // SEN-C-791：房间的钩子按存下的答案收回频道，不再读库：读库出错也照样收回，发言马上回 AGE_GATE
+    ws.send(JSON.stringify({ t: 'say', epoch: joined.epoch, text: 'me?' }));
+    expect(await until(() => c.json.find(m => m.t === 'say_result'))).toEqual({ t: 'say_result', ok: false, code: 'AGE_GATE' });
     ages.get = get;
     expect((await call(ann, 'GET', VOICE_PATHS.team)).json().team.members.map((m: { handle: string }) => m.handle).sort())
       .toEqual([ann.handle, cat.handle].sort());
