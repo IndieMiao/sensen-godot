@@ -241,6 +241,21 @@ CREATE TABLE IF NOT EXISTS parcel_reclaims (
 );
 CREATE INDEX IF NOT EXISTS parcel_reclaims_player ON parcel_reclaims(player_id);
 
+-- 老存档清档的运行记录（C-751，R49，ops/farm_wipe.ts）：谁、什么时候、清档还是恢复、换代号、开关、各类条数和备份的指纹。
+-- 只加表，旧版本服务端忽略它；不引用 players（记录不随删号消失，里面没有玩家编号）。
+CREATE TABLE IF NOT EXISTS parcel_farm_wipes (
+  id             bigserial PRIMARY KEY,
+  action         text NOT NULL CHECK (action IN ('wipe', 'restore')),
+  operator       text NOT NULL,
+  os_user        text,
+  started_at     bigint NOT NULL,
+  finished_at    bigint NOT NULL,
+  generation     int  NOT NULL,
+  options        jsonb NOT NULL,
+  counts         jsonb NOT NULL,
+  backup_sha256  text
+);
+
 -- 动态农场房间里的屏蔽和举报（C-330）。只加表，旧版本服务端忽略它们。
 -- 屏蔽：一行一个方向，两人之间任一方向有一行，在房间里就互相看不见。删号随 players 级联删除。
 CREATE TABLE IF NOT EXISTS parcel_blocks (
