@@ -110,19 +110,58 @@ describe('the gate rules', () => {
     expect(new P0Gate(file, {}).state().maintenance).toEqual({ on: false });
   });
 
-  it('a gate.json that is JSON but not a gate object is ignored and reported, never thrown at a request (SEN-C-761)', () => {
+  it('a gate.json that is JSON but not an object is ignored and reported, never thrown at a request (SEN-C-761)', () => {
     const file = path.join(tmp(), 'gate.json');
-    for (const body of ['null', '[]', '3', '"x"', 'false', '{"min_version":"7"}', '{"update_url":1}', '{"maintenance":[]}',
-      '{"maintenance":{"on":"yes"}}', '{"maintenance":{"on":true,"back_at":5}}']) {
+    for (const body of ['null', '[]', '3', '"x"', 'false']) {
       writeFileSync(file, body);
       const g = new P0Gate(file, { P0_MIN_VERSION: '3', P0_UPDATE_URL: 'https://example.test/p0.apk' });
-      expect(g.loadError, body).toMatch(/^gate file /);
+      expect(g.loadError, body).toMatch(/^gate file is not a JSON object/);
       expect(g.state(), body).toMatchObject({ maintenance: { on: false }, min_version: 3, update_url: 'https://example.test/p0.apk', update_on: true });
       expect(g.check({ 'x-p0-version': '3' }), body).toBeNull();
     }
     // what save() itself writes is fine
     writeFileSync(file, JSON.stringify({ maintenance: { on: false, back_at: null }, min_version: 0 }));
-    expect(new P0Gate(file, {}).loadError).toBeUndefined();
+    const saved = new P0Gate(file, {});
+    expect(saved.loadError).toBeUndefined();
+    expect(saved.ignoredFields).toEqual([]);
+  });
+
+  // SEN-C-762: one wrong-typed field used to discard the whole file, maintenance.on:true with it
+  it('a wrong-typed field is ignored on its own and named; the rest of the file, maintenance first, stays in force', () => {
+    const file = path.join(tmp(), 'gate.json');
+    const env = { P0_MIN_VERSION: '3', P0_UPDATE_URL: 'https://example.test/env.apk' };
+    const cases: [object, string, object][] = [
+      [{ maintenance: { on: true, back_at: '2026-10-09T06:30:00Z' }, min_version: '7' }, 'min_version',
+        { maintenance: { on: true, back_at: '2026-10-09T06:30:00Z' }, min_version: 3, update_url: 'https://example.test/env.apk' }],
+      [{ maintenance: { on: true }, min_version: 1.5 }, 'min_version', { maintenance: { on: true }, min_version: 3 }],
+      [{ maintenance: { on: true }, min_version: -1 }, 'min_version', { maintenance: { on: true }, min_version: 3 }],
+      [{ maintenance: { on: true }, min_version: 9, update_url: 7 }, 'update_url',
+        { maintenance: { on: true }, min_version: 9, update_url: 'https://example.test/env.apk', update_on: true }],
+      [{ maintenance: { on: true, back_at: 5 }, min_version: 9 }, 'maintenance.back_at', { maintenance: { on: true }, min_version: 9 }],
+      [{ maintenance: { on: 'yes' }, min_version: 9, update_url: 'https://example.test/file.apk' }, 'maintenance.on',
+        { maintenance: { on: false }, min_version: 9, update_url: 'https://example.test/file.apk' }],
+      [{ maintenance: [], min_version: 9 }, 'maintenance', { maintenance: { on: false }, min_version: 9 }],
+      [{ maintenance: 'on', min_version: 9 }, 'maintenance', { maintenance: { on: false }, min_version: 9 }],
+    ];
+    for (const [body, field, state] of cases) {
+      writeFileSync(file, JSON.stringify(body));
+      const g = new P0Gate(file, env);
+      const what = JSON.stringify(body);
+      expect(g.loadError, what).toBeUndefined();
+      expect(g.ignoredFields, what).toHaveLength(1);
+      expect(g.ignoredFields[0], what).toMatch(new RegExp(`^${field.replace('.', '\\.')} `));
+      expect(g.state(), what).toMatchObject(state);
+    }
+    // the case of the card: maintenance on, a minimum written as a string — still 503 for every request, the minimum the environment's
+    writeFileSync(file, JSON.stringify({ maintenance: { on: true }, min_version: '7', update_url: 'https://example.test/file.apk' }));
+    const g = new P0Gate(file, env);
+    expect(g.ignoredFields).toEqual(['min_version is not a whole number ≥ 0 ("7")']);
+    expect(g.check({ 'x-p0-version': '9' })).toEqual({ status: 503, body: { ok: false, code: 'maintenance' } });
+    expect(g.check({ 'x-p0-version': '2' })?.status).toBe(426);   // Update still wins, at the environment's minimum 3
+    // the next admin write keeps the good fields and anything it does not know, and leaves the wrong one out
+    writeFileSync(file, JSON.stringify({ maintenance: { on: true }, min_version: '7', note: 'hand edit' }));
+    new P0Gate(file, {}).setMinVersion(5);
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ maintenance: { on: true }, min_version: 5, note: 'hand edit' });
   });
 
   it("an empty url clears the run-time one: the environment's url and minimum apply again (苏烈 on #85)", () => {
@@ -152,6 +191,18 @@ describe('the gated server', () => {
     expect(health.json().maintenance).toEqual({ on: true, back_at: '2026-10-09T06:30:00Z' });
     gate.setMaintenance(false);
     expect((await app.inject({ method: 'GET', url: '/v1/p0/state', headers: H })).statusCode).toBe(200);
+  });
+
+  it('stays in maintenance on every /v1/p0 route when gate.json has one wrong-typed field besides maintenance.on (SEN-C-762)', async () => {
+    const file = path.join(tmp(), 'gate.json');
+    writeFileSync(file, JSON.stringify({ maintenance: { on: true, back_at: '2026-10-09T06:30:00Z' }, min_version: '7' }));
+    const app = await server(new P0Gate(file, {}));
+    for (const [method, url] of [['GET', '/v1/p0/state'], ['GET', '/v1/p0/presence'], ['POST', '/v1/p0/commands']] as const) {
+      const r = await app.inject({ method, url, headers: H, ...(method === 'POST' ? { payload: { type: 'rest' } } : {}) });
+      expect(r.statusCode, url).toBe(503);
+      expect(r.json(), url).toEqual({ ok: false, code: 'maintenance', back_at: '2026-10-09T06:30:00Z' });
+    }
+    expect((await app.inject({ method: 'GET', url: '/v1/healthz' })).statusCode).toBe(200);
   });
 
   it('answers an old client with 426 and its download url; a current one or one without the header plays', async () => {

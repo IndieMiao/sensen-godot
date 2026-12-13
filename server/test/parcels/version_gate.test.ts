@@ -125,16 +125,15 @@ describe('ParcelVersionGate', () => {
     expect(broken.state()).toEqual({ min_version: 2, update_url: URL_A, update_on: true });
   });
 
-  // SEN-C-761: a file that is JSON but not a gate object used to reach state() and fail every parcel request with 500
-  const NOT_A_GATE = ['null', '[]', '[1,2]', '5', '"on"', 'true', '{"min_version":"9","update_url":"https://x.test/a.apk"}',
-    '{"min_version":-1}', '{"min_version":1.5}', '{"min_version":9,"update_url":7}', '{"maintenance":"on"}', '{"maintenance":null}'];
+  // SEN-C-761: a file that is JSON but not an object used to reach state() and fail every parcel request with 500
+  const NOT_A_GATE = ['null', '[]', '[1,2]', '5', '"on"', 'true'];
 
-  it('ignores a file that is JSON but not a gate object at start: the environment holds, and it is reported', () => {
+  it('ignores a file that is JSON but not an object at start: the environment holds, and it is reported', () => {
     const file = path.join(dir(), 'gate.json');
     for (const [i, body] of NOT_A_GATE.entries()) {
       writeGate(file, body, 1000 + i);
       const gate = new ParcelVersionGate(file, { DF_MIN_VERSION: '2', DF_UPDATE_URL: URL_A });
-      expect(gate.loadError, body).toMatch(/^gate file /);
+      expect(gate.loadError, body).toMatch(/^gate file is not a JSON object/);
       expect(gate.state(), body).toEqual({ min_version: 2, update_url: URL_A, update_on: true });
       expect(gate.check(v(2)), body).toBeNull();
       const off = new ParcelVersionGate(file, {});
@@ -143,7 +142,7 @@ describe('ParcelVersionGate', () => {
     }
   });
 
-  it('keeps the last good settings when the file turns into JSON that is not a gate object, and logs it', () => {
+  it('keeps the last good settings when the file turns into JSON that is not an object, and logs it', () => {
     const file = path.join(dir(), 'gate.json');
     let now = 0;
     const lines: string[] = [];
@@ -165,6 +164,60 @@ describe('ParcelVersionGate', () => {
     writeGate(file, { min_version: 0 }, 3000);
     now += RELOAD_MS;
     expect(gate.check({})).toBeNull();
+  });
+
+  // SEN-C-762: one wrong-typed field used to discard the whole file
+  it('ignores a wrong-typed field on its own at start: the environment stands in for it, the other fields are taken, it is reported', () => {
+    const file = path.join(dir(), 'gate.json');
+    const env = { DF_MIN_VERSION: '2', DF_UPDATE_URL: URL_A };
+    const cases: [object, string, object][] = [
+      [{ min_version: '9', update_url: URL_B }, 'min_version', { min_version: 2, update_url: URL_B, update_on: true }],
+      [{ min_version: -1, update_url: URL_B }, 'min_version', { min_version: 2, update_url: URL_B, update_on: true }],
+      [{ min_version: 1.5 }, 'min_version', { min_version: 2, update_url: URL_A, update_on: true }],
+      [{ min_version: 9, update_url: 7 }, 'update_url', { min_version: 9, update_url: URL_A, update_on: true }],
+      [{ min_version: 9, maintenance: 'on' }, 'maintenance', { min_version: 9, update_url: URL_A, update_on: true }],
+      [{ min_version: 9, maintenance: null }, 'maintenance', { min_version: 9, update_url: URL_A, update_on: true }],
+    ];
+    for (const [i, [body, field, state]] of cases.entries()) {
+      writeGate(file, body, 1000 + i);
+      const gate = new ParcelVersionGate(file, env);
+      const what = JSON.stringify(body);
+      expect(gate.loadError, what).toBeUndefined();
+      expect(gate.ignoredFields, what).toHaveLength(1);
+      expect(gate.ignoredFields[0].startsWith(`${field} `), what).toBe(true);
+      expect(gate.state(), what).toEqual(state);
+    }
+  });
+
+  it('keeps the value in force for a wrong-typed field on a reload, takes the file\'s other fields, and logs the field', () => {
+    const file = path.join(dir(), 'gate.json');
+    let now = 0;
+    const lines: string[] = [];
+    const gate = new ParcelVersionGate(file, {}, () => now, l => lines.push(l));
+    writeGate(file, { min_version: 10, update_url: URL_A }, 1000);
+    now += RELOAD_MS;
+    expect(gate.state()).toEqual({ min_version: 10, update_url: URL_A, update_on: true });
+    // a minimum written as a string: the gate stays shut at 10 (not opened by dropping to the environment's 0); the url changes
+    writeGate(file, { min_version: '12', update_url: URL_B }, 2000);
+    now += RELOAD_MS;
+    expect(gate.state()).toEqual({ min_version: 10, update_url: URL_B, update_on: true });
+    expect(gate.check(v(9))).toEqual({ status: 426, body: UPDATE(URL_B) });
+    // still wrong on the next change: still the 10 kept; a wrong url keeps URL_B while the minimum is taken
+    writeGate(file, { min_version: 'twelve', update_url: URL_A }, 3000);
+    now += RELOAD_MS;
+    expect(gate.state()).toEqual({ min_version: 10, update_url: URL_A, update_on: true });
+    writeGate(file, { min_version: 12, update_url: 7 }, 4000);
+    now += RELOAD_MS;
+    expect(gate.state()).toEqual({ min_version: 12, update_url: URL_A, update_on: true });
+    const reloads = lines.map(l => JSON.parse(l)).filter(l => l.df_gate === 'reloaded');
+    expect(reloads.map(l => l.ignored)).toEqual([undefined, ['min_version is not a whole number ≥ 0 ("12")'],
+      ['min_version is not a whole number ≥ 0 ("twelve")'], ['update_url is not a string (7)']]);
+    expect(lines.filter(l => l.includes('"unreadable"'))).toHaveLength(0);
+    // fixed: taken as usual, nothing ignored
+    writeGate(file, { min_version: 0 }, 5000);
+    now += RELOAD_MS;
+    expect(gate.check({})).toBeNull();
+    expect(JSON.parse(lines.at(-1)!).ignored).toBeUndefined();
   });
 });
 

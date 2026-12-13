@@ -16,8 +16,10 @@
  * gate.log beside it), and the server reads it again when its modification time or size changes, looked at no more than
  * once every RELOAD_MS. Each change it takes is logged as one JSON line. A file that cannot be read keeps the settings
  * in force (at start: the environment's) and is logged; a file that is removed drops back to the environment. So does
- * one that is JSON but not a gate object — null, an array, a number, a wrong-typed field (P0Gate's gateFileProblem,
- * SEN-C-761): it used to reach every /v1/parcels request and answer 500.
+ * one that is JSON but not an object — null, an array, a number (SEN-C-761): it used to reach every /v1/parcels request
+ * and answer 500. A wrong-typed field on its own (min_version "7", update_url 7) is ignored by itself and logged, the
+ * file's other fields taken (SEN-C-762, P0Gate's readGateFile): at start the environment's value stands in for it, on a
+ * reload the value in force before it.
  * Maintenance and required features are P0-only and never apply here, whatever the file says.
  */
 import { statSync } from 'node:fs';
@@ -40,6 +42,8 @@ export class ParcelVersionGate {
   private checkedAt = -Infinity;
   /** Why the file could not be read at start (it is then ignored); index.ts prints it. */
   readonly loadError?: string;
+  /** The wrong-typed fields of the file at start, each ignored on its own (SEN-C-762); index.ts prints them. */
+  readonly ignoredFields: string[];
 
   /** path: DF_GATE_FILE (undefined = the environment only: tests, local runs). */
   constructor(private readonly path?: string, env: NodeJS.ProcessEnv = process.env, private readonly now: () => number = Date.now,
@@ -50,6 +54,7 @@ export class ParcelVersionGate {
     this.gate = new P0Gate(path, this.env);
     this.checkedAt = now();
     if (this.gate.loadError) this.loadError = this.gate.loadError;
+    this.ignoredFields = [...this.gate.ignoredFields];
   }
 
   state(): ParcelGateState {
@@ -84,7 +89,8 @@ export class ParcelVersionGate {
     this.checkedAt = now;
     const stamp = this.fileStamp();
     if (stamp === this.stamp) return;
-    const next = new P0Gate(stamp === '' ? undefined : this.path, this.env);
+    // A wrong-typed field keeps the value in force before it (a hand-edit slip must not open the gate either).
+    const next = new P0Gate(stamp === '' ? undefined : this.path, this.env, this.gate.fileSettings());
     if (next.loadError) {
       // A broken file must not open the gate: keep what is in force and say so once per change of the file.
       this.stamp = stamp;
@@ -94,7 +100,8 @@ export class ParcelVersionGate {
     const before = this.summary(this.gate);
     this.stamp = stamp;
     this.gate = next;
-    this.log(JSON.stringify({ df_gate: 'reloaded', from: before, to: this.summary(next), at: now }));
+    const ignored = next.ignoredFields.length > 0 ? { ignored: next.ignoredFields.map(f => f.slice(0, 200)) } : {};
+    this.log(JSON.stringify({ df_gate: 'reloaded', from: before, to: this.summary(next), ...ignored, at: now }));
   }
 
   private summary(g: P0Gate): ParcelGateState {
