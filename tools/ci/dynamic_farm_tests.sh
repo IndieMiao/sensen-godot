@@ -32,6 +32,15 @@
 #                               passing file is one line; failures always print in full).
 #   DYNAMIC_FARM_REPORT         optional path for the Markdown report (it is also
 #                               appended to $GITHUB_STEP_SUMMARY when set).
+#   DYNAMIC_FARM_CORE_DIR       optional (C-792): crash stacks. Lifts the core size limit and,
+#                               when a file's Godot leaves a core (it died on a signal, e.g.
+#                               the abort at exit in C-781), moves it here as <file>.core, has
+#                               gdb write <file>.stack.txt next to it (exe taken from the core's
+#                               own mappings) and prints that stack in the log after the file's
+#                               output. The core is found by the Godot's PID where the kernel's
+#                               core_pattern puts it: a file pattern naming the PID (%p, or
+#                               core_uses_pid) or Ubuntu's apport (/var/lib/apport/coredump).
+#                               Passing files print and gate exactly as without it. Linux only.
 # Negative controls for this script: tools/ci/test-dynamic-farm-gate.sh.
 #
 # Adding a test (C-339): nothing in this script changes. Put test_<name>.gd in
@@ -114,6 +123,32 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+# C-792: where the kernel writes a core (core_from), when DYNAMIC_FARM_CORE_DIR asks for them.
+core_dir=${DYNAMIC_FARM_CORE_DIR:-}
+core_from=
+if [[ -n $core_dir ]]; then
+  mkdir -p "$core_dir" && core_dir=$(cd "$core_dir" && pwd) || exit 1
+  ulimit -c unlimited 2>/dev/null || ulimit -c "$(ulimit -H -c)" 2>/dev/null
+  # DYNAMIC_FARM_CORE_PATTERN stands in for the kernel's pattern in the gate controls only.
+  pattern=${DYNAMIC_FARM_CORE_PATTERN-$(cat /proc/sys/kernel/core_pattern 2>/dev/null)}
+  case $pattern in
+    '|'*/apport*) core_from=/var/lib/apport/coredump ;; # Ubuntu's default handler
+    '|'* | '') ;;
+    *)
+      # A relative pattern is in the crashing process's directory: the root (--path .).
+      from=.
+      [[ $pattern == */* ]] && from=${pattern%/*}
+      [[ $from == /* ]] || from=$PWD/${from#.}
+      if [[ $from != *%* ]] && [[ $pattern == *%p* || $(cat /proc/sys/kernel/core_uses_pid 2>/dev/null) == 1 ]]; then
+        core_from=${from%/}
+      fi
+      ;;
+  esac
+  if [[ -z $core_from ]]; then
+    echo "dynamic_farm: core_pattern '$pattern' names no PID file or apport; a crash is reported without its stack" >&2
+  fi
+fi
+
 if [[ -z $GODOT_BIN || ! -x $GODOT_BIN ]]; then
   echo "dynamic_farm: GODOT_BIN is not an executable Godot" >&2
   exit 1
@@ -179,6 +214,68 @@ stop_https_fixture() {
   fi
 }
 
+#   collect_crash NAME RC: if the file's Godot (PID in $wdir/pid) left a core, moves it to
+# $core_dir/NAME.core, writes NAME.stack.txt with gdb and appends the stack to $wdir/crash.
+# Prints the report note: the stack or core it saved, or a signal exit without a core.
+collect_crash() {
+  local name=$1 rc=$2 pid= file found= size= tries signal= exe dest=$core_dir/$1.core stack=$core_dir/$1.stack.txt
+  : >"$wdir/crash"
+  ((rc > 128 && rc <= 192)) && signal=$(kill -l $((rc - 128)) 2>/dev/null)
+  read -r pid <"$wdir/pid" 2>/dev/null
+  # A file pattern's core is written before the exit is seen; apport (a pipe handler) may
+  # still be writing it: after a signal exit wait up to 10 s for a file whose size holds.
+  local waits=1
+  [[ $core_from == /var/lib/apport/coredump && -n $signal ]] && waits=20
+  [[ -n $pid && -n $core_from ]] || waits=0
+  for ((tries = 0; tries < waits; tries++)); do
+    for file in "$core_from"/*; do
+      [[ -f $file && $file -nt $wdir/pid ]] || continue
+      if [[ $core_from == /var/lib/apport/coredump ]]; then
+        [[ ${file##*/} =~ \.$pid\.[0-9]+$ ]] && found=$file
+      elif [[ ${file##*/} =~ (^|\.)$pid(\.|$) ]]; then
+        found=$file
+      fi
+    done
+    ((waits == 1)) && break
+    if [[ -n $found ]]; then
+      [[ $size == $(wc -c <"$found") ]] && break
+      size=$(wc -c <"$found")
+    fi
+    sleep 0.5
+  done
+  [[ -n $found && $waits != 1 && $size != $(wc -c <"$found") ]] && found=
+  if [[ -z $found ]]; then
+    [[ -n $signal && $rc != 137 ]] && echo "signal SIG$signal, no core file (PID ${pid:-?})"
+    return
+  fi
+  # apport's directory is root's: copy its file.
+  mv -f "$found" "$dest" 2>/dev/null || cp "$found" "$dest" || return
+  if ! command -v gdb >/dev/null; then
+    echo "core saved as $dest; no gdb for its stack"
+    return
+  fi
+  # The executable is the core's lowest mapped file; gdb needs it for the stack's names.
+  # Its mappings go in too: a stripped Godot's frames are bare addresses, resolved later
+  # against debug symbols from these load addresses.
+  local maps
+  maps=$(limited 60 gdb -batch -nx -iex 'set debuginfod enabled off' -c "$dest" -ex 'info proc mappings' 2>/dev/null |
+    awk '$1 ~ /^0x/ && $NF ~ /^\// { if (exe == "") exe = $NF; if ($NF == exe) print }')
+  exe=$(awk 'NR == 1 { print $NF }' <<<"$maps")
+  [[ -n $exe && -f $exe ]] || exe=$GODOT_BIN
+  {
+    limited 120 gdb -batch -nx -iex 'set debuginfod enabled off' -ex 'set pagination off' \
+      -iex 'set print thread-events off' -ex 'echo \n--- crashing thread ---\n' -ex 'bt' \
+      -ex 'echo \n--- all threads ---\n' -ex 'thread apply all bt' "$exe" "$dest" 2>&1
+    [[ -n $maps ]] && printf '\n--- %s mapped at (start end size offset file) ---\n%s\n' "$exe" "$maps"
+  } >"$stack"
+  {
+    echo "::group::$name.gd crash stack (gdb, $exe; core: $dest)"
+    cat "$stack"
+    echo "::endgroup::"
+  } >"$wdir/crash"
+  echo "core dumped: stack in the log, saved as $stack with the core"
+}
+
 # Output of files finishing side by side must not interleave: one block at a time.
 print_block() {
   until mkdir "$work/print.lock" 2>/dev/null; do sleep 0.1; done
@@ -236,9 +333,14 @@ run_one() {
   # Clip this file's limit to what is left of the total budget (at least 1 s).
   remaining=$((deadline - $(date +%s)))
   file_limit=$((limit < remaining ? limit : remaining > 0 ? remaining : 1))
-  local start=$SECONDS
+  local start=$SECONDS launch=()
+  # C-792: a shell that writes its PID and becomes the Godot, whose core is named by that PID.
+  if [[ -n $core_dir ]]; then
+    rm -f "$wdir/pid"
+    launch=(bash -c 'echo $$ >"$0"; exec "$@"' "$wdir/pid")
+  fi
   # In the background only so cleanup can stop it (its PID is in $work/pids).
-  limited "$file_limit" "$GODOT_BIN" --headless --path . \
+  limited "$file_limit" ${launch[@]+"${launch[@]}"} "$GODOT_BIN" --headless --path . \
     --script "res://$dir/$name.gd" -- "${args[@]}" >"$log" 2>&1 &
   local child=$!
   echo "$child" >"$work/pids/godot.$worker"
@@ -247,6 +349,10 @@ run_one() {
   rm -f "$work/pids/godot.$worker"
   local seconds=$((SECONDS - start))
   [[ $name == test_read_retries_https ]] && stop_https_fixture
+  # C-792: a core this Godot left (only looked for when it failed): stack and note.
+  local crash=
+  rm -f "$wdir/crash"
+  [[ -n $core_dir && $rc != 0 ]] && crash=$(collect_crash "$name" "$rc")
   # Exactly one line in a known summary form (see SUMMARY_*); other "a/b" or
   # "checks=" output before or after it is never read as the summary.
   local count=0
@@ -283,6 +389,7 @@ run_one() {
   elif [[ $failures != 0 ]]; then
     result=FAIL; note="$failures failures"
   fi
+  [[ -n $crash ]] && note="${note:+$note; }$crash"
   # A test that skips part of its cases (e.g. no real parcels) says SKIP.
   while IFS= read -r line; do
     echo "| $name.gd (part) | ${line//|//} |" >>"$out.skip"
@@ -298,6 +405,7 @@ run_one() {
       echo "::group::$name.gd (exit $rc, ${seconds}s)"
       cat "$log"
       echo "::endgroup::"
+      [[ -s $wdir/crash ]] && cat "$wdir/crash"
       [[ $result == PASS ]] || echo "$result $name.gd: $note"
     } >"$block"
   fi
@@ -408,5 +516,11 @@ if ((${#failed_files[@]})); then
   echo "::error title=dynamic_farm failed::${failed_files[*]}"
   echo "dynamic_farm FAILED files:"
   for file in "${failed_files[@]}"; do echo "  $file"; done
+fi
+# C-792: the cores and stacks this run saved (their stacks are printed with the files above).
+if [[ -n $core_dir ]]; then
+  for file in "$core_dir"/*.core "$core_dir"/*.stack.txt; do
+    [[ -f $file ]] && echo "dynamic_farm crash file: $file ($(wc -c <"$file") bytes)"
+  done
 fi
 [[ $failed == 0 && $passed -gt 0 ]]

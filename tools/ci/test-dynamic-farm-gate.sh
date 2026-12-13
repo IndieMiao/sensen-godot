@@ -58,13 +58,15 @@ t test_hang_stubborn 'trap "" TERM; echo "started"; exec sleep 60'
 t test_exit3 'echo "DYNAMIC_WALK_TESTS checks=1 failures=0"; exit 3'
 
 pass=0
+# Set by the caller (the CI step): the crash stack case below must then really get a stack.
+want_stacks=${DYNAMIC_FARM_CORE_DIR:-}
 # run <expected exit> <env assignments...> -- <test names...>
 run() {
   local want=$1 rc=0 envs=()
   shift
   while [[ $1 != -- ]]; do envs+=("$1"); shift; done
   shift
-  env -u CI -u GITHUB_STEP_SUMMARY GODOT_BIN="$root/bin/godot" DYNAMIC_FARM_REPORT="$root/report.md" \
+  env -u CI -u GITHUB_STEP_SUMMARY -u DYNAMIC_FARM_CORE_DIR GODOT_BIN="$root/bin/godot" DYNAMIC_FARM_REPORT="$root/report.md" \
     "${envs[@]}" "$root/tools/ci/dynamic_farm_tests.sh" "$@" >"$root/out.log" 2>&1 || rc=$?
   if [[ $rc != "$want" ]]; then
     cat "$root/out.log" >&2
@@ -275,6 +277,63 @@ echo "ok: the caller's user:// is untouched"
 run 1 DYNAMIC_FARM_JOBS=1 XDG_DATA_HOME="$gate_xdg" GATE_XDG="$gate_xdg" -- test_xdg_a
 row test_xdg_a FAIL 'exit 5'
 rm "$root/project.godot"
+
+echo "== crash stacks (C-792)"
+# A file that passes its checks, then aborts (as C-781's Godots did at exit). python3 is an
+# ELF with libc's abort() in its stack; the shell wrapper execs it, so its PID is the core's.
+t test_abort 'echo "DYNAMIC_WALK_TESTS checks=3 failures=0"; exec python3 -c "import os; os.abort()"'
+t test_term 'echo "DYNAMIC_WALK_TESTS checks=3 failures=0"; kill -TERM $$'
+cores=$root/cores
+run 1 DYNAMIC_FARM_JOBS=1 DYNAMIC_FARM_CORE_DIR="$cores" DYNAMIC_FARM_TIMEOUT=30 -- test_ok test_abort test_term
+row test_ok PASS ''
+row test_term FAIL 'exit 143; signal SIGTERM, no core file (PID '
+if grep -Fq -e 'names no PID file or apport' -e 'no gdb for its stack' -e 'exit 134; signal SIGABRT, no core file' "$root/out.log" "$root/report.md"; then
+  # A caller that sets DYNAMIC_FARM_CORE_DIR (the workflow's dynamic_farm step, after its
+  # crash_tools step set a core_pattern and installed gdb) needs both; elsewhere it is skipped.
+  if [[ -n $want_stacks ]]; then
+    cat "$root/out.log" >&2
+    echo "FAIL: DYNAMIC_FARM_CORE_DIR is set but there is no core or no gdb for a stack here" >&2
+    exit 1
+  fi
+  echo "skip: the abort case needs a core_pattern with %p (or apport) and gdb"
+else
+  row test_abort FAIL 'exit 134; core dumped: stack in the log, saved as '"$cores/test_abort.stack.txt"
+  outre '^::group::test_abort\.gd crash stack \(gdb, /[^;]+; core: '"$cores"'/test_abort\.core\)$'
+  # libc's abort() is in the crashing thread's stack, in the log and the saved stack text.
+  outre '^#[0-9]+ +(0x[0-9a-f]+ in )?(__GI_)?abort \('
+  grep -Eq '^#[0-9]+ +(0x[0-9a-f]+ in )?(__GI_)?abort \(' "$cores/test_abort.stack.txt"
+  [[ -s $cores/test_abort.core ]]
+  out 'FAIL test_abort.gd: exit 134; core dumped: stack in the log, saved as '"$cores/test_abort.stack.txt"' with the core'
+  pass=$((pass + 1))
+  echo "ok: core and stack saved in $cores"
+  # The CI form (crash_tools: core_pattern=<dir>/core.%p), here with the pattern overridden:
+  # the file "dumps" the core just saved as core.<its PID> into <dir> and dies on SIGABRT
+  # without a kernel core; the core is found by PID, moved (not copied) and its stack printed.
+  pat=$root/kernel-cores
+  mkdir -p "$pat"
+  cp "$cores/test_abort.core" "$root/abort.core"
+  t test_abort_pattern 'echo "DYNAMIC_WALK_TESTS checks=3 failures=0"; cp "$GATE_CORE" "$GATE_PAT/core.$$"; ulimit -c 0; kill -ABRT $$'
+  run 1 DYNAMIC_FARM_JOBS=1 DYNAMIC_FARM_CORE_DIR="$root/cores-ci" DYNAMIC_FARM_CORE_PATTERN="$pat/core.%p" \
+    GATE_CORE="$root/abort.core" GATE_PAT="$pat" -- test_abort_pattern
+  row test_abort_pattern FAIL 'exit 134; core dumped: stack in the log, saved as '"$root/cores-ci/test_abort_pattern.stack.txt"
+  outre '^#[0-9]+ +(0x[0-9a-f]+ in )?(__GI_)?abort \('
+  [[ -s $root/cores-ci/test_abort_pattern.core && -z $(ls -A "$pat") ]]
+  pass=$((pass + 1))
+  echo "ok: a core_pattern file named by PID is moved and its stack printed"
+fi
+# Passing, failing (no signal) and timed-out files print and gate exactly as without it.
+# Times vary: seconds in the text and the table's numeric cells (twice: adjacent cells share a |).
+norm() { sed -E 's/[0-9]+s\b/Ns/g; s/\| [0-9]+ \|/| N |/g; s/\| [0-9]+ \|/| N |/g' "$1"; }
+run 1 DYNAMIC_FARM_JOBS=1 DYNAMIC_FARM_TIMEOUT=3 -- test_ok test_ratio_ok test_exit3 test_failures test_hang_a
+norm "$root/out.log" >"$root/plain.log"
+# A file pattern as in CI, whatever this host's core_pattern is (a pipe adds a warning line).
+run 1 DYNAMIC_FARM_JOBS=1 DYNAMIC_FARM_TIMEOUT=3 DYNAMIC_FARM_CORE_DIR="$root/cores-empty" \
+  DYNAMIC_FARM_CORE_PATTERN="$root/cores-empty/core.%p" -- test_ok test_ratio_ok test_exit3 test_failures test_hang_a
+norm "$root/out.log" | diff "$root/plain.log" -
+row test_exit3 FAIL 'exit 3 |'
+row test_hang_a TIMEOUT 'killed after 3s |'
+pass=$((pass + 1))
+echo "ok: same output and exit with DYNAMIC_FARM_CORE_DIR when nothing dumps core"
 
 echo "== settings must be positive whole numbers"
 for bad in DYNAMIC_FARM_JOBS=0 DYNAMIC_FARM_JOBS=two DYNAMIC_FARM_TOTAL_TIMEOUT=-5 DYNAMIC_FARM_TOTAL_TIMEOUT=18m \

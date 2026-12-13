@@ -246,15 +246,47 @@ jobs:
       # its result stays separate from p0 / ui_kit. Report: job summary "dynamic_farm tests".
       # The script's 18-minute total budget ends before the 20-minute step limit, so the
       # report (with the files that timed out or did not run) is always written.
+      # C-792: crash stacks. The runner's core_pattern pipes cores away (C-781 lost two
+      # "dumped core" exits); point it at files named by PID and install gdb, so a test file
+      # whose Godot dies on a signal gets its stack printed in the dynamic_farm step and its
+      # core + stack saved (DYNAMIC_FARM_CORE_DIR, uploaded below). Own step and time limit:
+      # the dynamic_farm step's 20 minutes are unchanged.
+      - name: crash_tools
+        id: crash_tools
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          mkdir -p "$RUNNER_TEMP/cores"
+          sudo sysctl -q -w "kernel.core_pattern=$RUNNER_TEMP/cores/core.%p"
+          cat /proc/sys/kernel/core_pattern
+          if ! command -v gdb >/dev/null; then
+            apt=(sudo apt-get -q -y -o Acquire::Retries=3 -o Dpkg::Use-Pty=0)
+            "${apt[@]}" install --no-install-recommends gdb >/dev/null ||
+              { "${apt[@]}" update >/dev/null && "${apt[@]}" install --no-install-recommends gdb >/dev/null; }
+          fi
+          gdb --version | head -n 1
       - name: dynamic_farm
+        id: dynamic_farm
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 20
         env:
           DYNAMIC_FARM_TOTAL_TIMEOUT: '1080'
           DYNAMIC_FARM_JOBS: '4' # C-470; per-file and total limits unchanged (C-446)
+          DYNAMIC_FARM_CORE_DIR: ${{ runner.temp }}/dynamic_farm_crash # C-792
         run: |
           tools/ci/timed.sh dynamic_farm-control tools/ci/test-dynamic-farm-gate.sh
           tools/ci/timed.sh dynamic_farm tools/ci/dynamic_farm_tests.sh
+      # C-792: only when dynamic_farm failed and saved a core or stack; its log prints the
+      # artifact's download URL (the check log on the card).
+      - name: dynamic_farm_crash_upload
+        if: ${{ !cancelled() && steps.dynamic_farm.outcome == 'failure' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dynamic_farm-crash
+          path: ${{ runner.temp }}/dynamic_farm_crash
+          if-no-files-found: ignore
+          retention-days: 14
       - name: deps
         id: deps
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}

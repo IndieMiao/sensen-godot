@@ -55,7 +55,8 @@ if not job.get('services'):
 steps = job['steps']
 label = lambda s: s.get('name') or s['uses'].split('@')[0]
 contract = ['actions/checkout', 'Verify candidate', 'actions/setup-node', 'pnpm/action-setup', 'install',
-            'godot_cache_restore', 'build', 'godot_cache_save', 'test', 'lint', 'dynamic_farm', 'deps', 'e2e', 'ondemand_suites']
+            'godot_cache_restore', 'build', 'godot_cache_save', 'test', 'lint', 'crash_tools', 'dynamic_farm',
+            'dynamic_farm_crash_upload', 'deps', 'e2e', 'ondemand_suites']
 got = [label(s) for s in steps]
 if got != contract:
     fail.append(f'step contract changed:\n  want {contract}\n  got  {got}')
@@ -80,7 +81,9 @@ for s in steps:
 want_if = {
     'test': "${{ steps.verify.outputs.skip_test != 'true' }}",
     'lint': "${{ !cancelled() && steps.build.outcome == 'success' }}",
+    'crash_tools': "${{ !cancelled() && steps.build.outcome == 'success' }}",
     'dynamic_farm': "${{ !cancelled() && steps.build.outcome == 'success' }}",
+    'dynamic_farm_crash_upload': "${{ !cancelled() && steps.dynamic_farm.outcome == 'failure' }}",
     'deps': "${{ !cancelled() && steps.install.outcome == 'success' }}",
     'e2e': "${{ !cancelled() && steps.deps.outcome == 'success' && steps.verify.outputs.skip_e2e != 'true' }}",
     'ondemand_suites': "${{ !cancelled() && steps.build.outcome == 'success' }}",
@@ -103,8 +106,20 @@ for name, phase in (('deps', 'typecheck'), ('e2e', 'server-tests')):
     if cmd != f'tools/ci/server_checks.sh wait {phase}':
         fail.append(f'step {name}: run must be "tools/ci/server_checks.sh wait {phase}", got {cmd!r}')
 df = by['dynamic_farm']
-if df.get('timeout-minutes') != 20 or (df.get('env') or {}) != {'DYNAMIC_FARM_TOTAL_TIMEOUT': '1080', 'DYNAMIC_FARM_JOBS': '4'}:
-    fail.append(f'dynamic_farm: want timeout-minutes 20, total 1080s, 4 jobs; got {df.get("timeout-minutes")} {df.get("env")}')
+if df.get('timeout-minutes') != 20 or (df.get('env') or {}) != {'DYNAMIC_FARM_TOTAL_TIMEOUT': '1080', 'DYNAMIC_FARM_JOBS': '4',
+                                                               'DYNAMIC_FARM_CORE_DIR': '${{ runner.temp }}/dynamic_farm_crash'}:
+    fail.append(f'dynamic_farm: want timeout-minutes 20, total 1080s, 4 jobs, the C-792 core dir; got {df.get("timeout-minutes")} {df.get("env")}')
+# C-792: crash stacks. crash_tools has its own time limit (dynamic_farm's 20 minutes stay), and the
+# upload, pinned to a commit, runs only after a dynamic_farm failure and never fails the check.
+if df.get('id') != 'dynamic_farm':
+    fail.append('dynamic_farm: needs id: dynamic_farm (the crash upload reads its outcome)')
+if by['crash_tools'].get('timeout-minutes') != 5:
+    fail.append('crash_tools: want timeout-minutes 5')
+up = by['dynamic_farm_crash_upload']
+if up.get('uses') != 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9' or up.get('continue-on-error') is not True:
+    fail.append(f'dynamic_farm_crash_upload: want pinned actions/upload-artifact v7.0.2 and continue-on-error; got {up}')
+if (up.get('with') or {}).get('path') != '${{ runner.temp }}/dynamic_farm_crash':
+    fail.append('dynamic_farm_crash_upload: must upload the dynamic_farm core dir')
 
 # C-471: Godot import cache. Both steps are optional in the host contract, pinned to a commit,
 # cache only .godot/imported under the exact content key (no restore-keys), never fail the
