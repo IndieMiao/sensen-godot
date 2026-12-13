@@ -20,7 +20,8 @@ extends Control
 ##   the send key counting down (3E); MUTED → no message, the field a grey strip with a lock, `You can't chat until
 ##   <time>` (3F); TERMS_REQUIRED → no message, the words back, the terms card again; AGE_GATE (SEN-C-720: the server
 ##   keeps no age answer for the account, or a no) → no message, the words back, `Chat isn't available for this
-##   account.`, this phone's answer sent to the server again (ParcelAgeApi.sync_signed_in); NOT_FRIEND → no message, the strip
+##   account.`, this phone's answer sent to the server again (ParcelAgeApi.sync_signed_in); SEN-C-782: AGE_GATE with
+##   `recipient` (the friend's account has no age answer, or a no) → the same, but this phone's answer is not sent again; NOT_FRIEND → no message, the strip
 ##   `You're no longer friends` (3H, as when the friend removes or blocks the player while it is open); anything else,
 ##   no answer within SEND_WAIT_S or the social connection away → `Not sent · tap to retry` under it with the red "!"
 ##   (a tap sends it again, the same nonce: never twice on the server). A message not sent goes with the page.
@@ -777,7 +778,7 @@ func _on_answer(r: Dictionary) -> void:
 			messages.erase(m)
 			keep_text(str(m.text))
 			toast.show_toast(RoomChat.AGE_REFUSED, ToastLayer.Severity.REFUSED)
-			age_refused.call()
+			if r.get("recipient") != true: age_refused.call()   # SEN-C-782: the friend's age, not this account's
 		"NOT_FRIEND":
 			messages.erase(m)
 			if friends != null: friends.drop(handle)
