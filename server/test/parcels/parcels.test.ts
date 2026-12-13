@@ -1460,8 +1460,7 @@ describe.skipIf(!DSN)('PgStore: dynamic farm parcels across processes and restar
     const ada = await account(app, 'Ada');
     const v = await withCarrots(app, ada, A);
     const tree = `${A.parcel_id}:outer-groves-v2:wild_pz_tree_20:41,7:0`;
-    expect((await command(app, ada, v, [{ type: 'sell', item: 'crop_carrot', count: 2 }, { type: 'gather', object: tree },
-      { type: 'claim_blueprint', blueprint: 'coop' }])).statusCode).toBe(200);
+    expect((await command(app, ada, v, [{ type: 'sell', item: 'crop_carrot', count: 2 }, { type: 'gather', object: tree }])).statusCode).toBe(200);
     const saved = await mine(app, ada);
     await app.close();
     await before.end();
@@ -1472,8 +1471,8 @@ describe.skipIf(!DSN)('PgStore: dynamic farm parcels across processes and restar
     try {
       const read = await mine(restarted, ada);
       expect(read).toEqual(saved);
-      expect(read.farm).toMatchObject({ coins: 24, sales: 1, gathered: { [tree]: T0 + 60_000 }, blueprints_claimed: { coop: T0 + 60_000 },
-        bag: { wood: 2, blueprint_coop: 1 } });
+      // SEN-C-776: the gift's 10 Timber less the well's 2, plus the tree's 2; the coop's blueprint is there from the start.
+      expect(read.farm).toMatchObject({ coins: 24, sales: 1, gathered: { [tree]: T0 + 60_000 }, blueprints_claimed: {}, bag: { wood: 10 } });
       expect((await command(restarted, ada, read.farm_version, [{ type: 'gather', object: tree }])).json().code).toBe('NOT_RESPAWNED');
       expect((await command(restarted, ada, read.farm_version, [{ type: 'claim_blueprint', blueprint: 'coop' }])).json().code).toBe('BLUEPRINT_CLAIMED');
     } finally { await restarted.close(); await after.end(); }
@@ -1484,7 +1483,8 @@ describe.skipIf(!DSN)('PgStore: dynamic farm parcels across processes and restar
     const app = await appFor(pgStores(before));
     const ada = await account(app, 'Ada');
     const v = await withCarrots(app, ada, A);
-    expect((await command(app, ada, v, [{ type: 'sell', item: 'crop_carrot', count: 1 }, { type: 'claim_blueprint', blueprint: 'coop' },
+    // SEN-C-776: the coop's blueprint is there from the start (nothing to claim); the gift's Timber and Stone build it.
+    expect((await command(app, ada, v, [{ type: 'sell', item: 'crop_carrot', count: 1 },
       { type: 'place_building', building: 'coop', x: 22, y: 22, rotation: 1 }, { type: 'feed', building: 2 }])).statusCode).toBe(200);
     const saved = await mine(app, ada);
     await app.close();
