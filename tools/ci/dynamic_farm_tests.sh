@@ -41,6 +41,11 @@
 #                               core_pattern puts it: a file pattern naming the PID (%p, or
 #                               core_uses_pid) or Ubuntu's apport (/var/lib/apport/coredump).
 #                               Passing files print and gate exactly as without it. Linux only.
+#                               Without gdb (C-794) the core is still saved and the note says
+#                               "no gdb, stack not printed (没有 gdb，未打栈)".
+#   DYNAMIC_FARM_CORE_KEEP      cores kept in DYNAMIC_FARM_CORE_DIR per run (C-794; default 2, 0
+#                               keeps none; a Godot core is ~160 MB). Later crashes keep only
+#                               their stack text.
 # Negative controls for this script: tools/ci/test-dynamic-farm-gate.sh.
 #
 # Adding a test (C-339): nothing in this script changes. Put test_<name>.gd in
@@ -62,6 +67,11 @@ for setting in "DYNAMIC_FARM_TIMEOUT=$limit" "DYNAMIC_FARM_TOTAL_TIMEOUT=$total_
     exit 1
   fi
 done
+core_keep=${DYNAMIC_FARM_CORE_KEEP:-2}
+if [[ ! $core_keep =~ ^(0|[1-9][0-9]{0,5})$ ]]; then
+  echo "dynamic_farm: DYNAMIC_FARM_CORE_KEEP=$core_keep must be a whole number (0 or more)" >&2
+  exit 1
+fi
 run_start=$(date +%s)
 deadline=$((run_start + total_limit))
 ci_mode=0
@@ -105,7 +115,7 @@ summary_checks_re="^($(IFS='|'; echo "${SUMMARY_CHECKS[*]}"))( [a-z_]+=[^ ]*)* c
 summary_ratio_re="^($(IFS='|'; echo "${SUMMARY_RATIO[*]}")) ([0-9]+)/([0-9]+)\$"
 
 work=$(mktemp -d)
-mkdir -p "$work/claim" "$work/res" "$work/pids"
+mkdir -p "$work/claim" "$work/res" "$work/pids" "$work/kept"
 worker_pids=()
 # Stops the workers, then whatever they left running: each worker keeps the PID of its
 # current timed Godot (GNU timeout passes the TERM on) and of a TLS fixture in $work/pids.
@@ -215,7 +225,8 @@ stop_https_fixture() {
 }
 
 #   collect_crash NAME RC: if the file's Godot (PID in $wdir/pid) left a core, moves it to
-# $core_dir/NAME.core, writes NAME.stack.txt with gdb and appends the stack to $wdir/crash.
+# $core_dir/NAME.core (kept only within DYNAMIC_FARM_CORE_KEEP), writes NAME.stack.txt with
+# gdb (when there is one) and appends the stack to $wdir/crash.
 # Prints the report note: the stack or core it saved, or a signal exit without a core.
 collect_crash() {
   local name=$1 rc=$2 pid= file found= size= tries signal= exe dest=$core_dir/$1.core stack=$core_dir/$1.stack.txt
@@ -250,8 +261,19 @@ collect_crash() {
   fi
   # apport's directory is root's: copy its file.
   mv -f "$found" "$dest" 2>/dev/null || cp "$found" "$dest" || return
-  if ! command -v gdb >/dev/null; then
-    echo "core saved as $dest; no gdb for its stack"
+  # C-794: the first DYNAMIC_FARM_CORE_KEEP cores of the run stay (a slot each; mkdir is atomic
+  # across workers). A later one is read for its stack, then removed.
+  local slot kept= not_kept="core not kept (DYNAMIC_FARM_CORE_KEEP=$core_keep reached)"
+  for ((slot = 1; slot <= core_keep; slot++)); do
+    mkdir "$work/kept/$slot" 2>/dev/null && { kept=1; break; }
+  done
+  if ! gdb --version >/dev/null 2>&1; then # none, or one that does not run
+    if [[ -n $kept ]]; then
+      echo "core saved as $dest; no gdb, stack not printed (没有 gdb，未打栈)"
+    else
+      rm -f "$dest"
+      echo "$not_kept; no gdb, stack not printed (没有 gdb，未打栈)"
+    fi
     return
   fi
   # The executable is the core's lowest mapped file; gdb needs it for the stack's names.
@@ -268,12 +290,18 @@ collect_crash() {
       -ex 'echo \n--- all threads ---\n' -ex 'thread apply all bt' "$exe" "$dest" 2>&1
     [[ -n $maps ]] && printf '\n--- %s mapped at (start end size offset file) ---\n%s\n' "$exe" "$maps"
   } >"$stack"
+  local core_note=$dest
+  [[ -n $kept ]] || { rm -f "$dest"; core_note="not kept"; }
   {
-    echo "::group::$name.gd crash stack (gdb, $exe; core: $dest)"
+    echo "::group::$name.gd crash stack (gdb, $exe; core: $core_note)"
     cat "$stack"
     echo "::endgroup::"
   } >"$wdir/crash"
-  echo "core dumped: stack in the log, saved as $stack with the core"
+  if [[ -n $kept ]]; then
+    echo "core dumped: stack in the log, saved as $stack with the core"
+  else
+    echo "core dumped: stack in the log, saved as $stack; $not_kept"
+  fi
 }
 
 # Output of files finishing side by side must not interleave: one block at a time.
