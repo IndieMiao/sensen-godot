@@ -20,6 +20,14 @@ const LINES := {
 	"fail": "Couldn't deliver the order.", "retry": "Retry", "later": "Later", "ok": "OK",
 	"continue": "Continue", "let_go": "Let customer go", "left_shop": "Customer left",
 	"okay": "Okay!", "what": "What?",
+	# SEN-C-753 (C-748 final §13; the author's draft for PM's C-45 final): the clue key, XP, the level, the recipe book.
+	"clue": "Clue?", "xp": "+%d XP", "level": "Pizza Lv %d", "level_up": "Level up! Pizza Lv %d", "new_item": "New: %s",
+	"new_recipe": "New recipe: %s", "new_recipes": "%d new recipes to find", "new_recipe_one": "1 new recipe to find",
+	"book": "Recipes", "close": "Close", "recipes": "Recipes", "ingredients": "Ingredients", "to_find": "%d more to find",
+	"tried": "Tried %s: %d right", "lv": "Lv %d",
+	"wrong": {"where": "placement", "layer": "cheese side", "count": "amount"},
+	"where": {"even": "Every slice", "inner": "Inner ring", "outer": "Outer ring", "cover": "Whole face"},
+	"layer": {"under": "under the cheese", "over": "on the cheese"},
 }
 const TIER_COLORS := {"perfect": Color("F0C33C"), "great": Color("94C242"), "okay": Color("E3B341"), "bad": Color("D98A78")}
 
@@ -277,7 +285,7 @@ class Sheet extends PanelContainer:
 ## (SEN-Q-763). Only what the server returned in `pizza.last`.
 class ResultCard extends Sheet:
 	var coins_label: Label
-	func _init(width: float, last: Dictionary, dish := "") -> void:
+	func _init(width: float, last: Dictionary, dish := "", r := {}) -> void:
 		super(width)
 		name = "ResultCard"
 		var tier := str(last.get("tier", "okay"))
@@ -325,6 +333,35 @@ class ResultCard extends Sheet:
 			gains.add_child(tip)
 		if int(last.get("energy", 0)) > 0:
 			gains.add_child(_cell(P0Logic.icon("energy"), "+%d" % int(last.energy), "Energy"))
+		# SEN-C-753: the order's XP; a recipe found out (SEN-C-745: the new recipe card there and then); which ingredient
+		# was off and how (call 21: placement, cheese side or amount; never how it should go).
+		if last.has("xp"):
+			var xp := Art.pill(LINES.xp % roundi(float(last.xp)), UiTokens.COLOR_SURFACE_SUNKEN, UiTokens.COLOR_TEXT)
+			xp.name = "XP"
+			xp.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			gains.add_child(xp)
+		if str(last.get("learned", "")) != "":
+			var found := Art.pill(LINES.new_recipe % Shop.recipe_name(r, str(last.learned)), UiTokens.COLOR_WARM, UiTokens.COLOR_GOLD_INK)
+			found.name = "NewRecipe"
+			found.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+			body.add_child(found)
+		var wrong: Array = last.get("wrong", []) if last.get("wrong") is Array else []
+		if not wrong.is_empty():
+			var row := HFlowContainer.new()
+			row.name = "Wrong"
+			row.alignment = FlowContainer.ALIGNMENT_CENTER
+			row.add_theme_constant_override(&"h_separation", 6)
+			row.add_theme_constant_override(&"v_separation", 6)
+			for w in wrong:
+				if not w is Array or w.size() < 2: continue
+				var why: String = LINES.wrong.get(str(w[1]), str(w[1]))
+				var chip := HBoxContainer.new()
+				chip.add_theme_constant_override(&"separation", 2)
+				var tex := Art.art(str(w[0]))
+				if tex != null: chip.add_child(UiKit.icon(tex, 22))
+				chip.add_child(UiKit.label(why, UiTokens.STYLE_TYPE_CAPTION, UiTokens.COLOR_TEXT_SECONDARY))
+				row.add_child(chip)
+			body.add_child(row)
 	func _cell(icon: Texture2D, text: String, id: String) -> Control:
 		var h := HBoxContainer.new()
 		h.name = id
@@ -359,7 +396,8 @@ class _Medal extends Control:
 ## rows. Only what the server kept in `pizza.last_shift` (Shop.shift_summary).
 class ShiftCard extends Sheet:
 	signal ok_pressed
-	func _init(width: float, sum: Dictionary) -> void:
+	signal book_pressed
+	func _init(width: float, sum: Dictionary, r := {}, raw := {}) -> void:
 		super(width)
 		name = "ShiftCard"
 		var title := UiKit.label(LINES.shift_done, UiTokens.STYLE_TYPE_TITLE)
@@ -388,10 +426,44 @@ class ShiftCard extends Sheet:
 			tip.name = "Tip"
 			tip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			gains.add_child(tip)
+		# SEN-C-753: the shift's XP and the level it settled at (the level-up card: each new ingredient with its traits and
+		# its placement drawn in words, the recipes now to find; the new trays join next shift).
+		if sum.has("xp"):
+			var xp := Art.pill(LINES.xp % int(sum.xp), UiTokens.COLOR_SURFACE_SUNKEN, UiTokens.COLOR_TEXT)
+			xp.name = "XP"
+			xp.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			gains.add_child(xp)
+		var from := int(sum.get("level_from", 0))
+		var to := int(sum.get("level", from))
+		if from > 0 and to > from:
+			var up := VBoxContainer.new()
+			up.name = "LevelUp"
+			up.add_theme_constant_override(&"separation", 6)
+			body.add_child(up)
+			var head := UiKit.label(LINES.level_up % to, UiTokens.STYLE_TYPE_HEADLINE, UiTokens.COLOR_GOLD_INK)
+			head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			up.add_child(head)
+			for id in Shop.opened_between(raw, from, to): up.add_child(IngredientRow.new(str(id), r, width - 46.0, true))
+			var n := Shop.recipes_between(r, from, to).size()
+			if n > 0:
+				var more := UiKit.label(LINES.new_recipe_one if n == 1 else LINES.new_recipes % n, UiTokens.STYLE_TYPE_BODY_BOLD,
+					UiTokens.COLOR_TEXT_SECONDARY)
+				more.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+				up.add_child(more)
+		var keys := HBoxContainer.new()
+		keys.add_theme_constant_override(&"separation", 8)
+		body.add_child(keys)
+		if not r.get("recipes", {}).is_empty():
+			var book := UiCommandButton.new(LINES.book, UiCommandButton.Kind.SECONDARY)
+			book.name = "Book"
+			book.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			book.activated.connect(func(): book_pressed.emit())
+			keys.add_child(book)
 		var ok := UiCommandButton.new(LINES.ok, UiCommandButton.Kind.PRIMARY)
 		ok.name = "OK"
+		ok.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		ok.activated.connect(func(): ok_pressed.emit())
-		body.add_child(ok)
+		keys.add_child(ok)
 	## One customer: #n, their grade (its colour's dot) or how they went, and the coins they paid without the tip.
 	func _row(e: Dictionary) -> PanelContainer:
 		var p := PanelContainer.new()
@@ -425,6 +497,122 @@ class ShiftCard extends Sheet:
 				UiTokens.COLOR_GOLD_INK)
 			paid.name = "Coins"
 			h.add_child(paid)
+		return p
+
+## One ingredient for the level-up card and the ingredient codex (SEN-C-753): its tray art and name, its traits (the words
+## customers' clues use) and where it goes (every slice, the inner or outer ring; under or on the cheese). `placing` shows
+## the placement (the level-up card and the codex outside a shift; SEN-C-745 call 20).
+class IngredientRow extends PanelContainer:
+	func _init(id: String, r: Dictionary, width: float, placing := true) -> void:
+		name = "Item_" + id
+		custom_minimum_size.x = width
+		add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_SURFACE_SUNKEN, 14.0).with_margins(10, 6, 10, 6))
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override(&"separation", 8)
+		add_child(h)
+		var tex := Art.art(id)
+		if tex != null: h.add_child(UiKit.icon(tex, 32))
+		var v := VBoxContainer.new()
+		v.add_theme_constant_override(&"separation", 0)
+		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		h.add_child(v)
+		v.add_child(UiKit.label(Shop.item_name(id), UiTokens.STYLE_TYPE_BODY_BOLD))
+		var traits: Array = r.get("traits", {}).get(id, []) if r.get("traits", {}).get(id) is Array else []
+		if not traits.is_empty():
+			var words := UiKit.label(", ".join(traits), UiTokens.STYLE_TYPE_CAPTION, UiTokens.COLOR_TEXT_SECONDARY)
+			words.name = "Traits"
+			words.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			v.add_child(words)
+		var pl := Shop.placement(r, id)
+		if placing and not pl.is_empty():
+			var where: String = LINES.where.get(str(pl.get("where", "")), "")
+			var layer: String = LINES.layer.get(str(pl.get("layer", "")), "")
+			var how := UiKit.label(where + (", " + layer if layer != "" else ""), UiTokens.STYLE_TYPE_CAPTION, UiTokens.COLOR_TEXT_SECONDARY)
+			how.name = "Placement"
+			v.add_child(how)
+
+## The recipe book (SEN-C-753; SEN-C-745 §4): the recipes up to the pizza level, known ones with what is in them, one
+## heard of with the clues the customer gave and the tries kept (no answer), how many are still to find; then the
+## ingredients open (their traits, and where they go only outside a shift: `placing`). From the counter's Recipes key
+## and the shift's summary; Close goes back.
+class RecipeBook extends Sheet:
+	signal closed
+	func _init(width: float, r: Dictionary, raw: Dictionary, farm: Dictionary, placing := true) -> void:
+		super(width)
+		name = "RecipeBook"
+		var level := Shop.level_of(farm)
+		var title := UiKit.label(LINES.recipes, UiTokens.STYLE_TYPE_TITLE)
+		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		body.add_child(title)
+		var lv := UiKit.label(LINES.level % level, UiTokens.STYLE_TYPE_BODY_BOLD, UiTokens.COLOR_TEXT_SECONDARY)
+		lv.name = "Level"
+		lv.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		body.add_child(lv)
+		var scroll := ScrollContainer.new()
+		scroll.name = "Scroll"
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		scroll.custom_minimum_size = Vector2(width - 40.0, 420)
+		body.add_child(scroll)
+		var list := VBoxContainer.new()
+		list.name = "List"
+		list.add_theme_constant_override(&"separation", 6)
+		list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		scroll.add_child(list)
+		var logs := Shop.recipe_logs(farm)
+		var hidden := 0
+		for id: String in r.get("recipes", {}):
+			var rec: Dictionary = r.recipes[id]
+			if int(rec.get("level", 99)) > level: continue
+			var log: Dictionary = logs.get(id, {}) if logs.get(id) is Dictionary else {}
+			if Shop.knows(r, logs, id): list.add_child(_recipe_row(id, rec, r, width - 46.0, true, log))
+			elif int(log.get("asked", 0)) > 0: list.add_child(_recipe_row(id, rec, r, width - 46.0, false, log))
+			else: hidden += 1
+		if hidden > 0:
+			var rest := UiKit.label(LINES.to_find % hidden, UiTokens.STYLE_TYPE_BODY_BOLD, UiTokens.COLOR_TEXT_SECONDARY)
+			rest.name = "ToFind"
+			rest.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			list.add_child(rest)
+		var head := UiKit.label(LINES.ingredients, UiTokens.STYLE_TYPE_HEADLINE)
+		head.name = "IngredientsTitle"
+		list.add_child(head)
+		for group in ["sauces", "toppings", "seasonings"]:
+			for id in Shop.open_of(raw, group, level): list.add_child(IngredientRow.new(str(id), r, width - 46.0, placing))
+		var close := UiCommandButton.new(LINES.close, UiCommandButton.Kind.PRIMARY)
+		close.name = "Close"
+		close.activated.connect(func(): closed.emit())
+		body.add_child(close)
+	## A recipe: known, its name and ingredients; heard of, its name, the clues said and the combinations tried.
+	func _recipe_row(id: String, rec: Dictionary, r: Dictionary, width: float, known: bool, log: Dictionary) -> PanelContainer:
+		var p := PanelContainer.new()
+		p.name = "Recipe_" + id
+		p.custom_minimum_size.x = width
+		p.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_SURFACE_SUNKEN, 14.0).with_margins(10, 6, 10, 6))
+		var v := VBoxContainer.new()
+		v.add_theme_constant_override(&"separation", 2)
+		p.add_child(v)
+		var top := HBoxContainer.new()
+		v.add_child(top)
+		var n := UiKit.label(str(rec.get("name", id)), UiTokens.STYLE_TYPE_BODY_BOLD, UiTokens.COLOR_TEXT if known else UiTokens.COLOR_TEXT_SECONDARY)
+		n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		top.add_child(n)
+		top.add_child(UiKit.label(LINES.lv % int(rec.get("level", 1)), UiTokens.STYLE_TYPE_CAPTION, UiTokens.COLOR_TEXT_SECONDARY))
+		var line := ""
+		if known:
+			line = Talk.recipe_items(r, {"kind": "named", "recipe": id})
+		else:
+			line = Talk._sentences(Talk.clue_lines(r, {"kind": "guess", "recipe": id}))
+		var what := UiKit.label(line, UiTokens.STYLE_TYPE_CAPTION, UiTokens.COLOR_TEXT_SECONDARY)
+		what.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		what.custom_minimum_size.x = width - 20.0
+		v.add_child(what)
+		if not known:
+			for t in Array(log.get("tries", [])):
+				if not t is Dictionary: continue
+				var tried := UiKit.label(LINES.tried % [", ".join(Array(t.get("items", [])).map(func(x): return Shop.item_name(str(x)))), int(t.get("right", 0))],
+					UiTokens.STYLE_TYPE_CAPTION, UiTokens.COLOR_TEXT_SECONDARY)
+				tried.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				tried.custom_minimum_size.x = width - 20.0
+				v.add_child(tried)
 		return p
 
 ## The delivery failed (S08): the broken cloud, the one line, Later and Retry.

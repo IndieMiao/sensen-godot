@@ -3,9 +3,12 @@
  * 抢同一块地：主键 (community_id, layer, parcel_id) 让并发 INSERT 只有一条成功；
  * 一人一块：player_id 上 kind='free' 的部分唯一索引。两者都用 ON CONFLICT DO NOTHING 接住，
  * 再读一次判断是哪条规则挡住的。
+ * SEN-C-752：farm_state 按块存（plots.ts）：读出时按这一行的地块拼成扁平农场（farmFor），写回时拆回按块存（saveFor，
+ * 用锁住那一行原来的 farm_state 保留别的地块）；没写过的旧格式读出来照旧。
  */
 import type pg from 'pg';
 import type { FarmOutcome, ParcelFarmState } from './farm.js';
+import { farmFor, saveFor } from './plots.js';
 import { sameParcel, type ClaimOutcome, type EnterChange, type EnterOutcome, type FarmUpdateOutcome, type OwnedParcel, type OwnerQuery, type ParcelClaim, type ParcelStore, type ReclaimedParcel } from './store.js';
 
 const rowToParcel = (r: Record<string, unknown>): OwnedParcel => ({
@@ -17,7 +20,7 @@ const rowToParcel = (r: Record<string, unknown>): OwnedParcel => ({
   player_id: r.player_id as string,
   claimed_at: Number(r.claimed_at),
   farm_version: r.farm_version as number,
-  farm: r.farm_state as ParcelFarmState,
+  farm: farmFor(r.farm_state, r.parcel_id as string),
   updated_at: Number(r.updated_at),
 });
 
@@ -37,7 +40,8 @@ export class PgParcelStore implements ParcelStore {
            claimed_at, farm_version, farm_state, updated_at)
          VALUES ($1, $2, $3, $4, 'free', $5, $6, $7, $8, 0, $9, $8)
          ON CONFLICT DO NOTHING RETURNING *`,
-        [claim.community_id, claim.layer, claim.parcel_id, playerId, claim.dataset_version, claim.center.lat, claim.center.lng, now, JSON.stringify(farm)]);
+        [claim.community_id, claim.layer, claim.parcel_id, playerId, claim.dataset_version, claim.center.lat, claim.center.lng, now,
+          JSON.stringify(saveFor(null, claim.parcel_id, farm))]);
       if (inserted.rows[0]) return { kind: 'claimed', parcel: rowToParcel(inserted.rows[0]) };
       const own = await this.mine(playerId);
       if (own) return { kind: sameParcel(own, claim) ? 'already_mine' : 'player_has_parcel', parcel: own };
@@ -57,6 +61,8 @@ export class PgParcelStore implements ParcelStore {
   /**
    * 按区域查询时另取算地图微缩模型要的几项（C-312）：数据集、已开垦格数、buildings 和旧存档的 house，
    * 不把整份存档（背包、委托板、厨房……）读出来。按编号查询不取。
+   * SEN-C-752：开垦格数和 buildings 取这一行地块的那一项（plots 里编号对上的，对不上按第一项，和 farmFor 一样）；
+   * 旧格式（没有 plots）照旧从顶层取。建筑多带的 parcel 不影响微缩模型。
    */
   async owners(communityId: string, layer: number, query: OwnerQuery) {
     const from = `FROM parcel_claims c
@@ -66,10 +72,16 @@ export class PgParcelStore implements ParcelStore {
       ? await this.pool.query(`SELECT c.parcel_id, c.player_id, u.display_name ${from} AND c.parcel_id = ANY($3::text[]) ORDER BY c.parcel_id`,
         [communityId, layer, query.ids])
       : await this.pool.query(
-        `SELECT c.parcel_id, c.player_id, u.display_name, c.dataset_version,
-           CASE WHEN jsonb_typeof(c.farm_state->'tilled') = 'array' THEN jsonb_array_length(c.farm_state->'tilled') ELSE 0 END AS tilled,
-           c.farm_state->'buildings' AS buildings, c.farm_state->'house' AS house
-         ${from} AND c.center_lng BETWEEN $3 AND $5 AND c.center_lat BETWEEN $4 AND $6 ORDER BY c.parcel_id LIMIT $7`,
+        `SELECT parcel_id, player_id, display_name, dataset_version,
+           CASE WHEN jsonb_typeof(land->'tilled') = 'array' THEN jsonb_array_length(land->'tilled') ELSE 0 END AS tilled,
+           land->'buildings' AS buildings, house
+         FROM (SELECT c.parcel_id, c.player_id, u.display_name, c.dataset_version, c.farm_state->'house' AS house,
+             CASE WHEN jsonb_typeof(c.farm_state->'plots') = 'array'
+               THEN COALESCE((SELECT x FROM jsonb_array_elements(c.farm_state->'plots') x WHERE x->>'parcel_id' = c.parcel_id LIMIT 1),
+                 c.farm_state->'plots'->0)
+               ELSE c.farm_state END AS land
+           ${from} AND c.center_lng BETWEEN $3 AND $5 AND c.center_lat BETWEEN $4 AND $6 ORDER BY c.parcel_id LIMIT $7) owned
+         ORDER BY parcel_id`,
         [communityId, layer, ...query.bbox, query.limit]);
     return r.rows.map(row => ({
       parcel_id: row.parcel_id as string, player_id: row.player_id as string, nickname: (row.display_name ?? null) as string | null,
@@ -92,12 +104,12 @@ export class PgParcelStore implements ParcelStore {
       if (!r.rows[0]) { await client.query('ROLLBACK'); return { kind: 'no_parcel' }; }
       const row = rowToParcel(r.rows[0]);
       if (row.farm_version !== baseVersion) { await client.query('ROLLBACK'); return { kind: 'version_conflict', parcel: row }; }
-      const out = apply(structuredClone(row.farm), row);
+      const out = apply(structuredClone(row.farm), structuredClone(row));
       if (!out.ok) { await client.query('ROLLBACK'); return { kind: 'rejected', index: out.index, code: out.code, detail: out.detail, parcel: row }; }
       const updated = await client.query(
         `UPDATE parcel_claims SET farm_state = $4, farm_version = farm_version + 1, updated_at = $5
          WHERE community_id = $1 AND layer = $2 AND parcel_id = $3 RETURNING *`,
-        [row.community_id, row.layer, row.parcel_id, JSON.stringify(out.state), now]);
+        [row.community_id, row.layer, row.parcel_id, JSON.stringify(saveFor(r.rows[0].farm_state, row.parcel_id, out.state)), now]);
       await client.query('COMMIT');
       return { kind: 'applied', parcel: rowToParcel(updated.rows[0]) };
     } catch (error) {
@@ -120,7 +132,7 @@ export class PgParcelStore implements ParcelStore {
       const updated = await client.query(
         `UPDATE parcel_claims SET farm_state = $4, dataset_version = $5, farm_version = farm_version + 1, updated_at = $6
          WHERE community_id = $1 AND layer = $2 AND parcel_id = $3 RETURNING *`,
-        [row.community_id, row.layer, row.parcel_id, JSON.stringify(next.farm), next.dataset_version, now]);
+        [row.community_id, row.layer, row.parcel_id, JSON.stringify(saveFor(r.rows[0].farm_state, row.parcel_id, next.farm)), next.dataset_version, now]);
       await client.query('COMMIT');
       return { kind: 'entered', granted: next.granted, parcel: rowToParcel(updated.rows[0]) };
     } catch (error) {

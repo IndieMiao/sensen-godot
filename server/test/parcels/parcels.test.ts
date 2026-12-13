@@ -20,6 +20,7 @@ import { MemoryParcelStore, type ParcelStore } from '../../src/parcels/store.js'
 import { PgParcelStore } from '../../src/parcels/pg_store.js';
 import { parcelReselectFromEnv } from '../../src/parcels/routes.js';
 import { emptyFarm, NEVER, withEconomy, type ParcelFarmState } from '../../src/parcels/farm.js';
+import { farmFor, saveFor, type FarmSave } from '../../src/parcels/plots.js';
 import { emptyBoard, settleBoard } from '../../src/parcels/requests.js';
 import { periodOf, periodStart } from '../../src/parcels/regrow.js';
 import type { StarterZones } from '../../src/parcels/starter_zone.js';
@@ -1466,7 +1467,9 @@ describe.skipIf(!DSN)('PgStore: dynamic farm parcels across processes and restar
       const results = await Promise.all(Array.from({ length: 6 }, (_, i) => command(i % 2 ? two : one, ada, read.farm_version, [{ type: 'pick_up', drop: 1 }])));
       expect(results.filter(r => r.statusCode === 200)).toHaveLength(1);
       const row = await pool!.query('SELECT farm_state FROM parcel_claims WHERE parcel_id = $1', [A.parcel_id]);
-      expect(row.rows[0].farm_state).toMatchObject({ bag: { egg: 1 }, drops: [], drop_seq: 1 });
+      // SEN-C-752: the egg went into the bag (with the player), the ground's drops and their numbering stay on the parcel.
+      expect(row.rows[0].farm_state).toMatchObject({ bag: { egg: 1 }, plots: [{ parcel_id: A.parcel_id, drops: [], drop_seq: 1 }] });
+      expect(farmFor(row.rows[0].farm_state, A.parcel_id)).toMatchObject({ bag: { egg: 1 }, drops: [], drop_seq: 1 });
     } finally { await one.close(); await two.close(); await after.end(); await other.end(); }
   });
 
@@ -1511,13 +1514,19 @@ describe.skipIf(!DSN)('PgStore: dynamic farm parcels across processes and restar
       const bag = { hoe_starter: 1, seed_carrot: 2, crop_carrot: 1, ...WATERING };
       const entered = { ...legacy, buildings, bag, coins: 0, sales: 0, gathered: {}, blueprints_claimed: {}, drops: [], drop_seq: 0, pail_water: 0,
         grants: { watering: clock, barn_corn: clock }, level: 1, board: emptyBoard(), requests_done: 0, seed_aid_day: null, kitchen: emptyKitchen(), ...regrow };
-      expect((await pool!.query('SELECT farm_state FROM parcel_claims WHERE parcel_id = $1', [A.parcel_id])).rows[0].farm_state).toEqual(entered);
+      // SEN-C-752: the first write stores the old save by parcel: everything on the ground goes to the first parcel, nothing is lost.
+      const first = (await pool!.query('SELECT farm_state FROM parcel_claims WHERE parcel_id = $1', [A.parcel_id])).rows[0].farm_state as FarmSave;
+      expect(farmFor(first, A.parcel_id)).toEqual(entered);
+      expect(first.plots).toEqual([{ parcel_id: A.parcel_id, buildings: [{ ...buildings[0], parcel: A.parcel_id }], cleared: ['1,2'], tilled: ['1,2'],
+        crops: {}, gathered: {}, drops: [], drop_seq: 0, ...regrow }]);
+      for (const key of ['buildings', 'house', 'cleared', 'tilled', 'crops', 'gathered', 'drops', 'drop_seq', 'regrow', 'idle']) expect(first).not.toHaveProperty(key);
       expect((await enter(app, ada)).json()).toMatchObject({ granted: false, gift: {}, parcel: { farm_version: 5 } });
       const sold = await command(app, ada, 5, [{ type: 'sell', item: 'crop_carrot', count: 1 }]);
       expect(sold.statusCode).toBe(200);
       const stored = (await pool!.query('SELECT farm_state FROM parcel_claims WHERE parcel_id = $1', [A.parcel_id])).rows[0].farm_state;
       // The sale settles the board first, so the save now holds the board the read showed.
-      expect(stored).toEqual({ ...entered, bag: { hoe_starter: 1, seed_carrot: 2, ...WATERING }, coins: 12, sales: 1, energy: full, board: drawn.board });
+      expect(farmFor(stored, A.parcel_id)).toEqual({ ...entered, bag: { hoe_starter: 1, seed_carrot: 2, ...WATERING }, coins: 12, sales: 1, energy: full, board: drawn.board });
+      expect(stored.plots).toEqual(first.plots);
     } finally { await app.close(); }
   });
 
@@ -1530,7 +1539,7 @@ describe.skipIf(!DSN)('PgStore: dynamic farm parcels across processes and restar
       const results = await Promise.all(Array.from({ length: 10 }, (_, i) => enterAs(i % 2 ? two : one, ada, R6)));
       expect(results.map(r => r.statusCode)).toEqual(Array(10).fill(200));
       const row = await pool!.query('SELECT dataset_version, farm_version, farm_state FROM parcel_claims WHERE parcel_id = $1', [A.parcel_id]);
-      expect(row.rows[0]).toEqual({ dataset_version: R6, farm_version: 5, farm_state: rebased(before) });
+      expect(row.rows[0]).toEqual({ dataset_version: R6, farm_version: 5, farm_state: saveFor(null, A.parcel_id, rebased(before) as unknown as ParcelFarmState) });
     } finally { await one.close(); await two.close(); await other.end(); }
   });
 

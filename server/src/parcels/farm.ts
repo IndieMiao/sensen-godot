@@ -109,6 +109,9 @@
  *
  * 老存档清档（C-751，R49，见 ops/farm_wipe.ts）：认领行留着，存档换成新档，只带回衣柜（parts_bought、outfit），另记换代号 generation
  * （v1 上追加的可选字段，从没清过的存档没有）。版本号不变。
+ * 多块地（SEN-C-752，见 plots.ts）：这里的 ParcelFarmState 是一块地的扁平农场（人身上的东西加这块地上的东西），命令都在它上面做，
+ * 客户端拿到的也是它，和以前逐字段相同。库里按块存：地上的东西（plots.ts PLOT_FIELDS）在 plots 里每块一项，每座建筑记所在地块，
+ * 其余跟人走；存储层读出时拼、写回时拆。旧格式的存档就是第一块地的扁平农场，下次写入时存成按块存。
  */
 import { energyCost, nextTickIn, settleEnergy, spendEnergy, type EnergyState } from './energy.js';
 import { boardOf, emptyBoard, requestCommand, settleBoard, type BoardState } from './requests.js';
@@ -447,7 +450,7 @@ function withBuildings(s: Partial<ParcelFarmState> & ParcelFarmState): void {
 }
 
 /** buildings 里第一栋 cottage 去掉 id 和类型，即旧存档的 house；没有为 null。 */
-function homeOf(buildings: BuildingState[]): HouseState | null {
+export function homeOf(buildings: BuildingState[]): HouseState | null {
   const home = buildings.find(b => b.type === HOME_BUILDING);
   if (!home) return null;
   const { id: _id, type: _type, ...house } = home;
