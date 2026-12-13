@@ -57,7 +57,7 @@ extends Control
 ## SEN-C-776 (final plan §9–10, R23–R31; LOCK-16 reconsidered, owner SEN-Q-1231): no first-sale coop blueprint and no
 ## priced blueprints any more. Scott gives each blueprint the farm does not keep yet free from its level (`claim_blueprint`;
 ## the cottage, well and coop come from the start): one key each, `Take Barn Blueprint`, the first one that can be taken
-## primary, one below its level grey `Farm Lv3 needed`. After Upgrade Farm a secondary `Expand Land` key opens the land
+## primary, one below its level grey `Barn Blueprint · Farm Lv3`. After Upgrade Farm a secondary `Expand Land` key opens the land
 ## sheet (land_sheet.gd), whose Expand sends `expand_land`; a step bought says `Land +30`. Copy for PM to finalise (C-45).
 ## The parcel save (store: read / send, parcel_farm_remote_store.gd or the local stand-in) is authoritative; this
 ## node draws what it answers. Coins are the parcel's own, separate from the main farm's.
@@ -98,6 +98,7 @@ const LINES := {
 	"scott_done": "What are we building today?",
 	"scott_none": "Come back later.",
 	"take_key": "Take %s",
+	"take_level": "%s · Farm Lv%d",
 	"land_added": "Land +%d",
 	"unreachable": "Could not reach your farm.",
 	# C-152, as PM finalised them on SEN-C-152#29 (C-45): the greeting's key and the toast after an upgrade.
@@ -773,11 +774,11 @@ func claimable_blueprints() -> Array:
 		if not ParcelFarm.blueprint_owned(rules, farm, id): out.append(id)
 	return out
 
-## Why a blueprint cannot be taken now, the key's second line and its tap's toast: below its level P0's `Farm Lv3
-## needed` form; "" when it can be taken. PM finalises the copy per C-45.
+## Why a blueprint cannot be taken now, the grey key's text: below its level the blueprint and the level it needs
+## (`Barn Blueprint · Farm Lv3`, copy finalised per C-776#65 / C-45); "" when it can be taken.
 func claim_gap(id: String) -> String:
 	var level := ParcelFarm.blueprint_level(ParcelFarm.rules(), id)
-	return "Farm Lv%d needed" % level if ParcelFarm.farm_level(farm) < level else ""
+	return LINES.take_level % [blueprint_name(id), level] if ParcelFarm.farm_level(farm) < level else ""
 
 ## A blueprint's key: `Take Barn Blueprint`.
 static func claim_label(id: String) -> String:

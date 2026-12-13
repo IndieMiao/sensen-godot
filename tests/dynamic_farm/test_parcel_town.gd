@@ -3,7 +3,7 @@ extends SceneTree
 ## parcel save (C-58 rules mirrored in parcel_farm.gd). Headless: portraits stay blank, the flow and saves are real.
 ## C-152: Scott upgrades the farm (Upgrade Farm → the upgrade sheet → upgrade_farm).
 ## SEN-C-776 (final plan §9–10; replaces C-181 / C-182's priced blueprints and C-58's first-sale coop blueprint): Scott gives
-## the barn's blueprint from Lv3 and the pen's from Lv5, free and once (`Take Barn Blueprint`, grey `Farm Lv3 needed` below),
+## the barn's blueprint from Lv3 and the pen's from Lv5, free and once (`Take Barn Blueprint`, grey `Barn Blueprint · Farm Lv3` below),
 ## and sells the land steps through Expand Land (the land sheet). C-264: a locked key on Scott's card is the grey bar.
 ## C-197: Jasmine's seed aid (owner SEN-Q-281): the client rules against the server's on the shared cases
 ## (fixtures/seed_aid_cases.json, also run by server/test/parcels/seed_aid.test.ts) and her greeting giving the seeds.
@@ -492,13 +492,13 @@ func _carpenter() -> void:
 	# pen's keys wait grey for Lv3 and Lv5, Upgrade Farm leads.
 	_check(town.card.line == Town.LINES.scott_done and not town.keys.has("take") and not town.keys.has("take_coop"),
 		"Lv1: nothing to take, no coop key")
-	_check(town.keys.has("take_barn") and town.keys.take_barn.label == "Take Barn Blueprint" and town.keys.take_barn.reason == "Farm Lv3 needed"
-		and town.keys.take_barn.kind == UiCommandButton.Kind.SECONDARY, "the barn's key: `Take Barn Blueprint`, grey `Farm Lv3 needed`")
-	_check(town.keys.has("take_sheep_pen") and town.keys.take_sheep_pen.reason == "Farm Lv5 needed", "the pen's key: grey `Farm Lv5 needed`")
+	_check(town.keys.has("take_barn") and town.keys.take_barn.label == "Take Barn Blueprint" and town.keys.take_barn.reason == "Barn Blueprint · Farm Lv3"
+		and town.keys.take_barn.kind == UiCommandButton.Kind.SECONDARY, "the barn's key: `Take Barn Blueprint`, grey `Barn Blueprint · Farm Lv3`")
+	_check(town.keys.has("take_sheep_pen") and town.keys.take_sheep_pen.reason == "Sheep Pen Blueprint · Farm Lv5", "the pen's key: grey `Sheep Pen Blueprint · Farm Lv5`")
 	_grey_bar(town.keys.take_barn, "the barn key below Lv3")
 	_check(town.keys.upgrade.kind == UiCommandButton.Kind.PRIMARY, "below the level Upgrade Farm is the primary key")
 	town.keys.take_barn.unavailable_pressed.emit(town.keys.take_barn.reason)
-	_check(town.toast.current_text() != "Farm Lv3 needed" and town.keys.take_barn.has_meta(&"_ui_shake"),
+	_check(town.toast.current_text() != "Barn Blueprint · Farm Lv3" and town.keys.take_barn.has_meta(&"_ui_shake"),
 		"a tap on it shakes the key; the key already says why, so no repeat toast (C-185 MS-02)")
 	var low: Dictionary = await town.claim_blueprint("barn")
 	_check(not low.ok and low.code == "CONDITION_NOT_MET" and low.get("detail", {}).get("min_level") == 3 \
