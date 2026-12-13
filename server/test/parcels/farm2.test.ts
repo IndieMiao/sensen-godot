@@ -110,7 +110,8 @@ describe('dynamic_farm.json batch 2 (SEN-C-775)', () => {
       expect(fz(bad)).toThrow(/fertilizer/);
     const gifts = (level_gifts: unknown) => () => parseParcelRules(structuredClone({ ...rules, skills: { ...rules.skills!, level_gifts } }));
     expect(gifts({ 'farming:15': { seed_artichoke: 3 } })).not.toThrow();
-    for (const bad of [{ 'baking:3': { egg: 1 } }, { 'farming:1': { egg: 1 } }, { 'farming:3': {} }, { 'farming:3': { egg: 0 } }, { farming: { egg: 1 } }])
+    for (const bad of [{ 'baking:3': { egg: 1 } }, { 'farming:1': { egg: 1 } }, { 'farming:3': {} }, { 'farming:3': { egg: 0 } }, { farming: { egg: 1 } },
+      { 'farming:3:x': { egg: 1 } }])
       expect(gifts(bad)).toThrow(/level_gifts/);
     const xp = (xp_by_level: unknown) => () => parseParcelRules(structuredClone({ ...rules, skills: { ...rules.skills!,
       fishing: { ...rules.skills!.fishing, xp_by_level } } }));

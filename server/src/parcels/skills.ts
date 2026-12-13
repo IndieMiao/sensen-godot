@@ -122,8 +122,9 @@ export function parseSkillRules(r: ParcelRules, fail: (what: string) => never): 
   if (k.level_gifts !== undefined) {
     if (!isMap(k.level_gifts)) fail('skills.level_gifts 不对');
     for (const [key, items] of Object.entries(k.level_gifts as Record<string, unknown>)) {
-      const [skill, lv] = key.split(':');
-      if (!isSkill(skill) || !/^([2-9]|[1-9]\d)$/.test(lv ?? '') || !isMap(items) || !Object.keys(items).length) fail(`skills.level_gifts.${key} 不对`);
+      const parts = key.split(':');
+      const [skill, lv] = parts;
+      if (parts.length !== 2 || !isSkill(skill) || !/^([2-9]|[1-9]\d)$/.test(lv ?? '') || !isMap(items) || !Object.keys(items).length) fail(`skills.level_gifts.${key} 不对`);
       for (const [id, n] of Object.entries(items as Record<string, unknown>)) if (!ID_RE.test(id) || !count(n, 1, 999)) fail(`skills.level_gifts.${key}.${id} 不对`);
     }
   }

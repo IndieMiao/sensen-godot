@@ -1418,7 +1418,7 @@ func send(command: Dictionary, hold_s := 0.0, announce := true) -> Dictionary:
 			if gained > 0: gains[id] = gained
 		result["gains"] = gains
 		if not announce: return result
-		var gives: bool = command.type in ["harvest", "gather", "clear_obstacle", "clear_wild"]
+		var gives: bool = command.type in ["harvest", "gather", "clear_obstacle", "clear_wild", "pick_fruit"]
 		var cost := ParcelFarm.energy_cost(rules, command)
 		var energy: int = -cost if cost > 0 else energy_value() - energy_before if command.type in ["eat", "drink_coffee"] else 0
 		# C-683: the item lines and the Energy under them, as one group clear of the guide bar.
@@ -1644,7 +1644,7 @@ func announce_energy(delta: int, from: Vector2) -> void:
 ## The key's verb for a command (the Energy card's `Sow needs 3 Energy`).
 static func _verb_of(command: Dictionary) -> String:
 	return {"clear_obstacle": "clear", "clear_wild": "clear", "till": "till", "sow": "sow", "gather": "gather", "feed": "feed",
-		"draw_water": "fill", "water": "water", "flatten": "flatten"}.get(command.get("type", ""), "")
+		"draw_water": "fill", "water": "water", "flatten": "flatten", "pick_fruit": "pick", "fertilize": "fertilize"}.get(command.get("type", ""), "")
 
 func _adopt(result: Dictionary) -> void:
 	var next := ParcelFarm.normalize(result.get("farm"))

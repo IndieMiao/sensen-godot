@@ -57,10 +57,16 @@ func _rules() -> void:
 	var raw = JSON.parse_string(JSON.stringify(RulesSource.raw()))
 	for bad: Callable in [func(r): r.skills.decay = 0, func(r): r.skills.list.erase("pizza"), func(r): r.skills.list.farming.xp[3] = 1,
 			func(r): r.skills.farming["crop_turnip"] = 1, func(r): r.skills.gather.tree = ["baking", 1],
-			func(r): r.farm_levels[0].skills = {"baking": 2}, func(r): r.farm_levels[0].items["@fishes"] = 1]:
+			func(r): r.farm_levels[0].skills = {"baking": 2}, func(r): r.farm_levels[0].items["@fishes"] = 1,
+			# SEN-C-775 (R2): level gifts as the server reads them (skills.ts).
+			func(r): r.skills.level_gifts = {"farming:1": {"egg": 1}}, func(r): r.skills.level_gifts = {"farming:3:x": {"egg": 1}},
+			func(r): r.skills.level_gifts = {"farming:3": {}}, func(r): r.skills.level_gifts = {"baking:3": {"egg": 1}}]:
 		var r = raw.duplicate(true)
 		bad.call(r)
 		_check(ParcelFarm.parse_rules(r).is_empty(), "rules: a malformed skills entry refuses the rules")
+	var gifted = raw.duplicate(true)
+	gifted.skills.level_gifts = {"farming:15": {"seed_artichoke": 3}}
+	_check(not ParcelFarm.parse_rules(gifted).is_empty(), "rules: a well-formed level gift is taken")
 
 func _decay() -> void:
 	var rules := ParcelFarm.rules()
