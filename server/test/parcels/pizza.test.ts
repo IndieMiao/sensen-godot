@@ -670,16 +670,17 @@ describe('pizza_serve: replay and cheating', () => {
     };
     expect(reason(right)).toBe('ok');
     expect(reason({ ...right, sauce: right.sauce.slice(1) })).toBe('PIZZA_INPUT:bad_grid');
-    expect(reason({ ...right, sauce: right.sauce.map(() => 3) })).toBe('PIZZA_INPUT:bad_grid');
+    // SEN-C-781：第三种酱（青酱）是 3，4 不认得。
+    expect(reason({ ...right, sauce: right.sauce.map(() => 4) })).toBe('PIZZA_INPUT:bad_grid');
     expect(reason({ ...right, cheese: right.cheese.map(() => 0.5) })).toBe('PIZZA_INPUT:bad_grid');
     // SEN-C-505：每种酱一行 36 格，0–1，同一格几种酱加起来不过 1。
     const full = Array<number>(GRID_CELLS).fill(1), bare = Array<number>(GRID_CELLS).fill(0);
-    expect(reason({ ...right, sauce_share: [full, bare] })).toBe('ok');
-    expect(reason({ ...right, sauce_share: [full] })).toBe('PIZZA_INPUT:bad_grid');
-    expect(reason({ ...right, sauce_share: [full.slice(1), bare] })).toBe('PIZZA_INPUT:bad_grid');
-    expect(reason({ ...right, sauce_share: [full.map(() => 1.2), bare] })).toBe('PIZZA_INPUT:bad_grid');
-    expect(reason({ ...right, sauce_share: [full.map(() => -0.1), bare] })).toBe('PIZZA_INPUT:bad_grid');
-    expect(reason({ ...right, sauce_share: [full.map(() => 0.6), full.map(() => 0.6)] })).toBe('PIZZA_INPUT:bad_grid');
+    expect(reason({ ...right, sauce_share: [full, bare, bare] })).toBe('ok');
+    expect(reason({ ...right, sauce_share: [full, bare] })).toBe('PIZZA_INPUT:bad_grid');
+    expect(reason({ ...right, sauce_share: [full.slice(1), bare, bare] })).toBe('PIZZA_INPUT:bad_grid');
+    expect(reason({ ...right, sauce_share: [full.map(() => 1.2), bare, bare] })).toBe('PIZZA_INPUT:bad_grid');
+    expect(reason({ ...right, sauce_share: [full.map(() => -0.1), bare, bare] })).toBe('PIZZA_INPUT:bad_grid');
+    expect(reason({ ...right, sauce_share: [full.map(() => 0.6), full.map(() => 0.6), bare] })).toBe('PIZZA_INPUT:bad_grid');
     // 老手段的黑橄榄，这位玩家（已服务 20 位，熟手段）还没开放。
     // SEN-C-753：料格只有披萨这一级开了的料（橄榄 9 级开），农场的东西和没开的料都不收。
     const low = (pz: PizzaSubmission) => {

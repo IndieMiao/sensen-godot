@@ -48,8 +48,9 @@ import { dayKey, maxEnergy, nextTickIn, settleEnergy } from './energy.js';
 import type { ParcelFarmState } from './farm.js';
 import { hash32 } from './requests.js';
 import type { ParcelRules } from './rules.js';
-import { decayOf, itemLevel, judgeKinds, knows, levelOfXp, moreClue, parseSkillRules, pickVariant, placementOf, recipeHalf, shiftSizeAt,
-  type OrderKind, type OrderMix, type Piece, type PlacementRules, type RecipeLog, type RecipeRule, type SkillRules } from './pizza_skill.js';
+import { afterOf, crustOf, decayOf, fixedCount, isLine, itemLevel, judgeKinds, knows, levelOfXp, moreClue, parseSkillRules, pickVariant,
+  placementOf, recipeHalf, shiftSizeAt, strokeMid, strokePlacement, wholeOnly, type LookRule, type OrderKind, type OrderMix, type Piece,
+  type PlacementRules, type RecipeLog, type RecipeRule, type SkillRules, type Stroke } from './pizza_skill.js';
 
 export const PIZZA_STEPS = ['toppings', 'sauce', 'cheese', 'bake', 'slices', 'box'] as const;
 export type PizzaStep = typeof PIZZA_STEPS[number];
@@ -58,7 +59,7 @@ export type TierName = typeof TIER_NAMES[number];
 export const AMOUNTS = ['few', 'normal', 'lots'] as const;
 export type Amount = typeof AMOUNTS[number];
 export type HalfKey = 'L' | 'R';
-export const MOVES = ['split', 'topping', 'amount', 'sauce', 'cheese', 'season', 'slices'] as const;
+export const MOVES = ['split', 'topping', 'amount', 'sauce', 'cheese', 'season', 'slices', 'after', 'crust'] as const;
 export type Move = typeof MOVES[number];
 
 /** 饼面格数（12 扇区 × 3 圈）、每半边几格。 */
@@ -80,6 +81,9 @@ export const SAME_CUT_DEG = 3;
 const SHAPE_ITEMS = 200;
 const SHAPE_CELLS = 64;
 const SHAPE_TURNS = 4000;
+/** SEN-C-781：拖线最多几笔、一笔最多几个点。 */
+const SHAPE_LINES = 32;
+const SHAPE_LINE_PTS = 64;
 const MAX_MS = 2 ** 31 - 1;
 
 export interface PersonalityRule {
@@ -102,6 +106,9 @@ export interface HalfOrder {
   cheese: boolean;
   toppings: Record<string, Amount>;
   season: string[];
+  /** SEN-C-781：烤后料（烤后那一步加）和芝士饼边；没有就不写。 */
+  after?: Record<string, Amount>;
+  crust?: boolean;
 }
 export interface TutorialOrder { split: boolean; halves: Record<HalfKey, HalfOrder>; slices: number }
 /** 菜名用词（GEN-002）：没有配料时叫 plain；调料、非默认的酱、没酱、没芝士是配料名前面的修饰词。 */
@@ -112,6 +119,9 @@ export interface PizzaNames {
   sauces: Record<string, string>;
   toppings: Record<string, string>;
   seasonings: Record<string, string>;
+  /** SEN-C-781：烤后料的词（接在配料后面）、芝士饼边的修饰词。 */
+  after?: Record<string, string>;
+  crust?: Record<string, string>;
 }
 export interface PizzaRules {
   min_level: number;
@@ -152,15 +162,20 @@ export interface PizzaRules {
    * 材料 → 从披萨几级起开放（SEN-C-753：每级 1 样，原来按段位）；sauces 的先后定饼面格的值（第一种 1、第二种 2……）。
    * 店里的料只在店里用，不读背包和仓库（R44）。
    */
-  ingredients: { sauces: Record<string, number>; toppings: Record<string, number>; seasonings: Record<string, number> };
+  ingredients: { sauces: Record<string, number>; toppings: Record<string, number>; seasonings: Record<string, number>;
+    /** SEN-C-781：烤后料、芝士饼边（第二批；老规则表没有）。 */
+    after?: Record<string, number>; crust?: Record<string, number> };
   /** SEN-C-753：披萨等级和经验、订单类型、食谱、特征词、摆法（pizza_skill.ts）。 */
   skill: SkillRules;
   orders: OrderMix;
   recipes: Record<string, RecipeRule>;
   traits: Record<string, string[]>;
   placement: PlacementRules;
+  /** SEN-C-781：图鉴满几道给的店面外观（客户端按会了几道显示）。 */
+  looks?: LookRule[];
   personalities: Record<string, PersonalityRule>;
-  critic: { chance: number; min_level: number; band: string; daily: number; shift: number; mult: number; difficulty: number };
+  /** hidden_level（SEN-C-781）：评论家从披萨几级起点隐藏食谱。 */
+  critic: { chance: number; min_level: number; hidden_level?: number; band: string; daily: number; shift: number; mult: number; difficulty: number };
   vague: { chance: Record<string, number>; mult: number; difficulty: number };
   twist: { chance: number; band: string; amount: Amount; difficulty: number };
   special: { weight_mult: number; bonus: number };
@@ -192,6 +207,8 @@ export interface PatienceRules {
   split_ms: number;
   /** SEN-C-753：猜单、变体单多给的耐心（拍板：+15 秒）；不写为 0。 */
   mystery_ms?: number;
+  /** SEN-C-781：每样烤后料多给的耐心（+8 秒）；不写为 0。 */
+  after_ms?: number;
   /**
    * 同一组第 2 位起，心情从 order.at 之后这么多毫秒才开始算（SEN-C-483#12：服务端记的到柜台时刻是交单后 arrival_ms，
    * 客户端还要停结果卡、等上一位离场，下一位实际晚约 3.6 秒进门）；不写为 0。只影响心情和小费，served_ms 照记原值。
@@ -395,6 +412,9 @@ export interface PizzaSubmission {
   cheese: number[];
   toppings: Piece[];
   season: Piece[];
+  /** SEN-C-781：烤后那一步加的料（点、抹的）；拖线的料（培根条、黑醋汁、芝士饼边）一笔一条。之前的客户端不交。 */
+  after?: Piece[];
+  lines?: Stroke[];
   /** SEN-C-483 之前的客户端：每次烤的 [进, 出]；新客户端交 bake。 */
   bakes: [number, number][];
   bake?: BakeRecord;
@@ -471,9 +491,10 @@ export function parsePizzaRules(r: ParcelRules, fail: (what: string) => never): 
       || !real(x.shift_deg[0], 0, 360) || !real(x.shift_deg[1], x.shift_deg[0], 360)) fail(`pizza.oven.bands.${b} 不对`);
   }
   const ing = p.ingredients;
-  if (!isMap(ing) || !isMap(ing.sauces) || !isMap(ing.toppings) || !isMap(ing.seasonings)) fail('pizza.ingredients 不对');
+  if (!isMap(ing) || !isMap(ing.sauces) || !isMap(ing.toppings) || !isMap(ing.seasonings) || (ing.after !== undefined && !isMap(ing.after))
+    || (ing.crust !== undefined && (!isMap(ing.crust) || Object.keys(ing.crust).length > 1))) fail('pizza.ingredients 不对');
   const names = new Set<string>();
-  for (const group of [ing.sauces, ing.toppings, ing.seasonings])
+  for (const group of [ing.sauces, ing.toppings, ing.seasonings, ing.after ?? {}, ing.crust ?? {}])
     for (const [id, lv] of Object.entries(group)) {
       if (!isId(id) || id === 'cheese' || names.has(id) || !count(lv, 1, 99)) fail(`pizza.ingredients.${id} 不对`);
       names.add(id);
@@ -494,7 +515,7 @@ export function parsePizzaRules(r: ParcelRules, fail: (what: string) => never): 
   if (!Object.hasOwn(p.personalities, 'regular')) fail('pizza.personalities 要有 regular（评论家用）');
   if (!Object.hasOwn(p.personalities, p.tutorial_personality)) fail('pizza.tutorial_personality 不在 personalities 里');
   const c = p.critic;
-  if (!isMap(c) || !chance(c.chance) || !count(c.min_level, 1, 99) || !band(c.band) || !count(c.daily, 0, 100) || !count(c.shift, -50, 50)
+  if (!isMap(c) || !chance(c.chance) || !count(c.min_level, 1, 99) || (c.hidden_level !== undefined && !count(c.hidden_level, 1, 99)) || !band(c.band) || !count(c.daily, 0, 100) || !count(c.shift, -50, 50)
     || !real(c.mult, 0, 10) || !count(c.difficulty, 0, 10)) fail('pizza.critic 不对');
   const v = p.vague;
   if (!isMap(v) || !isMap(v.chance) || !Object.entries(v.chance).every(([b, x]) => band(b) && chance(x)) || !real(v.mult, 0, 10)
@@ -503,7 +524,8 @@ export function parsePizzaRules(r: ParcelRules, fail: (what: string) => never): 
   if (!isMap(t) || !chance(t.chance) || !band(t.band) || !(AMOUNTS as readonly string[]).includes(t.amount) || !count(t.difficulty, 0, 10))
     fail('pizza.twist 不对');
   if (!isMap(p.special) || !real(p.special.weight_mult, 0, 100) || !count(p.special.bonus, 0, 10_000)) fail('pizza.special 不对');
-  if (!isMap(p.moves) || !MOVES.every(m => count(p.moves[m], 0, 10_000))) fail('pizza.moves 不对');
+  // SEN-C-781 的 after、crust 两种做法可以不写（为 0）。
+  if (!isMap(p.moves) || !MOVES.every(m => count(p.moves[m] ?? ((m === 'after' || m === 'crust') ? 0 : -1), 0, 10_000))) fail('pizza.moves 不对');
   if (!count(p.split_min_served, 0, 1_000_000) || !chance(p.four_slices) || !chance(p.plain_chance) || !chance(p.bare_chance))
     fail('pizza 订单生成参数不对');
   const a = p.adjust;
@@ -514,13 +536,16 @@ export function parsePizzaRules(r: ParcelRules, fail: (what: string) => never): 
   const word = (v: unknown) => typeof v === 'string' && /^[A-Za-z][A-Za-z' -]{0,39}$/.test(v);
   if (!isMap(n) || !isMap(n.sauces) || !isMap(n.toppings) || !isMap(n.seasonings) || !word(n.plain) || !word(n.no_sauce) || !word(n.no_cheese)
     || !Object.keys(ing.sauces).slice(1).every(id => word(n.sauces[id])) || !Object.keys(ing.toppings).every(id => word(n.toppings[id]))
-    || !Object.keys(ing.seasonings).every(id => word(n.seasonings[id]))) fail('pizza.names 不对');
+    || !Object.keys(ing.seasonings).every(id => word(n.seasonings[id])) || !Object.keys(ing.after ?? {}).every(id => word(n.after?.[id]))
+    || !Object.keys(ing.crust ?? {}).every(id => word(n.crust?.[id]))) fail('pizza.names 不对');
   const words = [n.plain, n.no_sauce, n.no_cheese, ...Object.keys(ing.sauces).slice(1).map(id => n.sauces[id]),
-    ...Object.keys(ing.toppings).map(id => n.toppings[id]), ...Object.keys(ing.seasonings).map(id => n.seasonings[id])];
+    ...Object.keys(ing.toppings).map(id => n.toppings[id]), ...Object.keys(ing.seasonings).map(id => n.seasonings[id]),
+    ...Object.keys(ing.after ?? {}).map(id => n.after![id]), ...Object.keys(ing.crust ?? {}).map(id => n.crust![id])];
   if (new Set(words).size !== words.length) fail('pizza.names 有重复的词');
   if (!Array.isArray(p.tutorial) || p.tutorial.length > 20) fail('pizza.tutorial 不对');
   p.tutorial.forEach((o, i) => { if (!isTutorial(p, o)) fail(`pizza.tutorial[${i}] 不对`); });
   if (pt.mystery_ms !== undefined && !count(pt.mystery_ms, 0, 600_000)) fail('pizza.patience.mystery_ms 不对');
+  if (pt.after_ms !== undefined && !count(pt.after_ms, 0, 600_000)) fail('pizza.patience.after_ms 不对');
   parseSkillRules(p, fail);
 }
 
@@ -530,7 +555,10 @@ const isHalf = (p: PizzaRules, h: unknown): h is HalfOrder => {
     && typeof x.cheese === 'boolean' && isMap(x.toppings) && Object.keys(x.toppings).length <= 8
     && Object.entries(x.toppings).every(([id, a]) => Object.hasOwn(p.ingredients.toppings, id) && (AMOUNTS as readonly string[]).includes(a as string))
     && Array.isArray(x.season) && x.season.length <= 8 && new Set(x.season).size === x.season.length
-    && x.season.every(s => typeof s === 'string' && Object.hasOwn(p.ingredients.seasonings, s));
+    && x.season.every(s => typeof s === 'string' && Object.hasOwn(p.ingredients.seasonings, s))
+    && (x.after === undefined || (isMap(x.after) && Object.keys(x.after).length <= 8 && Object.entries(x.after)
+      .every(([id, a]) => Object.hasOwn(afterOf(p), id) && (AMOUNTS as readonly string[]).includes(a as string))))
+    && (x.crust === undefined || (typeof x.crust === 'boolean' && Object.keys(crustOf(p)).length > 0));
 };
 const isTutorial = (p: PizzaRules, o: unknown): o is TutorialOrder => {
   const x = o as TutorialOrder;
@@ -549,7 +577,9 @@ const isLooseHalf = (h: unknown): h is HalfOrder => {
   const x = h as HalfOrder;
   return isMap(x) && (x.sauce === null || isId(x.sauce)) && typeof x.cheese === 'boolean' && isMap(x.toppings)
     && Object.entries(x.toppings).every(([id, a]) => isId(id) && (AMOUNTS as readonly string[]).includes(a as string))
-    && Array.isArray(x.season) && x.season.every(isId);
+    && Array.isArray(x.season) && x.season.every(isId)
+    && (x.after === undefined || (isMap(x.after) && Object.entries(x.after).every(([id, a]) => isId(id) && (AMOUNTS as readonly string[]).includes(a as string))))
+    && (x.crust === undefined || typeof x.crust === 'boolean');
 };
 const isPair = (v: unknown, a: (x: unknown) => boolean, b: (x: unknown) => boolean): boolean =>
   Array.isArray(v) && v.length === 2 && a(v[0]) && b(v[1]);
@@ -675,18 +705,24 @@ export function specialOf(rules: ParcelRules, now: number, level = 99): string {
 // ───────────────────────────── 订单生成 ─────────────────────────────
 
 const plainHalf = (sauce: string): HalfOrder => ({ sauce, cheese: true, toppings: {}, season: [] });
-const cloneHalf = (h: HalfOrder): HalfOrder => ({ sauce: h.sauce, cheese: h.cheese, toppings: { ...h.toppings }, season: [...h.season] });
+const cloneHalf = (h: HalfOrder): HalfOrder => ({ sauce: h.sauce, cheese: h.cheese, toppings: { ...h.toppings }, season: [...h.season],
+  ...(h.after && Object.keys(h.after).length ? { after: { ...h.after } } : {}), ...(h.crust ? { crust: true } : {}) });
 const sameHalf = (a: HalfOrder, b: HalfOrder): boolean => JSON.stringify(normHalf(a)) === JSON.stringify(normHalf(b));
-const normHalf = (h: HalfOrder) => ({ s: h.sauce, c: h.cheese, t: Object.entries(h.toppings).sort(), z: [...h.season].sort() });
+const normHalf = (h: HalfOrder) => ({ s: h.sauce, c: h.cheese, t: Object.entries(h.toppings).sort(), z: [...h.season].sort(),
+  ...(h.after && Object.keys(h.after).length ? { a: Object.entries(h.after).sort() } : {}), ...(h.crust ? { k: true } : {}) });
+/** SEN-C-781：一半里的料（配料、调料、烤后料、芝士饼边）。 */
+const halfItems = (p: PizzaRules, h: HalfOrder): string[] =>
+  [...Object.keys(h.toppings), ...h.season, ...Object.keys(h.after ?? {}), ...(h.crust ? Object.keys(crustOf(p)) : [])];
 
 /** 订单的难度分（方案 2.4 节）：整张的配料、份量、酱、芝士、调味只算一次，半边不同每边各算。 */
 export function orderDifficulty(p: PizzaRules, o: Pick<PizzaOrder, 'split' | 'halves' | 'slices' | 'personality' | 'critic' | 'vague' | 'twist'>): number {
   const firstSauce = Object.keys(p.ingredients.sauces)[0];
   let d = 0;
   for (const h of o.split ? [o.halves.L, o.halves.R] : [o.halves.L]) {
-    for (const a of Object.values(h.toppings)) d += 1 + (a === 'normal' ? 0 : 1);
+    for (const a of [...Object.values(h.toppings), ...Object.values(h.after ?? {})]) d += 1 + (a === 'normal' ? 0 : 1);
     if (h.sauce !== firstSauce) d += 1;
     if (!h.cheese) d += 1;
+    if (h.crust) d += 1;
     d += h.season.length;
   }
   if (o.split) d += 2;
@@ -709,7 +745,9 @@ function halfName(p: PizzaRules, h: HalfOrder): string {
   if (h.sauce === null) words.push(n.no_sauce);
   else if (h.sauce !== Object.keys(p.ingredients.sauces)[0]) words.push(n.sauces[h.sauce]);
   if (!h.cheese) words.push(n.no_cheese);
-  const tops = Object.keys(p.ingredients.toppings).filter(id => Object.hasOwn(h.toppings, id)).map(id => n.toppings[id]);
+  if (h.crust) words.push(...Object.keys(crustOf(p)).map(id => n.crust![id]));
+  const tops = [...Object.keys(p.ingredients.toppings).filter(id => Object.hasOwn(h.toppings, id)).map(id => n.toppings[id]),
+    ...Object.keys(afterOf(p)).filter(id => Object.hasOwn(h.after ?? {}, id)).map(id => n.after![id])];
   words.push(!tops.length ? n.plain : tops.length === 1 ? tops[0] : `${tops.slice(0, -1).join(', ')} & ${tops.at(-1)}`);
   return words.join(' ');
 }
@@ -742,11 +780,28 @@ export function generateOrder(rules: ParcelRules, ps: PizzaState, level: number,
       personality: p.tutorial_personality, critic: false, vague: false };
     return finish({ id, at: now, look_seed: look, ...base, asked: false, name: pizzaName(p, base), special, difficulty: orderDifficulty(p, base) });
   }
+  // SEN-C-781：hidden_level 级起评论家（每单 chance、每天 daily 位）先抽：点还没会的隐藏食谱（猜单，等级低的先点），都会了点名
+  // 一道隐藏的；没有够等级的隐藏食谱就照旧点明单。之后的明单不再另抽评论家。
+  let critic: boolean | undefined;
+  if (level >= (p.critic.hidden_level ?? 99)) {
+    const r = rng(hash32(`${seed >>> 0}:critic`));
+    critic = bandIndex(p, level) >= bandRank(p, p.critic.band) && level >= p.critic.min_level
+      && (ps.day.key === dayKey(rules, now) ? ps.day.critic : 0) < p.critic.daily && r() < p.critic.chance;
+    const hidden = Object.keys(p.recipes).filter(x => p.recipes[x].hidden && p.recipes[x].level <= level);
+    if (critic && hidden.length) {
+      const unknown = hidden.filter(x => !knows(p, ps.recipes, x));
+      const low = Math.min(...unknown.map(x => p.recipes[x].level));
+      const pool = unknown.filter(x => p.recipes[x].level === low);
+      const kind: KindPick = pool.length ? { kind: 'guess', recipe: pool[Math.floor(r() * pool.length)], retry: false }
+        : { kind: 'named', recipes: [hidden[Math.floor(r() * hidden.length)]] };
+      return finish(recipeOrder(rules, ps, level, now, seed, id, special, look, kind, true));
+    }
+  }
   let best: PizzaOrder | null = null;
   for (let attempt = 0; attempt < 8; attempt++) {
     const s = attempt ? hash32(`${seed >>> 0}:again:${attempt}`) : seed;
-    const kind = pickKind(rules, ps, level, rng(hash32(`${s >>> 0}:kind`)));
-    const o = kind.kind === 'plain' ? buildOrder(rules, ps, level, now, s, id, special, firstSauce, look)
+    const kind = critic ? { kind: 'plain' as const } : pickKind(rules, ps, level, rng(hash32(`${s >>> 0}:kind`)));
+    const o = kind.kind === 'plain' ? buildOrder(rules, ps, level, now, s, id, special, firstSauce, look, critic)
       : recipeOrder(rules, ps, level, now, s, id, special, look, kind);
     best = o;
     if (orderSig(o) !== ps.sig) break;
@@ -761,7 +816,9 @@ export function generateOrder(rules: ParcelRules, ps: PizzaState, level: number,
 export function patienceMs(p: PizzaRules, o: Pick<PizzaOrder, 'split' | 'halves' | 'twist' | 'personality' | 'kind'>): number {
   const kinds = new Set([...Object.keys(o.halves.L.toppings), ...Object.keys(o.halves.R.toppings), ...(o.twist ? [o.twist.topping] : [])]);
   const mystery = o.kind === 'guess' || o.kind === 'variant' ? p.patience.mystery_ms ?? 0 : 0;
-  const t = p.patience.base_ms + kinds.size * p.patience.per_topping_ms + (o.split ? p.patience.split_ms : 0) + mystery;
+  // SEN-C-781：每样烤后料 +after_ms（两半合起来算样数）。
+  const after = new Set([...Object.keys(o.halves.L.after ?? {}), ...Object.keys(o.halves.R.after ?? {})]).size * (p.patience.after_ms ?? 0);
+  const t = p.patience.base_ms + kinds.size * p.patience.per_topping_ms + (o.split ? p.patience.split_ms : 0) + mystery + after;
   return Math.round(t * (p.personalities[o.personality]?.patience_mult ?? 1));
 }
 
@@ -786,7 +843,7 @@ export function ovenFor(p: PizzaRules, band: number, seed: number): Oven {
 }
 
 function buildOrder(rules: ParcelRules, ps: PizzaState, level: number, now: number, seed: number, id: number, special: string,
-  firstSauce: string, look: number): PizzaOrder {
+  firstSauce: string, look: number, forceCritic?: boolean): PizzaOrder {
   const p = rules.pizza!;
   const r = rng(seed);
   const band = bandIndex(p, level);
@@ -795,11 +852,14 @@ function buildOrder(rules: ParcelRules, ps: PizzaState, level: number, now: numb
     sauces: openOf(p.ingredients.sauces, level),
     toppings: openOf(p.ingredients.toppings, level),
     seasonings: openOf(p.ingredients.seasonings, level),
+    after: openOf(afterOf(p), level),
+    crust: openOf(crustOf(p), level),
   };
-  // 特殊事件一单最多一个：评论家、含糊、改主意按这个先后抽。
+  // 特殊事件一单最多一个：评论家、含糊、改主意按这个先后抽（SEN-C-781：hidden_level 级起评论家在 generateOrder 先抽好）。
   const today = dayKey(rules, now);
   const criticToday = ps.day.key === today ? ps.day.critic : 0;
-  const critic = band >= bandRank(p, p.critic.band) && level >= p.critic.min_level && criticToday < p.critic.daily && r() < p.critic.chance;
+  const critic = forceCritic ?? (band >= bandRank(p, p.critic.band) && level >= p.critic.min_level && criticToday < p.critic.daily
+    && r() < p.critic.chance);
   const vague = !critic && r() < (p.vague.chance[p.bands[band][0]] ?? 0);
   const twisted = !critic && !vague && band >= bandRank(p, p.twist.band) && r() < p.twist.chance;
   // GEN-010：只有这一单抽中 bare_chance，才可能去掉酱或芝士。
@@ -817,22 +877,27 @@ function buildOrder(rules: ParcelRules, ps: PizzaState, level: number, now: numb
     halves: { L: plainHalf(firstSauce), R: plainHalf(firstSauce) }, slices: 6, special, difficulty: 0, kind: 'plain' };
   const diff = () => orderDifficulty(p, o) + (twisted ? p.twist.difficulty : 0);
   // SEN-C-753（拍板 2）：明单先放一样最近 recent_levels 级开的料（不让开酱、开调料的那几级无故多打折），再随机补。
-  const newest = [...open.sauces.slice(1), ...open.toppings, ...open.seasonings].filter(x => itemLevel(p, x) > level - p.skill.recent_levels);
+  const newest = [...open.sauces.slice(1), ...open.toppings, ...open.seasonings, ...open.after, ...open.crust]
+    .filter(x => itemLevel(p, x) > level - p.skill.recent_levels);
   if (newest.length) {
     const x = newest[Math.floor(r() * newest.length)];
     for (const h of [o.halves.L, o.halves.R]) {
       if (Object.hasOwn(p.ingredients.sauces, x)) h.sauce = x;
       else if (Object.hasOwn(p.ingredients.toppings, x)) h.toppings[x] = 'normal';
+      else if (Object.hasOwn(afterOf(p), x)) h.after = { ...h.after, [x]: 'normal' };
+      else if (Object.hasOwn(crustOf(p), x)) h.crust = true;
       else h.season.push(x);
     }
   }
+  /** SEN-C-781：有整张形状的料（正中、中间一堆、之字形、饼边）就不能改成半边不同。 */
+  const wholeIn = (h: HalfOrder) => halfItems(p, h).some(x => wholeOnly(p, x));
   /** 这一步改哪半边：整张时两半一起改。 */
   const halvesFor = (): HalfOrder[] => o.split ? [r() < 0.5 ? o.halves.L : o.halves.R] : [o.halves.L, o.halves.R];
   const toppingWeight = (t: string) => (t === special ? p.special.weight_mult : 1);
   const tryMove = (m: Move): boolean => {
     switch (m) {
       case 'split':
-        if (o.split || ps.served < p.split_min_served) return false;
+        if (o.split || ps.served < p.split_min_served || wholeIn(o.halves.L)) return false;
         o.split = true;
         return true;
       case 'topping': {
@@ -845,11 +910,16 @@ function buildOrder(rules: ParcelRules, ps: PizzaState, level: number, now: numb
         return true;
       }
       case 'amount': {
+        // 固定份量的料（培根条、罗勒叶……，SEN-C-781）不改份量；烤后料里按份量的（帕玛森、松露片）也改。
         const hs = halvesFor();
-        const normal = Object.keys(hs[0].toppings).filter(t => hs[0].toppings[t] === 'normal');
+        const normal = [...Object.keys(hs[0].toppings).filter(t => hs[0].toppings[t] === 'normal'),
+          ...Object.keys(hs[0].after ?? {}).filter(t => hs[0].after![t] === 'normal')].filter(t => !fixedCount(p, t));
         if (!normal.length) return false;
         const t = normal[Math.floor(r() * normal.length)], to: Amount = r() < 0.5 ? 'few' : 'lots';
-        for (const h of hs) h.toppings[t] = to;
+        for (const h of hs) {
+          if (Object.hasOwn(h.toppings, t)) h.toppings[t] = to;
+          else h.after![t] = to;
+        }
         return true;
       }
       case 'sauce': {
@@ -879,6 +949,21 @@ function buildOrder(rules: ParcelRules, ps: PizzaState, level: number, now: numb
         if (o.slices === 8 || band === 0) return false;
         o.slices = 8;
         return true;
+      case 'after': {
+        // SEN-C-781：一样烤后料（半边不同时不放整张形状的）；一半最多两样。
+        const hs = halvesFor();
+        const free = open.after.filter(x => !Object.hasOwn(hs[0].after ?? {}, x) && !(o.split && wholeOnly(p, x)));
+        if (Object.keys(hs[0].after ?? {}).length >= 2 || !free.length) return false;
+        const x = free[Math.floor(r() * free.length)];
+        for (const h of hs) h.after = { ...h.after, [x]: 'normal' };
+        return true;
+      }
+      case 'crust':
+        // 芝士饼边一整圈：只在整张单上。
+        if (o.split || !open.crust.length || o.halves.L.crust) return false;
+        o.halves.L.crust = true;
+        o.halves.R.crust = true;
+        return true;
     }
   };
   // 加到目标难度：每次挑一种加了不超过目标 +1 的做法；都加不了就停。刚改成半边不同、两边还一样时接着加（只改一边）。
@@ -887,7 +972,7 @@ function buildOrder(rules: ParcelRules, ps: PizzaState, level: number, now: numb
     const tried = new Set<Move>();
     let moved = false;
     while (!moved) {
-      const m = pickWeighted(r, MOVES.filter(x => !tried.has(x)).map(x => [x, p.moves[x]] as [Move, number]));
+      const m = pickWeighted(r, MOVES.filter(x => !tried.has(x)).map(x => [x, p.moves[x] ?? 0] as [Move, number]));
       if (!m) break;
       tried.add(m);
       const before = structuredClone(o);
@@ -900,7 +985,7 @@ function buildOrder(rules: ParcelRules, ps: PizzaState, level: number, now: numb
   // 半边不同却两边一样：收回半边不同。
   if (o.split && sameHalf(o.halves.L, o.halves.R)) o.split = false;
   // 不太水（方案 2.5）：没有配料、整张、6 块的纯芝士披萨，只在新手段按 plain_chance 留着，别的加一种配料。
-  const plain = !o.split && !Object.keys(o.halves.L.toppings).length && o.slices === 6;
+  const plain = !o.split && !halfItems(p, o.halves.L).filter(x => !o.halves.L.season.includes(x)).length && o.slices === 6;
   if (plain && !(band === 0 && r() < p.plain_chance)) {
     const t = pickWeighted(r, open.toppings.map(x => [x, toppingWeight(x)] as [string, number]))!;
     o.halves.L.toppings[t] = 'normal';
@@ -911,7 +996,8 @@ function buildOrder(rules: ParcelRules, ps: PizzaState, level: number, now: numb
   // 中途改主意（方案 2.3）：涂完酱后补一种少量配料到某半边。
   if (twisted) {
     const half: HalfKey = r() < 0.5 ? 'L' : 'R';
-    const free = open.toppings.filter(t => !Object.hasOwn(o.halves[half].toppings, t));
+    // 拖线、固定份量的料（培根条）不在改主意里加（SEN-C-781）。
+    const free = open.toppings.filter(t => !Object.hasOwn(o.halves[half].toppings, t) && !fixedCount(p, t) && !isLine(p, t));
     if (free.length) o.twist = { after: 'sauce', half, topping: free[Math.floor(r() * free.length)], amount: p.twist.amount };
   }
   o.difficulty = orderDifficulty(p, o);
@@ -938,22 +1024,26 @@ function pickKind(rules: ParcelRules, ps: PizzaState, level: number, r: () => nu
     const gap = no - retry.no;
     if (gap >= 2 || (gap === 1 && r() < 0.5)) return { kind: 'guess', recipe: retry.recipe, retry: true };
   }
-  const known = Object.keys(p.recipes).filter(id => knows(p, ps.recipes, id) && p.recipes[id].level <= level);
+  // SEN-C-781：隐藏食谱只有评论家点（generateOrder），普通顾客不点。
+  const known = Object.keys(p.recipes).filter(id => knows(p, ps.recipes, id) && p.recipes[id].level <= level && !p.recipes[id].hidden);
   const named = (): KindPick => {
     // 新解出的 new_recipes 道权重 × new_weight（拍板 13）；8 级起一部分是两道各半。
     const fresh = known.filter(id => ps.recipes[id]?.at !== undefined).sort((a, b) => ps.recipes[b].at! - ps.recipes[a].at!)
       .slice(0, mix.new_recipes);
     const weigh = (ids: string[]) => ids.map(id => [id, fresh.includes(id) ? mix.new_weight : 1] as [string, number]);
     const first = pickWeighted(r, weigh(known))!;
-    if (level >= mix.named_split_level && known.length >= 2 && r() < mix.named_split_chance)
-      return { kind: 'named', recipes: [first, pickWeighted(r, weigh(known.filter(id => id !== first)))!] };
+    // 两道各半：有整张形状的料的食谱（布拉塔、芝士饼边……，SEN-C-781）不做半边。
+    const halfable = (id: string) => !p.recipes[id].items.some(x => wholeOnly(p, x));
+    const second = known.filter(id => id !== first && halfable(id));
+    if (level >= mix.named_split_level && halfable(first) && second.length && r() < mix.named_split_chance)
+      return { kind: 'named', recipes: [first, pickWeighted(r, weigh(second))!] };
     return { kind: 'named', recipes: [first] };
   };
   const can = mystery < mix.mystery_per_shift;
   let roll = pickWeighted(r, [['plain', mix.kinds.plain], ['named', known.length ? mix.kinds.named : 0], ['mystery', can ? mix.kinds.mystery : 0]]);
   if (roll === 'mystery') {
     const open = Object.entries(p.recipes)
-      .filter(([id, x]) => x.level <= level && !knows(p, ps.recipes, id) && !(asked[id] ?? 0) && id !== retry?.recipe);
+      .filter(([id, x]) => x.level <= level && !x.hidden && !knows(p, ps.recipes, id) && !(asked[id] ?? 0) && id !== retry?.recipe);
     if (open.length) {
       const low = Math.min(...open.map(([, x]) => x.level));
       const pool = open.filter(([, x]) => x.level === low);
@@ -972,19 +1062,24 @@ function pickKind(rules: ParcelRules, ps: PizzaState, level: number, r: () => nu
   return roll === 'named' ? named() : { kind: 'plain' };
 }
 
-/** 点名单、猜单、变体单：照食谱做（份量一律普通），整张（两道各半的点名单是半边）；性格照常抽，评论家只点明单。 */
+/**
+ * 点名单、猜单、变体单：照食谱做（份量一律普通），整张（两道各半的点名单是半边）；性格照常抽。评论家点明单，hidden_level 级起
+ * 也点隐藏食谱（critic，SEN-C-781）。
+ */
 function recipeOrder(rules: ParcelRules, ps: PizzaState, level: number, now: number, seed: number, id: number, special: string,
-  look: number, k: Exclude<KindPick, { kind: 'plain' }>): PizzaOrder {
+  look: number, k: Exclude<KindPick, { kind: 'plain' }>, critic = false): PizzaOrder {
   const p = rules.pizza!;
   const r = rng(hash32(`${seed >>> 0}:recipe`));
   const band = bandIndex(p, level);
-  const personality = pickWeighted(r, Object.entries(p.personalities)
+  const picked = pickWeighted(r, Object.entries(p.personalities)
     .filter(([, x]) => x.band === undefined || band >= bandRank(p, x.band)).map(([key, x]) => [key, x.weight] as [string, number])) ?? 'regular';
+  // SEN-C-781：评论家点隐藏食谱时本身就是一种顾客，不叠性格（同明单）。
+  const personality = critic ? 'regular' : picked;
   const ids = k.kind === 'named' ? k.recipes : [k.recipe];
   const halves = k.kind === 'variant' ? [recipeHalf(p, k.recipe, k.swap)] : ids.map(x => recipeHalf(p, x));
   const split = halves.length === 2;
   const slices = band > 0 && r() < p.orders.eight_slices ? 8 : r() < p.four_slices ? 4 : 6;
-  const o: PizzaOrder = { id, at: now, look_seed: look, personality, critic: false, vague: false, asked: false, split,
+  const o: PizzaOrder = { id, at: now, look_seed: look, personality, critic, vague: false, asked: false, split,
     halves: { L: halves[0], R: cloneHalf(halves[split ? 1 : 0]) }, slices, special, difficulty: 0, kind: k.kind };
   if (split) o.recipes = [ids[0], ids[1]];
   else o.recipe = ids[0];
@@ -1007,7 +1102,7 @@ export function contentLevel(p: PizzaRules, o: PizzaOrder): number {
   if (o.kind && o.kind !== 'plain') return Math.max(...(o.recipes ?? [o.recipe!]).map(x => p.recipes[x]?.level ?? 1));
   let lv = 1;
   for (const h of [o.halves.L, o.halves.R])
-    for (const x of [...(h.sauce ? [h.sauce] : []), ...Object.keys(h.toppings), ...h.season]) lv = Math.max(lv, Math.min(99, itemLevel(p, x)));
+    for (const x of [...(h.sauce ? [h.sauce] : []), ...halfItems(p, h)]) lv = Math.max(lv, Math.min(99, itemLevel(p, x)));
   if (o.twist) lv = Math.max(lv, itemLevel(p, o.twist.topping));
   return lv;
 }
@@ -1036,19 +1131,21 @@ const legacy = (o: PizzaOrder): boolean => o.bake !== undefined;
 
 /**
  * 配料和调料一项（方案 1.4）：每半边要的各种平均分减不要的扣分，两半平均。每一颗都按实际放下的算（T-01、GEN-009）：
- * 配料按订单份量、调料按 season_amount 的颗数区间计分，不封顶也不截掉。
+ * 配料按订单份量、调料按 season_amount 的颗数区间计分，不封顶也不截掉。SEN-C-781：烤后料、拖线的料、芝士饼边也在这一项。
  */
-export function toppingScore(p: PizzaRules, o: PizzaOrder, pz: Pick<PizzaSubmission, 'toppings' | 'season'>): number {
+export function toppingScore(p: PizzaRules, o: PizzaOrder, pz: Pick<PizzaSubmission, 'toppings' | 'season' | 'after' | 'lines'>): number {
   return toppingCheck(p, o, pz).score;
 }
-/** 交上来的料带了芝士上下（第 4 个数）：老客户端不交就不判上下。 */
-const layered = (pz: Pick<PizzaSubmission, 'toppings' | 'season'>): boolean => [...pz.toppings, ...pz.season].some(a => a.length >= 4);
+type Laid = Pick<PizzaSubmission, 'toppings' | 'season' | 'after' | 'lines'>;
+/** 交上来的料带了芝士上下（第 4 个数，或拖线的 under）：老客户端不交就不判上下。 */
+const layered = (pz: Laid): boolean => [...pz.toppings, ...pz.season].some(a => a.length >= 4) || (pz.lines ?? []).some(l => l.under !== undefined);
+/** 这张披萨上有的料（点的、抹的、拖线的）。 */
+const presentOf = (pz: Laid): Set<string> =>
+  new Set([...pz.toppings, ...pz.season, ...(pz.after ?? [])].map(a => a[0]).concat((pz.lines ?? []).map(l => l.id)));
 /** 猜单、变体单交上来的料种类对不对（两半合起来）；别的单 undefined。 */
-export function mysteryCheck(p: PizzaRules, o: PizzaOrder, pz: Pick<PizzaSubmission, 'toppings' | 'season'>):
-  ReturnType<typeof judgeKinds> | undefined {
+export function mysteryCheck(p: PizzaRules, o: PizzaOrder, pz: Laid): ReturnType<typeof judgeKinds> | undefined {
   if ((o.kind !== 'guess' && o.kind !== 'variant') || !o.recipe || !p.recipes[o.recipe]) return undefined;
-  const present = new Set([...pz.toppings, ...pz.season].map(a => a[0]));
-  return judgeKinds(p, 99, o.recipe, present, o.kind === 'variant' ? o.swap : undefined);
+  return judgeKinds(p, 99, o.recipe, presentOf(pz), o.kind === 'variant' ? o.swap : undefined);
 }
 /** 一样料没摆对、错在哪（SEN-C-745 拍板 21：位置、芝士上下、数量），给结果卡。 */
 export type Wrong = [string, 'where' | 'layer' | 'count'];
@@ -1057,43 +1154,77 @@ export type Wrong = [string, 'where' | 'layer' | 'count'];
  * SEN-C-753：每样要的料的分 = 颗数分 × (1 − weight × (1 − 摆法分))（拍板 18，摆法不算明显错误）；wrong 列出没摆对的料。
  * 猜单、变体单的种类不对时按“少放了一样”判（拍板 11）：要的没放那样 0 分，多放的不另扣（只多放时补一个 0 分），算明显错误；
  * 变体单换成的那一样按实际放的算（带那个词的同一步料都对）。
+ * SEN-C-781：烤后料和配料一样按份量（固定份量的按 placement.by 的 count：每块一片的是那一半的块数）；拖线的料一笔算一份，
+ * 按中点算在哪一半；整张形状的料（正中、中间一堆、之字形、饼边）整张判一次，两半各记这个分。
  */
-export function toppingCheck(p: PizzaRules, o: PizzaOrder, pz: Pick<PizzaSubmission, 'toppings' | 'season'>):
-  { score: number; mistake: boolean; wrong: Wrong[] } {
+export function toppingCheck(p: PizzaRules, o: PizzaOrder, pz: Laid): { score: number; mistake: boolean; wrong: Wrong[] } {
   let total = 0, mistake = false;
   const guess = mysteryCheck(p, o, pz);
   const wrong = new Map<string, Wrong[1]>();
   const lay = layered(pz);
+  const points = [...pz.toppings, ...pz.season, ...(pz.after ?? [])];
+  const lines = pz.lines ?? [];
+  const crust = Object.keys(crustOf(p));
+  /** 一样料放在 half（null 整张）里的点和笔。 */
+  const marks = (id: string, half: HalfKey | null) => ({
+    pts: points.filter(a => a[0] === id && (half === null || halvesAt(a[1]).includes(half))),
+    lines: lines.filter(l => l.id === id && (half === null || halvesAt(strokeMid(l)[0]).includes(half))),
+  });
+  /** 一样料的分：颗数（笔数）× 摆法；记下摆错的。 */
+  const judge = (id: string, half: HalfKey | null, range: [number, number], legacyOne: boolean): number => {
+    const m = marks(id, half);
+    const n = m.pts.length + m.lines.length;
+    const c = legacyOne ? (n >= 1 ? 1 : 0) : countScore(n, range);
+    const pl = isLine(p, id) ? strokePlacement(p, id, m.lines, lay) : placementOf(p, id, half, m.pts, lay, o.slices);
+    if (n > 0 && c < 1) wrong.set(id, 'count');
+    else if (pl.where) wrong.set(id, wrong.get(id) ?? 'where');
+    else if (pl.layer) wrong.set(id, wrong.get(id) ?? 'layer');
+    return c * (1 - p.placement.weight * (1 - pl.score));
+  };
+  /** 要多少：固定份量的按 count（每块一片的是这一半的块数，整张是全部块数），别的按订单份量。 */
+  const rangeOf = (id: string, amount: Amount, half: HalfKey | null): [number, number] => {
+    const c = p.placement.by[id]?.count;
+    if (c === 'slices') { const k = half === null ? o.slices : o.slices / 2; return [k, k]; }
+    return c ?? p.amounts[amount];
+  };
+  const whole = new Map<string, { score: number; missing: boolean }>();
   for (const half of ['L', 'R'] as HalfKey[]) {
     const want = wanted(o, half);
     if (guess?.to && o.swap) {
-      for (const x of Object.keys(want.toppings)) if (!p.recipes[o.recipe!].items.includes(x)) delete want.toppings[x];
-      want.season = want.season.filter(x => p.recipes[o.recipe!].items.includes(x) && x !== o.swap!.from);
+      const items = p.recipes[o.recipe!].items;
+      for (const x of Object.keys(want.toppings)) if (!items.includes(x)) delete want.toppings[x];
+      for (const x of Object.keys(want.after ?? {})) if (!items.includes(x)) delete want.after![x];
+      want.season = want.season.filter(x => items.includes(x) && x !== o.swap!.from);
       if (Object.hasOwn(p.ingredients.toppings, guess.to)) want.toppings[guess.to] = 'normal';
+      else if (Object.hasOwn(afterOf(p), guess.to)) want.after = { ...want.after, [guess.to]: 'normal' };
       else want.season.push(guess.to);
     }
-    const counts = new Map<string, number>();
-    const pieces = new Map<string, Piece[]>();
-    for (const a of [...pz.toppings, ...pz.season]) if (halvesAt(a[1]).includes(half)) {
-      counts.set(a[0], (counts.get(a[0]) ?? 0) + 1);
-      pieces.set(a[0], [...(pieces.get(a[0]) ?? []), a]);
-    }
+    const asks: [string, Amount, boolean][] = [...Object.entries(want.toppings).map(([id, a]) => [id, a, false] as [string, Amount, boolean]),
+      ...want.season.map(id => [id, p.season_amount, legacy(o)] as [string, Amount, boolean]),
+      ...Object.entries(want.after ?? {}).map(([id, a]) => [id, a, false] as [string, Amount, boolean]),
+      ...(want.crust ? crust.map(id => [id, 'normal', false] as [string, Amount, boolean]) : [])];
     const scores: number[] = [];
-    const one = (id: string, range: [number, number], legacyOne: boolean) => {
-      const n = counts.get(id) ?? 0;
-      const c = legacyOne ? (n >= 1 ? 1 : 0) : countScore(n, range);
-      const pl = placementOf(p, id, half, pieces.get(id) ?? [], lay);
-      if (n > 0 && c < 1) wrong.set(id, 'count');
-      else if (pl.where) wrong.set(id, wrong.get(id) ?? 'where');
-      else if (pl.layer) wrong.set(id, wrong.get(id) ?? 'layer');
-      scores.push(c * (1 - p.placement.weight * (1 - pl.score)));
-    };
-    for (const [id, amount] of Object.entries(want.toppings)) one(id, p.amounts[amount], false);
-    for (const s of want.season) one(s, p.amounts[p.season_amount], legacy(o));
-    const missing = [...Object.keys(want.toppings), ...want.season].some(id => !counts.get(id));
+    let missing = false;
+    for (const [id, amount, legacyOne] of asks) {
+      if (wholeOnly(p, id)) {
+        if (!whole.has(id)) {
+          const m = marks(id, null);
+          whole.set(id, { score: judge(id, null, rangeOf(id, amount, null), legacyOne), missing: !m.pts.length && !m.lines.length });
+        }
+        scores.push(whole.get(id)!.score);
+        if (whole.get(id)!.missing) missing = true;
+        continue;
+      }
+      const m = marks(id, half);
+      if (!m.pts.length && !m.lines.length) missing = true;
+      scores.push(judge(id, half, rangeOf(id, amount, half), legacyOne));
+    }
     if (missing) mistake = true;
+    const counts = new Map<string, number>();
+    for (const a of points) if (halvesAt(a[1]).includes(half)) counts.set(a[0], (counts.get(a[0]) ?? 0) + 1);
+    for (const l of lines) if (halvesAt(strokeMid(l)[0]).includes(half)) counts.set(l.id, (counts.get(l.id) ?? 0) + 1);
     let penalty = 0;
-    const extras = [...counts].filter(([id]) => !Object.hasOwn(want.toppings, id) && !want.season.includes(id));
+    const extras = [...counts].filter(([id]) => !asks.some(([x]) => x === id));
     if (guess && !guess.exact) {
       mistake = true;
       if (!missing && extras.length) scores.push(0);
@@ -1339,7 +1470,13 @@ export function parsePizzaSubmission(v: unknown): PizzaSubmission | null {
   if (!isMap(v)) return null;
   const grid = (g: unknown): g is number[] => Array.isArray(g) && g.length <= SHAPE_CELLS && g.every(x => real(x, -1e6, 1e6));
   const points = (g: unknown): g is Piece[] => Array.isArray(g) && g.length <= SHAPE_ITEMS && g.every(isPoint);
-  if (!grid(v.sauce) || !grid(v.cheese) || !points(v.toppings) || (v.season !== undefined && !points(v.season))) return null;
+  if (!grid(v.sauce) || !grid(v.cheese) || !points(v.toppings) || (v.season !== undefined && !points(v.season))
+    || (v.after !== undefined && !points(v.after))) return null;
+  // SEN-C-781：拖线一笔 {id, pts: [[x, y], …], under?}。
+  const isStroke = (l: unknown): l is Stroke => isMap(l) && typeof l.id === 'string' && l.id.length <= 64 && Array.isArray(l.pts)
+    && l.pts.length >= 2 && l.pts.length <= SHAPE_LINE_PTS && l.pts.every(q => Array.isArray(q) && q.length === 2 && real(q[0], -1e6, 1e6)
+      && real(q[1], -1e6, 1e6)) && (l.under === undefined || l.under === 0 || l.under === 1);
+  if (v.lines !== undefined && !(Array.isArray(v.lines) && v.lines.length <= SHAPE_LINES && v.lines.every(isStroke))) return null;
   if (v.sauce_share !== undefined && !(Array.isArray(v.sauce_share) && v.sauce_share.length <= 16 && v.sauce_share.every(grid))) return null;
   if (v.bakes !== undefined && !(Array.isArray(v.bakes) && v.bakes.length <= 16
     && v.bakes.every(b => Array.isArray(b) && b.length === 2 && isMs(b[0]) && isMs(b[1])))) return null;
@@ -1356,6 +1493,9 @@ export function parsePizzaSubmission(v: unknown): PizzaSubmission | null {
     sauce: [...v.sauce], ...(v.sauce_share !== undefined ? { sauce_share: (v.sauce_share as number[][]).map(g => [...g]) } : {}),
     cheese: [...v.cheese], toppings: v.toppings.map(piece),
     season: ((v.season as Piece[] | undefined) ?? []).map(piece),
+    ...(v.after !== undefined ? { after: (v.after as Piece[]).map(piece) } : {}),
+    ...(v.lines !== undefined ? { lines: (v.lines as Stroke[]).map(l => ({ id: l.id, pts: l.pts.map(q => [q[0], q[1]] as [number, number]),
+      ...(l.under !== undefined ? { under: l.under } : {}) })) } : {}),
     bakes: ((v.bakes as [number, number][] | undefined) ?? []).map(b => [b[0], b[1]]),
     ...(isMap(bake) ? { bake: { in_ms: bake.in_ms as number, out_ms: bake.out_ms as number,
       turns: (bake.turns as [number, number][]).map(x => [x[0], x[1]] as [number, number]) } } : {}),
@@ -1397,13 +1537,19 @@ export function inputRefusal(p: PizzaRules, level: number, pz: PizzaSubmission, 
     || !pz.cheese.every(v => count(v, 0, 1))) return 'bad_grid';
   if (pz.sauce_share && (pz.sauce_share.length !== sauces || !pz.sauce_share.every(g => g.length === GRID_CELLS && g.every(s => real(s, 0, 1)))
     || !pz.sauce_share.reduce((sum, g) => sum.map((s, i) => s + g[i]), Array<number>(GRID_CELLS).fill(0)).every(s => s <= 1.001))) return 'bad_grid';
-  // 只收这一级开了的料（R44：农场的东西进不了披萨店，料格只有已开的）；订单自己要的（改版前的单）也收。
-  const asked = o ? [o.halves.L, o.halves.R].flatMap(h => [...Object.keys(h.toppings), ...h.season]).concat(o.twist ? [o.twist.topping] : []) : [];
-  const toppings = new Set([...openOf(p.ingredients.toppings, level), ...asked]);
-  const seasonings = new Set([...openOf(p.ingredients.seasonings, level), ...asked]);
-  if (!pz.toppings.every(([id]) => toppings.has(id)) || !pz.season.every(([id]) => seasonings.has(id))) return 'bad_topping';
-  if (pz.toppings.length > p.max_toppings || pz.season.length > p.max_season) return 'too_many';
-  if (![...pz.toppings, ...pz.season].every(([, x, y]) => x * x + y * y <= MAX_R2)) return 'off_pizza';
+  // 只收这一级开了的料（R44：农场的东西进不了披萨店，料格只有已开的）；订单自己要的（改版前的单）也收。SEN-C-781：烤后料只在
+  // after 里、拖线的料只在 lines 里（点的料不收拖线，拖线的料不收点）。
+  const asked = o ? [o.halves.L, o.halves.R].flatMap(h => halfItems(p, h)).concat(o.twist ? [o.twist.topping] : []) : [];
+  const opened = (g: Record<string, number>) => new Set([...openOf(g, level), ...asked.filter(x => Object.hasOwn(g, x))]);
+  const toppings = opened(p.ingredients.toppings), seasonings = opened(p.ingredients.seasonings), after = opened(afterOf(p));
+  const drawn = new Set([...toppings, ...after, ...opened(crustOf(p))].filter(x => isLine(p, x)));
+  const dots = (list: Piece[], ok: Set<string>) => list.every(([id]) => ok.has(id) && !isLine(p, id));
+  const lines = pz.lines ?? [];
+  if (!dots(pz.toppings, toppings) || !dots(pz.season, seasonings) || !dots(pz.after ?? [], after) || !lines.every(l => drawn.has(l.id)))
+    return 'bad_topping';
+  if (pz.toppings.length > p.max_toppings || pz.season.length > p.max_season || (pz.after ?? []).length > p.max_toppings) return 'too_many';
+  if (![...pz.toppings, ...pz.season, ...(pz.after ?? [])].every(([, x, y]) => x * x + y * y <= MAX_R2)
+    || !lines.every(l => l.pts.every(([x, y]) => x * x + y * y <= MAX_R2))) return 'off_pizza';
   // SEN-C-483：带炉况的单要交 bake（一次进出炉和转动记录）；之前的单交 bake 或旧的 bakes 都行。
   const bake = pz.bake;
   let b: [number, number][];
@@ -1478,7 +1624,8 @@ function nextCustomer(rules: ParcelRules, ps: PizzaState, level: number, now: nu
   ps.sig = orderSig(order);
   if (order.critic) today(rules, ps, now).critic += 1;
   // SEN-C-753：猜单、变体单记进这一班的名额；猜单记这道被点了几次（第 3 次起直接说料名），再点的那道不再等。
-  if (order.kind === 'guess' || order.kind === 'variant') sh.mystery = (sh.mystery ?? 0) + 1;
+  // SEN-C-781：评论家点的隐藏食谱不占这个名额。
+  if ((order.kind === 'guess' || order.kind === 'variant') && !order.critic) sh.mystery = (sh.mystery ?? 0) + 1;
   if (order.kind === 'guess' && order.recipe) {
     sh.asked = { ...(sh.asked ?? {}), [order.recipe]: (sh.asked?.[order.recipe] ?? 0) + 1 };
     const log = ps.recipes[order.recipe] ?? {};
@@ -1577,7 +1724,8 @@ function logRecipe(p: PizzaRules, ps: PizzaState, o: PizzaOrder, pz: PizzaSubmis
     }
     if (learned) { log.learned = true; log.at = now; log.made = (log.made ?? 0) + 1; log.best = better(log.best); }
     ps.recipes[o.recipe] = log;
-    if (!learned && !knows(p, ps.recipes, o.recipe) && ps.shift && !o.retry) ps.shift.retry = { recipe: o.recipe, no: o.no ?? 1 };
+    // 评论家点的隐藏食谱猜错不再点（只有评论家点它，每天最多一位）。
+    if (!learned && !knows(p, ps.recipes, o.recipe) && ps.shift && !o.retry && !o.critic) ps.shift.retry = { recipe: o.recipe, no: o.no ?? 1 };
   }
   if (o.kind === 'named') for (const id of o.recipes ?? [o.recipe!]) {
     const log = { ...(ps.recipes[id] ?? {}) };
@@ -1589,7 +1737,7 @@ function logRecipe(p: PizzaRules, ps: PizzaState, o: PizzaOrder, pz: PizzaSubmis
 
 /** 前 hint_uses 次提示的次数：这张披萨上有的每样料（酱按格、芝士、配料、调料）各算一次（SEN-C-745 5.5）。 */
 function countUses(p: PizzaRules, ps: PizzaState, pz: PizzaSubmission): void {
-  const used = new Set<string>([...pz.toppings, ...pz.season].map(a => a[0]));
+  const used = presentOf(pz);
   Object.keys(p.ingredients.sauces).forEach((id, k) => { if (pz.sauce.some(v => v === k + 1)) used.add(id); });
   if (pz.cheese.some(v => v === 1)) used.add('cheese');
   for (const id of used) if (isId(id)) ps.uses[id] = Math.min(MAX_MS, (ps.uses[id] ?? 0) + 1);
