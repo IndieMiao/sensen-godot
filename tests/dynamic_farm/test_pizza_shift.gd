@@ -1305,6 +1305,7 @@ func _run() -> void:
 	await _layout_case(Vector2(400, 640), "a tablet")
 	await _layout_case(Vector2(400, 600), "a tablet less its bars")
 	await _tray_cases()
+	await _second_batch_case()
 	_sounds()
 	_clean()
 	DirAccess.remove_absolute(DIR)
@@ -1620,6 +1621,96 @@ func _tray_cases() -> void:
 	await _frames(2)
 	_clean()
 	await _expired_last_case()
+
+## SEN-C-781: a level-20 shift: the trays before the oven in two tabs; the first pick of a new ingredient shows its gesture;
+## a bacon strip and the cheese crust drawn (one stroke a piece); after the oven its own step with only its trays, basil
+## a tap a leaf and parmesan scattered by a drag, the baked toppings staying put; Slice from there; the hand-over sends
+## what went on after the oven and the strokes apart.
+func _second_batch_case() -> void:
+	next_order = {"look_seed": 31, "personality": "regular", "critic": false, "vague": false, "asked": false, "split": false, "kind": "plain",
+		"halves": {"L": {"sauce": "tomato", "cheese": true, "toppings": {"bacon": "normal"}, "season": [], "after": {"basil": "normal"}},
+			"R": {"sauce": "tomato", "cheese": true, "toppings": {"bacon": "normal"}, "season": [], "after": {"basil": "normal"}}},
+		"slices": 6, "special": "corn", "difficulty": 4, "name": "Bacon & Basil"}
+	var store := FakeStore.new(self)
+	store.farm.pizza.level = 20
+	store.farm.pizza.xp = 2845
+	var page := await _open(store)
+	page.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	page.size = Vector2(360, 800)
+	await _frames(2)
+	await _to_bench(page)
+	_check(page.step_list() == ["order", "top", "bake", "dress", "cut", "box", "serve"], "from level 11 a step after the oven, before the cutter")
+	var shown: Array = page._trays.get_children().map(func(t): return t.id)
+	_check(is_instance_valid(page._tabs) and shown == ["tomato", "cream", "pesto", "mozzarella", "cheese_crust", "chili", "herbs"],
+		"17 trays before the oven: two tabs, the base, the crust and the sprinkles first")
+	page._tabs.get_child(1).pressed.emit()
+	await _frames(2)
+	shown = page._trays.get_children().map(func(t): return t.id)
+	_check(shown.size() == 10 and shown.has("bacon") and shown.has("shrimp") and page._tabs.at == 1, "the toppings' tab: the ten toppings")
+	page.pick_tool("topping", "bacon")
+	await _frames(1)
+	_check(is_instance_valid(page.demo) and page.demo.kind == "line", "bacon taken up the first time: its gesture shown, a line drawn")
+	for y in [0.35, -0.35]:
+		for x0 in [-0.85, 0.15]:
+			page.bench_press(_at(page, x0, y))
+			for k in 8: page.bench_drag(_at(page, x0 + 0.09 * (k + 1), y))
+			page.bench_release(_at(page, x0 + 0.72, y))
+	_check(page.work.strokes().size() == 4 and page.work.points("top").is_empty(), "four bacon strips drawn, two a half: strokes, not pieces")
+	_tap(page, 0.3, 0.6)
+	_check(page.work.strokes().size() == 4, "a tap with bacon in hand draws nothing")
+	page._tabs.get_child(0).pressed.emit()
+	await _frames(2)
+	page.pick_tool("crust", "cheese_crust")
+	var ring: Array = []
+	for k in 36: ring.append(Vector2.from_angle(deg_to_rad(k * 10.0)) * 0.96)
+	page.bench_press(_at(page, ring[0].x, ring[0].y))
+	for q: Vector2 in ring: page.bench_drag(_at(page, q.x, q.y))
+	page.bench_release(_at(page, ring[-1].x, ring[-1].y))
+	_check(page.work.strokes().size() == 5 and page.work.strokes()[4].id == "cheese_crust", "the crust drawn round the rim, one stroke")
+	page.pick_tool("sauce", "tomato")
+	_brush(page, "")
+	page._tool_pressed("bake")
+	await _frames(2)
+	page.push_in()
+	await _frames(2)
+	ms += 9000
+	await _frames(2)
+	page.pull_out()
+	await _wait(0.8)
+	await _frames(2)
+	shown = page._trays.get_children().map(func(t): return t.id)
+	_check(page.step == "dress" and page._station_name == "cut" and shown == ["basil", "parmesan", "arugula", "burrata", "balsamic", "truffle"]
+		and not is_instance_valid(page._tabs) and page.tools.has("slice"), "out of the oven: the step after it, only its trays, Slice on")
+	page.pick_tool("after", "basil")
+	for k in 6:
+		var a := deg_to_rad(120.0 + 60.0 * k)
+		_tap(page, cos(a) * 0.6, sin(a) * 0.6)
+	page.pick_tool("after", "parmesan")
+	page.bench_press(_at(page, -0.6, 0.1))
+	for k in 24: page.bench_drag(_at(page, -0.6 + 0.05 * (k + 1), 0.1))
+	page.bench_release(_at(page, 0.6, 0.1))
+	var after: Array = page.work.points("after", false)
+	var shavings := after.filter(func(p): return p[0] == "parmesan").size()
+	_check(after.filter(func(p): return p[0] == "basil").size() == 6 and shavings >= 6 and shavings <= 9,
+		"basil a tap a leaf; parmesan a drag scattering a few shavings (%d)" % shavings)
+	page.tool = {}
+	var strips: Array = page.work.strokes()
+	var strip: Dictionary = page.work.pieces.filter(func(p): return p.id == "bacon")[0]
+	page.bench_press(_at(page, float(strip.x), float(strip.y)))
+	page.bench_drag(_at(page, 0.0, -0.8))
+	page.bench_release(_at(page, 0.0, -0.8))
+	_check(page.work.strokes() == strips, "after the oven the baked bacon is not moved")
+	await _cut_and_box(page, [90, 30, 150])
+	ms += 20000
+	await _hand_over(page)
+	await _until(func(): return not store.served.is_empty())
+	var sent: Dictionary = store.served.back() if not store.served.is_empty() else {}
+	_check(Array(sent.get("lines", [])).map(func(l): return l.id) == ["bacon", "bacon", "bacon", "bacon", "cheese_crust"]
+		and Array(sent.get("after", [])).size() == 6 + shavings and Array(sent.get("toppings", [])).is_empty(),
+		"the hand-over sends the strokes and what went on after the oven apart from the toppings")
+	page.queue_free()
+	await _frames(2)
+	_clean()
 
 ## S (C-499, S9⑤): the last of a shift ran out while away before anything was made for them (no pizza kept here): the
 ## page comes back to Customer left, then the summary with them in it, as when a pizza was kept.

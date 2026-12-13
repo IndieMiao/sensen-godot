@@ -616,6 +616,101 @@ class Trail extends Control:
 		draw_circle(ends[0], 3.0, tint)
 		draw_circle(ends[1], 3.0, tint)
 
+## SEN-C-781 (C-748 final §13: the trays before the oven in two tabs): the two tab keys over the trays, the one shown lit.
+## `changed(at)` when the other is tapped.
+class TrayTabs extends HBoxContainer:
+	signal changed(at: int)
+	var at := 0: set = set_at
+	var _keys: Array[Control] = []
+	func _init(names: Array) -> void:
+		name = "TrayTabs"
+		add_theme_constant_override(&"separation", 6)
+		alignment = BoxContainer.ALIGNMENT_CENTER
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		for i in names.size():
+			var key := TrayTab.new(str(names[i]))
+			key.name = "Tab%d" % i
+			key.pressed.connect(_tapped.bind(i))
+			add_child(key)
+			_keys.append(key)
+		set_at(0)
+	func _tapped(k: int) -> void:
+		if at == k: return
+		at = k
+		changed.emit(k)
+	func set_at(v: int) -> void:
+		at = v
+		for i in _keys.size(): (_keys[i] as TrayTab).on = i == v
+
+## One of TrayTabs' keys: its name in a pill, lit when it is the tab shown.
+class TrayTab extends Control:
+	signal pressed
+	const H := 26.0
+	var on := false: set = set_on
+	var _label: Label
+	func _init(text: String) -> void:
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		_label = UiKit.label(text, UiTokens.STYLE_TYPE_CAPTION, UiTokens.COLOR_TEXT_ON_DARK)
+		_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(_label)
+		custom_minimum_size = Vector2(_label.get_combined_minimum_size().x + 24.0, H)
+	func set_on(v: bool) -> void: on = v; queue_redraw()
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_RESIZED and _label != null: _label.size = size
+	func _draw() -> void:
+		draw_style_box(UiStyleBox.make(UiPalette.primary() if on else UiTokens.COLOR_GLASS_FILL_STRONG, H * 0.5), Rect2(Vector2.ZERO, size))
+	func _gui_input(e: InputEvent) -> void:
+		if e.device == InputEvent.DEVICE_ID_EMULATION: return   # SEN-C-673: a finger comes twice (its emulated mouse too)
+		if ((e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch) and not e.pressed:
+			pressed.emit()
+			accept_event()
+
+## SEN-C-781 (C-748 final §13: the first time an ingredient is taken up, its gesture shown once): a finger going through it
+## over the pizza twice, then gone. `kind` dot (a tap at each point), spread (rubbing over the points) or line (drawing
+## along them); `points` on the screen. No words.
+class Demo extends Control:
+	const RUN_S := 1.3
+	const RUNS := 2
+	var kind := "dot"
+	var points := PackedVector2Array()
+	var _t := 0.0
+	func _init() -> void:
+		name = "GestureDemo"
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	func _process(dt: float) -> void:
+		_t += dt
+		if _t >= RUN_S * RUNS:
+			queue_free()
+			return
+		queue_redraw()
+	## Where the finger is (0 → 1 along the points) and the share of the run gone by.
+	func _along(u: float) -> Vector2:
+		if points.size() == 1: return points[0]
+		var f := clampf(u, 0.0, 1.0) * (points.size() - 1)
+		var i := mini(int(f), points.size() - 2)
+		return points[i].lerp(points[i + 1], f - i)
+	func _draw() -> void:
+		if points.is_empty(): return
+		var u := fmod(_t, RUN_S) / RUN_S
+		var ink := Color(1, 1, 1, 0.9)
+		var at := _along(u)
+		match kind:
+			"dot":
+				var k := mini(int(u * points.size()), points.size() - 1)
+				at = points[k]
+				var pulse := fmod(u * points.size(), 1.0)
+				draw_arc(at, 10.0 + 18.0 * pulse, 0.0, TAU, 32, Color(ink, 1.0 - pulse), 3.0, true)
+			_:
+				var trail := PackedVector2Array()
+				for s in 24: trail.append(_along(u * s / 23.0))
+				if trail.size() >= 2: draw_polyline(trail, Color(ink, 0.6), 5.0 if kind == "line" else 3.0, true)
+		draw_circle(at + Vector2(3, 4), 15.0, Color(0, 0, 0, 0.25))
+		draw_circle(at, 15.0, ink)
+		draw_arc(at, 15.0, 0.0, TAU, 32, Color(0, 0, 0, 0.35), 2.0, true)
+
 ## The offline mark beside the Energy capsule (P-H5): glass disc, the cloud with its line through. No words.
 class Offline extends Control:
 	func _init() -> void:

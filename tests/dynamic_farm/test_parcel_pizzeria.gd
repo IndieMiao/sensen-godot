@@ -119,6 +119,17 @@ func _run() -> void:
 		_check(router.opened == ([room.WORK_SCENE] if ResourceLoader.exists(room.WORK_SCENE) else []),
 			"the shift page opens over the room once SEN-C-439 has made it (%s)" % [router.opened])
 	_check(_no_p0_runtime(), "no P0 runtime, session or online room was started")
+	# SEN-C-781: no shop look on a save with only the two recipes known from the start; earned ones stand in the room as
+	# placeholders, taken away when no longer earned.
+	var looks: Node = room.art.get_node_or_null("Looks")
+	_check(looks == null or looks.get_child_count() == 0, "a new save: no shop looks in the room")
+	room.place_looks(["neon_sign", "patio"])
+	looks = room.art.get_node_or_null("Looks")
+	_check(looks != null and looks.has_node("neon_sign") and looks.has_node("patio") and looks.get_node("patio").get_child_count() == 2,
+		"the neon sign and the patio's two seats stand in the room")
+	room.place_looks(["neon_sign"])
+	await process_frame
+	_check(looks.get_child_count() == 1 and looks.has_node("neon_sign"), "a look no longer earned is taken away")
 	# The door: walking out pops the room.
 	var left := [false]
 	room.left.connect(func(): left[0] = true)
