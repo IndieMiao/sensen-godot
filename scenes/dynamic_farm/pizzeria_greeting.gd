@@ -4,12 +4,18 @@ extends Control
 ## the look SEN-C-436 gave him (P0KeeperPortraits `npc:north_beach_pizzaiolo`); its one primary key is `Work`, not
 ## `Trade` (the card room's dealer `Play` is the precedent); no counter drawer and so no keeper bar.
 ## `Work` closes the card and asks the room to start the shift (`work_requested`): the portrait pizza page is SEN-C-439's.
+## SEN-C-774 (LOCK-16 复议, the owner's SEN-Q-1231; plan SEN-C-748 R45): under Work, one secondary key for the
+## 3-customer short shift (the rules' `pizza.short_shift`, 24 Energy; none without it). It closes the card and asks the
+## room for the shift as Work does, but short (`short_requested`): the page opens with its counter's Open shop at the
+## short shift's Energy. Work, its line and the card are unchanged.
 ## Nothing here reads or writes the parcel save (the order and its Energy are the page's, through the server).
 ## The room (parcel_pizzeria.gd) holds it as parcel_outpost holds parcel_town.gd: `who`, `farm`, `step_back()`, `close()`.
 signal closed
 signal work_requested
+signal short_requested
 
 const Portraits = preload("res://modules/p0/p0_keeper_portraits.gd")
+const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
 const WHO := "pizzaiolo"
 ## SEN-C-436's look (assets/p0/outpost_npcs.json), the rig in the room and the portrait alike.
 const LOOK := "npc:north_beach_pizzaiolo"
@@ -20,6 +26,8 @@ const ROLE := "Pizzaiolo"
 const LINES := {
 	"hello": "Ciao! Oven's hot. Ready to work?",
 	"work": "Work",
+	# SEN-C-774: the short shift's key (draft until PM's C-45 final on SEN-C-774).
+	"short": "Short shift",
 }
 
 var who := WHO
@@ -61,11 +69,23 @@ func _greet() -> void:
 	work.activated.connect(_work)
 	card.content.add_child(work)
 	keys.work = work
+	if Shop.short_shift(Shop.rules()).is_empty(): return
+	var short := UiCommandButton.new(LINES.short, UiCommandButton.Kind.SECONDARY)
+	short.name = "ShortShift"
+	short.activated.connect(_short)
+	card.content.add_child(short)
+	keys.short = short
 
 ## Work: the card closes and the room starts the shift (SEN-C-439's page).
 func _work() -> void:
 	if is_queued_for_deletion(): return
 	work_requested.emit()
+	close()
+
+## Short shift (SEN-C-774): the card closes and the room starts a short shift's page.
+func _short() -> void:
+	if is_queued_for_deletion(): return
+	short_requested.emit()
 	close()
 
 func _on_layer_closed(layer: int, _content: Control) -> void:

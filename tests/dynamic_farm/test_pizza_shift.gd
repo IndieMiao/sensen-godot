@@ -103,6 +103,8 @@ class FakeStore extends RefCounted:
 	var served: Array = []
 	## Every pizza_talk taken (SEN-C-504); a server from before it refuses any batch with one as SCHEMA (no save).
 	var talks: Array = []
+	## Every pizza_open taken (SEN-C-774: with or without `short`).
+	var opens: Array = []
 	var old_server := false
 	func _init(test: Object) -> void:
 		t = test
@@ -149,10 +151,15 @@ class FakeStore extends RefCounted:
 			"pizza_open":
 				if p.shift != null: return "SHIFT_OPEN"
 				if p.order != null: return "ORDER_OPEN"
-				if int(e.value) < 40: return "NO_ENERGY"
-				e.value = int(e.value) - 40
+				# SEN-C-774: `short` opens the 3-customer short shift for 24 (the rules' short_shift, as the server reads it).
+				var short: bool = c.get("short", false) == true
+				var cost := 24 if short else 40
+				if int(e.value) < cost: return "NO_ENERGY"
+				e.value = int(e.value) - cost
 				p.shifts = int(p.shifts) + 1
-				p.shift = {"id": p.shifts, "opened_at": _now(), "size": 5, "results": []}
+				p.shift = {"id": p.shifts, "opened_at": _now(), "size": 3 if short else 5, "results": []}
+				if short: p.shift.short = true
+				opens.append(c.duplicate())
 				_next(_now())
 				calls += 1
 			"pizza_serve":
@@ -262,9 +269,9 @@ func _until(cond: Callable, seconds := 8.0) -> bool:
 	while not cond.call() and Time.get_ticks_msec() < end: await process_frame
 	return cond.call()
 
-func _open(store: FakeStore) -> Control:
+func _open(store: FakeStore, short := false) -> Control:
 	var page: Control = (load(SCENE) as PackedScene).instantiate()
-	page.setup({"store": store, "parcel_id": PARCEL})
+	page.setup({"store": store, "parcel_id": PARCEL, "short": true} if short else {"store": store, "parcel_id": PARCEL})
 	page.clock = func() -> int: return ms - T0 + 100000
 	page.snapshot_dir = DIR
 	page.result_hold_s = 0.3
@@ -1300,6 +1307,7 @@ func _run() -> void:
 	await _refusal_case()
 	await _expired_hand_over_case()
 	await _old_server_case()
+	await _short_shift_case()
 	await _walk_case()
 	await _layout_case(Vector2(360, 800), "a phone")
 	await _layout_case(Vector2(400, 640), "a tablet")
@@ -1448,6 +1456,50 @@ func _old_server_case() -> void:
 	await _frames(4)
 	_check(store.served.size() == 1 and page.step == "result" and store.log.slice(-1) == ["pizza_serve"],
 		"SEN-C-504, a server without pizza_talk: the hand-over goes without it and is paid")
+	page.queue_free()
+	await _frames(2)
+	_clean()
+
+## SEN-C-774 (LOCK-16 复议 SEN-Q-1231, R45): the page opened from the greeting's Short shift key: the counter's Open shop
+## at the short shift's 24 Energy; short of it the same Energy card (LOCK-09) and nothing sent; with it one pizza_open with
+## `short`, 24 taken, three customers and the summary after the third. From Work (no `short`) it stays 40 for five.
+func _short_shift_case() -> void:
+	_clean()
+	var store := FakeStore.new(self)
+	var page := await _open(store, true)
+	_check(page.short_open() and page.tools.open.cost == 24 and page.tools.open.text == "Open shop" and page.energy_chip.next_cost == 24,
+		"SEN-C-774: from Short shift, Open shop and the Energy capsule show the short shift's 24")
+	store.farm.energy.value = 23
+	await page.read_farm()
+	await page.open_shop()
+	await _frames(2)
+	var card := _find(page, "EnergyCard")
+	_check(card != null and store.opens.is_empty() and store.log.count("pizza_open") == 0,
+		"SEN-C-774: 23 Energy, short of 24: the same Energy card (LOCK-09), nothing sent")
+	page.close_modal()
+	store.farm.energy.value = 30
+	await page.read_farm()
+	await page.open_shop()
+	_check(store.opens == [{"type": "pizza_open", "short": true}] and page.energy_now().value == 6
+		and int(Shop.shift_of(page.farm).size) == 3 and Shop.shift_of(page.farm).get("short", false) == true and int(page.order.no) == 1,
+		"SEN-C-774: 30 Energy: one pizza_open with short, 24 taken (6 left), a shift of 3, its #1")
+	await _until(func(): return page.step == "order" and page.talk != null)
+	page.queue_free()
+	await _frames(2)
+	# The three customers let go on the server: the summary of 3 on the next visit.
+	var p: Dictionary = store.farm.pizza
+	for k in 2: p.shift.results.append({"no": k + 1, "order_id": 200 + k, "result": "dropped"})
+	p.order.no = 3
+	store._after("dropped", 0)
+	_check(p.shift == null and int(p.last_shift.size) == 3 and Array(p.last_shift.results).size() == 3, "SEN-C-774: the third closes the short shift")
+	# From Work (no short) the same page stays 40 for five.
+	_clean()
+	store = FakeStore.new(self)
+	page = await _open(store)
+	_check(not page.short_open() and page.tools.open.cost == 40, "SEN-C-774: from Work, Open shop stays 40")
+	await page.open_shop()
+	_check(store.opens == [{"type": "pizza_open"}] and page.energy_now().value == 60 and int(Shop.shift_of(page.farm).size) == 5,
+		"SEN-C-774: from Work, one plain pizza_open: 40 taken, five customers")
 	page.queue_free()
 	await _frames(2)
 	_clean()

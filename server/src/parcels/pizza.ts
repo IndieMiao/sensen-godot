@@ -17,7 +17,10 @@
  *   耐心 = 105 秒 + 每种配料 6 秒 + 半边 10 秒，急性子 × 0.7、小费 × 1.5 向上取整，不再扣总分；时间只影响小费。
  *
  * 命令（都走 POST /v1/parcels/mine/commands，整批原子、base_version 防重放）：
- *   pizza_open               结算体力，扣 open_energy，开一组（pizza.shift），第 1 位顾客写进 pizza.order。
+ *   pizza_open {short?}      结算体力，扣 open_energy，开一组（pizza.shift），第 1 位顾客写进 pizza.order。
+ *                            SEN-C-774（LOCK-16 复议 SEN-Q-1231，方案最终版 SEN-C-748 R45）：short: true 开短班，按 short_shift
+ *                            扣 energy（24）、来 size（3）位顾客（第一次进店、10 级起也是 3 位），猜单和变体单最多 mystery_per_shift（1）张；
+ *                            每单的金币、小费、经验和整班一样按单算。规则表没有 short_shift 时 short 开班是 NO_SHORT_SHIFT。
  *                            已开着一组（SHIFT_OPEN）、还有改版前的单（ORDER_OPEN）都不能再开。
  *   pizza_close {shift_id}   确认退出：当前单和剩下的顾客作废，体力不退，已交的单照常；写收店汇总 pizza.last_shift。
  *   pizza_ask   {order_id}   含糊订单点了 What?：记 asked，之后不再有含糊倍率。不花体力。
@@ -113,11 +116,14 @@ export interface PizzaNames {
   toppings: Record<string, string>;
   seasonings: Record<string, string>;
 }
+export interface ShortShiftRules { size: number; energy: number; mystery_per_shift: number }
 export interface PizzaRules {
   min_level: number;
   /** SEN-C-478：开店一次扣几点体力、一组几位顾客、交单或放走后过多久下一位到柜台。 */
   open_energy: number;
   shift_size: number;
+  /** SEN-C-774（R45）：3 人短班扣几点体力、几位顾客、最多几张猜单和变体单；没有这一项就没有短班。 */
+  short_shift?: ShortShiftRules;
   arrival_ms: number;
   order_ttl_ms: number;
   bake_ms: number;
@@ -342,6 +348,8 @@ export interface ShiftEntry {
 export interface PizzaShift {
   id: number; opened_at: number; size: number; results: ShiftEntry[];
   level?: number; xp?: number; mystery?: number; asked?: Record<string, number>; retry?: { recipe: string; no: number };
+  /** SEN-C-774：3 人短班（扣 short_shift.energy）。 */
+  short?: true;
 }
 /** 收店汇总：done 五位做完，closed 确认退出，expired 订单放过期。金币含小费。 */
 export interface ShiftSummary {
@@ -358,6 +366,8 @@ export interface ShiftSummary {
   level_from?: number;
   level?: number;
   learned?: string[];
+  /** SEN-C-774：这一班是 3 人短班。 */
+  short?: true;
 }
 export interface PizzaState {
   /** 上一位顾客的单号；新单取它 + 1。 */
@@ -403,7 +413,7 @@ export interface PizzaSubmission {
   t: { topped: number; served: number; sliced?: number; boxed?: number };
 }
 export type PizzaCommand =
-  | { type: 'pizza_open' }
+  | { type: 'pizza_open'; short?: boolean }
   | { type: 'pizza_close'; shift_id: number }
   | { type: 'pizza_ask' | 'pizza_drop'; order_id: number }
   | { type: 'pizza_talk'; order_id: number; at_ms: number; first_ms?: number }
@@ -439,6 +449,9 @@ export function parsePizzaRules(r: ParcelRules, fail: (what: string) => never): 
   if (p.wrong_slices_tier !== undefined && !(TIER_NAMES as readonly string[]).includes(p.wrong_slices_tier)) fail('pizza.wrong_slices_tier 不对');
   if (p.mistake_tier !== undefined && !(TIER_NAMES as readonly string[]).includes(p.mistake_tier)) fail('pizza.mistake_tier 不对');
   if (!isMap(p.energy_back) || !chance(p.energy_back.chance) || !count(p.energy_back.amount, 0, 1000)) fail('pizza.energy_back 不对');
+  const ss = p.short_shift;
+  if (ss !== undefined && (!isMap(ss) || !count(ss.size, 1, 50) || !count(ss.energy, 0, 1000) || !count(ss.mystery_per_shift, 0, 50)))
+    fail('pizza.short_shift 不对');
   if (!isMap(p.amounts) || !AMOUNTS.every(a => Array.isArray(p.amounts[a]) && p.amounts[a].length === 2
     && count(p.amounts[a][0], 1, 60) && count(p.amounts[a][1], p.amounts[a][0], 60))) fail('pizza.amounts 不对');
   if (!(AMOUNTS as readonly string[]).includes(p.season_amount)) fail('pizza.season_amount 不对');
@@ -590,7 +603,8 @@ const isShift = (v: unknown): v is PizzaShift => {
     && x.results.length < x.size && x.results.every(isEntry) && (x.level === undefined || count(x.level, 1, 99))
     && (x.xp === undefined || real(x.xp, 0, 1e9)) && (x.mystery === undefined || count(x.mystery, 0, 50))
     && (x.asked === undefined || (isMap(x.asked) && Object.entries(x.asked).every(([k, n]) => isId(k) && count(n, 0, 50))))
-    && (x.retry === undefined || (isMap(x.retry) && isId(x.retry.recipe) && count(x.retry.no, 1, 50)));
+    && (x.retry === undefined || (isMap(x.retry) && isId(x.retry.recipe) && count(x.retry.no, 1, 50)))
+    && (x.short === undefined || x.short === true);
 };
 const isLog = (v: unknown): v is RecipeLog => {
   const x = v as RecipeLog;
@@ -933,8 +947,10 @@ type KindPick =
 function pickKind(rules: ParcelRules, ps: PizzaState, level: number, r: () => number): KindPick {
   const p = rules.pizza!, mix = p.orders, sh = ps.shift;
   const mystery = sh?.mystery ?? 0, asked = sh?.asked ?? {}, retry = sh?.retry;
+  // SEN-C-774：短班最多 short_shift.mystery_per_shift 张（方案最终版第 13 节“短班 1 张”）。
+  const cap = sh?.short && p.short_shift ? p.short_shift.mystery_per_shift : mix.mystery_per_shift;
   const no = (sh?.results.length ?? 0) + 1;
-  if (retry && mystery < mix.mystery_per_shift && !knows(p, ps.recipes, retry.recipe) && (asked[retry.recipe] ?? 0) < 2) {
+  if (retry && mystery < cap && !knows(p, ps.recipes, retry.recipe) && (asked[retry.recipe] ?? 0) < 2) {
     const gap = no - retry.no;
     if (gap >= 2 || (gap === 1 && r() < 0.5)) return { kind: 'guess', recipe: retry.recipe, retry: true };
   }
@@ -949,7 +965,7 @@ function pickKind(rules: ParcelRules, ps: PizzaState, level: number, r: () => nu
       return { kind: 'named', recipes: [first, pickWeighted(r, weigh(known.filter(id => id !== first)))!] };
     return { kind: 'named', recipes: [first] };
   };
-  const can = mystery < mix.mystery_per_shift;
+  const can = mystery < cap;
   let roll = pickWeighted(r, [['plain', mix.kinds.plain], ['named', known.length ? mix.kinds.named : 0], ['mystery', can ? mix.kinds.mystery : 0]]);
   if (roll === 'mystery') {
     const open = Object.entries(p.recipes)
@@ -1369,7 +1385,8 @@ export function parsePizzaSubmission(v: unknown): PizzaSubmission | null {
 export function parsePizzaCommand(c: Record<string, unknown>): PizzaCommand | null | undefined {
   switch (c.type) {
     case 'pizza_open':
-      return { type: 'pizza_open' };
+      if (c.short === undefined) return { type: 'pizza_open' };
+      return typeof c.short === 'boolean' ? { type: 'pizza_open', short: c.short } : null;
     case 'pizza_close':
       return count(c.shift_id, 1, MAX_MS) ? { type: 'pizza_close', shift_id: c.shift_id } : null;
     case 'pizza_ask': case 'pizza_drop':
@@ -1496,7 +1513,7 @@ function closeShift(rules: ParcelRules, ps: PizzaState, at: number, end: ShiftSu
   ps.level = Math.max(ps.level, levelOfXp(rules.pizza!, ps.xp));
   const learned = sh.results.map(r => r.learned).filter((x): x is string => Boolean(x));
   ps.last_shift = { id: sh.id, opened_at: sh.opened_at, closed_at: at, end, size: sh.size, coins: sum('coins'), tip: sum('tip'),
-    results: sh.results, xp: Math.round(sh.xp ?? 0), level_from: from, level: ps.level, learned };
+    results: sh.results, xp: Math.round(sh.xp ?? 0), level_from: from, level: ps.level, learned, ...(sh.short ? { short: true as const } : {}) };
   ps.shift = null;
 }
 
@@ -1613,14 +1630,18 @@ export function pizzaCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: Pizza
     // 防重复开店、重复扣点：开着一组（连点、另一台设备）或还有改版前的单都不再开。
     if (ps.shift) return fail('SHIFT_OPEN', { shift_id: ps.shift.id });
     if (ps.order) return fail('ORDER_OPEN', { order_id: ps.order.id });
+    // SEN-C-774（R45）：短班按 short_shift 扣体力、定人数，不看第一次进店和等级。
+    const short = c.short === true ? p.short_shift : undefined;
+    if (c.short === true && !short) return fail('NO_SHORT_SHIFT');
+    const cost = short ? short.energy : p.open_energy;
     const e = s.energy!;
-    if (e.value < p.open_energy) return fail('NO_ENERGY', { need: p.open_energy, have: e.value, next_in: nextTickIn(rules, s, now) });
+    if (e.value < cost) return fail('NO_ENERGY', { need: cost, have: e.value, next_in: nextTickIn(rules, s, now) });
     if (e.value >= maxEnergy(rules, s)) e.at = now;
-    e.value -= p.open_energy;
+    e.value -= cost;
     // 第一次进店固定 shift_size 位；之后按等级（10 级起 6 位）。
-    const size = ps.shifts === 0 ? p.shift_size : shiftSizeAt(p, level);
+    const size = short ? short.size : ps.shifts === 0 ? p.shift_size : shiftSizeAt(p, level);
     ps.shifts += 1;
-    ps.shift = { id: ps.shifts, opened_at: now, size, results: [], level, xp: 0, mystery: 0 };
+    ps.shift = { id: ps.shifts, opened_at: now, size, results: [], level, xp: 0, mystery: 0, ...(short ? { short: true as const } : {}) };
     nextCustomer(rules, ps, level, now, now, seed('call'));
     s.pizza = ps;
     return null;
