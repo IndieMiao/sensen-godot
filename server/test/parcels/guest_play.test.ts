@@ -29,7 +29,8 @@ if (process.env.CI === '1' && !DSN) throw new Error('CI 下必须设置 TEST_DAT
 const content = loadContent(DEFAULT_CONTENT_DIR);
 const CV = contentVersion(DEFAULT_CONTENT_DIR);
 const ROOT = path.resolve(DEFAULT_CONTENT_DIR, '..', '..', '..');
-const rules = loadParcelRules(DEFAULT_CONTENT_DIR);
+/** SEN-C-754（R6）：鸡舍蓝图要农场 2 级；这里走 1 级农场卖一次就领的老流程，规则里改回 1 级（开放等级在 skills.test.ts 里测）。 */
+const rules = (() => { const r = loadParcelRules(DEFAULT_CONTENT_DIR); r.economy.blueprints.coop.min_level = 1; return r; })();
 const DATASET = 'sf-dynamic-farm-20261118-r4';
 const T0 = Date.UTC(2026, 10, 25, 4);
 const A = { parcel_id: 'p-3512001', center: [-122.4194, 37.7749] };

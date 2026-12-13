@@ -9,7 +9,13 @@ import { castDeadline, castSeed, castView, catchable, edgeDistance, fishableSpot
 import { hash32 as hash } from '../../src/parcels/requests.js';
 import { loadParcelRules, parseParcelRules } from '../../src/parcels/rules.js';
 
-const rules = loadParcelRules(DEFAULT_CONTENT_DIR);
+/** 规则表原样（SEN-C-754：钓鱼农场 2 级开）。 */
+const shipped = loadParcelRules(DEFAULT_CONTENT_DIR);
+/**
+ * 下面的用例只看钓鱼本身，用的是 1 级农场：规则里把钓鱼改成农场 1 级就开（SEN-C-754 R6 的开放等级单独测，见“opens at farm Lv2”）。
+ * 共用用例（fishing_cases.json）的农场都在 2 级以上，用哪份规则结果都一样。
+ */
+const rules = (() => { const r = structuredClone(shipped); r.skills!.list.fishing.open = 1; return r; })();
 const f = rules.fishing as FishingRules;
 const T0 = Date.UTC(2026, 10, 28, 4);
 const PARCEL = 'p-3512001';
@@ -100,7 +106,9 @@ describe('dynamic_farm.json fishing (SEN-C-223 §6, SEN-Q-342)', () => {
     expect(bad({ starter_rod: 'rod_gold' })).toThrow();
     expect(bad({ refund_fail: 6 })).toThrow();   // more back than the cast cost
     expect(bad({ baits: { bait_worm: { shift: [1, 2], wait: 0.5 } } })).toThrow();
-    const { fishing: _, ...without } = rules;
+    const { fishing: _, ...withFish } = rules;
+    // SEN-C-754：升级要交的“任意一种鱼”要有钓鱼规则，没有钓鱼的规则也不能有它。
+    const without = { ...withFish, farm_levels: withFish.farm_levels.map(l => ({ ...l, items: Object.fromEntries(Object.entries(l.items).filter(([id]) => id !== '@fish')) })) };
     const none = parseParcelRules(structuredClone(without));
     expect(applyFarmCommands(none, welcomed(), [{ type: 'visit_pier' }], T0)).toMatchObject({ ok: false, code: 'NO_FISHING' });
   });

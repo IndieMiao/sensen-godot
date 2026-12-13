@@ -120,7 +120,8 @@ import { claimCoffee, drinkCoffee, isCoffeeAt } from './coffee.js';
 import { emptyKitchen, kitchenCommand, kitchenOf, parseKitchenCommand, sellPrice, type KitchenCommand, type KitchenState } from './kitchen.js';
 import { fishingCommand, fishingOf, goodsRefusal, parseFishingCommand, type FishingCommand, type FishingState } from './fishing.js';
 import { parsePizzaCommand, pizzaCommand, pizzaOf, settlePizza, type PizzaCommand, type PizzaState } from './pizza.js';
-import { buildingMax, clearDropOf, gatherSourceOf, HOME_BUILDING, MAX_BUILDINGS, nextAnimal, nextFarmLevel, ownCells, seedLevel, type Cutout, type ParcelRules } from './rules.js';
+import { buildingMax, clearDropOf, FISH_ANY, gatherSourceOf, HOME_BUILDING, MAX_BUILDINGS, nextAnimal, nextFarmLevel, ownCells, seedLevel, type Cutout, type ParcelRules } from './rules.js';
+import { onClear, onGather, onHarvest, onPickUp, openRefusal, skillsOf, skillShort, type SkillState } from './skills.js';
 import { markIdle, obstacleCells, parseYard, regrowFieldsOf, settleRegrow, wildClearOf, type RegrowState, type WildState, type YardMap } from './regrow.js';
 import { cellFlags, CORE, GAME_CELL_M, flagsAt, outerPool, PATH, type ParcelGeometry } from './geometry.js';
 import { outfitRefusal, parseOutfit, partPrice, partsBoughtOf, type WardrobeCatalog } from './wardrobe.js';
@@ -241,6 +242,8 @@ export interface ParcelFarmState {
    * 取第一份带上（买过的动物不丢）。没有这样拆过的存档没有这一项。
    */
   stored_animals?: Record<string, string[][]>;
+  /** SEN-C-754：9 个技能的累计经验、拿过的第一次奖励、当天出锅几道（skills.ts）；没攒过经验的存档没有这一项。 */
+  skills?: SkillState;
   /**
    * C-751（R49）：换代号。老存档清档（ops/farm_wipe.ts）换成的新档带它，从 1 起，每清一次加一；从没清过的存档没有这一项（按 0 算）。
    * 客户端发现这块地的换代号和设备上记的不同，就清掉设备上这块地的引导标记（parcel_generation.gd）。命令、进入、换数据集都不动它。
@@ -402,6 +405,8 @@ export function withEconomy(state: ParcelFarmState): ParcelFarmState {
     if (outfit) s.outfit = outfit;
     else delete s.outfit;
   }
+  // SEN-C-754：有就按 skills.ts 的形状读，不成形的部分丢掉；没有就不补。
+  if (s.skills !== undefined) s.skills = skillsOf(s.skills);
   // C-751：有就要是正整数，不成形的丢掉（按 0 读）；没有就不补。
   if (s.generation !== undefined && !(Number.isInteger(s.generation) && s.generation >= 1 && s.generation <= MAX_ID)) delete s.generation;
   // SEN-C-600：有就按类型、每份是非空的编号列表读，不成形的丢掉；读完是空的就去掉。
@@ -894,6 +899,8 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         if (s.cleared.length >= MAX_CELLS) return fail('TOO_MANY_CELLS');
         if ((refused = pay())) return refused;
         s.cleared.push(c.cell);
+        // SEN-C-754：花 1 点体力给 1 点，杂草、灌木、树记采集，碎石记挖矿（没报种类的旧客户端不给）。
+        onClear(rules, s, c.role, cost);
         if (drop && c.role !== undefined) {
           const given = s.cleared_drops ?? {};
           if ((given[c.role] ?? 0) < drop.max_objects) {
@@ -913,6 +920,7 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         const drop = role === null ? null : clearDropOf(rules, role);
         if ((refused = pay())) return refused;
         delete s.wild![c.cell];
+        onClear(rules, s, role ?? undefined, cost);
         if (drop) s.bag[drop.item] = (s.bag[drop.item] ?? 0) + drop.amount;
         break;
       }
@@ -990,6 +998,8 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         if (rules.regrow) markIdle(s, c.cell, now);
         const amount = rules.crops[crop.crop]?.yield ?? 1;
         s.bag[crop.crop] = (s.bag[crop.crop] ?? 0) + amount;
+        // SEN-C-754：收一格给这种作物播一格的体力的种植经验；第一次收这种另给。
+        onHarvest(rules, s, crop.crop);
         break;
       }
       case 'sell': {
@@ -1069,6 +1079,8 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         if ((refused = pay())) return refused;
         s.gathered[id] = now;
         s.bag[src.item] = (s.bag[src.item] ?? 0) + src.amount;
+        // SEN-C-754：树、花记采集，石堆记挖矿，花 1 点体力给 1 点。
+        onGather(rules, s, gatherKindOf(rules, src), cost);
         break;
       }
       case 'claim_blueprint': {
@@ -1138,18 +1150,30 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         if (now < d.ready_at) return fail('NOT_READY', { ready_at: d.ready_at });
         s.drops.splice(at, 1);
         s.bag[d.item] = (s.bag[d.item] ?? 0) + d.amount;
+        // SEN-C-754：捡一份蛋、奶、毛给养殖经验。
+        onPickUp(rules, s, d.item);
         break;
       }
       case 'upgrade_farm': {
         // 在 Scott 处升级（C-152）：服务端不知道人站在哪，“在 Scott 那里”由客户端限定。先核材料（按配置先后）再核金币，不花体力。
+        // SEN-C-754（R7、R10）：材料里有别的技能的产物（@fish 任意一种鱼），东西之后核技能等级（SKILL_LOW），最后核金币。
         const next = nextFarmLevel(rules, s.level);
         if (!next) return fail('MAX_LEVEL', { level: s.level });
         for (const [item, need] of Object.entries(next.items)) {
-          const have = s.bag[item] ?? 0;
+          const have = levelItemIds(rules, item).reduce((n, id) => n + (s.bag[id] ?? 0), 0);
           if (have < need) return fail('NOT_ENOUGH', { item, have, need });
         }
+        const short = skillShort(rules, s, next.skills);
+        if (short) return fail('SKILL_LOW', short);
         if (s.coins < next.coins) return fail('NOT_ENOUGH_COINS', { coins: s.coins, need: next.coins });
-        for (const [item, n] of Object.entries(next.items)) take(s.bag, item, n);
+        for (const [item, n] of Object.entries(next.items)) {
+          let left = n;
+          for (const id of levelItemIds(rules, item)) {
+            const give = Math.min(left, s.bag[id] ?? 0);
+            if (give > 0) take(s.bag, id, give);
+            left -= give;
+          }
+        }
         s.coins -= next.coins;
         for (const [item, n] of Object.entries(next.gift ?? {})) s.bag[item] = (s.bag[item] ?? 0) + n;
         // 体力上限跟着加；体力已在本批开头结算到 now，满条时计时从 now 起，所以新加的上限从现在开始回。
@@ -1171,6 +1195,11 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
       }
       case 'visit_pier': case 'cast_line': case 'reel_line': case 'cancel_line': {
         // 在码头沿边（C-232）：“人在码头”由客户端限定；结果由服务端定（fishing.ts）。C-297：投竿站的位置按 fishing.pier 核实离水够近。
+        // SEN-C-754（R6）：钓鱼农场 2 级开，之前不能投竿。
+        if (c.type === 'cast_line') {
+          const locked = openRefusal(rules, s, 'fishing');
+          if (locked) return fail(locked.code, locked.detail);
+        }
         const refusal = fishingCommand(rules, s, c, now, ctx?.parcel_id ?? '', fail, ctx?.cast_seed);
         if (refusal) return refusal;
         break;
@@ -1222,6 +1251,22 @@ function freeSpot(spots: number, taken: DropState[], id: number): number {
   const used = new Set(taken.map(d => d.spot));
   const free = Array.from({ length: spots }, (_, i) => i).filter(i => !used.has(i));
   return free[(id * 7) % free.length];
+}
+
+/**
+ * 农场升级要交的一项在背包里按什么先后拿（SEN-C-754）：普通物品就是它自己；FISH_ANY 是钓鱼规则里的每种鱼，先拿卖价最低的，
+ * 一样低的按钓鱼规则里的先后。客户端 parcel_farm.gd level_item_ids 同序。
+ */
+export function levelItemIds(rules: ParcelRules, item: string): string[] {
+  if (item !== FISH_ANY) return [item];
+  const price = (id: string) => rules.economy.sell_prices[id] ?? Number.MAX_SAFE_INTEGER;
+  return Object.keys(rules.fishing?.fish ?? {}).map((id, i) => [id, i] as const)
+    .sort((a, b) => price(a[0]) - price(b[0]) || a[1] - b[1]).map(([id]) => id);
+}
+
+/** 外围采集物件的类（economy.gather.sources 的键：tree、flower、rock）。 */
+function gatherKindOf(rules: ParcelRules, src: object): string {
+  return Object.entries(rules.economy.gather.sources).find(([, v]) => v === src)?.[0] ?? '';
 }
 
 function take(bag: Record<string, number>, id: string, n: number): void {

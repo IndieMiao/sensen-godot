@@ -278,7 +278,7 @@ func _square(router: Router) -> void:
 func _pier(router: Router) -> void:
 	var store := _store()
 	store._save(ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {"bait_worm": 2},
-		"welcomed_at": T0 - 86400000, "coins": 40}), 3)
+		"welcomed_at": T0 - 86400000, "coins": 40, "level": 2}), 3)   # SEN-C-754 (R6): Fishing opens at farm Lv2
 	var pier: Node3D = (load("res://scenes/dynamic_farm/parcel_pier.tscn") as PackedScene).instantiate()
 	pier.setup({"store": store, "parcel_id": PARCEL})
 	pier.kit_mark_path = DIR.path_join("kit.json")
@@ -415,6 +415,7 @@ func _cottage(router: Router) -> void:
 	farm = ParcelFarm.apply(ParcelFarm.rules(), farm, [{"type": "place_house", "x": 9, "y": 9}], T0).state
 	farm.bag = {"crop_carrot": 4, "wild_herb": 3}
 	farm.energy = {"value": 120, "at": T0, "rested_on": null}
+	farm.level = 3   # SEN-C-754 (R6): Cooking opens at farm Lv3
 	store._save(farm, 5)
 	var room: Node3D = (load("res://scenes/dynamic_farm/parcel_cottage.tscn") as PackedScene).instantiate()
 	room.setup({"store": store, "parcel_id": PARCEL, "farm": farm, "farm_version": 5, "clock_offset": T0 - int(Time.get_unix_time_from_system() * 1000.0)})

@@ -1654,7 +1654,9 @@ func _open_profile() -> void:
 ## The profile's `My farm` (C-108, ①): the player's home once there is one; its card flies the map home (My home).
 func _profile_home() -> Dictionary:
 	if _claims == null or not _claims.has_home(): return {}
-	return {"name": "Your Home", "pressed": _go_home}
+	# SEN-C-754: the home's save as last read, for the profile's skills (none yet, or another parcel's: no skills).
+	var farm := home_farm if str(_claims.mine.get("parcel_id", "")) == _farm_parcel else {}
+	return {"name": "Your Home", "pressed": _go_home, "farm": farm}
 
 func _profile_closed() -> void:
 	_profile = null

@@ -39,6 +39,8 @@ const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const SEND_AFTER_FRAMES := 2
 const LINES := {
 	"ready": "Cast when you are ready.",
+	# SEN-C-754 (R6): Fishing opens at a farm level (2); copy until PM finalises it (C-45).
+	"locked": "Fishing opens at Farm Lv%d.",
 	"casting": "Casting...",
 	"watch": "Tap when a fish bites!",
 	"bite": "A bite! Tap to hook!",
@@ -261,6 +263,7 @@ func _refusal(result: Dictionary) -> String:
 		"NO_ENERGY": return LINES.no_energy
 		"NO_ROD": return LINES.no_rod
 		"NO_BAIT": return LINES.no_bait
+		"CONDITION_NOT_MET": return LINES.locked % int(result.get("detail", {}).get("min_level", 2))
 		"NETWORK": return LINES.unreachable
 	return FishingPanel.error_text(str(result.get("code", "")))
 

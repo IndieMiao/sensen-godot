@@ -97,6 +97,7 @@ func _run() -> void:
 	farm = ParcelFarm.apply(ParcelFarm.rules(), farm, [{"type": "place_house", "x": 9, "y": 9}], T0).state
 	farm.bag = {"crop_carrot": 4, "wild_herb": 3, "crop_cabbage": 1, "crop_potato": 1}
 	farm.energy = {"value": 120, "at": T0, "rested_on": null}
+	farm.level = 3   # SEN-C-754 (R6): Cooking opens at farm Lv3
 	farm.coins = 75
 	store._save(farm, 5)
 	ParcelCoins.forget()

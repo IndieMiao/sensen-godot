@@ -406,18 +406,32 @@ func _guide() -> void:
 	_check(Guide.step(dry_full, T0) == "water", "guide: an empty pail -> Fill at the well, then Water")
 	# C-175 (0.4.5): past the first sale, Scott's coop blueprint, the coop, a carrot for a hen (sown first when the bag
 	# has none), the egg picked up and sold, Timber and Stone gathered and the farm upgraded at Scott's; then nothing.
+	# SEN-C-754 (R6): the coop's blueprint waits for farm Lv2, so past the first sale the guide asks for Lv2's crops and the
+	# upgrade first (stage `blueprint`), then the coop; past the egg it is on to the first request.
 	state = harvested.state
 	var now := T0 + 60000
 	var lay: int = rules.buildings.coop.livestock.produce_seconds * 1000
-	var chain := [[{"type": "sell", "item": "crop_carrot", "count": 1}, "blueprint", "blueprint", now],
+	var sold := ParcelFarm.apply(rules, state, [{"type": "sell", "item": "crop_carrot", "count": 1}], now, "p-3139010")
+	_check(sold.ok and Guide.step(sold.state, now) == "grow_upgrade" and Guide.stage(sold.state, now) == "blueprint",
+		"guide: sold, the coop waits for Lv2 -> grow Lv2's crops (got '%s' / '%s')" % [Guide.step(sold.state, now), Guide.stage(sold.state, now)])
+	if not sold.ok: return
+	state = sold.state
+	state.bag.merge({"crop_carrot": 5, "crop_wheat": 5}, true)
+	_check(Guide.step(state, now) == "earn_coins", "guide: Lv2's crops in, coins short and nothing spare to sell -> grow carrots to sell")
+	state.bag.crop_carrot = 6
+	_check(Guide.step(state, now) == "sell_for_coins", "guide: a carrot more than the upgrade takes -> sell it")
+	state.bag.crop_carrot = 5
+	state.coins = 100
+	_check(Guide.step(state, now) == "upgrade" and Guide.map_step(state, now) == "upgrade", "guide: Lv2's crops and coins -> Scott's upgrade")
+	var chain := [[{"type": "upgrade_farm"}, "blueprint", "blueprint", now],
 		[{"type": "claim_blueprint", "blueprint": "coop"}, "coop", "coop", now],
 		[{"type": "place_building", "building": "coop", "x": 40, "y": 40, "rotation": 0}, "sow", "feed", now],
 		[{"type": "sow", "cell": "10,10", "crop": "crop_carrot"}, "water_pail", "feed", now],
 		[{"type": "water", "cell": "10,10"}, "", "feed", now],
 		[{"type": "harvest", "cell": "10,10"}, "feed", "feed", now + 60000],
-		[{"type": "feed", "building": 3}, "egg", "sell_egg", now + 60000],
-		[{"type": "pick_up", "drop": 1}, "sell_egg", "sell_egg", now + 60000 + lay],
-		[{"type": "sell", "item": "egg", "count": 1}, "gather_upgrade", "upgrade", now + 60000 + lay]]
+		[{"type": "feed", "building": 3}, "request", "request", now + 60000],
+		[{"type": "pick_up", "drop": 1}, "request", "request", now + 60000 + lay],
+		[{"type": "sell", "item": "egg", "count": 1}, "request", "request", now + 60000 + lay]]
 	for c: Array in chain:
 		var result := ParcelFarm.apply(rules, state, [c[0]], c[3], "p-3139010")
 		_check(result.ok, "guide: %s applies (%s)" % [c[0].type, result.get("code", "")])
@@ -444,18 +458,20 @@ func _guide() -> void:
 	no_seeds.tilled.append("12,12")
 	no_seeds.bag.seed_carrot = 1
 	_check(Guide.step(no_seeds, now) == "sow", "guide: seeds and free soil -> Sow")
+	# A Lv1 farm with its coop and the egg sold (a save from before the coop waited for Lv2) is at the upgrade stage.
 	var materials: Dictionary = state.duplicate(true)
+	materials.level = 1
 	var price: Dictionary = ParcelFarm.next_level(rules, 1)
 	for item: String in price.items: materials.bag[item] = int(price.items[item])
-	# C-175#51: the materials gathered but coins short -> sell the carrots and eggs in the bag, else grow carrots (C-175#79: no eggs yet then).
+	# C-175#51: the goods there but coins short -> sell the eggs (or spare carrots) in the bag, else grow carrots (C-175#79).
 	materials.coins = int(price.coins) - 5
-	materials.bag.crop_carrot = 1
+	materials.bag.crop_carrot = int(price.items.crop_carrot) + 1
 	_check(Guide.step(materials, now) == "sell_for_coins" and Guide.stage(materials, now) == "upgrade",
-		"guide: Timber and Stone but 5 coins short, a carrot in the bag -> sell it at Washington Square")
+		"guide: Lv2's crops but 5 coins short, a carrot more in the bag -> sell it at Washington Square (got '%s' / '%s')"
+		% [Guide.step(materials, now), Guide.stage(materials, now)])
+	materials.bag.crop_carrot = int(price.items.crop_carrot)
 	_check(Guide.TIPS.sell_for_coins == "Need more coins to upgrade. Sell farm goods at Washington Square.", "guide: the card's sell-for-coins line (C-190#65): " + Guide.TIPS.sell_for_coins)
 	_check(Guide.MAP_TIPS.sell_for_coins == "Tap Washington Square to sell farm goods.", "guide: the map's sell-for-coins line (C-190#65): " + Guide.MAP_TIPS.sell_for_coins)
-	materials.bag.erase("crop_carrot")
-	materials.bag.erase("egg")
 	# C-190#65: milk or wool alone is something to sell too, not a reason to grow carrots.
 	for product: String in ["milk", "wool"]:
 		var goods: Dictionary = materials.duplicate(true)
@@ -464,7 +480,7 @@ func _guide() -> void:
 	_check(Guide.step(materials, now) == "earn_coins", "guide: coins short and nothing to sell -> grow carrots")
 	_check(Guide.TIPS.earn_coins == "Need more coins to upgrade. Grow carrots to sell.", "guide: the card's earn-coins line (C-175#79): " + Guide.TIPS.earn_coins)
 	materials.coins = int(price.coins)
-	_check(Guide.step(materials, now) == "upgrade", "guide: Timber and Stone for Lv2 -> Scott's upgrade")
+	_check(Guide.step(materials, now) == "upgrade", "guide: Lv2's crops and coins -> Scott's upgrade")
 	var upgraded := ParcelFarm.apply(rules, materials, [{"type": "upgrade_farm"}], now)
 	_check(upgraded.ok and Guide.step(upgraded.state, now) == "request" and Guide.stage(upgraded.state, now) == "request",
 		"guide: upgraded -> on to 0.4.6's first request (C-190)")
@@ -481,6 +497,7 @@ func _guide() -> void:
 	_check(Guide.step(early, now) == "" and Guide.stage(early, now) == "coop", "guide: no coop and no blueprint for it -> nothing to teach")
 	var unclaimed: Dictionary = harvested.state.duplicate(true)
 	unclaimed.sales = 1
+	unclaimed.level = 2   # SEN-C-754: the coop's blueprint from Lv2
 	unclaimed.bag.erase("crop_carrot")
 	_check(Guide.step(unclaimed, now) == "blueprint", "guide: sold, the blueprint not taken -> Scott")
 	for key: String in ["build", "till", "sow", "well", "water", "water_pail", "harvest", "sell", "blueprint", "coop", "feed",
@@ -539,7 +556,8 @@ func _guide_046(lv2: Dictionary, now: int) -> void:
 	state.bag[cow_feed] = cow_amount - 1
 	_check(Guide.step(state, now) == "pen_requests", "guide 0.4.6: short of a feed -> the pen's next need")
 	state.requests_done = 15
-	_check(Guide.step(state, now) == "gather_upgrade", "guide 0.4.6: 15 requests at Lv2 -> Lv3's Timber and Stone")
+	# SEN-C-754: Lv3 asks for eggs and fish (no Timber or Stone): the later batches' guide's, nothing said here.
+	_check(Guide.step(state, now) == "", "guide 0.4.6: 15 requests at Lv2 -> Lv3's goods, nothing said")
 	state.level = 3
 	state.coins = 1199
 	_check(Guide.step(state, now) == "pen_coins", "guide 0.4.6: Lv3, 1,199 coins -> save up for the pen")
@@ -994,7 +1012,7 @@ func _energy() -> void:
 	var rules := ParcelFarm.rules()
 	var p0 = JSON.parse_string(FileAccess.get_file_as_string("res://assets/p0/p0_content.json"))
 	var e: Dictionary = rules.energy
-	_check(e.max_base == int(p0.energy.max_base) and e.max_base == 200 and e.per_level == 10, "energy: pool 200, +10 a farm level (P0)")
+	_check(e.max_base == int(p0.energy.max_base) and e.max_base == 200 and e.per_level == 15, "energy: pool 200 (P0), +15 a farm level (SEN-C-754 R39)")
 	_check(e.regen_ms == int(p0.energy.regen_ms) and not e.has("rest_amount") and rules.coffee.energy == int(p0.energy.rest_amount),
 		"energy: +1 per 4 min (P0); SEN-C-628: P0 Rest's +60 is a Coffee's, Rest is gone")
 	_check(e.blessing.days == int(p0.blessing.days) and is_equal_approx(e.blessing.regen_mult, float(p0.blessing.regen_mult)), "energy: Newcomer 7 days ×1.5 (P0)")
@@ -1280,36 +1298,31 @@ func _watering_space() -> void:
 ## the rules' bounds (server rules.ts parseFarmLevels) and upgrade_farm as the server (farm.test.ts 'farm levels (C-152)').
 func _levels() -> void:
 	var rules := ParcelFarm.rules()
-	_check(_ints(rules.farm_levels) == [{"level": 2, "coins": 100, "items": {"wood": 6, "stone": 4}},
-		{"level": 3, "coins": 300, "items": {"wood": 10, "stone": 8}, "buildings": {"well": 2}, "gift": {"blueprint_well": 1}},
-		{"level": 4, "coins": 600, "items": {"wood": 14, "stone": 12}},
-		{"level": 5, "coins": 1000, "items": {"wood": 20, "stone": 16}, "buildings": {"well": 3}, "gift": {"blueprint_well": 1}},
-		# C-309 (SEN-C-306 §4.3, owner SEN-Q-468).
-		{"level": 6, "coins": 1500, "items": {"wood": 26, "stone": 20}},
-		{"level": 7, "coins": 2000, "items": {"wood": 32, "stone": 24}}],
-		"levels: Lv2–7 as shipped")
+	# SEN-C-754 (C-748 §4, farm-levels-v9): Lv2–15, goods of other skills (any fish `@fish`), Timber and Stone from Lv4, skills.
+	var levels: Array = _ints(rules.farm_levels)
+	_check(levels.size() == 14 and levels[0] == {"level": 2, "coins": 100, "items": {"crop_carrot": 5, "crop_wheat": 5}}
+		and levels[1] == {"level": 3, "coins": 310, "items": {"egg": 6, "@fish": 3}, "skills": {"farming": 2, "ranching": 2},
+			"buildings": {"well": 2}, "gift": {"blueprint_well": 1}}
+		and levels[2] == {"level": 4, "coins": 350, "items": {"crop_corn": 6, "egg": 10, "wood": 15, "stone": 11}, "skills": {"ranching": 3}}
+		and levels[13] == {"level": 15, "coins": 27000, "items": {"alpaca_wool": 6, "@fish": 15, "juice": 6, "wood": 92, "stone": 77}, "skills": {"fishing": 10}},
+		"levels: Lv2–15 as shipped")
 	var at := func(level: int) -> Dictionary:
 		var s := ParcelFarm.empty_state()
 		s.level = level
 		return s
-	_check([1, 2, 3, 4, 5, 6, 7].map(func(l): return ParcelFarm.max_energy(rules, at.call(l))) == [200, 210, 220, 230, 240, 250, 260], "levels: Max Energy +10 a level")
+	_check([1, 2, 3, 4, 5, 15].map(func(l): return ParcelFarm.max_energy(rules, at.call(l))) == [200, 215, 230, 245, 260, 410], "levels: Max Energy +15 a level")
 	_check([1, 2, 3, 4, 5, 6, 7].map(func(l): return ParcelFarm.building_max(rules, "well", l)) == [1, 1, 2, 2, 3, 3, 3], "levels: wells 1 / 2 / 3 at Lv1 / 3 / 5")
-	_check(ParcelFarm.next_level(rules, 7).is_empty() and int(ParcelFarm.next_level(rules, 5).coins) == 1500
-		and int(ParcelFarm.next_level(rules, 1).coins) == 100, "levels: Lv7 is the top")
+	_check(ParcelFarm.next_level(rules, 15).is_empty() and int(ParcelFarm.next_level(rules, 5).coins) == 1100
+		and int(ParcelFarm.next_level(rules, 1).coins) == 100, "levels: Lv15 is the top")
 	_check(ParcelFarm.empty_state().level == 1, "levels: a new farm is Lv1")
 	var old := {"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {}, "welcomed_at": T0}
 	_check(ParcelFarm.normalize(old).level == 1 and ParcelFarm.normalize(old.merged({"level": 0})).level == 1, "levels: no level (or a bad one) reads as Lv1")
 	var three := ParcelFarm.normalize(JSON.parse_string(JSON.stringify(old.merged({"level": 3}))))
 	_check(three.level == 3 and ParcelFarm.normalize(JSON.parse_string(JSON.stringify(three))) == three, "levels: a JSON round trip keeps the level")
-	# Q-282: a farm upgraded at the old prices reads back at its level with its coins, nothing taken or given back.
-	var paid_old := ParcelFarm.normalize(JSON.parse_string(JSON.stringify(old.merged({"level": 3, "coins": 25}))))
-	_check(paid_old.level == 3 and paid_old.coins == 25, "levels: an old Lv3 save keeps its level and coins")
-	var asked := ParcelFarm.apply(rules, paid_old.merged({"bag": {"wood": 14, "stone": 12}}, true), [{"type": "upgrade_farm"}], T0)
-	_check(asked.code == "NOT_ENOUGH_COINS" and _ints(asked.detail) == {"coins": 25, "need": 600}, "levels: its next level asks the new price")
 	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(ParcelFarm.RULES_PATH))
-	var bad := func(levels: Variant) -> bool:
+	var bad := func(levels_: Variant) -> bool:
 		var copy: Dictionary = raw.duplicate(true)
-		copy.farm_levels = levels
+		copy.farm_levels = levels_
 		return ParcelFarm.parse_rules(copy).is_empty()
 	var lv2: Dictionary = raw.farm_levels[0]
 	var none: Dictionary = raw.duplicate(true)
@@ -1319,27 +1332,38 @@ func _levels() -> void:
 		and bad.call([lv2.merged({"items": {"wood": 0}}, true)]) and bad.call([{"level": 2, "coins": 40}])
 		and bad.call([lv2.merged({"gift": {"x": 1000}}, true)]) and bad.call([lv2.merged({"buildings": {"castle": 2}}, true)])
 		and bad.call([lv2.merged({"buildings": {"well": 0}}, true)])
+		and bad.call([lv2.merged({"skills": {"baking": 1}}, true)]) and bad.call([lv2.merged({"skills": {"farming": 0}}, true)])
+		and bad.call([lv2.merged({"items": {"@fishes": 1}}, true)])
 		and bad.call([lv2.merged({"buildings": {"well": 3}}, true), (raw.farm_levels[1] as Dictionary).merged({"buildings": {"well": 2}}, true)]),
 		"levels: malformed levels are refused as the server does")
-	# upgrade_farm: the price taken, no Energy, a gift on Lv3; short is refused whole, materials before coins.
+	# upgrade_farm: the price taken, no Energy, a gift on Lv3; short is refused whole, goods, then skills, then coins.
 	var start := ParcelFarm.welcome(rules, ParcelFarm.empty_state(), T0) as Dictionary
 	var paid: Dictionary = start.duplicate(true)
-	paid.bag.merge({"wood": 6, "stone": 4})
+	paid.bag.merge({"crop_carrot": 5, "crop_wheat": 5})
 	paid.coins = 100
 	var up := ParcelFarm.apply(rules, paid, [{"type": "upgrade_farm"}], T0)
 	_check(up.ok and up.state.level == 2 and up.state.coins == 0 and up.state.bag == start.bag and up.state.energy.value == 200,
-		"levels: Lv2 takes 100 coins, 6 Timber and 4 Stone, no Energy")
-	_check(ParcelFarm.max_energy(rules, up.state) == 210 and ParcelFarm.next_tick_in(rules, up.state, T0) != null, "levels: Lv2 tops at 210, filling from now")
+		"levels: Lv2 takes 100 coins, 5 carrots and 5 wheat, no Energy")
+	_check(ParcelFarm.max_energy(rules, up.state) == 215 and ParcelFarm.next_tick_in(rules, up.state, T0) != null, "levels: Lv2 tops at 215, filling from now")
 	var short := ParcelFarm.apply(rules, start.merged({"coins": 100}, true), [{"type": "upgrade_farm"}], T0)
-	_check(short.code == "NOT_ENOUGH" and short.detail == {"item": "wood", "have": 0, "need": 6}, "levels: no Timber, refused naming it")
+	_check(short.code == "NOT_ENOUGH" and short.detail == {"item": "crop_carrot", "have": 0, "need": 5}, "levels: no carrots, refused naming them")
 	var poor: Dictionary = paid.duplicate(true)
 	poor.coins = 99
 	_check(ParcelFarm.apply(rules, poor, [{"type": "upgrade_farm"}], T0).code == "NOT_ENOUGH_COINS", "levels: a coin short")
 	_check(ParcelFarm.apply(rules, paid, [{"type": "upgrade_farm"}, {"type": "upgrade_farm"}], T0).index == 1 and paid.get("level", 1) == 1,
 		"levels: a refused batch changes nothing")
+	var lv3: Dictionary = up.state.duplicate(true)
+	lv3.bag.merge({"egg": 6, "fish_perch": 2, "fish_carp": 2})
+	lv3.coins = 310
+	var low := ParcelFarm.apply(rules, lv3, [{"type": "upgrade_farm"}], T0)
+	_check(low.code == "SKILL_LOW" and _ints(low.detail) == {"skill": "farming", "level": 1, "need": 2}, "levels: goods there, Farming short: SKILL_LOW " + str(low.get("detail")))
+	lv3.skills = {"xp": {"farming": 72, "ranching": 40}, "firsts": []}
+	var to3 := ParcelFarm.apply(rules, lv3, [{"type": "upgrade_farm"}], T0)
+	_check(to3.ok and to3.state.level == 3 and int(to3.state.bag.get("fish_perch", 0)) == 1 and not to3.state.bag.has("fish_carp"),
+		"levels: any fish, the cheapest first (the carp before the perch)")
 	var top: Dictionary = paid.duplicate(true)
-	top.level = 7
-	_check(ParcelFarm.apply(rules, top, [{"type": "upgrade_farm"}], T0).detail == {"level": 7}, "levels: none past Lv7")
+	top.level = 15
+	_check(ParcelFarm.apply(rules, top, [{"type": "upgrade_farm"}], T0).detail == {"level": 15}, "levels: none past Lv15")
 	# The local stand-in saves the level and reads it back.
 	# C-672: a folder per process (the project's checkouts on a machine share user://), removed at the end.
 	var dir := "user://parcel_levels_test_%d" % OS.get_process_id()
@@ -1367,42 +1391,62 @@ func _level_cases() -> void:
 		_check(JSON.stringify(_ints(got), "", true) == want, "level case '%s': %s, server %s" % [c.name, JSON.stringify(_ints(got)), want])
 
 ## Scott's upgrade sheet (parcel_upgrade.gd): the next level's needs and what changes, the first gap on the key; the top.
+## SEN-C-754: the needs are the level's goods (any fish one `Fish` tile), Timber and Stone, the skill levels, then Coins;
+## What changes adds the skills the level opens; Max Energy +15 a level; Lv15 the top.
 func _upgrade_sheet() -> void:
 	var Upgrade = load("res://scenes/dynamic_farm/parcel_upgrade.gd")
 	var rules := ParcelFarm.rules()
 	var farm := ParcelFarm.empty_state()
-	farm.bag = {"wood": 2, "stone": 9}
+	farm.bag = {"crop_carrot": 2, "crop_wheat": 9}
 	farm.coins = 12
 	var m: Dictionary = Upgrade.model(rules, farm)
 	_check(m.title == "Farm Lv1 → Lv2" and not m.top, "sheet: Farm Lv1 → Lv2")
-	_check(m.tiles == [{"id": "wood", "name": "Timber", "have": 2, "need": 6}, {"id": "stone", "name": "Stone", "have": 9, "need": 4},
-		{"id": "coins", "name": "Coins", "have": 12, "need": 100}], "sheet: Timber, Stone, then Coins, have / need")
+	_check(m.tiles == [{"id": "crop_carrot", "name": "Carrot", "have": 2, "need": 5}, {"id": "crop_wheat", "name": "Wheat", "have": 9, "need": 5},
+		{"id": "coins", "name": "Coins", "have": 12, "need": 100}], "sheet: carrots, wheat, then Coins, have / need: " + str(m.tiles))
 	# C-704 (SEN-Q-1125): short of anything the key is a grey `Upgrade`, the gap is not written (the amber tile shows it).
-	_check(m.reason == "Upgrade", "sheet: short of Timber, a grey Upgrade, no gap on the key: " + str(m.reason))
+	_check(m.reason == "Upgrade", "sheet: short of carrots, a grey Upgrade, no gap on the key: " + str(m.reason))
 	var rows := func(changes: Array) -> Array: return changes.map(func(c): return {"icon": c.icon, "text": c.text, "note": c.note})
-	_check(rows.call(m.changes) == [{"icon": "energy", "text": "Max Energy 210", "note": "now 200"}], "sheet: Lv2 adds Max Energy only")
-	_check(m.changes[0].get("from") == 200 and m.changes[0].get("to") == 210, "sheet: the level card's `200 → 210` numbers (C-186)")
-	farm.bag.wood = 6
+	_check(rows.call(m.changes) == [{"icon": "energy", "text": "Max Energy 215", "note": "now 200"},
+		{"icon": "skill:ranching", "text": "Ranching", "note": "Opens"}, {"icon": "skill:fishing", "text": "Fishing", "note": "Opens"}],
+		"sheet: Lv2 adds 15 Max Energy and opens Ranching and Fishing: " + str(rows.call(m.changes)))
+	_check(m.changes[0].get("from") == 200 and m.changes[0].get("to") == 215, "sheet: the level card's `200 → 215` numbers (C-186)")
+	farm.bag.crop_carrot = 5
 	_check(Upgrade.model(rules, farm).reason == "Upgrade", "sheet: short of coins, still a grey Upgrade")
 	farm.coins = 100
 	_check(Upgrade.model(rules, farm).reason == "", "sheet: enough, the key can go")
+	# Lv2 → Lv3: eggs, any fish (all fish counted on one tile), Farming 2 and Ranching 2 tiles, a well.
 	farm.level = 2
-	_check(rows.call(Upgrade.model(rules, farm).changes) == [{"icon": "energy", "text": "Max Energy 220", "note": "now 210"},
-		{"icon": "water", "text": "Wells 2", "note": "now 1"}], "sheet: Lv3 adds a well")
-	# C-309: Lv5 → Lv6 adds Max Energy only (no well, no gift).
-	farm.level = 5
-	var six: Dictionary = Upgrade.model(rules, farm)
-	_check(six.title == "Farm Lv5 → Lv6" and rows.call(six.changes) == [{"icon": "energy", "text": "Max Energy 250", "note": "now 240"}],
-		"sheet: Lv6 adds Max Energy only: %s %s" % [six.title, rows.call(six.changes)])
-	farm.level = 7
+	farm.bag = {"egg": 6, "fish_carp": 1, "fish_perch": 1}
+	farm.coins = 310
+	farm.skills = {"xp": {"farming": 72.0, "ranching": 10.0}, "firsts": []}
+	var three: Dictionary = Upgrade.model(rules, farm)
+	_check(three.tiles == [{"id": "egg", "name": "Egg", "have": 6, "need": 6}, {"id": "@fish", "name": "Fish", "have": 2, "need": 3},
+		{"id": "skill:farming", "name": "Farming", "have": 2, "need": 2}, {"id": "skill:ranching", "name": "Ranching", "have": 1, "need": 2},
+		{"id": "coins", "name": "Coins", "have": 310, "need": 310}], "sheet: Lv3's goods, skills and coins: " + str(three.tiles))
+	_check(three.reason == "Upgrade", "sheet: a fish and a Ranching level short, a grey Upgrade")
+	_check(rows.call(three.changes) == [{"icon": "energy", "text": "Max Energy 230", "note": "now 215"},
+		{"icon": "water", "text": "Wells 2", "note": "now 1"}, {"icon": "skill:cooking", "text": "Cooking", "note": "Opens"}],
+		"sheet: Lv3 adds a well and opens Cooking: " + str(rows.call(three.changes)))
+	farm.bag.fish_mullet = 1
+	farm.skills.xp.ranching = 40.0
+	_check(Upgrade.model(rules, farm).reason == "", "sheet: three fish and Ranching 2, the key can go")
+	var card: Array = Upgrade.level_rows(rules, farm)
+	_check(card.size() == 3 and card[2].label == "Cooking" and card[2].value == "Opens" and card[2].icon is Texture2D,
+		"sheet: the level card says Cooking opens: " + str(card))
+	farm.level = 15
 	var top: Dictionary = Upgrade.model(rules, farm)
-	_check(top.title == "Farm Lv7" and top.top and top.tiles.is_empty(), "sheet: Lv7 is the top")
+	_check(top.title == "Farm Lv15" and top.top and top.tiles.is_empty(), "sheet: Lv15 is the top")
 	var sheet = Upgrade.new(farm)
 	root.add_child(sheet)
 	_check(not sheet.button.visible and sheet.subtitle.visible and sheet.subtitle.text == "Highest level for now", "sheet: no key at the top")
 	farm.level = 1
 	farm.coins = 0
+	farm.bag = {}
 	sheet.refresh(farm)
 	_check(sheet.button.visible and sheet.button.reason == "Upgrade" and sheet.button.text == "Upgrade" and sheet._tiles.get_child_count() == 3,
 		"sheet: refreshed to Lv1, three tiles and a grey Upgrade")
+	farm.level = 2
+	sheet.refresh(farm)
+	_check(sheet._tiles.get_child_count() == 5 and sheet.find_child("Need_skill_farming", true, false) != null,
+		"sheet: Lv2's five tiles, one a skill's")
 	sheet.free()

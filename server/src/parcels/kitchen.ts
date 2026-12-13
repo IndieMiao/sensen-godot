@@ -22,6 +22,7 @@
  * - 委托板的菜单（C-237）要近期做过菜：出锅时 kitchen.cooked（累计出锅几道）+1，kitchen.cooked_at 记出锅时间。
  * “人在灶前”由客户端限定，服务端核实有小屋。存档 farm.kitchen 是在 v1 上追加的可选字段：旧存档没有时按空厨房读（kitchenOf），版本号不变。
  */
+import { onDish, openRefusal } from './skills.js';
 import { dayKey, maxEnergy } from './energy.js';
 import type { ParcelFarmState } from './farm.js';
 import { GAME_KINDS, inputShape, judgeGame, planGame, type CookPlan, type CookResult, type GameKind, type GameRules } from './cook_games.js';
@@ -361,6 +362,9 @@ export function kitchenCommand(rules: ParcelRules, s: ParcelFarmState, c: Kitche
   switch (c.type) {
     case 'cook': {
       if (!hasHouse) return { code: 'NO_HOUSE' };
+      // SEN-C-754（R6）：烹饪农场 3 级开。
+      const locked = openRefusal(rules, s, 'cooking');
+      if (locked) return locked;
       const rec = Object.hasOwn(k.recipes, c.recipe) ? k.recipes[c.recipe] : undefined;
       if (!rec) return { code: 'UNKNOWN_RECIPE', detail: { recipe: c.recipe } };
       if (!unlocked(s, rec)) return { code: 'LOCKED', detail: { upgrade: rec.unlock } };
@@ -405,6 +409,8 @@ export function kitchenCommand(rules: ParcelRules, s: ParcelFarmState, c: Kitche
       s.kitchen.pots = s.kitchen.pots.filter(x => x !== p);
       s.kitchen.cooked += 1;
       s.kitchen.cooked_at = now;
+      // SEN-C-754：出锅一道给烹饪经验（每个玩家日前 12 道），第一次做这道另给。
+      onDish(rules, s, p.recipe, k.recipes[p.recipe]?.tier ?? 1, now);
       return null;
     }
     case 'eat': {

@@ -34,7 +34,17 @@ const content = loadContent(DEFAULT_CONTENT_DIR);
 const CV = contentVersion(DEFAULT_CONTENT_DIR);
 const ROOT = path.resolve(DEFAULT_CONTENT_DIR, '..', '..', '..');
 const REGIONS = path.join(DEFAULT_CONTENT_DIR, 'regions.json');
-const rules = loadParcelRules(DEFAULT_CONTENT_DIR);
+/**
+ * SEN-C-754（R6）：鸡舍蓝图、钓鱼要农场 2 级。这里的用例走的是 1 级农场的老流程（卖一次领鸡舍、到码头就钓），规则里把这两处
+ * 改回 1 级；开放等级本身在 skills.test.ts 里测，农场升级见上面的 upgrade_farm 用例（用原样的规则）。
+ */
+const shipped = loadParcelRules(DEFAULT_CONTENT_DIR);
+const rules = (() => {
+  const r = structuredClone(shipped);
+  r.skills!.list.fishing.open = 1;
+  r.economy.blueprints.coop.min_level = 1;
+  return r;
+})();
 const DATASET = 'sf-dynamic-farm-20261118-r4';
 const T0 = Date.UTC(2026, 10, 23, 4);
 /** 旧金山一带的两块地，坐标是 GeoJSON 顺序 [lng, lat]。 */
@@ -703,35 +713,41 @@ for (const [name, enabled, makeStores] of makers) {
       expect((await command(app, ada, v + 2, [{ type: 'buy', item: 'crop_carrot', count: 1 }])).json().code).toBe('NOT_FOR_SALE');
     });
 
-    it('C-152 upgrade_farm: short of wood, stone or coins is refused and the save stays; paid, the farm is Lv2 with 10 more max Energy', async () => {
-      const ada = await account(app, 'Ada');
+    it('C-152 / SEN-C-754 upgrade_farm: short of the goods or coins is refused and the save stays; paid, the farm is Lv2 with 15 more max Energy', async () => {
+      const reg = await app.inject({ method: 'POST', url: '/v1/auth/email/register',
+        payload: { email: 'ada@example.com', password: 'correct horse', display_name: 'Ada' } });
+      const { token: ada, player_id } = reg.json();
       await claim(app, ada, A);
       await enter(app, ada);
       const short = await command(app, ada, 1, [{ type: 'upgrade_farm' }]);
       expect(short.statusCode).toBe(422);
-      expect(short.json()).toMatchObject({ code: 'NOT_ENOUGH', detail: { item: 'wood', have: 0, need: 6 }, parcel: { farm_version: 1, farm: { level: 1 } } });
-      // 20 trees (3 Energy, 2 Timber each, C-236) and 20 rocks (2 Energy each) of one's own outer ring, 34 Timber and 16 Stone sold for
-      // 100 coins: Lv2's 100 coins (Q-282), 6 Timber and 4 Stone.
+      expect(short.json()).toMatchObject({ code: 'NOT_ENOUGH', detail: { item: 'crop_carrot', have: 0, need: 5 }, parcel: { farm_version: 1, farm: { level: 1 } } });
+      // 20 trees (3 Energy, 2 Timber each, C-236) and 20 rocks (2 Energy each) of one's own outer ring, sold for 100 coins: Lv2's 100
+      // coins; the trees' Foraging and the rocks' Mining experience, 1 a point of Energy (SEN-C-754).
       const tree = (x: number) => ({ type: 'gather', object: `${A.parcel_id}:outer-groves-v2:wild_pz_tree_20:${x},7:0` });
       const rock = (x: number) => ({ type: 'gather', object: `${A.parcel_id}:outer-groves-v2:wild_pz_rock_08:${x},9:0` });
       expect((await command(app, ada, 1, Array.from({ length: 20 }, (_, i) => tree(40 + i)))).statusCode).toBe(200);
       const stocked = await command(app, ada, 2, [...Array.from({ length: 20 }, (_, i) => rock(40 + i)),
-        { type: 'sell', item: 'wood', count: 34 }, { type: 'sell', item: 'stone', count: 16 }]);
-      expect(stocked.json().parcel.farm).toMatchObject({ coins: 100, bag: { wood: 6, stone: 4 }, energy: { value: 100 } });
-      // 9 coins short after a seed: refused whole, nothing taken.
-      expect((await command(app, ada, 3, [{ type: 'buy', item: 'seed_carrot', count: 1 }, { type: 'upgrade_farm' }])).json())
-        .toMatchObject({ code: 'NOT_ENOUGH_COINS', index: 1, detail: { coins: 91, need: 100 }, parcel: { farm_version: 3, farm: { coins: 100, level: 1 } } });
-      expect(await mine(app, ada)).toMatchObject({ farm_version: 3, farm: { level: 1, coins: 100, bag: { wood: 6, stone: 4 } } });
-      const up = await command(app, ada, 3, [{ type: 'upgrade_farm' }]);
+        { type: 'sell', item: 'wood', count: 40 }, { type: 'sell', item: 'stone', count: 20 }]);
+      expect(stocked.json().parcel.farm).toMatchObject({ coins: 120, energy: { value: 100 } });
+      // Trees and rocks are the newest Foraging and Mining there is (level-1 content), so nothing decays (R3).
+      expect(stocked.json().parcel.farm.skills.xp).toEqual({ foraging: 60, mining: 40 });
+      // Lv2's goods (5 carrots, 5 wheat; growing them is test_parcel_farming's), set on the save directly.
+      const seeded = await stores.parcels.updateFarm(player_id, 3, f => ({ ok: true, state: { ...f, bag: { ...f.bag, crop_carrot: 5, crop_wheat: 5 } } }), clock);
+      expect(seeded.kind).toBe('applied');
+      // 29 coins short after three seeds: refused whole, nothing taken.
+      expect((await command(app, ada, 4, [{ type: 'buy', item: 'seed_carrot', count: 3 }, { type: 'upgrade_farm' }])).json())
+        .toMatchObject({ code: 'NOT_ENOUGH_COINS', index: 1, detail: { coins: 93, need: 100 }, parcel: { farm_version: 4, farm: { coins: 120, level: 1 } } });
+      const up = await command(app, ada, 4, [{ type: 'upgrade_farm' }]);
       expect(up.statusCode).toBe(200);
       const farm = up.json().parcel.farm;
-      expect(farm).toMatchObject({ level: 2, coins: 0, energy: { value: 100 } });
-      expect(farm.bag.wood).toBeUndefined();
-      expect(farm.bag.stone).toBeUndefined();
-      expect((await mine(app, ada)).farm).toMatchObject({ level: 2, coins: 0 });
-      // Lv3 asks for 10 Timber: refused, still Lv2.
-      expect((await command(app, ada, 4, [{ type: 'upgrade_farm' }])).json()).toMatchObject({ code: 'NOT_ENOUGH', detail: { item: 'wood', have: 0, need: 10 } });
-      expect(await mine(app, ada)).toMatchObject({ farm_version: 4, farm: { level: 2 } });
+      expect(farm).toMatchObject({ level: 2, coins: 20, energy: { value: 100 } });
+      expect(farm.bag.crop_carrot).toBeUndefined();
+      expect(farm.bag.crop_wheat).toBeUndefined();
+      expect((await mine(app, ada)).farm).toMatchObject({ level: 2, coins: 20 });
+      // Lv3 asks for 6 eggs: refused, still Lv2.
+      expect((await command(app, ada, 5, [{ type: 'upgrade_farm' }])).json()).toMatchObject({ code: 'NOT_ENOUGH', detail: { item: 'egg', have: 0, need: 6 } });
+      expect(await mine(app, ada)).toMatchObject({ farm_version: 5, farm: { level: 2 } });
     });
 
     it('C-58 the same request resent or sent many times at once pays, gathers and grants only once', async () => {

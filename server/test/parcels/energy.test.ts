@@ -33,10 +33,10 @@ const withEnergy = (s: ParcelFarmState, value: number, at = T0, rested_on: strin
 const energy = (s: ParcelFarmState) => s.energy!.value;
 
 describe('C-148 numbers are P0’s (assets/p0/p0_content.json, server/src/p0/rules.ts)', () => {
-  it('pool 200 (+10 a farm level, level 1 here), +1 every 4 min, Newcomer 7 days ×1.5, a Coffee +60 (P0 Rest’s); carrot sow 3', () => {
+  it('pool 200 (+15 a farm level, SEN-C-754 R39; level 1 here), +1 every 4 min, Newcomer 7 days ×1.5, a Coffee +60 (P0 Rest’s); carrot sow 3', () => {
     expect(rules.energy.max_base).toBe(p0.energy.max_base);
     expect(rules.energy.max_base).toBe(200);
-    expect(rules.energy.per_level).toBe(10);
+    expect(rules.energy.per_level).toBe(15);
     expect(rules.energy.regen_ms).toBe(p0.energy.regen_ms);
     expect(rules.energy.regen_ms).toBe(240_000);
     // SEN-C-628: the 60 a Rest gave now comes from Jasmine's Coffee (rules.coffee.energy).
@@ -88,7 +88,8 @@ describe('C-148 each action costs its Energy', () => {
     s = run(s, [{ type: 'water', cell: '3,3' }]);
     expect(energy(s)).toBe(188);
     // 60 s after watering the carrot is ripe; less than 4 min, so no point has come back yet.
-    s = run(s, [{ type: 'harvest', cell: '3,3' }, { type: 'sell', item: 'crop_carrot', count: 1 }, { type: 'claim_blueprint', blueprint: 'coop' }], T0 + MIN);
+    // SEN-C-754: the coop's blueprint waits for farm Lv2 (Ranching, R6).
+    s = run({ ...s, level: 2 }, [{ type: 'harvest', cell: '3,3' }, { type: 'sell', item: 'crop_carrot', count: 1 }, { type: 'claim_blueprint', blueprint: 'coop' }], T0 + MIN);
     expect(energy(s)).toBe(188);
     expect(s.bag).toMatchObject({ blueprint_coop: 1, wood: 2 });
   });
