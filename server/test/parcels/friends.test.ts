@@ -27,6 +27,7 @@ import { DEFAULT_FRIEND_LIMITS, FRIEND_LIMITS, FRIEND_PATHS, MemoryFriendStore, 
   scheduleFriendPurge, type FriendLimits, type FriendStore } from '../../src/parcels/friends.js';
 import { VISIT_PATHS } from '../../src/parcels/visits.js';
 import { CHAT_TERMS_PATH } from '../../src/parcels/chat_terms.js';
+import { AGE_PATH } from '../../src/parcels/age.js';
 import { OutpostRooms } from '../../src/p0/online/rooms.js';
 import { EMOTES, publicPlayer } from '../../src/p0/online/hub.js';
 import { migrate, truncateAll } from '../../src/db/migrate.js';
@@ -121,6 +122,9 @@ async function account(name: string): Promise<{ token: string; player: string; h
   const res = await app!.inject({ method: 'POST', url: '/v1/auth/email/register', remoteAddress: `198.51.100.${++network % 250}`,
     payload: { email: `${name.toLowerCase()}@example.com`, password: 'correct horse', display_name: name } });
   expect(res.statusCode).toBe(201);
+  // SEN-C-720：频道发言要服务端有年龄页的答案“过”
+  expect((await app!.inject({ method: 'POST', url: AGE_PATH, headers: { authorization: `Bearer ${res.json().token}` },
+    payload: { ok: true } })).statusCode).toBe(200);
   return { token: res.json().token, player: res.json().player_id, handle: publicPlayer(res.json().player_id) };
 }
 const call = (token: string | undefined, method: 'GET' | 'POST', url: string, payload?: object) =>

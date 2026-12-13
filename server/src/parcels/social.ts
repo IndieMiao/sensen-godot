@@ -12,7 +12,8 @@
  * 好友上线、下线马上推 `{t:'presence', handle, online, place?, last_seen?}`；只换地点的同一人 presence_ms（5 秒）内最多推一次，
  * 免得进出房间时刷屏，最后的状态总会推到。
  *
- * 私聊：只在好友之间。社交连接上发 `{t:'dm', to: handle, text, nonce}`，服务端依次查：是好友、同意过当前版本的聊天条款（C-526，
+ * 私聊：只在好友之间。社交连接上发 `{t:'dm', to: handle, text, nonce}`，服务端依次查：是好友、年龄页答过而且过了（SEN-C-720，
+ * 没有记录或没过回 `code: 'AGE_GATE'`，消息不存不发）、同意过当前版本的聊天条款（C-526，
  * 没同意回 `code: 'TERMS_REQUIRED', version`，消息不存不发）、ChatGuard（禁言、长短、重复、限流、过滤，C-521）、写库（在好友锁里再核对一次是好友，删好友、屏蔽和发消息不会交错）；回 `{t:'dm_result', nonce, ok, id, at, text}`
  * 或 `{t:'dm_result', nonce, ok: false, code, until? | retry_after?}`。对方连着就推 `{t:'dm', from: handle, id, text, at}`，没连着
  * 只记在库里。同一个 nonce 重发不会重复写，回第一次的结果；首发还没答完时到的重发（首发卡住、客户端 10 秒后标没发出、玩家点了重发）
@@ -340,6 +341,8 @@ export interface ParcelSocialDeps {
   chat: ChatGuard;
   /** 聊天条款（C-526 ChatTerms.check）：没同意当前版本的不让发。不传就不查（只有 buildApp 没配 parcels 时）。 */
   terms?: { check(player: string): Promise<{ code: string; version?: number } | null> };
+  /** 年龄（SEN-C-720 ParcelAges.check）：没有记录或没过的不让发，回 AGE_GATE。在条款之前查。不传就不查。 */
+  age?: { check(player: string): Promise<{ code: string } | null> };
   now: () => number;
   /** Bearer token 对应的正式账号玩家；游客、过期或没登录为 null。 */
   account: (authorization: string | undefined) => Promise<PlayerRow | null>;
@@ -555,7 +558,9 @@ export class ParcelSocial implements SocialNotifier {
         const had = await this.deps.store.byNonce(c.player, nonce);
         if (had) return had.to_id === to ? answer({ ok: true, id: had.id, at: had.created_at, text: had.body }) : answer({ ok: false, code: 'SCHEMA' });
       }
-      // 条款在 ChatGuard 之前查：没同意时这句不算进限流和重复
+      // 年龄（SEN-C-720）、条款在 ChatGuard 之前查：没过、没同意时这句不算进限流和重复
+      const age = await this.deps.age?.check(c.player);
+      if (age) return answer({ ok: false, code: age.code });
       const terms = await this.deps.terms?.check(c.player);
       if (terms) return answer({ ok: false, code: terms.code, version: terms.version });
       const verdict = await this.deps.chat.check(c.player, 'direct', to, b.text);
