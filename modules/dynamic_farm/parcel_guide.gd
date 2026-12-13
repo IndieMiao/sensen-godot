@@ -238,7 +238,9 @@ static func stage(farm: Dictionary, _now_ms: int) -> String:
 		if hens and not _building(farm, COOP).is_empty():
 			if int(farm.get("drop_seq", 0)) <= 0: return "feed"
 			var product := str(_livestock(rules).get("product", ""))
-			if level <= 2 and (not (farm.get("drops", []) as Array).is_empty() or int(bag.get(product, 0)) > 0): return "sell_egg"
+			# The first egg (Lv2, before the first request): Lv3 asks for eggs, so later ones do not bring the step back.
+			if level <= 2 and int(farm.get("requests_done", 0)) <= 0 \
+					and (not (farm.get("drops", []) as Array).is_empty() or int(bag.get(product, 0)) > 0): return "sell_egg"
 		return _stage_past_upgrade(farm, rules)
 	if int(bag.get(CROP, 0)) > 0: return "sell"
 	if not farm.get("house") is Dictionary: return "build"

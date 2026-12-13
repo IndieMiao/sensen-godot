@@ -158,6 +158,10 @@ func _owner(router: Router) -> void:
 	var farming: Node = scene.get_node("ParcelFarming")
 	_check(await _wait_for(func(): return farming.loaded()), "owner: the save is applied")
 	await _frames()
+	# SEN-C-776 (R23): the cottage's blueprint is there from the start, so this bare save's guide card asks for the home;
+	# closed here (as a tap closes it) so it does not sit over the ring above the head.
+	farming._tip_closed = farming.tip_step
+	farming._refresh_tip()
 	var o := P0Online.new()
 	var out: Array = []
 	o.transport = func(m: Dictionary): out.append(m)

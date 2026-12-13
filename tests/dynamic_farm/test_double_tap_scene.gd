@@ -46,7 +46,7 @@ func _run() -> void:
 	quit(1 if failures else 0)
 
 ## A save with a cottage, past the newcomer days, with `bag` and the yard obstacles at `cleared` (anchor keys) gone.
-func _save(own: String, bag: Dictionary, cleared: Array = [], version := 3) -> RefCounted:
+func _save(own: String, bag: Dictionary, cleared: Array = [], version := 3, level := 1) -> RefCounted:
 	var now := int(Time.get_unix_time_from_system() * 1000.0)
 	var house_at := _free_block()
 	var cottage := {"model": "cottage", "x": house_at.x, "y": house_at.y, "width": 3, "depth": 3, "rotation": 0, "built_at": 0}
@@ -57,6 +57,7 @@ func _save(own: String, bag: Dictionary, cleared: Array = [], version := 3) -> R
 	seeded.grants = {"watering": now}
 	seeded.bag = bag
 	seeded.cleared = cleared
+	seeded.level = level
 	var store := LocalStore.new(raw.block_id, own)
 	DirAccess.make_dir_recursive_absolute(own)
 	store._save(seeded, version)
@@ -486,14 +487,15 @@ func _yard_tree(farming: Node) -> void:
 ## A coop's hens fed one by one from afar until all of them are fed, then the player stops.
 func _feeding() -> void:
 	var own := dir + "_feed"
-	var bag := {"hoe_starter": 1, "blueprint_coop": 1, "crop_carrot": 9}
-	var farming := await _open(_save(own, bag))
+	# SEN-C-776: the coop's blueprint is there from the start; it takes 8 Timber and 4 Stone, and its hen comes at farm Lv2 (R25).
+	var bag := {"hoe_starter": 1, "wood": 8, "stone": 4, "crop_carrot": 9}
+	var farming := await _open(_save(own, bag, [], 3, 2))
 	# The yard's obstacles cleared, so the coop finds room.
 	var cleared := {}
 	for anchor: Vector2i in farming._obstacles.values(): cleared[ParcelFarm.key(anchor)] = true
 	scene.queue_free()
 	await process_frame
-	farming = await _open(_save(own, bag, cleared.keys(), 4))
+	farming = await _open(_save(own, bag, cleared.keys(), 4, 2))
 	var obstacles: Dictionary = farming.obstacle_cells()
 	for turns in 4:
 		var at = Building.nearest(scene._data, data.spawn, Vector2i(7, 5), Building.blocked(obstacles, farming.farm), farming.protected_path(),
