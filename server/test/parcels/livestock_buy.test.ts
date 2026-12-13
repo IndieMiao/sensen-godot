@@ -26,13 +26,23 @@ function run(state: ParcelFarmState, commands: FarmCommand[], now = T0, r: Parce
   if (!out.ok) throw new Error(`${out.code} @${out.index}`);
   return out.state;
 }
-/** 农场 3 级、盖好一栋 type（编号 1），背包里有它的蓝图要的材料；金币、饲料按 coins / feed。 */
+/**
+ * 农场 15 级、养殖 15 级（SEN-C-775：动物按农场等级、养殖等级开放，这里都开了），盖好一栋 type（编号 1）带 1 只（牛棚、羊圈盖下是空的，
+ * 第一只按 buy.first 买好）；金币、饲料按 coins / feed。
+ */
 function withPen(type: Pen, coins = 0, feed = 0): ParcelFarmState {
   const s = welcome(rules, emptyFarm(), T0 - 86_400_000)!;
   const rule = rules.buildings[type];
-  s.level = 3;
+  s.level = 15;
+  s.skills = { xp: { ranching: rules.skills!.list.ranching.xp[13] }, firsts: [] };
   s.bag = { ...s.bag, [rule.blueprint]: 1, ...rule.materials };
-  const placed = run(s, [{ type: 'place_building', building: type, x: 20, y: 20, rotation: 0 }]);
+  let placed = run(s, [{ type: 'place_building', building: type, x: 20, y: 20, rotation: 0 }]);
+  if (!placed.buildings[0].animals!.length) {
+    const first = rule.livestock!.buy!.first!;
+    placed.coins = first.coins;
+    placed.bag[TYPES[type]] = first.feed;
+    placed = run(placed, [buyOne(1)]);
+  }
   placed.coins = coins;
   if (feed) placed.bag[TYPES[type]] = feed;
   else delete placed.bag[TYPES[type]];
@@ -45,25 +55,28 @@ const refused = (state: ParcelFarmState, commands: FarmCommand[], expected: Reco
 };
 
 describe('SEN-C-600 rules: one animal per new pen, the buy rule from the config', () => {
-  it('the coop, barn and sheep pen each come with one animal; caps, prices and the ground cap are the owner\'s Q-957 table', () => {
+  it('the coop comes with one hen, the barn and pen empty with their first animal to buy (SEN-C-775); caps and prices are the owner\'s Q-957 table', () => {
     expect(rules.buildings.coop.livestock!.animals).toEqual(['hen_white']);
-    expect(rules.buildings.barn.livestock!.animals).toEqual(['cow']);
-    expect(rules.buildings.sheep_pen.livestock!.animals).toEqual(['sheep']);
+    // SEN-C-775 (R15, C-748 final §7): the cow and the sheep open a level after their buildings, bought at Scott's: 200 and 100 coins.
+    expect(rules.buildings.barn.livestock!.animals).toEqual([]);
+    expect(rules.buildings.barn.livestock!.buy!.first).toEqual({ coins: 200, feed: 0 });
+    expect(rules.buildings.sheep_pen.livestock!.animals).toEqual([]);
+    expect(rules.buildings.sheep_pen.livestock!.buy!.first).toEqual({ coins: 100, feed: 0 });
     // Q-957 (C-600#26): from the 2nd animal on, coins each plus the animal's own feed (SEN-C-592#2 question 3).
     const table = {
-      coop: { max: 6, coins: [60, 80, 100, 120, 140], feed: 5, item: 'crop_carrot', ground: 6 },
-      barn: { max: 4, coins: [200, 300, 400], feed: 10, item: 'crop_corn', ground: 4 },
-      sheep_pen: { max: 8, coins: [100, 130, 160, 190, 220, 250, 280], feed: 6, item: 'wild_herb', ground: 8 },
+      // SEN-C-775: each with the Ranching level it opens at (C-748 final §7); the ground holds the 10-hour trough of a full pen.
+      coop: { max: 6, coins: [60, 80, 100, 120, 140], feed: 5, item: 'crop_carrot', ground: 120, ranching: [1, 1, 3, 3, 3] },
+      barn: { max: 4, coins: [200, 300, 400], feed: 10, item: 'crop_corn', ground: 20, ranching: [5, 5, 5] },
+      sheep_pen: { max: 8, coins: [100, 130, 160, 190, 220, 250, 280], feed: 6, item: 'wild_herb', ground: 16, ranching: [8, 8, 8, 8, 8, 8, 8] },
     } as const;
     for (const [type, want] of Object.entries(table)) {
       const l = rules.buildings[type].livestock!;
       expect(l.buy!.max).toBe(want.max);
       expect(l.buy!.max).toBeLessThanOrEqual(MAX_ANIMALS);
-      expect(l.buy!.prices).toEqual(want.coins.map(coins => ({ coins, feed: want.feed })));
+      expect(l.buy!.prices).toEqual(want.coins.map((coins, i) => ({ coins, feed: want.feed, ranching: want.ranching[i] })));
       expect(l.feed).toBe(want.item);
-      // The ground holds as many as the pen (Q-957), with a spot for each.
       expect(l.max_ground).toBe(want.ground);
-      expect(l.spots.length).toBeGreaterThanOrEqual(want.ground);
+      expect(l.spots.length).toBeGreaterThanOrEqual(1);
     }
   });
 
@@ -71,7 +84,9 @@ describe('SEN-C-600 rules: one animal per new pen, the buy rule from the config'
     const coop = rules.buildings.coop.livestock!;
     expect([1, 2, 3, 4, 5].map(n => nextAnimal(coop, n)?.animal)).toEqual(['hen_brown', 'hen_white', 'hen_brown', 'hen_white', 'hen_brown']);
     expect(nextAnimal(coop, 6)).toBeNull();
-    expect(nextAnimal(coop, 0)).toBeNull();
+    // SEN-C-775: an empty building's first animal at buy.first, opening at livestock.open.ranching.
+    expect(nextAnimal(coop, 0)).toEqual({ coins: 0, feed: 0, animal: 'hen_brown', ranching: 1 });
+    expect(nextAnimal(rules.buildings.barn.livestock!, 0)).toEqual({ coins: 200, feed: 0, animal: 'cow', ranching: 3 });
     expect(nextAnimal(rules.buildings.barn.livestock!, 3)).toMatchObject({ animal: 'cow' });
     expect(nextAnimal(rules.buildings.sheep_pen.livestock!, 1)).toEqual({ ...rules.buildings.sheep_pen.livestock!.buy!.prices[0], animal: 'sheep' });
   });
@@ -195,8 +210,9 @@ describe('SEN-C-600 buy_animal at Scott\'s', () => {
     const blocked = { ...reread, tilled: ['40,40'] };
     expect(applyFarmCommands(rules, blocked, [{ type: 'place_building', building: 'sheep_pen', x: 40, y: 40, rotation: 0 }], T0)).toMatchObject({ ok: false });
     expect(blocked.stored_animals).toEqual({ sheep_pen: [['sheep', 'sheep', 'sheep']] });
-    // A pen with only its own sheep leaves nothing behind.
-    expect(run(withPen('sheep_pen'), [{ type: 'store_building', building: 1 }]).stored_animals).toBeUndefined();
+    // A coop with only the hen it came with leaves nothing behind; SEN-C-775: a pen's one sheep was bought, so she is kept.
+    expect(run(withPen('coop'), [{ type: 'store_building', building: 1 }]).stored_animals).toBeUndefined();
+    expect(run(withPen('sheep_pen'), [{ type: 'store_building', building: 1 }]).stored_animals).toEqual({ sheep_pen: [['sheep']] });
     // Rebase onto a newer dataset: the blueprint back and the bought sheep kept for the new pen.
     const moved = rebaseFarm(rules, s, T0);
     expect(moved.bag.blueprint_sheep_pen).toBe(1);

@@ -43,6 +43,11 @@ const rules = (() => {
   const r = structuredClone(shipped);
   r.skills!.list.fishing.open = 1;
   r.economy.blueprints.coop.min_level = 1;
+  // SEN-C-775: the animals open at farm Lv1 here and the barn and pen come with their first animal, as a fresh farm reaches over HTTP;
+  // the shipped opening levels and the empty barn and pen are farm.test.ts's / livestock_buy.test.ts's.
+  for (const type of ['coop', 'barn', 'sheep_pen']) delete r.buildings[type].livestock!.open;
+  r.buildings.barn.livestock!.animals = ['cow'];
+  r.buildings.sheep_pen.livestock!.animals = ['sheep'];
   return r;
 })();
 const DATASET = 'sf-dynamic-farm-20261118-r4';
@@ -431,7 +436,8 @@ for (const [name, enabled, makeStores] of makers) {
       const { crop_carrot } = rules.crops;
       const c046 = { ...rules, crops: { crop_carrot }, building_grants: undefined,
         // 0.4.6 barns came with two cows (before SEN-C-600).
-        buildings: { ...rules.buildings, barn: { ...rules.buildings.barn, livestock: { ...rules.buildings.barn.livestock!, animals: ['cow', 'cow'], feed: 'crop_carrot', feed_amount: 2 } } },
+        buildings: { ...rules.buildings, barn: { ...rules.buildings.barn, livestock: { ...rules.buildings.barn.livestock!, animals: ['cow', 'cow'], feed: 'crop_carrot', feed_amount: 2,
+          produce_seconds: 900 } } },
         grants: { ...rules.grants, c046: { blueprint_barn: 1, wood: 20, stone: 10, crop_carrot: 3 } } };
       const old = await appFor(stores, { rules: c046 });
       const ada = await account(old, 'Ada');
@@ -931,7 +937,7 @@ for (const [name, enabled, makeStores] of makers) {
     });
 
     it('C-181 barn over HTTP: the blueprint bought with coins, built with materials, two carrots give one milk that stays through re-entry and is picked once', async () => {
-      // The shipped numbers (600 coins from farm level 2, 20 Timber + 10 Stone; SEN-Q-282) are farm.test.ts's; here only the price, level
+      // The shipped numbers (600 coins from farm level 3, 20 Timber + 10 Stone; SEN-Q-282, SEN-C-775) are farm.test.ts's; here only the price, level
       // and materials are scaled down to what a fresh farm reaches over HTTP: the blueprint 2 coins (one Timber sold) at level 1, 1 Timber
       // to build. Timing is the shipped one; the feed stays 2 carrots (what a fresh farm grows here; the shipped 5 corn, C-231, is farm.test.ts's).
       const cheap = structuredClone(rules);
@@ -952,7 +958,7 @@ for (const [name, enabled, makeStores] of makers) {
           { type: 'sell', item: 'wood', count: 1 }, { type: 'claim_blueprint', blueprint: 'barn' },
           { type: 'place_building', building: 'barn', x: 22, y: 22, rotation: 1 }, { type: 'feed', building: 2 }]);
         expect(built.statusCode).toBe(200);
-        const givenAt = T0 + 60_000 + 900_000;
+        const givenAt = T0 + 60_000 + 7_200_000;   // SEN-C-775: a milk every 2 hours
         expect(built.json().parcel.farm).toMatchObject({ coins: 0, blueprints_claimed: { barn: T0 + 60_000 }, drop_seq: 1,
           buildings: [{ type: 'well' }, { id: 2, type: 'barn', width: 11, depth: 6, rotation: 1, animals: ['cow'], cutouts: [[0, 0, 2, 2]] }],
           drops: [{ id: 1, item: 'milk', amount: 1, building: 2, animal: 0, ready_at: givenAt }] });
@@ -972,18 +978,18 @@ for (const [name, enabled, makeStores] of makers) {
       } finally { await barnApp.close(); }
     });
 
-    it('C-182 sheep pen over HTTP: locked until 15 requests and level 3; bought, built, three Wild Herbs give one wool that stays through re-entry and is picked once', async () => {
+    it('C-182 sheep pen over HTTP: locked until farm level 5 (SEN-C-775); bought, built, four Wild Herbs give one wool that stays through re-entry and is picked once', async () => {
       // The shipped rules: a fresh farm (no request delivered, level 1) cannot buy it; the save and its version stay.
       const bob = await account(app, 'Bob');
       await claim(app, bob, B);
       await enter(app, bob);
       const locked = await command(app, bob, 1, [{ type: 'claim_blueprint', blueprint: 'sheep_pen' }]);
       expect(locked.statusCode).toBe(422);
-      expect(locked.json()).toMatchObject({ code: 'CONDITION_NOT_MET', detail: { requests_done: 0, min_requests: 15 }, parcel: { farm_version: 1 } });
+      expect(locked.json()).toMatchObject({ code: 'CONDITION_NOT_MET', detail: { level: 1, min_level: 5 }, parcel: { farm_version: 1 } });
       expect((await mine(app, bob)).farm.blueprints_claimed).toEqual({});
-      // The shipped numbers (15 requests, farm level 3, 1,200 coins, 15 Timber + 15 Stone; SEN-Q-282) are farm.test.ts's; here the unlock,
-      // price and materials are scaled down to what a fresh farm reaches over HTTP: no request, level 1, 2 coins (one Timber sold), 1 Timber
-      // to build. Feed (3 Wild Herbs) and timing are the shipped ones.
+      // The shipped numbers (farm level 5, 1,200 coins, 15 Timber + 15 Stone; SEN-Q-282, SEN-C-775) are farm.test.ts's; here the unlock,
+      // price and materials are scaled down to what a fresh farm reaches over HTTP: level 1, 2 coins (one Timber sold), 1 Timber
+      // to build. Feed (4 Wild Herbs) and timing (4 hours) are the shipped ones.
       const cheap = structuredClone(rules);
       Object.assign(cheap.economy.blueprints.sheep_pen, { coins: 2, min_level: 1, min_requests: 0 });
       cheap.buildings.sheep_pen.materials = { wood: 1 };
@@ -993,11 +999,11 @@ for (const [name, enabled, makeStores] of makers) {
         let v = await withCarrots(penApp, ada, A);
         const outer = (model: string, y: number) => `${A.parcel_id}:outer-groves-v2:${model}:41,${y}:0`;
         const built = await command(penApp, ada, v, [{ type: 'gather', object: outer('wild_pz_tree_20', 7) }, { type: 'gather', object: outer('wild_pz_tree_20', 8) },
-          ...[11, 12, 13].map(y => ({ type: 'gather', object: outer('wild_pz_flower_20', y) })),
+          ...[11, 12, 13, 14].map(y => ({ type: 'gather', object: outer('wild_pz_flower_20', y) })),
           { type: 'sell', item: 'wood', count: 1 }, { type: 'claim_blueprint', blueprint: 'sheep_pen' },
           { type: 'place_building', building: 'sheep_pen', x: 22, y: 22, rotation: 1 }, { type: 'feed', building: 2 }]);
         expect(built.statusCode).toBe(200);
-        const givenAt = T0 + 60_000 + 1_800_000;
+        const givenAt = T0 + 60_000 + 14_400_000;   // SEN-C-775: a wool every 4 hours
         expect(built.json().parcel.farm).toMatchObject({ coins: 0, blueprints_claimed: { sheep_pen: T0 + 60_000 }, drop_seq: 1,
           buildings: [{ type: 'well' }, { id: 2, type: 'sheep_pen', width: 6, depth: 6, rotation: 1, animals: ['sheep'] }],
           drops: [{ id: 1, item: 'wool', amount: 1, building: 2, animal: 0, ready_at: givenAt }] });

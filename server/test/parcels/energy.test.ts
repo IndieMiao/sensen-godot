@@ -47,7 +47,8 @@ describe('C-148 numbers are P0’s (assets/p0/p0_content.json, server/src/p0/rul
     expect(rules.crops.crop_carrot.energy).toBe(carrot.energy);
     // C-151: drawing a pail at the well is the “打一桶水 2” of C-137#10 q3, which the owner took as P0's (C-137#15).
     // C-154: feeding an animal 1, P0's.
-    expect(rules.energy.costs).toEqual({ clear_obstacle: 2, till: 2, gather: 2, feed: 1, draw_water: 2 });
+    // SEN-C-775 (R14): picking a fruit tree 1 (C-748 final §6 “收一棵 1 体力”).
+    expect(rules.energy.costs).toEqual({ clear_obstacle: 2, till: 2, gather: 2, feed: 1, draw_water: 2, pick_fruit: 1 });
     expect(maxEnergy(rules, emptyFarm())).toBe(200);
   });
 

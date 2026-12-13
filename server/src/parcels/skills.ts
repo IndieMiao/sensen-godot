@@ -22,6 +22,9 @@
  * - R6 开放顺序：list.<技能>.open 是农场到几级开这个技能（种植、采集、挖矿、披萨 1；养殖、钓鱼 2；烹饪 3；制造 4；冶炼不写，
  *   等矿洞上线）；没到的 openRefusal 拒绝 CONDITION_NOT_MET {level, min_level, skill}。shown 是个人页从农场几级起显示
  *   （采集 5、挖矿 7），之前照攒经验、显示时一次补上。
+ * 动态农场第 2 批（SEN-C-775）：果树每个果子给 fruit.xp（2）点种植经验，内容等级 fruit.farming（onFruit）；钓上一条按鱼的内容等级给
+ * skills.fishing.xp_by_level；竿饵按钓鱼等级卖（goods.fishing），“现在能做”跟着看钓鱼等级。R2 升级礼物：level_gifts["技能:级"] 是升到
+ * 这一级时放进背包的东西（攒经验跨过几级就给几份），没写的级不给；初值等所有者批（项目规则 1），规则表先不写。
  * 存档 skills = { xp: {技能: 累计经验}, firsts: [...], cook_day?, cooked_today? }，是在 v1 上追加的可选字段：没有时按都没攒过读。
  * 动态农场第 1 批按清档后的新档设计，不给旧存档迁移。客户端 modules/dynamic_farm/parcel_skills.gd 照同一套算。
  */
@@ -56,8 +59,11 @@ export interface SkillRules {
   gather: Record<string, [SkillId, number]>;
   /** 清院子杂物的类（economy.clear_drops 的键）→ [技能, 内容等级]。 */
   clear: Record<string, [SkillId, number]>;
-  fishing: { xp: number; fish: Record<string, number> };
+  /** SEN-C-775：xp_by_level 是钓上一条按这条鱼的内容等级给的经验（码头 1 级 8 … 19 级 17），没写的等级按 xp。 */
+  fishing: { xp: number; xp_by_level?: Record<string, number>; fish: Record<string, number> };
   cooking: { xp: number; daily: number; tiers: Record<string, number> };
+  /** SEN-C-775（R2）：“技能:级” → 升到这一级时进背包的东西；没写的级不给。 */
+  level_gifts?: Record<string, Record<string, number>>;
 }
 export interface SkillState {
   xp: Partial<Record<SkillId, number>>;
@@ -106,8 +112,21 @@ export function parseSkillRules(r: ParcelRules, fail: (what: string) => never): 
   }
   if (!isMap(k.fishing) || !real(k.fishing.xp, 0, 10_000)) fail('skills.fishing 不对');
   levels(k.fishing.fish, 'fishing.fish');
+  if (k.fishing.xp_by_level !== undefined) {
+    if (!isMap(k.fishing.xp_by_level)) fail('skills.fishing.xp_by_level 不对');
+    for (const [lv, n] of Object.entries(k.fishing.xp_by_level))
+      if (!/^[1-9]\d?$/.test(lv) || !real(n, 0, 10_000)) fail(`skills.fishing.xp_by_level.${lv} 不对`);
+  }
   if (!isMap(k.cooking) || !real(k.cooking.xp, 0, 10_000) || !count(k.cooking.daily, 0, 1000)) fail('skills.cooking 不对');
   if (!isMap(k.cooking.tiers)) fail('skills.cooking.tiers 不对');
+  if (k.level_gifts !== undefined) {
+    if (!isMap(k.level_gifts)) fail('skills.level_gifts 不对');
+    for (const [key, items] of Object.entries(k.level_gifts as Record<string, unknown>)) {
+      const [skill, lv] = key.split(':');
+      if (!isSkill(skill) || !/^([2-9]|[1-9]\d)$/.test(lv ?? '') || !isMap(items) || !Object.keys(items).length) fail(`skills.level_gifts.${key} 不对`);
+      for (const [id, n] of Object.entries(items as Record<string, unknown>)) if (!ID_RE.test(id) || !count(n, 1, 999)) fail(`skills.level_gifts.${key}.${id} 不对`);
+    }
+  }
   for (const [tier, n] of Object.entries(k.cooking.tiers)) if (!/^[1-9]\d?$/.test(tier) || !count(n, 1, 99)) fail(`skills.cooking.tiers.${tier} 不对`);
 }
 
@@ -157,7 +176,10 @@ export function gateOf(rules: ParcelRules, s: ParcelFarmState, id: SkillId): num
 function obtainable(rules: ParcelRules, s: ParcelFarmState, item: string, minLevel = 1): boolean {
   if ((s.bag?.[item] ?? 0) > 0) return true;
   if (!Object.hasOwn(rules.economy.buy_prices, item)) return false;
-  return farmLevelOf(s) >= Math.max(minLevel, rules.fishing?.goods?.[item]?.min_level ?? 1);
+  const goods = rules.fishing?.goods?.[item];
+  // SEN-C-775：竿饵还要钓鱼到级（goods.fishing）。
+  if (goods?.fishing !== undefined && skillLevel(rules, s, 'fishing') < goods.fishing) return false;
+  return farmLevelOf(s) >= Math.max(minLevel, goods?.min_level ?? 1);
 }
 
 /** 产出 item 的养殖建筑这个农场有没有、能不能领它的蓝图（蓝图的 min_level 到了）。 */
@@ -175,8 +197,11 @@ function contentLevels(rules: ParcelRules, s: ParcelFarmState, id: SkillId): num
   const k = rules.skills!;
   switch (id) {
     case 'farming':
-      return Object.entries(k.farming).filter(([crop]) => Object.hasOwn(rules.crops, crop)
-        && obtainable(rules, s, rules.crops[crop].seed, rules.crops[crop].min_level ?? 1)).map(([, n]) => n);
+      // SEN-C-775：果树也是种植的内容：地上种着，或者农场到了它树苗开卖的等级。
+      return [...Object.entries(k.farming).filter(([crop]) => Object.hasOwn(rules.crops, crop)
+        && obtainable(rules, s, rules.crops[crop].seed, rules.crops[crop].min_level ?? 1)).map(([, n]) => n),
+      ...Object.entries(rules.buildings).filter(([type, b]) => b.fruit && ((s.buildings ?? []).some(x => x.type === type)
+        || (b.sapling !== undefined && farmLevelOf(s) >= b.sapling.min_level))).map(([, b]) => b.fruit!.farming)];
     case 'ranching': return Object.entries(k.products).filter(([item]) => producerOpen(rules, s, item)).map(([, p]) => p[0]);
     case 'foraging': case 'mining':
       return [...Object.values(k.gather), ...Object.values(k.clear)].filter(([skill]) => skill === id).map(([, n]) => n);
@@ -217,12 +242,18 @@ export function xpFor(rules: ParcelRules, s: ParcelFarmState, id: SkillId, base:
 
 const round3 = (x: number): number => Math.round(x * 1000) / 1000;
 
-/** 记 amount 点经验（就地改 s.skills）。 */
-function add(s: ParcelFarmState, id: SkillId, amount: number): void {
+/** 记 amount 点经验（就地改 s.skills）；跨过的每一级有升级礼物（R2，level_gifts）就放进背包。 */
+function add(rules: ParcelRules, s: ParcelFarmState, id: SkillId, amount: number): void {
   if (!(amount > 0)) return;
   const st = skillsOf(s.skills);
-  st.xp[id] = Math.min(MAX_XP, round3((st.xp[id] ?? 0) + amount));
+  const before = st.xp[id] ?? 0;
+  st.xp[id] = Math.min(MAX_XP, round3(before + amount));
   s.skills = st;
+  const k = rules.skills!;
+  const gifts = k.level_gifts;
+  if (!gifts) return;
+  for (let lv = levelOfXp(k, id, before) + 1; lv <= levelOfXp(k, id, st.xp[id]!); lv++)
+    for (const [item, n] of Object.entries(gifts[`${id}:${lv}`] ?? {})) s.bag[item] = (s.bag[item] ?? 0) + n;
 }
 
 /** 按 R3 / R4 给一次经验；first 是第一次奖励的记号（作物编号、cook:菜谱），没拿过就另给 first_xp。 */
@@ -238,7 +269,7 @@ export function earn(rules: ParcelRules, s: ParcelFarmState, id: SkillId, base: 
       amount += k.first_xp;
     }
   }
-  add(s, id, amount);
+  add(rules, s, id, amount);
 }
 
 /** 收一格作物（种植）。 */
@@ -246,6 +277,12 @@ export function onHarvest(rules: ParcelRules, s: ParcelFarmState, crop: string):
   const k = rules.skills;
   if (!k || !Object.hasOwn(rules.crops, crop)) return;
   earn(rules, s, 'farming', rules.crops[crop].energy, k.farming[crop] ?? 1, crop);
+}
+
+/** SEN-C-775：收一棵果树的 fruits 个果子（种植，每个 fruit.xp）；第一次收这种果子另给。 */
+export function onFruit(rules: ParcelRules, s: ParcelFarmState, type: string, fruits: number): void {
+  const f = rules.buildings[type]?.fruit;
+  if (rules.skills && f) earn(rules, s, 'farming', f.xp * fruits, f.farming, f.item);
 }
 
 /** 捡起一份动物产物（养殖；一份不论几个）。 */
@@ -269,7 +306,9 @@ export function onClear(rules: ParcelRules, s: ParcelFarmState, role: string | u
 /** 钓上一条鱼。 */
 export function onLanded(rules: ParcelRules, s: ParcelFarmState, fish: string): void {
   const k = rules.skills;
-  if (k) earn(rules, s, 'fishing', k.fishing.xp, k.fishing.fish[fish] ?? 1);
+  if (!k) return;
+  const content = k.fishing.fish[fish] ?? 1;
+  earn(rules, s, 'fishing', k.fishing.xp_by_level?.[String(content)] ?? k.fishing.xp, content);
 }
 
 /** 出锅一道菜（tier 是菜谱的档）：每个玩家日前 daily 道给经验，第一次做这道另给 first_xp。 */

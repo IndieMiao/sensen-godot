@@ -109,19 +109,33 @@
  *
  * 老存档清档（C-751，R49，见 ops/farm_wipe.ts）：认领行留着，存档换成新档，只带回衣柜（parts_bought、outfit），另记换代号 generation
  * （v1 上追加的可选字段，从没清过的存档没有）。版本号不变。
+ * 动态农场第 2 批（SEN-C-775，C-748 最终版第 6、7、12 节，所有者 SEN-Q-1201 选 A；做法见 docs/plans/C-775.md）：
+ * - 作物（R12–R14）：新加 12 种作物；种子按种植等级卖（skills.farming，SKILL_LOW），背包里已有的种子照常能播。施肥（fertilize）：
+ *   种植 6 级起，在种下还没收的一格上花 5 金币施一次，收的时候多 25%（零头按格子和种下时刻掷，见 fertilizerBonus）；作物记 fertilized。
+ * - 果树（R14）：buildings 里带 fruit 的 2×2 建筑，树苗就是它的蓝图；树苗在 Jasmine 那里一次买一棵（价钱见 rules.ts SaplingRule），
+ *   农场 6、10、13 级各送一棵。种下记 fruit_day（玩家日序号）；每 every_days 个玩家日熟一次，最多挂 max_hang 次；pick_fruit 收一棵，
+ *   花 1 体力，果子进背包，从今天重新数。收回成树苗、换数据集时重新数。
+ * - 养殖（R15–R17）：动物按 livestock.open 的农场等级和养殖等级开放；开放前盖下的棚是空的（牛棚、羊圈规则里本来就不带动物），
+ *   在 Scott 处买第一只（buy.first，CONDITION_NOT_MET / SKILL_LOW），之后每一只照 buy.prices，带 ranching 的要养殖到级。
+ *   饲料槽（R16）：feed 带 count，一次往饲料槽加几份（每份 feed_amount 个饲料、1 体力），每份排进最早空下来的那只的队：
+ *   开始吃的时刻 = max(现在, 它上一份下的时刻)，下的时刻 = 开始 + 这一份的周期（首次进入后 newbie.hours 小时内按新手期）。
+ *   掉落物在喂的那一刻就写好（和以前一样），所以不用结算，你不在也照下。这栋地上的产物（喂了没下的加下了没捡的）不超过
+ *   只数 × 每只份数（TROUGH_FULL，rules.ts troughCap）。落点不够时叠在已有落点上。
+ * - 收回（store_building）、换数据集拆掉养殖建筑时，比规则带的只数多的动物记进 stored_animals（牛棚、羊圈有 1 只就记）。
  * 多块地（SEN-C-752，见 plots.ts）：这里的 ParcelFarmState 是一块地的扁平农场（人身上的东西加这块地上的东西），命令都在它上面做，
  * 客户端拿到的也是它，和以前逐字段相同。库里按块存：地上的东西（plots.ts PLOT_FIELDS）在 plots 里每块一项，每座建筑记所在地块，
  * 其余跟人走；存储层读出时拼、写回时拆。旧格式的存档就是第一块地的扁平农场，下次写入时存成按块存。
  */
-import { energyCost, nextTickIn, settleEnergy, spendEnergy, type EnergyState } from './energy.js';
-import { boardOf, emptyBoard, requestCommand, settleBoard, type BoardState } from './requests.js';
+import { dayIndex, energyCost, nextTickIn, settleEnergy, spendEnergy, type EnergyState } from './energy.js';
+import { boardOf, emptyBoard, hash32, requestCommand, settleBoard, type BoardState } from './requests.js';
 import { claimSeedAid } from './seed_aid.js';
 import { claimCoffee, drinkCoffee, isCoffeeAt } from './coffee.js';
 import { emptyKitchen, kitchenCommand, kitchenOf, parseKitchenCommand, sellPrice, type KitchenCommand, type KitchenState } from './kitchen.js';
 import { fishingCommand, fishingOf, goodsRefusal, parseFishingCommand, type FishingCommand, type FishingState } from './fishing.js';
 import { parsePizzaCommand, pizzaCommand, pizzaOf, settlePizza, type PizzaCommand, type PizzaState } from './pizza.js';
-import { buildingMax, clearDropOf, FISH_ANY, gatherSourceOf, HOME_BUILDING, MAX_BUILDINGS, nextAnimal, nextFarmLevel, ownCells, seedLevel, type Cutout, type ParcelRules } from './rules.js';
-import { onClear, onGather, onHarvest, onPickUp, openRefusal, skillsOf, skillShort, type SkillState } from './skills.js';
+import { buildingMax, clearDropOf, FISH_ANY, gatherSourceOf, HOME_BUILDING, MAX_BUILDINGS, nextAnimal, nextFarmLevel, ownCells, saplingTree, seedLevel,
+  seedSkill, troughCap, type Cutout, type LivestockRule, type ParcelRules } from './rules.js';
+import { onClear, onFruit, onGather, onHarvest, onPickUp, openRefusal, skillLevel, skillsOf, skillShort, type SkillState } from './skills.js';
 import { markIdle, obstacleCells, parseYard, regrowFieldsOf, settleRegrow, wildClearOf, type RegrowState, type WildState, type YardMap } from './regrow.js';
 import { cellFlags, CORE, GAME_CELL_M, flagsAt, outerPool, PATH, type ParcelGeometry } from './geometry.js';
 import { outfitRefusal, parseOutfit, partPrice, partsBoughtOf, type WardrobeCatalog } from './wardrobe.js';
@@ -140,6 +154,8 @@ export const MAX_SELL_COUNT = 999;
 export const MAX_ID = 2 ** 31 - 1;
 /** 一条买入命令最多买的个数（C-149）。 */
 export const MAX_BUY_COUNT = 999;
+/** SEN-C-775：一条 feed 最多往饲料槽加几份（一栋最多 MAX_GROUND_DROPS 份）。 */
+export const MAX_FEED_COUNT = 512;
 /** SEN-C-509：测试服调试加金币一次最多加的数（测试包的按钮一次加 1000）。 */
 export const MAX_DEBUG_COINS = 10_000;
 /** 采集记录最多条数（外围物件总数远低于此）；过了刷新时间的记录在下次采集时清掉。 */
@@ -157,6 +173,8 @@ export interface BuildingState extends HouseState {
   animals?: string[];
   /** C-202：放下时规则里的缺口（cutouts 的副本，以后改配置不影响已建的）；这些格不算它的占地。规则没写缺口的建筑没有。 */
   cutouts?: Cutout[];
+  /** SEN-C-775：果树从哪个玩家日（energy.ts dayIndex）起数熟了几次（种下、收过的那天）；不是果树没有。 */
+  fruit_day?: number;
 }
 /**
  * 地上的一个掉落物（C-154）：id 在本块地永不复用；item × amount 是捡到什么；building / animal / spot 是哪栋建筑里哪只动物
@@ -167,7 +185,11 @@ export interface DropState { id: number; item: string; amount: number; building:
  * 地里的一棵作物。watered_at（C-151）：浇水的服务端时间，从这一刻起长；null 是播下还没浇（干土），这时 ripe_at 为 NEVER；
  * 没有这个字段的是 C-151 以前种下的，按已浇过算。
  */
-export interface CropState { crop: string; planted_at: number; ripe_at: number; watered_at?: number | null }
+export interface CropState {
+  crop: string; planted_at: number; ripe_at: number; watered_at?: number | null;
+  /** SEN-C-775：施过肥（收的时候多 fertilizer.bonus_percent%）；没施过没有这一项。 */
+  fertilized?: true;
+}
 /**
  * 还没浇水的作物的 ripe_at（C-151）：JS 时间能表示的最晚时刻，永远不熟。存一个数而不是 null，
  * 0.4.4 及更早的客户端照常读出存档，只是把它当成一直在长；收获照样被服务端拒绝。
@@ -272,8 +294,12 @@ export type FarmCommand =
   /** C-37：at 是采的时候玩家站的位置，网格本地格坐标 [x, y]（可带小数，格 (x, y) 的中心是 x + 0.5, y + 0.5）；旧客户端不带。 */
   | { type: 'gather'; object: string; at?: [number, number] }
   | { type: 'claim_blueprint'; blueprint: string }
-  /** C-154：在养殖建筑 building（建筑 id）里喂一次。 */
-  | { type: 'feed'; building: number }
+  /** C-154：在养殖建筑 building（建筑 id）里喂一次。SEN-C-775：count 是往饲料槽里加几份（不写为 1）。 */
+  | { type: 'feed'; building: number; count?: number }
+  /** SEN-C-775：给一格种下还没收的作物施肥。 */
+  | { type: 'fertilize'; cell: string }
+  /** SEN-C-775：收编号为 building 的果树上熟了的果子。 */
+  | { type: 'pick_fruit'; building: number }
   /** SEN-C-600：在 Scott 处给编号为 building 的养殖建筑买 1 只动物。 */
   | { type: 'buy_animal'; building: number }
   /** C-154：捡起地上的掉落物 drop（掉落物 id）。 */
@@ -421,9 +447,12 @@ export function withEconomy(state: ParcelFarmState): ParcelFarmState {
   return s;
 }
 
-/** SEN-C-600：拆掉一栋养殖建筑时，不止 1 只的动物记进 stored_animals（再摆这一类时带回）。就地修改 s。 */
-function stashAnimals(s: ParcelFarmState, b: BuildingState): void {
-  if (!Array.isArray(b.animals) || b.animals.length <= 1) return;
+/**
+ * SEN-C-600：拆掉一栋养殖建筑时，比规则带的只数（starter，SEN-C-775 起牛棚、羊圈是 0）多的动物记进 stored_animals（再摆这一类时带回）。
+ * 就地修改 s。
+ */
+function stashAnimals(s: ParcelFarmState, b: BuildingState, starter: number): void {
+  if (!Array.isArray(b.animals) || b.animals.length <= starter) return;
   s.stored_animals = { ...s.stored_animals, [b.type]: [...(s.stored_animals?.[b.type] ?? []), [...b.animals]] };
 }
 
@@ -526,7 +555,7 @@ export function rebaseFarm(rules: ParcelRules, state: ParcelFarmState, now: numb
     const blueprint = Object.hasOwn(rules.buildings, b.type) ? rules.buildings[b.type].blueprint : undefined;
     if (blueprint) s.bag[blueprint] = (s.bag[blueprint] ?? 0) + 1;
     // SEN-C-600：买过的动物留着，重新盖时带回。
-    if (blueprint) stashAnimals(s, b);
+    if (blueprint) stashAnimals(s, b, rules.buildings[b.type].livestock?.animals.length ?? 0);
   }
   for (const d of s.drops) {
     const b = s.buildings.find(x => x.id === d.building);
@@ -552,7 +581,7 @@ export function rebaseFarm(rules: ParcelRules, state: ParcelFarmState, now: numb
 /**
  * C-209：C-202 之前盖下的建筑，规则里这一类现在写了缺口、它自己没有（SEN-C-192 时期 8×6 的牛棚），按现在的规则会画成新模型、
  * 伸到旁边的地和建筑上。读档时拆掉它，东西退给玩家，玩家按新占地重新摆：退一张它的蓝图和盖它要的材料（按现在的规则，重新盖正好够）；
- * 它的动物跟着拆掉，重新盖时照规则带上；它地上的掉落物不论下没下都按产物进背包，喂过的不白喂。掉落物编号不回退。
+ * 它的动物跟着拆掉，比规则带的多的记进 stored_animals、重新盖时带回（SEN-C-775）；它地上的掉落物不论下没下都按产物进背包，喂过的不白喂。掉落物编号不回退。
  * 读档、命令、进入都先过一遍（结果不随时间变，读出来的就是写回去的）；就地修改 s（withEconomy 之后的副本），拆了返回 true。
  */
 export function retireDraftBuildings(rules: ParcelRules, s: ParcelFarmState): boolean {
@@ -564,6 +593,8 @@ export function retireDraftBuildings(rules: ParcelRules, s: ParcelFarmState): bo
     const rule = rules.buildings[b.type];
     for (const [item, n] of Object.entries({ [rule.blueprint]: 1, ...rule.materials })) s.bag[item] = (s.bag[item] ?? 0) + n;
     for (const d of s.drops.filter(x => x.building === b.id)) s.bag[d.item] = (s.bag[d.item] ?? 0) + d.amount;
+    // SEN-C-775：牛棚的规则不再带牛，拆掉的牛记下，重新盖时带回（和收回一样）。
+    stashAnimals(s, b, rule.livestock?.animals.length ?? 0);
   }
   const ids = new Set(gone.map(b => b.id));
   s.drops = s.drops.filter(d => !ids.has(d.building));
@@ -645,9 +676,18 @@ export function parseFarmCommands(raw: unknown): FarmCommand[] | null {
         if (typeof c.blueprint !== 'string' || c.blueprint.length > 64) return null;
         out.push({ type: 'claim_blueprint', blueprint: c.blueprint });
         break;
-      case 'feed': case 'buy_animal':
+      case 'feed':
+        if (!Number.isInteger(c.building) || (c.building as number) < 1 || (c.building as number) > MAX_ID
+          || (c.count !== undefined && !(Number.isInteger(c.count) && (c.count as number) >= 1 && (c.count as number) <= MAX_FEED_COUNT))) return null;
+        out.push(c.count === undefined ? { type: 'feed', building: c.building as number } : { type: 'feed', building: c.building as number, count: c.count as number });
+        break;
+      case 'buy_animal': case 'pick_fruit':
         if (!Number.isInteger(c.building) || (c.building as number) < 1 || (c.building as number) > MAX_ID) return null;
         out.push({ type: c.type, building: c.building as number });
+        break;
+      case 'fertilize':
+        if (!parseCell(c.cell)) return null;
+        out.push({ type: 'fertilize', cell: c.cell as string });
         break;
       case 'pick_up':
         if (!Number.isInteger(c.drop) || (c.drop as number) < 1 || (c.drop as number) > MAX_ID) return null;
@@ -840,8 +880,10 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         const id = s.buildings.reduce((m, b) => Math.max(m, b.id), 0) + 1;
         const building: BuildingState = { id, type, model: rule.model, x: c.x, y: c.y, width: rule.width, depth: rule.depth,
           rotation: c.rotation ?? 0, built_at: now };
-        if (rule.livestock) building.animals = [...rule.livestock.animals];
+        // SEN-C-775（R15）：动物还没开放（农场等级、养殖等级）时盖下的是空棚，开放后在 Scott 处买第一只。
+        if (rule.livestock) building.animals = animalsOpen(rules, s, rule.livestock) ? [...rule.livestock.animals] : [];
         if (rule.cutouts?.length) building.cutouts = rule.cutouts.map(r => [...r] as Cutout);
+        if (rule.fruit) building.fruit_day = dayIndex(rules, now);
         const spot = spotRefusal(s, building, undefined, ctx);
         if (spot) return fail(spot.code, spot.detail);
         // SEN-C-600：这一类收回过、记着买过的动物的，带回来（不论规则现在带几只）。
@@ -878,7 +920,7 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         for (const [item, n] of Object.entries({ [rule.blueprint]: 1, ...rule.materials })) s.bag[item] = (s.bag[item] ?? 0) + n;
         for (const d of mine) s.bag[d.item] = (s.bag[d.item] ?? 0) + d.amount;
         // SEN-C-600：买过的动物不丢，再摆这一类时带回。
-        stashAnimals(s, b);
+        stashAnimals(s, b, rule.livestock?.animals.length ?? 0);
         s.drops = s.drops.filter(d => d.building !== b.id);
         s.buildings = s.buildings.filter(x => x.id !== b.id);
         s.house = homeOf(s.buildings);
@@ -996,7 +1038,8 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         delete s.crops[c.cell];
         // C-307：收完从这一刻起算空着。
         if (rules.regrow) markIdle(s, c.cell, now);
-        const amount = rules.crops[crop.crop]?.yield ?? 1;
+        // SEN-C-775：施过肥的多 bonus_percent%。
+        const amount = (rules.crops[crop.crop]?.yield ?? 1) + fertilizerBonus(rules, c.cell, crop);
         s.bag[crop.crop] = (s.bag[crop.crop] ?? 0) + amount;
         // SEN-C-754：收一格给这种作物播一格的体力的种植经验；第一次收这种另给。
         onHarvest(rules, s, crop.crop);
@@ -1026,12 +1069,32 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
           s.parts_bought = { ...s.parts_bought, [c.item]: now };
           break;
         }
+        // SEN-C-775（R14）：树苗一次一棵，先农场等级、再种植等级、最后金币；这块地上这种树（种着的加背包里的）每多一棵 × growth。
+        const tree = saplingTree(rules, c.item);
+        if (tree) {
+          if (c.count !== 1) return fail('BAD_COUNT', { item: c.item, max: 1 });
+          const sp = rules.buildings[tree].sapling!;
+          if (s.level < sp.min_level) return fail('CONDITION_NOT_MET', { level: s.level, min_level: sp.min_level });
+          const farming = skillLevel(rules, s, 'farming');
+          if (farming < sp.farming) return fail('SKILL_LOW', { skill: 'farming', level: farming, need: sp.farming });
+          const cost = saplingPrice(rules, s, tree);
+          if (s.coins < cost) return fail('NOT_ENOUGH_COINS', { coins: s.coins, need: cost });
+          s.coins -= cost;
+          s.bag[c.item] = (s.bag[c.item] ?? 0) + 1;
+          break;
+        }
         // 单价只看服务端配置；请求里的价格在 parseFarmCommands 已丢掉。
         const price = Object.hasOwn(eco.buy_prices, c.item) ? eco.buy_prices[c.item] : undefined;
         if (price === undefined) return fail('NOT_FOR_SALE', { item: c.item });
         // C-231（SEN-Q-342）：卷心菜、玉米 2 级、南瓜 4 级起 Jasmine 才卖种子。
         const minLevel = seedLevel(rules, c.item);
         if (s.level < minLevel) return fail('CONDITION_NOT_MET', { level: s.level, min_level: minLevel });
+        // SEN-C-775（R14）：种子按种植等级卖。
+        const needFarming = seedSkill(rules, c.item);
+        if (needFarming > 1) {
+          const farming = skillLevel(rules, s, 'farming');
+          if (farming < needFarming) return fail('SKILL_LOW', { skill: 'farming', level: farming, need: needFarming });
+        }
         const total = price * c.count;
         // C-232：鱼竿每种一根、鱼饵每天限量、碳素竿和亮片要 4 级（fishing.goods）；先核条件，再核金币。
         const limited = goodsRefusal(rules, s, c.item, c.count, now, fail);
@@ -1103,43 +1166,79 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         break;
       }
       case 'feed': {
-        // 服务端不知道人站在哪：在食盆前喂由客户端限定；这里核实建筑在、是养殖建筑、有饲料、有动物空着、地上没满。
+        // 服务端不知道人站在哪：在食盆前喂由客户端限定；这里核实建筑在、是养殖建筑、有动物、饲料槽放得下、有饲料。
         const b = s.buildings.find(x => x.id === c.building);
         if (!b) return fail('NO_BUILDING', { building: c.building });
         const rule = Object.hasOwn(rules.buildings, b.type) ? rules.buildings[b.type].livestock : undefined;
-        if (!rule || !b.animals?.length) return fail('NOT_LIVESTOCK', { building: c.building });
-        // C-181：喂一次 feed_amount 个（牛 5 根玉米〔C-231〕，鸡 1 根）。
-        // C-186（C-186#8）：先查地上满没满，再查饲料——地上满了，手里有没有胡萝卜都喂不了，先提示捡。客户端 feed_refusal 同序。
+        if (!rule) return fail('NOT_LIVESTOCK', { building: c.building });
+        if (!b.animals?.length) return fail('NO_ANIMALS', { building: c.building });
+        // C-181：一份 feed_amount 个（牛 5 根玉米〔C-231〕，鸡 1 根）。SEN-C-775（R16）：一次加 count 份进饲料槽。
+        // C-186（C-186#8）：先查放不放得下，再查饲料——满了（地上的没捡），手里有没有饲料都喂不了。客户端 feed_refusal 同序。
+        const n = c.count ?? 1;
         const portion = rule.feed_amount ?? 1;
         const mine = s.drops.filter(d => d.building === b.id);
-        if (mine.length >= rule.max_ground) return fail('GROUND_FULL', { max: rule.max_ground });
-        if ((s.bag[rule.feed] ?? 0) < portion) return fail('NO_FEED', { item: rule.feed });
-        const waiting = new Set(mine.filter(d => d.ready_at > now).map(d => d.animal));
-        const animal = b.animals.findIndex((_, i) => !waiting.has(i));
-        if (animal < 0) return fail('ANIMALS_FED', { next_at: Math.min(...mine.filter(d => d.ready_at > now).map(d => d.ready_at)) });
+        const cap = troughCap(rule, b.animals.length);
+        if (mine.length + n > cap) return fail('TROUGH_FULL', { max: cap, have: mine.length });
+        if ((s.bag[rule.feed] ?? 0) < portion * n) return fail('NO_FEED', { item: rule.feed, have: s.bag[rule.feed] ?? 0, need: portion * n });
         if ((refused = pay())) return refused;
-        take(s.bag, rule.feed, portion);
-        const id = ++s.drop_seq;
-        s.drops.push({ id, item: rule.product, amount: rule.amount, building: b.id, animal, spot: freeSpot(rule.spots.length, mine, id),
-          ready_at: now + rule.produce_seconds * 1000 });
+        take(s.bag, rule.feed, portion * n);
+        queueMeals(rules, s, b, rule, mine, n, now);
+        break;
+      }
+      case 'fertilize': {
+        // SEN-C-775（R14）：种下还没收的一格；种植到级；金币够。不花体力。
+        const fz = rules.fertilizer;
+        if (!fz) return fail('NO_FERTILIZER');
+        const crop = s.crops[c.cell];
+        if (!crop) return fail('NO_CROP');
+        if (crop.fertilized) return fail('ALREADY_FERTILIZED');
+        const farming = skillLevel(rules, s, 'farming');
+        if (farming < fz.farming) return fail('SKILL_LOW', { skill: 'farming', level: farming, need: fz.farming });
+        if (s.coins < fz.coins) return fail('NOT_ENOUGH_COINS', { coins: s.coins, need: fz.coins });
+        s.coins -= fz.coins;
+        crop.fertilized = true;
+        break;
+      }
+      case 'pick_fruit': {
+        // SEN-C-775（R14）：收一棵果树上熟了的（最多挂 max_hang 次），花 1 体力，从今天重新数。
+        const b = s.buildings.find(x => x.id === c.building);
+        if (!b) return fail('NO_BUILDING', { building: c.building });
+        const fruit = Object.hasOwn(rules.buildings, b.type) ? rules.buildings[b.type].fruit : undefined;
+        if (!fruit) return fail('NOT_TREE', { building: c.building });
+        const ripe = fruitsHanging(rules, b, now);
+        if (ripe < 1) return fail('NOT_RIPE', { ready_at: fruitReadyAt(rules, b) });
+        if ((refused = pay())) return refused;
+        const got = ripe * fruit.amount;
+        s.bag[fruit.item] = (s.bag[fruit.item] ?? 0) + got;
+        b.fruit_day = dayIndex(rules, now);
+        onFruit(rules, s, b.type, got);
         break;
       }
       case 'buy_animal': {
         // SEN-C-600：在 Scott 处（客户端限定，同升级不查站位）给已建的养殖建筑加 1 只。价格和上限只看服务端规则（livestock.buy）；
         // 先核上限，再核饲料、金币（同 upgrade_farm 先材料后金币），不够整批拒绝、什么都不扣。不花体力，不动喂养和掉落。
+        // SEN-C-775（R15）：空棚买第一只（buy.first），要农场到 open.level（CONDITION_NOT_MET）；每一只要的养殖等级（SKILL_LOW）在上限之后、
+        // 饲料和金币之前核。
         const b = s.buildings.find(x => x.id === c.building);
         if (!b) return fail('NO_BUILDING', { building: c.building });
         const rule = Object.hasOwn(rules.buildings, b.type) ? rules.buildings[b.type].livestock : undefined;
-        if (!rule || !b.animals?.length) return fail('NOT_LIVESTOCK', { building: c.building });
+        if (!rule) return fail('NOT_LIVESTOCK', { building: c.building });
         if (!rule.buy) return fail('NOT_FOR_SALE', { building: c.building });
-        const next = nextAnimal(rule, b.animals.length);
-        if (!next) return fail('ANIMAL_LIMIT', { building: c.building, max: rule.buy.max });
+        const herd = b.animals ?? [];
+        if (herd.length >= rule.buy.max) return fail('ANIMAL_LIMIT', { building: c.building, max: rule.buy.max });
+        const next = nextAnimal(rule, herd.length);
+        if (!next) return fail('NOT_FOR_SALE', { building: c.building });
+        if (!herd.length && rule.open && s.level < rule.open.level) return fail('CONDITION_NOT_MET', { level: s.level, min_level: rule.open.level });
+        if (next.ranching > 1) {
+          const ranching = skillLevel(rules, s, 'ranching');
+          if (ranching < next.ranching) return fail('SKILL_LOW', { skill: 'ranching', level: ranching, need: next.ranching });
+        }
         const have = s.bag[rule.feed] ?? 0;
         if (have < next.feed) return fail('NOT_ENOUGH', { item: rule.feed, have, need: next.feed });
         if (s.coins < next.coins) return fail('NOT_ENOUGH_COINS', { coins: s.coins, need: next.coins });
         if (next.feed > 0) take(s.bag, rule.feed, next.feed);
         s.coins -= next.coins;
-        b.animals.push(next.animal);
+        b.animals = [...herd, next.animal];
         break;
       }
       case 'pick_up': {
@@ -1244,13 +1343,74 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
 }
 
 /**
- * 新掉落物的落点：这栋建筑地上没被占的落点里挑一个（落点数不少于地上上限，总有空的）。按掉落物编号错开，
- * 同一份存档总是挑同一个，不靠随机数。
+ * 新掉落物的落点：这栋建筑地上没被占的落点里挑一个。按掉落物编号错开，同一份存档总是挑同一个，不靠随机数。
+ * SEN-C-775：饲料槽里排的份数可以比落点多，都占满了就按编号叠在一个已有落点上。
  */
 function freeSpot(spots: number, taken: DropState[], id: number): number {
   const used = new Set(taken.map(d => d.spot));
   const free = Array.from({ length: spots }, (_, i) => i).filter(i => !used.has(i));
-  return free[(id * 7) % free.length];
+  return free.length ? free[(id * 7) % free.length] : (id * 7) % spots;
+}
+
+/** SEN-C-775（R15）：这种动物开放了没有：农场到 open.level、养殖到 open.ranching（没写 open 一直开）。 */
+export function animalsOpen(rules: ParcelRules, s: ParcelFarmState, rule: LivestockRule): boolean {
+  if (!rule.open) return true;
+  return s.level >= rule.open.level && skillLevel(rules, s, 'ranching') >= (rule.open.ranching ?? 1);
+}
+
+/** SEN-C-775（R16）：从 start 开始吃的一份多久下（秒）：首次进入后 newbie.hours 小时内按新手期。 */
+export function mealSeconds(rule: LivestockRule, s: ParcelFarmState, start: number): number {
+  if (rule.newbie && s.welcomed_at !== null && start < s.welcomed_at + rule.newbie.hours * 3_600_000) return rule.newbie.produce_seconds;
+  return rule.produce_seconds;
+}
+
+/**
+ * SEN-C-775（R16）：往饲料槽加 n 份：每份给最早空下来的那只（一样早挑编号小的），开始吃的时刻 = max(now, 它上一份下的时刻)，
+ * 当场写下这份产物的掉落物（下的时刻 = 开始 + mealSeconds）。mine 是这栋已有的掉落物（会往里加）。就地修改 s。
+ */
+function queueMeals(rules: ParcelRules, s: ParcelFarmState, b: BuildingState, rule: LivestockRule, mine: DropState[], n: number, now: number): void {
+  const busy = b.animals!.map((_, i) => mine.reduce((t, d) => d.animal === i ? Math.max(t, d.ready_at) : t, -Infinity));
+  for (let k = 0; k < n; k++) {
+    let animal = 0;
+    for (let i = 1; i < busy.length; i++) if (Math.max(now, busy[i]) < Math.max(now, busy[animal])) animal = i;
+    const start = Math.max(now, busy[animal]);
+    const id = ++s.drop_seq;
+    const drop: DropState = { id, item: rule.product, amount: rule.amount, building: b.id, animal, spot: freeSpot(rule.spots.length, mine, id),
+      ready_at: start + mealSeconds(rule, s, start) * 1000 };
+    s.drops.push(drop);
+    mine.push(drop);
+    busy[animal] = drop.ready_at;
+  }
+}
+
+/** SEN-C-775（R14）：施过肥的一格收的时候多几个：yield × bonus_percent% 的整数部分，零头按格子和种下时刻掷（hash32）。 */
+export function fertilizerBonus(rules: ParcelRules, cell: string, crop: CropState): number {
+  const fz = rules.fertilizer;
+  if (!fz || !crop.fertilized) return 0;
+  const total = (rules.crops[crop.crop]?.yield ?? 1) * fz.bonus_percent;
+  return Math.floor(total / 100) + (hash32(`${cell}:${crop.planted_at}`) % 100 < total % 100 ? 1 : 0);
+}
+
+/** SEN-C-775（R14）：这棵果树现在挂着几次熟了的（0 到 max_hang）。 */
+export function fruitsHanging(rules: ParcelRules, b: BuildingState, now: number): number {
+  const f = rules.buildings[b.type]?.fruit;
+  if (!f) return 0;
+  const from = b.fruit_day ?? dayIndex(rules, b.built_at);
+  return Math.max(0, Math.min(f.max_hang, Math.floor((dayIndex(rules, now) - from) / f.every_days)));
+}
+
+/** SEN-C-775：这棵果树下一次熟的服务端时刻（它那一天换日的时刻）。 */
+export function fruitReadyAt(rules: ParcelRules, b: BuildingState): number {
+  const f = rules.buildings[b.type]!.fruit!;
+  const d = rules.energy.day;
+  return ((b.fruit_day ?? dayIndex(rules, b.built_at)) + f.every_days) * 86_400_000 - (d.utc_offset_hours - d.rollover_hour) * 3_600_000;
+}
+
+/** SEN-C-775（R14）：在 Jasmine 那里再买一棵 tree 的树苗要多少金币：第一棵的价 × growth 的（这块地上种着的加背包里的树苗）次方，四舍五入。 */
+export function saplingPrice(rules: ParcelRules, s: ParcelFarmState, tree: string): number {
+  const b = rules.buildings[tree];
+  const owned = s.buildings.filter(x => x.type === tree).length + (s.bag[b.blueprint] ?? 0);
+  return Math.round(b.sapling!.coins * b.sapling!.growth ** owned);
 }
 
 /**

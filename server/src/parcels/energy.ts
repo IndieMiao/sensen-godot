@@ -27,7 +27,7 @@ export interface EnergyRules {
 }
 
 /** 有体力价的命令类型；播种的价在作物上。打水（C-151）照所有者 SEN-C-137#15 第 3 题“照搬p0”时列的“打一桶水 2”；喂动物（C-154）照 P0 喂动物 1。 */
-export const PRICED_COMMANDS = ['clear_obstacle', 'till', 'gather', 'draw_water', 'feed'] as const;
+export const PRICED_COMMANDS = ['clear_obstacle', 'till', 'gather', 'draw_water', 'feed', 'pick_fruit'] as const;
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** 农场等级（C-152）；C-152 以前的存档没有 level，按 1 级。 */
@@ -114,6 +114,8 @@ export function energyCost(rules: ParcelRules, c: FarmCommand): number {
     const own = o ? gatherSourceOf(rules, o.model)?.energy : undefined;
     if (own !== undefined) return own;
   }
+  // SEN-C-775（R16）：往饲料槽里一次加几份，每份照 costs.feed。
+  if (c.type === 'feed') return (rules.energy.costs.feed ?? 0) * (c.count ?? 1);
   return Object.hasOwn(rules.energy.costs, c.type) ? rules.energy.costs[c.type] : 0;
 }
 
@@ -121,6 +123,12 @@ export function energyCost(rules: ParcelRules, c: FarmCommand): number {
 export function dayKey(rules: ParcelRules, now: number): string {
   const d = rules.energy.day;
   return new Date(now + (d.utc_offset_hours - d.rollover_hour) * 3_600_000).toISOString().slice(0, 10);
+}
+
+/** SEN-C-775：玩家日的序号（从 1970-01-01 那个玩家日起第几天），果树按它数熟了几次。 */
+export function dayIndex(rules: ParcelRules, now: number): number {
+  const d = rules.energy.day;
+  return Math.floor((now + (d.utc_offset_hours - d.rollover_hour) * 3_600_000) / 86_400_000);
 }
 
 /** 当前玩家日结束（下一次换日）的服务端时间。 */
