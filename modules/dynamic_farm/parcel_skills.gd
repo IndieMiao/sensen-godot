@@ -6,7 +6,8 @@ extends RefCounted
 ## sowing Energy (Farming), a picked-up egg / milk / wool 3 / 6 / 6 (Ranching), a point of Energy a point gathering or
 ## clearing (trees, flowers, weeds and bushes Foraging; rocks and yard stones Mining: LOCK-02 review, SEN-Q-1231 / 1232),
 ## a landed fish 8 (Fishing), a dish 10, the first 12 of a player day (Cooking). One decay for all: base ÷ (1 + (gap ÷ 2)²),
-## gap = min(level, the newest content there is up to the level) − the content's level, never below 0. Below the next farm
+## gap = min(level, the newest content the farm can do now up to the level) − the content's level, never below 0 (content
+## held back by the farm's level, a building, a rod or a kitchen upgrade does not count). Below the next farm
 ## level's need for the skill (`farm_levels[].skills`) no decay and ×3. The first harvest of a crop and the first dish of
 ## a recipe give 10 more, once. Experience keeps three decimals (no random rounding; SEN-C-754#22), shown floored.
 ## R6: `list.<skill>.open` is the farm level a skill opens at (none: not yet, Smelting); `shown` the level its card shows
@@ -131,31 +132,61 @@ static func gate_of(rule_set: Dictionary, state: Dictionary, id: String) -> int:
 		if int(l.level) == to: return int(l.get("skills", {}).get(id, 0))
 	return 0
 
-## The content levels of the skill's sources the rules have (server contentLevels).
-static func _content_levels(rule_set: Dictionary, id: String) -> Array:
+## R3's "can do now" (server obtainable): `item` is in the bag, or Jasmine sells it and the farm is at its level (a
+## tackle's `fishing.goods.<item>.min_level`, a seed's crop `min_level`; 1 when none).
+static func _obtainable(rule_set: Dictionary, state: Dictionary, item: String, min_level := 1) -> bool:
+	if int(state.get("bag", {}).get(item, 0)) > 0: return true
+	if not rule_set.get("economy", {}).get("buy_prices", {}).has(item): return false
+	var goods: Dictionary = rule_set.get("fishing", {}).get("goods", {}).get(item, {})
+	return _farm_level(state) >= maxi(min_level, int(goods.get("min_level", 1)))
+
+## The farm has a livestock building giving `item`, or is at its blueprint's level (server producerOpen).
+static func _producer_open(rule_set: Dictionary, state: Dictionary, item: String) -> bool:
+	for type: String in rule_set.buildings:
+		var l = rule_set.buildings[type].get("livestock")
+		if not l is Dictionary or str(l.get("product", "")) != item: continue
+		for b in state.get("buildings", []):
+			if b is Dictionary and str(b.get("type", "")) == type: return true
+		if _farm_level(state) >= int(rule_set.get("economy", {}).get("blueprints", {}).get(type, {}).get("min_level", 1)): return true
+	return false
+
+## The content levels of the sources the farm can do now (server contentLevels): in the rules and not held back by the
+## farm's level, a building, a rod or bait, or a kitchen upgrade; Foraging's and Mining's are all on the ground.
+static func _content_levels(rule_set: Dictionary, state: Dictionary, id: String) -> Array:
 	var k: Dictionary = rule_set.skills
 	var out: Array = []
 	match id:
 		"farming":
-			for crop in k.farming: if rule_set.crops.has(crop): out.append(int(k.farming[crop]))
+			for crop in k.farming:
+				if not rule_set.crops.has(crop): continue
+				var c: Dictionary = rule_set.crops[crop]
+				if _obtainable(rule_set, state, str(c.seed), int(c.get("min_level", 1))): out.append(int(k.farming[crop]))
 		"ranching":
-			for p in k.products: out.append(int(k.products[p][0]))
+			for p in k.products: if _producer_open(rule_set, state, p): out.append(int(k.products[p][0]))
 		"foraging", "mining":
 			for where in ["gather", "clear"]:
 				for key in k[where]: if k[where][key][0] == id: out.append(int(k[where][key][1]))
 		"fishing":
-			var fish: Dictionary = rule_set.get("fishing", {}).get("fish", {})
-			for f in k.fishing.fish: if fish.has(f): out.append(int(k.fishing.fish[f]))
+			var f: Dictionary = rule_set.get("fishing", {})
+			var needs: Dictionary = f.get("fish_needs", {})
+			for fish in k.fishing.fish:
+				if not f.get("fish", {}).has(fish): continue
+				var need: Dictionary = needs.get(fish, {})
+				if need.has("rod") and not _obtainable(rule_set, state, str(need.rod)): continue
+				if need.has("bait") and not _obtainable(rule_set, state, str(need.bait)): continue
+				out.append(int(k.fishing.fish[fish]))
 		"cooking":
+			var bought: Dictionary = state.get("kitchen", {}).get("upgrades", {}) if state.get("kitchen") is Dictionary else {}
 			var tiers := {}
-			for r in rule_set.get("kitchen", {}).get("recipes", {}).values(): tiers[str(int(r.tier))] = true
+			for r in rule_set.get("kitchen", {}).get("recipes", {}).values():
+				if not r.has("unlock") or bought.has(str(r.unlock)): tiers[str(int(r.tier))] = true
 			for t in k.cooking.tiers: if tiers.has(t): out.append(int(k.cooking.tiers[t]))
 	return out
 
-## R3: min(level, the newest content up to it) − the content's level, never below 0.
-static func decay_gap(rule_set: Dictionary, id: String, at_level: int, content: int) -> int:
+## R3: min(level, the newest content the farm can do up to it) − the content's level, never below 0.
+static func decay_gap(rule_set: Dictionary, state: Dictionary, id: String, at_level: int, content: int) -> int:
 	var top := -1
-	for n in _content_levels(rule_set, id): if n <= at_level and n > top: top = n
+	for n in _content_levels(rule_set, state, id): if n <= at_level and n > top: top = n
 	if top < 0: top = at_level
 	return maxi(0, mini(at_level, top) - content)
 
@@ -164,7 +195,7 @@ static func xp_for(rule_set: Dictionary, state: Dictionary, id: String, base: fl
 	var k: Dictionary = rule_set.skills
 	var at_level := level(rule_set, state, id)
 	if at_level < gate_of(rule_set, state, id): return base * float(k.stuck_mult)
-	var r := float(decay_gap(rule_set, id, at_level, content)) / float(k.decay)
+	var r := float(decay_gap(rule_set, state, id, at_level, content)) / float(k.decay)
 	return base / (1.0 + r * r)
 
 static func _round3(x: float) -> float:

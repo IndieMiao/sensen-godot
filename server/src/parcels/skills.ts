@@ -6,8 +6,8 @@
  * - R1、R2：技能 SKILLS 9 个，每个按自己的经验表（list.<技能>.xp：到 2、3……级的累计经验）升级，最高 max_level（20，R11）；
  *   一个技能可以另有更低的上限（挖矿在矿洞上线前 5 级，list.mining.max_level）。经验到顶照攒，等级不再涨。
  * - R3 统一衰减：拿到的经验 = 基础经验 × 1 ÷ (1 + (差 ÷ decay)²)，差 = min(技能等级, 这个技能现在能做的最高内容) − 内容等级，
- *   小于 0 按 0。“现在能做的最高内容”是这个技能的来源里内容等级不超过技能等级、规则表里真有的那些里最高的一档（新内容还没做、
- *   被农场等级挡着的不算，最新那档不打折）。
+ *   小于 0 按 0。“现在能做的最高内容”是这个技能的来源里内容等级不超过技能等级、规则表里真有、这个农场现在拿得到的那些里最高的
+ *   一档（新内容还没做、被农场等级、建筑、钓竿、厨房升级挡着的不算，最新那档不打折，见 contentLevels）。
  * - R4：技能低于下一级农场升级要的等级（farm_levels[].skills）时按差 0 算，再 × stuck_mult（3），一样东西最多给基础的 3 倍。
  * - R2：第一次收某种作物、第一次做某道菜另给 first_xp（10），不衰减、不乘 3；记在 firsts（作物编号、cook:菜谱）。
  * - 经验带小数：存档里直接记小数（保留 3 位），显示取整（本卡对“按概率取整”的落法，期望值相同、没有随机，见 SEN-C-754#22）。
@@ -150,26 +150,58 @@ export function gateOf(rules: ParcelRules, s: ParcelFarmState, id: SkillId): num
   return next?.skills?.[id] ?? 0;
 }
 
-/** 这个技能的来源各是几级内容（规则表里真有的）。 */
-function contentLevels(rules: ParcelRules, id: SkillId): number[] {
+/**
+ * 这件东西现在拿得到（R3 的“现在能做”）：背包里有，或者 Jasmine 卖、而且农场到了它的等级（钓具看 fishing.goods 的 min_level，
+ * 种子看作物的 min_level；没写为 1）。
+ */
+function obtainable(rules: ParcelRules, s: ParcelFarmState, item: string, minLevel = 1): boolean {
+  if ((s.bag?.[item] ?? 0) > 0) return true;
+  if (!Object.hasOwn(rules.economy.buy_prices, item)) return false;
+  return farmLevelOf(s) >= Math.max(minLevel, rules.fishing?.goods?.[item]?.min_level ?? 1);
+}
+
+/** 产出 item 的养殖建筑这个农场有没有、能不能领它的蓝图（蓝图的 min_level 到了）。 */
+function producerOpen(rules: ParcelRules, s: ParcelFarmState, item: string): boolean {
+  return Object.entries(rules.buildings).some(([type, b]) => b.livestock?.product === item
+    && ((s.buildings ?? []).some(x => x.type === type) || farmLevelOf(s) >= (rules.economy.blueprints[type]?.min_level ?? 1)));
+}
+
+/**
+ * 这个技能现在能做的来源各是几级内容（R3）：规则表里真有，而且没被农场等级、建筑、钓竿挡着——作物要种子在背包里或已到 Jasmine
+ * 卖它的等级；动物产物要有那栋建筑或已到它蓝图的等级；鱼要钓得上（要的竿、饵在背包里或能买）；菜要菜谱的厨房升级已经买了。
+ * 采集和挖矿的来源都在地上，都算。
+ */
+function contentLevels(rules: ParcelRules, s: ParcelFarmState, id: SkillId): number[] {
   const k = rules.skills!;
   switch (id) {
-    case 'farming': return Object.entries(k.farming).filter(([crop]) => Object.hasOwn(rules.crops, crop)).map(([, n]) => n);
-    case 'ranching': return Object.values(k.products).map(p => p[0]);
+    case 'farming':
+      return Object.entries(k.farming).filter(([crop]) => Object.hasOwn(rules.crops, crop)
+        && obtainable(rules, s, rules.crops[crop].seed, rules.crops[crop].min_level ?? 1)).map(([, n]) => n);
+    case 'ranching': return Object.entries(k.products).filter(([item]) => producerOpen(rules, s, item)).map(([, p]) => p[0]);
     case 'foraging': case 'mining':
       return [...Object.values(k.gather), ...Object.values(k.clear)].filter(([skill]) => skill === id).map(([, n]) => n);
-    case 'fishing': return Object.entries(k.fishing.fish).filter(([f]) => rules.fishing ? Object.hasOwn(rules.fishing.fish, f) : false).map(([, n]) => n);
+    case 'fishing': {
+      const f = rules.fishing;
+      if (!f) return [];
+      return Object.entries(k.fishing.fish).filter(([fish]) => {
+        if (!Object.hasOwn(f.fish, fish)) return false;
+        const need = f.fish_needs?.[fish];
+        return (!need?.rod || obtainable(rules, s, need.rod)) && (!need?.bait || obtainable(rules, s, need.bait));
+      }).map(([, n]) => n);
+    }
     case 'cooking': {
-      const tiers = new Set(Object.values(rules.kitchen?.recipes ?? {}).map(r => String(r.tier)));
+      const bought = s.kitchen?.upgrades ?? {};
+      const tiers = new Set(Object.values(rules.kitchen?.recipes ?? {})
+        .filter(r => r.unlock === undefined || Object.hasOwn(bought, r.unlock)).map(r => String(r.tier)));
       return Object.entries(k.cooking.tiers).filter(([t]) => tiers.has(t)).map(([, n]) => n);
     }
     default: return [];
   }
 }
 
-/** R3：差 = min(技能等级, 现在能做的最高内容) − 内容等级（不到 0 按 0）。 */
-export function decayGap(rules: ParcelRules, id: SkillId, level: number, content: number): number {
-  const reachable = contentLevels(rules, id).filter(n => n <= level);
+/** R3：差 = min(技能等级, 这个农场现在能做的最高内容) − 内容等级（不到 0 按 0）。 */
+export function decayGap(rules: ParcelRules, s: ParcelFarmState, id: SkillId, level: number, content: number): number {
+  const reachable = contentLevels(rules, s, id).filter(n => n <= level);
   const top = reachable.length ? Math.max(...reachable) : level;
   return Math.max(0, Math.min(level, top) - content);
 }
@@ -179,7 +211,7 @@ export function xpFor(rules: ParcelRules, s: ParcelFarmState, id: SkillId, base:
   const k = rules.skills!;
   const level = skillLevel(rules, s, id);
   if (level < gateOf(rules, s, id)) return base * k.stuck_mult;
-  const r = decayGap(rules, id, level, content) / k.decay;
+  const r = decayGap(rules, s, id, level, content) / k.decay;
   return base / (1 + r * r);
 }
 

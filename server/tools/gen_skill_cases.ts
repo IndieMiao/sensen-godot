@@ -51,6 +51,13 @@ add('Farming 3 at farm Lv15: a carrot is one below the newest reachable crop (co
 add('Farming 6 at farm Lv15: the newest reachable crop is the pineapple (Lv6): a carrot is five below, 1 ÷ 7.25; the pineapple 100 %',
   (() => { const s = ripe(ripe(farm(15, { farming: 6 }), 'crop_carrot', ['1,1']), 'crop_pineapple', ['2,1']); s.skills!.firsts = ['crop_carrot', 'crop_pineapple']; return s; })(),
   harvest('1,1', '2,1'));
+add('R3: Farming 8 on a farm at Lv4: the pumpkin is the newest it can sow (pineapple waits for Lv5), not discounted',
+  (() => { const s = ripe(farm(4, { farming: 8 }), 'crop_pumpkin', ['1,1']); s.skills!.firsts = ['crop_pumpkin']; return s; })(), harvest('1,1'));
+add('R3: the same with a pineapple seed in the bag: the pineapple is the newest, the pumpkin one below (80 %)',
+  (() => { const s = ripe(farm(4, { farming: 8 }, { seed_pineapple: 1 }), 'crop_pumpkin', ['1,1']); s.skills!.firsts = ['crop_pumpkin']; return s; })(), harvest('1,1'));
+add('R3: Ranching 6 on a Lv2 farm, no sheep pen and its blueprint at Lv3: milk is the newest',
+  (() => { const s = farm(2, { ranching: 6 }); s.drops = [{ id: 3, item: 'milk', amount: 1, building: 1, animal: 0, spot: 0, ready_at: T0 - 1 }]; s.drop_seq = 3; return s; })(),
+  [{ type: 'pick_up', drop: 3 }]);
 add('enough to level up: Farming 1 → 2 at 72', (() => { const s = ripe(farm(1), 'crop_melon', ['1,1']); s.skills = { xp: { farming: 60 }, firsts: [] }; return s; })(),
   harvest('1,1'));
 add('trees and flowers are Foraging, rocks Mining (LOCK-02 review): a point a point of Energy',

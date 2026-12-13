@@ -69,10 +69,20 @@ func _decay() -> void:
 		"crop_pineapple": 9, "crop_sweet_potato": 1, "crop_strawberry": 1, "crop_melon": 20}
 	for pair: Array in [[0, 1.0], [1, 0.8], [2, 0.5], [3, 1.0 / 3.25], [4, 0.2], [6, 0.1], [8, 1.0 / 17.0]]:
 		var s := _farm(15, {"farming": 1 + int(pair[0])})
-		_check(Skills.decay_gap(full, "farming", 1 + int(pair[0]), 1) == int(pair[0]) and _near(Skills.xp_for(full, s, "farming", 10, 1), 10.0 * float(pair[1])),
+		_check(Skills.decay_gap(full, s, "farming", 1 + int(pair[0]), 1) == int(pair[0]) and _near(Skills.xp_for(full, s, "farming", 10, 1), 10.0 * float(pair[1])),
 			"decay: gap %d earns %.3f of the base" % [pair[0], pair[1]])
-	_check(Skills.decay_gap(rules, "farming", 4, 1) == 1 and Skills.decay_gap(rules, "foraging", 12, 1) == 0,
+	_check(Skills.decay_gap(rules, _farm(15), "farming", 4, 1) == 1 and Skills.decay_gap(rules, _farm(15), "foraging", 12, 1) == 0,
 		"decay: only up to the newest content there is")
+	# R3 (V-2777): content the farm cannot do yet does not count: on Lv4 the pumpkin is the newest it can sow.
+	_check(Skills.decay_gap(rules, _farm(4, {"farming": 8}), "farming", 8, 5) == 0
+		and Skills.decay_gap(rules, _farm(4, {"farming": 8}).merged({"bag": {"seed_pineapple": 1}}, true), "farming", 8, 5) == 1,
+		"decay: a crop the farm's level holds back does not count, its seed in the bag does")
+	var angler := _farm(1, {"fishing": 19})
+	_check(Skills.decay_gap(rules, angler, "fishing", 19, 13) == 0
+		and Skills.decay_gap(rules, angler.merged({"bag": {"rod_carbon": 1, "bait_lure": 1}}, true), "fishing", 19, 13) == 6,
+		"decay: fish needing a rod or bait not to be had do not count")
+	_check(Skills.decay_gap(rules, _farm(2, {"ranching": 6}), "ranching", 6, 3) == 0 and Skills.decay_gap(rules, _farm(15), "cooking", 12, 3) == 0,
+		"decay: the sheep pen before its level, tier 3 dishes before the kitchen wing do not count")
 	_check(_near(Skills.xp_for(rules, _farm(2, {"farming": 1}), "farming", 3, 1), 9.0) and _near(Skills.xp_for(rules, _farm(4, {"farming": 4}), "farming", 3, 1), 2.4),
 		"decay: stuck below the next level's need ×3, at the need decayed again")
 
