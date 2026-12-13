@@ -1,20 +1,24 @@
 extends "res://tools/dev/dynamic_farm/style_shots.gd"
 ## C-787 (SEN-C-764, the character style test): the dressing room's fixed review pictures both character rounds
 ## (SEN-C-788, SEN-C-789) are judged on. The product scene (dressing_room.tscn) with the player in the default look,
-## facing the camera, from the room's own framings: the whole figure and the three close ones a tab opens (head and
-## hair, the top, the lower legs and shoes). No server, no sign-in, no shop.
+## facing the camera: the whole figure as the room frames it on entering, and close on the three parts a tab frames
+## (head and hair, the top, the lower legs and shoes). No server, no sign-in, no shop.
 ##   tools/dev/dynamic_farm/dressing_shots.sh <new empty dir>
 ## which runs
 ##   godot --path . --rendering-method mobile --script res://tools/dev/dynamic_farm/dressing_shots.gd -- <new empty dir>
-## Writes dress_1_full.png, dress_2_head.png, dress_3_top.png, dress_4_feet.png (1080×2400, the UI hidden: the room's
-## floor shows where the sheet stands, below the row shots.json gives as sheet_top_px) and shots.json (each camera, the
-## framing's box and the figure's rect in the picture, each picture's SHA-256), and prints STYLE_SHOT lines. With --headless it builds the same scene and cameras and writes shots.json without pictures.
+## Writes dress_1_full.png (1080×2400), dress_2_head.png, dress_3_top.png, dress_4_feet.png (1080×1080) and shots.json
+## (each camera, the framing's box and the figure's rect in the picture, each picture's SHA-256), and prints STYLE_SHOT
+## lines. With --headless it builds the same scene and cameras and writes shots.json without pictures.
 ##
-## Drawn as on a 1080×2400 phone: into a SubViewport of that size whose 2D runs at the project's stretch (360×640
-## canvas_items, expand: 360×800 here), so the room lays out its sheet and frames the figure as there; the picture does
-## not depend on the window's or the screen's size. Each framing is the one the room itself takes: entering (FULL), then
-## the Hair, Outfits and Shoes tabs opened as a tap opens them (DressingCamera HEAD, TORSO, FEET); the camera is put at
-## the framing's end rather than tweened there. The same pictures every run, as style_shots.gd's: the clock stands still
+## dress_1_full is the phone's screen: the scene drawn into a 1080×2400 SubViewport whose 2D runs at the project's
+## stretch (360×640 canvas_items, expand: 360×800 here), so the room lays out its sheet and frames the figure as there
+## (FULL, entering), with the UI hidden: the room's floor shows where the sheet stands, below the row shots.json gives
+## as sheet_top_px. The close pictures are square, the Hair, Outfits and Shoes tabs opened as a tap opens them; on screen
+## the room frames their part (DressingCamera HEAD, TORSO, FEET) over the sheet with the figure's rest below it, so here
+## the camera is the room's own fit of the part's whole box between two rows (DressingCamera.fit_between, the framing
+## over the buy bar, SEN-C-615) with the whole picture as the strip, BAR_FIT_MARGIN clear at the top and foot and
+## BAR_FIT_SIDE at the sides: the same lens and angle, the part filling the picture. Neither picture depends on the
+## window's or the screen's size. The same pictures every run, as style_shots.gd's: the clock stands still
 ## from the first frame, the outfit store is the output's empty save directory (the default look; nothing from this
 ## machine's user:// comes in), the shop has no server (WardrobeShop without a client: no coins, no buy bar), and the
 ## player's parts are merged in slot order in the idle clip's first frame (_steady_rig). The light is the room's fixed
@@ -22,6 +26,8 @@ extends "res://tools/dev/dynamic_farm/style_shots.gd"
 ## behind the figure stay. Nothing in the scene, the rules or the save format changes.
 const ROOM_SCENE := "res://scenes/dressing_room/dressing_room.tscn"
 const WARDROBE_SHOP := "res://modules/avatar/wardrobe_shop.gd"
+## The close pictures' size in pixels.
+const CLOSE_SIZE := Vector2i(1080, 1080)
 ## Picture, the tab opened for it (none: the framing on entering) and the DressingCamera region it frames.
 const DRESS_SHOTS := [
 	{"name": "dress_1_full", "slot": &"", "region": "FULL"},
@@ -56,8 +62,9 @@ func _run() -> void:
 	view.msaa_3d = int(ProjectSettings.get_setting("rendering/anti_aliasing/quality/msaa_3d", 0)) as Viewport.MSAA
 	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	root.add_child(view)
-	report.size = [SIZE.x, SIZE.y]
-	report.canvas = [view.size_2d_override.x, view.size_2d_override.y]
+	var close_canvas := _canvas_size(CLOSE_SIZE)
+	report.size = {"full": [SIZE.x, SIZE.y], "close": [CLOSE_SIZE.x, CLOSE_SIZE.y]}
+	report.canvas = {"full": [view.size_2d_override.x, view.size_2d_override.y], "close": [close_canvas.x, close_canvas.y]}
 	report.msaa_3d = view.msaa_3d
 	var avatar := root.get_node_or_null("Avatar")
 	if avatar == null:
@@ -97,22 +104,61 @@ func _dress() -> bool:
 	(room.get_node("UI") as CanvasLayer).visible = false
 	var ok := true
 	for shot: Dictionary in DRESS_SHOTS:
-		if shot.slot != &"": room.parts_panel._show_slot(shot.slot, true)
-		# The room's own reframe (queued to the next frame, tweened for a tab), then its end at once.
+		var full: bool = shot.region == "FULL"
+		if not full and view.size != CLOSE_SIZE:
+			view.size = CLOSE_SIZE
+			view.size_2d_override = _canvas_size(CLOSE_SIZE)
+		if not full: room.parts_panel._show_slot(shot.slot, true)
+		# The room's own reframes (queued to the next frame, tweened for a tab) run first.
 		for i in 3: await process_frame
-		room.cam.reframe(rig, room._view_size(), false)
+		var cam: DressingCamera = room.cam
 		var region: int = DressingCamera.Region[shot.region]
-		if room.cam.focus_region != region:
-			printerr("dressing_shots: %s framed %d, not %s" % [shot.name, room.cam.focus_region, shot.region])
+		if cam.focus_region != region:
+			printerr("dressing_shots: %s framed %d, not %s" % [shot.name, cam.focus_region, shot.region])
 			return false
-		ok = await _capture(shot.name, _dress_marks(shot.region)) and ok
+		if cam._tween != null and cam._tween.is_valid(): cam._tween.kill()
+		var marks := {}
+		if full:
+			# The room's framing, at its end at once.
+			cam.reframe(rig, room._view_size(), false)
+			marks = _dress_marks(shot.region)
+			marks.top_bar_px = roundi(cam.safe_margin_top * _px_scale().y)
+			marks.sheet_top_px = roundi((room._view_size().y - cam.safe_margin_bottom - cam.drawer_height) * _px_scale().y)
+		elif not _fit_close(cam, region):
+			printerr("dressing_shots: no camera fits %s in the picture" % shot.region)
+			return false
+		else:
+			marks = _dress_marks(shot.region)
+		var at := Vector4(cam.position.x, cam.position.y, cam.position.z, cam.v_offset)
+		ok = await _capture(shot.name, marks) and ok
+		if Vector4(cam.position.x, cam.position.y, cam.position.z, cam.v_offset) != at:
+			printerr("dressing_shots: the room moved the camera while %s was drawn" % shot.name)
+			return false
 	room.queue_free()
 	for i in 3: await process_frame
 	return ok
 
+## Puts `cam` where the room's fit (DressingCamera.fit_between, as over the buy bar) shows every corner of `region`'s
+## box with the whole picture as the strip. False when no camera fits.
+func _fit_close(cam: DressingCamera, region: int) -> bool:
+	var box := DressingCamera.region_box(region)
+	var size := view.get_visible_rect().size
+	var fit := DressingCamera.fit_between(box, size, DressingCamera.BAR_FIT_MARGIN, size.y - DressingCamera.BAR_FIT_MARGIN,
+		DressingCamera.BAR_FIT_SIDE, 0.0, 100.0)
+	if fit.x <= 0.0: return false
+	var center := box.get_center()
+	cam.fov = DressingCamera.FOV_DEG
+	cam.rotation = Vector3.ZERO
+	cam.position = Vector3(center.x, center.y, fit.x)
+	cam.v_offset = fit.y - center.y
+	return true
+
+## Picture pixels per viewport unit.
+func _px_scale() -> Vector2:
+	return Vector2(view.size) / view.get_visible_rect().size
+
 ## What the camera has in frame: the framing's box (every corner inside the picture) and the figure's drawn box,
-## projected (its rect in picture pixels, clipped to the picture); and the rows the room frames it between, the top
-## bar's foot and the sheet's top (the sheet hidden, the floor behind it shows).
+## projected (its rect in picture pixels, clipped to the picture).
 func _dress_marks(region_name: String) -> Dictionary:
 	var cam: DressingCamera = room.cam
 	var box := DressingCamera.region_box(DressingCamera.Region[region_name])
@@ -120,16 +166,14 @@ func _dress_marks(region_name: String) -> Dictionary:
 	for i in 8:
 		if _in_frame(cam, box.get_endpoint(i)): corners += 1
 	var figure := DressingCamera.merged_aabb(room.rig)
-	var px := Vector2(SIZE) / view.get_visible_rect().size
+	var px := _px_scale()
 	var rect := Rect2(cam.unproject_position(figure.get_endpoint(0)), Vector2.ZERO)
 	for i in 8: rect = rect.expand(cam.unproject_position(figure.get_endpoint(i)))
 	rect = rect.intersection(view.get_visible_rect())
 	return {"region": region_name, "box": [_v(box.position), _v(box.end)], "box_corners": [corners, 8],
 		"figure": [_v(figure.position), _v(figure.end)],
 		"figure_px": [roundi(rect.position.x * px.x), roundi(rect.position.y * px.y), roundi(rect.end.x * px.x),
-			roundi(rect.end.y * px.y)],
-		"top_bar_px": roundi(cam.safe_margin_top * px.y),
-		"sheet_top_px": roundi((view.get_visible_rect().size.y - cam.safe_margin_bottom - cam.drawer_height) * px.y)}
+			roundi(rect.end.y * px.y)]}
 
 ## Lets the draw settle and saves the viewport's pixels (style_shots.gd's _shoot without hiding every CanvasLayer:
 ## the room's paper and scenery are one).

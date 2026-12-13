@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # C-787 (SEN-C-764, the character style test): the dressing room's four fixed review pictures in one command, drawn by
-# dressing_shots.gd (see its header: the default look, the room's own framings, the stopped clock):
+# dressing_shots.gd (see its header: the default look, the room's framings, the stopped clock):
 #
 #   tools/dev/dynamic_farm/dressing_shots.sh <new empty dir> [more Godot options]
 #
-# Writes dress_1_full.png (the whole figure), dress_2_head.png (head and hair), dress_3_top.png (the top),
-# dress_4_feet.png (the lower legs and shoes) and shots.json into the directory and prints each picture's SHA-256; two
-# runs on the same build, machine and renderer give the same files. Needs an imported project and a window (Forward
-# Mobile, the phones' renderer: Metal on macOS, Vulkan elsewhere; on mac-mini put gui-run in front, SEN-C-766#18).
-# Extra options go to Godot after the fixed ones (e.g. --headless: the same scene and cameras, shots.json without
-# pictures). No server, no sign-in: SENSEN_OFFLINE=1. Exit 0 only when Godot reported every picture and printed no
-# script error.
+# Writes dress_1_full.png (the whole figure, 1080×2400), dress_2_head.png (head and hair), dress_3_top.png (the top),
+# dress_4_feet.png (the lower legs and shoes; the three 1080×1080) and shots.json into the directory and prints each
+# picture's SHA-256; two runs on the same build, machine and renderer give the same files. Needs an imported project and
+# a window (Forward Mobile, the phones' renderer: Metal on macOS, Vulkan elsewhere; on mac-mini put gui-run in front,
+# SEN-C-766#18, and a private HOME after it: gui-run env HOME=... bash ...). Extra options go to Godot after the fixed
+# ones (e.g. --headless: the same scene and cameras, shots.json without pictures). No server, no sign-in:
+# SENSEN_OFFLINE=1. Exit 0 only when Godot reported every picture and printed no script error.
 set -uo pipefail
 out=${1:?usage: dressing_shots.sh <new empty dir> [Godot options]}
 shift
