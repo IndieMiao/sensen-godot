@@ -457,7 +457,7 @@ for (const [name, enabled, makeStores] of makers) {
         // 0.4.6 barns came with two cows (before SEN-C-600); the building took no coins (its blueprint was sold, SEN-C-776 folds that in).
         // SEN-C-816: a barn goes down empty here; its two cows are bought free and placed.
         buildings: { ...rules.buildings, barn: { ...rules.buildings.barn, coins: 0, livestock: { ...rules.buildings.barn.livestock!, feed: 'crop_carrot', feed_amount: 2,
-          produce_seconds: 900, buy: { ...rules.buildings.barn.livestock!.buy!, prices: [{ coins: 0, feed: 0 }, ...rules.buildings.barn.livestock!.buy!.prices.slice(1)] } } } },
+          produce_seconds: 900, buy: { ...rules.buildings.barn.livestock!.buy!, batches: [{ to: 2, coins: 0, feed: 0 }, ...rules.buildings.barn.livestock!.buy!.batches] } } } },
         grants: { ...rules.grants, c046: { blueprint_barn: 1, wood: 20, stone: 10, crop_carrot: 3 } } };
       const old = await appFor(stores, { rules: c046 });
       const ada = await account(old, 'Ada');
@@ -1057,9 +1057,10 @@ for (const [name, enabled, makeStores] of makers) {
     });
 
     it('SEN-C-600 buy_animal over HTTP: a hen for the config\'s price goes into the bag (SEN-C-816); refusals change nothing; one buy even sent many times at once', async () => {
-      // The shipped prices are farm.test.ts's / livestock_buy.test.ts's; here the first hen costs what a fresh farm has over HTTP (one carrot).
+      // The shipped prices are farm.test.ts's / livestock_buy.test.ts's; here the second hen, a batch of her own (SEN-C-825), costs what a
+      // fresh farm has over HTTP (one carrot).
       const cheap = structuredClone(rules);
-      cheap.buildings.coop.livestock!.buy!.prices[0] = { coins: 0, feed: 1 };
+      cheap.buildings.coop.livestock!.buy!.batches.unshift({ to: 2, coins: 0, feed: 1 });
       const coopApp = await appFor(stores, { rules: cheap });
       try {
         const ada = await account(coopApp, 'Ada');
@@ -1078,8 +1079,8 @@ for (const [name, enabled, makeStores] of makers) {
         expect(after.farm.buildings[1].animals).toEqual(['hen_brown']);
         expect(after.farm.bag_animals).toEqual({ coop: ['hen_brown'] });
         expect(after.farm.bag.crop_carrot).toBeUndefined();
-        // The second hen is the shipped price: short of carrots, refused, nothing changes.
-        const [, second] = rules.buildings.coop.livestock!.buy!.prices;
+        // The next batch ends at the shipped 3rd hen (one hen here, at that batch's price and feed): short of carrots, refused, nothing changes.
+        const [second] = rules.buildings.coop.livestock!.buy!.batches;
         const short = await command(coopApp, ada, after.farm_version, [{ type: 'buy_animal', building: 2 }]);
         expect(short.statusCode).toBe(422);
         expect(short.json()).toMatchObject({ code: 'NOT_ENOUGH', detail: { item: 'crop_carrot', have: 0, need: second.feed }, parcel: { farm_version: after.farm_version } });
