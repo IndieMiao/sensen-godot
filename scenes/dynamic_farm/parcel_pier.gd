@@ -41,6 +41,10 @@ extends Node3D
 ## stays on the screen (a drag past that gives and springs back). The bite frames again when the float has left the band.
 ## The reel and its settling take no gestures (a thumb on the key; a stray finger dragging the view would lose the fish)
 ## and keep the float framed as it swings. Once the panel closes the view stays until the player walks (as P0's).
+## C-841 (the owner on SEN-C-817#20, LOCK-24 reconsidered): no camera shake while fishing. The reel followed the float's
+## swing (the fish's sideways pull, the bob), so the view shook with it; from the cast to the result it now frames where
+## the line landed and holds still, with room for the float's swing (FishingPresentation.FX_SWAY_M) on the screen. The
+## fight still reads on the float, the rod, the rings and the gauge, which all go on as before (fishing_focus).
 ## C-347 (the owner on SEN-Q-534; SEN-C-298 §2.2 steps 8–10, LOCK-24 back to P0's way): a settled cast stows the panel by
 ## itself (ParcelFishingPanel.stowed) and its line floats over the player's head (the farm's UiGainFloat: the catch's
 ## `Got Pond Crucian ×1` with the fish, or the failure line); the player walks free and a tap on the water casts again,
@@ -1033,22 +1037,24 @@ func _frame_fishing(dt: float) -> void:
 		if back != Vector3.ZERO: _focus += back * (1.0 - exp(-dt * LOOK_SPRING))
 
 ## The focus that frames the player and the float (P0's fishing_focus, through this camera): their midpoint in the middle
-## of the panel's band, the float FLOAT_ROOM px in from the side the reel gauge takes and FLOAT_EDGE from the other. On
-## the reel it follows the float's swing (the presentation's bobber_position).
+## of the panel's band, the float FLOAT_ROOM px in from the side the reel gauge takes and FLOAT_EDGE from the other.
+## C-841: in every phase, the reel too, it frames where the line landed, so the view holds still while the float swings
+## (it followed the swing, the presentation's bobber_position, and shook with it); the far side leaves the swing's
+## reach (FishingPresentation.FX_SWAY_M) on top of FLOAT_EDGE, the gauge's side has FLOAT_ROOM.
 func fishing_focus() -> Vector3:
 	_place_camera()
 	var width := get_viewport().get_visible_rect().size.x
 	var band: Rect2 = panel.view_band()
-	var reel: bool = panel.phase in REEL_PHASES and view.bobber_position != Vector3.ZERO
-	var bob: Vector3 = view.bobber_position if reel else panel.landing
+	var bob: Vector3 = panel.landing
 	var mid := (actor.position + bob) * 0.5
 	var at := cam.unproject_position(mid)
 	var d := band.get_center() - at
 	var float_x := cam.unproject_position(bob).x + d.x
 	var body := actor.screen_box(cam)
 	body.position += d
-	var lo := FLOAT_EDGE
-	var hi := width - FLOAT_EDGE
+	var edge := FLOAT_EDGE + FishingPresentation.FX_SWAY_M * width / cam.size   # ortho, KEEP_WIDTH: px per metre
+	var lo := edge
+	var hi := width - edge
 	if P0FishingPanel.gauge_side(float_x, body, width) > 0: hi = width - FLOAT_ROOM
 	else: lo = FLOAT_ROOM
 	d.x += clampf(float_x, lo, hi) - float_x

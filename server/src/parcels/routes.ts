@@ -24,6 +24,7 @@ import { mapMini } from './map_mini.js';
 import { settleBoard } from './requests.js';
 import { communityOf, isNewerDataset, publishRules, type ParcelRules, type PublishedRules } from './rules.js';
 import { activeZone, zoneView, type StarterZones } from './starter_zone.js';
+import { closeRepick, repickOpen } from './repick.js';
 import { DEFAULT_LAYER, sameParcel, type OwnedParcel, type ParcelClaim, type ParcelStore } from './store.js';
 import { boughtOf, lineCarryStart, lineReady, linePerDay, plotOffer, type PlotOffer } from './new_plots.js';
 import { partPrice, partsBoughtOf, wardrobeView, type WardrobeCatalog } from './wardrobe.js';
@@ -175,7 +176,10 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
     return p;
   };
 
-  /** SEN-C-779：带 parcel_id 时读玩家的这块地（不是玩家的为 null）；plots 是玩家的全部地块（plotsView）。 */
+  /**
+   * SEN-C-779：带 parcel_id 时读玩家的这块地（不是玩家的为 null）；plots 是玩家的全部地块（plotsView）。
+   * SEN-C-805：repick 为 true 时玩家还有清档后那一次免费重选起步地的机会（repick.ts；只一块地时才有）。
+   */
   app.get('/v1/parcels/mine', async (req, reply) => {
     const p = await auth(req);
     if (!p) return reply.code(401).send({ code: 'UNAUTHENTICATED' });
@@ -183,8 +187,51 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
     if (which === null) return reply.code(400).send({ code: 'SCHEMA', server_time: now() });
     const plots = await deps.store.plots(p.id);
     const mine = which === undefined ? plots[0] : plots.find(x => x.parcel_id === which);
-    return reply.send({ parcel: mine ? parcelView(mine) : null, plots: plotsView(plots), server_time: now() });
+    return reply.send({ parcel: mine ? parcelView(mine) : null, plots: plotsView(plots), repick: plots.length === 1 && repickOpen(plots[0].farm),
+      server_time: now() });
   });
+
+  /**
+   * 认领和重选（SEN-C-805）共用的判定：请求体成形、数据集登记过、起步区开着时在区内且不太小、地块在数据集里，算好中心点。
+   * 不对时 refuse 为 true 的是“这块不能新认领”（认领里已有地块的玩家照旧拿到自己的，见下），false 的直接回。
+   */
+  type Target = { ok: true; claim: ParcelClaim; community: string; zone: ReturnType<typeof activeZone> }
+    | { ok: false; status: number; body: Record<string, unknown>; refuse: boolean };
+  const claimTarget = async (req: FastifyRequest): Promise<Target> => {
+    const b = req.body as { dataset_version?: unknown; parcel_id?: unknown; center?: unknown } | undefined;
+    const geo = deps.geometry;
+    const center = b?.center === undefined ? null : parseCenter(b.center);
+    if (typeof b?.dataset_version !== 'string' || typeof b.parcel_id !== 'string' || !PARCEL_ID_RE.test(b.parcel_id)
+      || (b.center !== undefined && !center) || (!center && !geo))
+      return { ok: false, status: 400, body: { code: 'SCHEMA' }, refuse: false };
+    const community = communityOf(deps.rules, b.dataset_version);
+    if (!community) return { ok: false, status: 422, body: { code: 'UNKNOWN_DATASET' }, refuse: false };
+    const claim = { community_id: community, layer: DEFAULT_LAYER, parcel_id: b.parcel_id, dataset_version: b.dataset_version, center: center ?? { lng: 0, lat: 0 } };
+    // C-130 起步区：区外地块不进存储层，所以绝不会为它新建认领；区内认领存数据集里的中心点。
+    // C-143：区内太小的地块（客户端不给认领键）同样不进存储层。
+    const zone = activeZone(deps.starterZones, community);
+    if (zone) {
+      const inZone = zone.parcels.get(b.parcel_id);
+      if (!inZone || zone.too_small.has(b.parcel_id))
+        return { ok: false, status: 403, body: { code: inZone ? 'PARCEL_TOO_SMALL' : 'OUTSIDE_STARTER_ZONE', starter_zone: zone.id }, refuse: true };
+      claim.center = { lng: inZone[0], lat: inZone[1] };
+    }
+    // C-37：地块编号要在数据集里；中心点起步区内用清单的（上面已设），否则用农场数据算的。
+    if (geo) {
+      if (!geo.covers(b.dataset_version)) return { ok: false, status: 422, body: { code: 'DATASET_RETIRED' }, refuse: true };
+      let geometry: ParcelGeometry | null;
+      try {
+        geometry = await geo.parcel(b.dataset_version, b.parcel_id);
+      } catch (e) {
+        if (!(e instanceof GeometryUnavailable)) throw e;
+        req.log.warn({ err: e.message }, 'parcel geometry unavailable');
+        return { ok: false, status: 503, body: { code: 'GEOMETRY_UNAVAILABLE' }, refuse: false };
+      }
+      if (!geometry) return { ok: false, status: 422, body: { code: 'UNKNOWN_PARCEL' }, refuse: true };
+      if (!zone) claim.center = { ...geometry.center };
+    }
+    return { ok: true, claim, community, zone };
+  };
 
   /** 认领：每人一块免费地，只能认领无主地块，认领后永久归属。重复认领自己那块返回 200。
    * 起步区开着时（C-130），没有地块的玩家只能认领区内地块，区外 403 OUTSIDE_STARTER_ZONE，
@@ -197,56 +244,72 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
   app.post('/v1/parcels/claim', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
     const p = await parcelWriter(req, reply);
     if (!p) return;
-    const b = req.body as { dataset_version?: unknown; parcel_id?: unknown; center?: unknown } | undefined;
-    const geo = deps.geometry;
-    const center = b?.center === undefined ? null : parseCenter(b.center);
-    if (typeof b?.dataset_version !== 'string' || typeof b.parcel_id !== 'string' || !PARCEL_ID_RE.test(b.parcel_id)
-      || (b.center !== undefined && !center) || (!center && !geo))
-      return reply.code(400).send({ code: 'SCHEMA', server_time: now() });
-    const community = communityOf(deps.rules, b.dataset_version);
-    if (!community) return reply.code(422).send({ code: 'UNKNOWN_DATASET', server_time: now() });
     const at = now();
-    const claim = { community_id: community, layer: DEFAULT_LAYER, parcel_id: b.parcel_id, dataset_version: b.dataset_version, center: center ?? { lng: 0, lat: 0 } };
-    /** 这块不能新认领时：已有地块的玩家照旧拿到自己的（重试认领自己那块 200，换一块 409），没有的按 status、body 拒绝。 */
-    const refuse = async (status: number, body: Record<string, unknown>) => {
-      const own = await deps.store.mine(p.id);
-      if (own && sameParcel(own, claim)) return reply.send({ parcel: parcelView(own), server_time: at });
-      if (own) return reply.code(409).send({ code: 'ALREADY_CLAIMED', parcel: parcelView(own), server_time: at });
-      return reply.code(status).send({ ...body, server_time: at });
-    };
-    // C-130 起步区：区外地块不进存储层，所以绝不会为它新建认领。已有地块的玩家照旧拿到自己的地块
-    // （重试认领自己那块 200，换一块 409 ALREADY_CLAIMED），不因起步区被误拒；区内认领存数据集里的中心点。
-    // C-143：区内太小的地块（客户端不给认领键）同样不进存储层，已认领的照旧。
-    const zone = activeZone(deps.starterZones, community);
-    if (zone) {
-      const inZone = zone.parcels.get(b.parcel_id);
-      if (!inZone || zone.too_small.has(b.parcel_id))
-        return refuse(403, { code: inZone ? 'PARCEL_TOO_SMALL' : 'OUTSIDE_STARTER_ZONE', starter_zone: zone.id });
-      claim.center = { lng: inZone[0], lat: inZone[1] };
-    }
-    // C-37：地块编号要在数据集里；中心点起步区内用清单的（上面已设），否则用农场数据算的。
-    if (geo) {
-      if (!geo.covers(b.dataset_version)) return refuse(422, { code: 'DATASET_RETIRED' });
-      let geometry: ParcelGeometry | null;
-      try {
-        geometry = await geo.parcel(b.dataset_version, b.parcel_id);
-      } catch (e) {
-        if (!(e instanceof GeometryUnavailable)) throw e;
-        req.log.warn({ err: e.message }, 'parcel geometry unavailable');
-        return reply.code(503).send({ code: 'GEOMETRY_UNAVAILABLE', server_time: at });
+    const target = await claimTarget(req);
+    if (!target.ok) {
+      // 这块不能新认领时：已有地块的玩家照旧拿到自己的（重试认领自己那块 200，换一块 409），没有的按 status、body 拒绝。
+      if (target.refuse) {
+        const b = req.body as { dataset_version: string; parcel_id: string };
+        const own = await deps.store.mine(p.id);
+        const community = communityOf(deps.rules, b.dataset_version)!;
+        if (own && sameParcel(own, { community_id: community, layer: DEFAULT_LAYER, parcel_id: b.parcel_id })) return reply.send({ parcel: parcelView(own), server_time: at });
+        if (own) return reply.code(409).send({ code: 'ALREADY_CLAIMED', parcel: parcelView(own), server_time: at });
       }
-      if (!geometry) return refuse(422, { code: 'UNKNOWN_PARCEL' });
-      if (!zone) claim.center = { ...geometry.center };
+      return reply.code(target.status).send({ ...target.body, server_time: at });
     }
+    const { claim, community, zone } = target;
     const out = await deps.store.claim(p.id, claim, emptyFarm(), at);
     if (out.kind === 'claimed')
-      analytics.track(EVENTS.parcelClaimed, p.user_id, { community_id: community, dataset_version: b.dataset_version, starter_zone: zone?.id ?? null }, { time: at });
+      analytics.track(EVENTS.parcelClaimed, p.user_id, { community_id: community, dataset_version: claim.dataset_version, starter_zone: zone?.id ?? null }, { time: at });
     switch (out.kind) {
       case 'claimed': return reply.code(201).send({ parcel: parcelView(out.parcel), server_time: at });
       case 'already_mine': return reply.send({ parcel: parcelView(out.parcel), server_time: at });
       case 'player_has_parcel': return reply.code(409).send({ code: 'ALREADY_CLAIMED', parcel: parcelView(out.parcel), server_time: at });
       default: return reply.code(409).send({ code: 'PARCEL_TAKEN', server_time: at });
     }
+  });
+
+  /**
+   * SEN-C-805 清档后老玩家一次免费重选起步地（repick.ts）：{dataset_version, parcel_id, center?}，判定和认领一样（起步区、太小、数据集、
+   * 地块几何，拒绝码也一样）。有机会时把第一块地搬到这块：原来那块回到没人占、上面的访客送走，回 201 {parcel, plots}；机会记成用掉。
+   * 要换的就是现在的第一块地（搬完后重试）200 原样；没有地块 404 NO_PARCEL；没有机会（新玩家、用过、放弃过、清档后进过农场、有买来的地）
+   * 409 REPICK_UNAVAILABLE 带现在的第一块地；新地块已有人 409 PARCEL_TAKEN，什么都不动。
+   */
+  app.post('/v1/parcels/mine/repick', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const p = await parcelWriter(req, reply);
+    if (!p) return;
+    const at = now();
+    const target = await claimTarget(req);
+    if (!target.ok) return reply.code(target.status).send({ ...target.body, server_time: at });
+    const { claim, community, zone } = target;
+    const out = await deps.store.repick(p.id, claim, home => repickOpen(home.farm) ? closeRepick(home.farm, 'moved', at) : null, at);
+    switch (out.kind) {
+      case 'moved': {
+        analytics.track(EVENTS.parcelClaimed, p.user_id, { community_id: community, dataset_version: claim.dataset_version, starter_zone: zone?.id ?? null }, { time: at });
+        req.log.info({ from: out.gone.parcel_id, to: out.parcel.parcel_id }, 'parcel repicked after the farm wipe');
+        await deps.plotAbandoned?.(p.id, out.gone);
+        return reply.code(201).send({ parcel: parcelView(out.parcel), plots: plotsView(await deps.store.plots(p.id)), server_time: at });
+      }
+      case 'already_mine': return reply.send({ parcel: parcelView(out.parcel), plots: plotsView(await deps.store.plots(p.id)), server_time: at });
+      case 'unavailable': return reply.code(409).send({ code: 'REPICK_UNAVAILABLE', parcel: parcelView(out.parcel), server_time: at });
+      case 'parcel_taken': return reply.code(409).send({ code: 'PARCEL_TAKEN', server_time: at });
+      default: return reply.code(404).send({ code: 'NO_PARCEL', server_time: at });
+    }
+  });
+
+  /**
+   * SEN-C-805 放弃重选：留在原来的第一块地，机会记成放弃（以后不再出现）。回 {parcel, repick: false}；已经没有机会时也是 200（重试不报错）；
+   * 没有地块 404 NO_PARCEL。
+   */
+  app.post('/v1/parcels/mine/repick/decline', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const p = await parcelWriter(req, reply);
+    if (!p) return;
+    const at = now();
+    // 借进入的那把锁（锁住第一块地那一行，按需写回）：只记重选结果，不发赠品、不换数据集。
+    const out = await deps.store.enter(p.id, parcel => repickOpen(parcel.farm)
+      ? { farm: closeRepick(parcel.farm, 'kept', at), dataset_version: parcel.dataset_version, granted: false } : null, at);
+    if (out.kind === 'no_parcel') return reply.code(404).send({ code: 'NO_PARCEL', server_time: at });
+    return reply.send({ parcel: parcelView(out.parcel), repick: false, server_time: at });
   });
 
   /**

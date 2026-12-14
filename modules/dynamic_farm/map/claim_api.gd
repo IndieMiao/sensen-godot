@@ -23,7 +23,9 @@ func mine() -> Dictionary:
 	var plots: Array = []
 	for row in r.json.get("plots", []) if r.json.get("plots") is Array else []:
 		if row is Dictionary and Contract.valid_id(row.get("parcel_id")) and (row.get("nth") is int or row.get("nth") is float): plots.append(row)
-	return {"ok": true, "status": r.status, "code": "", "parcel": parcel if parcel is Dictionary else {}, "plots": plots}
+	# SEN-C-805: the player still has the one free re-pick of the first parcel after the farm wipe (the server decides).
+	return {"ok": true, "status": r.status, "code": "", "parcel": parcel if parcel is Dictionary else {}, "plots": plots,
+		"repick": r.json.get("repick") == true}
 
 ## ids → {parcel_id: {owner: "mine"|"other"|"none", nickname}}; ids outside the contract are dropped.
 func owners(ids: Array) -> Dictionary:
@@ -48,6 +50,19 @@ func claim(parcel_id: String, center: Array) -> Dictionary:
 		r["parcel"] = parcel if parcel is Dictionary else {}
 		r["ok"] = r.status in [200, 201] and not r.parcel.is_empty()
 	return r
+
+## SEN-C-805: moves the player's first parcel to this free one, the one free re-pick after the farm wipe. Refusals as a
+## claim's (PARCEL_TAKEN, OUTSIDE_STARTER_ZONE, PARCEL_TOO_SMALL, …), or REPICK_UNAVAILABLE with the current home.
+func repick(parcel_id: String, center: Array) -> Dictionary:
+	var r := await _call("POST", "/parcels/mine/repick", {"dataset_version": dataset, "parcel_id": parcel_id, "center": center})
+	var parcel = r.get("json", {}).get("parcel")
+	r["parcel"] = parcel if parcel is Dictionary else {}
+	r["ok"] = r.status in [200, 201] and not r.parcel.is_empty()
+	return r
+
+## SEN-C-805: keeps the current home; the free re-pick is gone.
+func decline_repick() -> Dictionary:
+	return await _call("POST", "/parcels/mine/repick/decline", {})
 
 ## C-130 starter zone of this dataset's community (public, no account needed). `zone` is {} when the server has it
 ## switched off; otherwise {id, name, boundary, center, zoom, parcel_ids: {id: true}}. A malformed answer is SCHEMA.
