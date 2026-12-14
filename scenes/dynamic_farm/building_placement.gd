@@ -122,8 +122,9 @@ func setup(building: String, footprint: Vector2i, data: Dictionary, walk: RefCou
 				prop.material_override = see_through
 		else:
 			# SEN-C-833: the well and the cottage paint with parcel_paint (a ShaderMaterial, no alpha of its own): keep
-			# that look and fade each mesh instead, as the coop's yard does (0.4 → the same 0.6 opacity).
-			Building.Livestock.see_through(model, 0.4)
+			# that look and fade each mesh instead, as the coop's yard does (0.4 → the same 0.6 opacity). On the ghost, so
+			# the model itself (the well's ring, the whole cottage) fades with its props: see_through walks descendants only.
+			Building.Livestock.see_through(_ghost, 0.4)
 	elif Building.kind(type).get("livestock", false):
 		# C-154: the coop's yard (its scene or placeholder), see-through by each mesh's own transparency.
 		var yard := Building.model(type, base, walk.cell_m)

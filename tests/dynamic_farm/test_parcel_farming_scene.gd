@@ -1676,6 +1676,17 @@ func _placement_takes_over() -> void:
 	for name in DirAccess.get_files_at(house_dir): DirAccess.remove_absolute(house_dir.path_join(name))
 	DirAccess.remove_absolute(house_dir)
 
+## SEN-C-833 (V-2933): a painted building's placement preview: the model keeps parcel_paint, and it and every mesh under it
+## are see-through (transparency 0.4, the former 0.6 opacity) so the cells' green / red under it reads.
+func _preview_see_through(p: Node) -> bool:
+	var ghost: Node3D = p.get("_ghost") if p != null else null
+	var meshes: Array = ghost.find_children("*", "GeometryInstance3D", true, false) if ghost != null else []
+	if meshes.is_empty(): return false
+	var model := meshes[0] as MeshInstance3D
+	var paint := model.material_override as ShaderMaterial if model != null else null
+	return paint != null and paint.shader != null and paint.shader.resource_path == "res://modules/dynamic_farm/parcel_paint.gdshader" \
+		and meshes.size() >= 2 and meshes.all(func(m: GeometryInstance3D) -> bool: return is_equal_approx(m.transparency, 0.4))
+
 ## C-114: a successful Build grows the cottage in (P0Fence.pop_in) with a puff (P0Fence.dust, enlarged) at the middle
 ## and at each of the footprint's eight rim points; it settles at full size and the dust is gone in a second. Reopening the save
 ## builds the same house at full size with no dust.
@@ -1727,6 +1738,7 @@ func _placement_turns() -> void:
 	var p = scene._placement
 	_check(p._bar.secondary == "Rotate" and p._bar.confirm == "Build" and p._bar.cancel == "Cancel", "the bar: Cancel · Rotate · Build")
 	_check(p.type == "cottage" and p.base == Vector2i(3, 3), "the cottage's footprint from the rules")
+	_check(_preview_see_through(p), "SEN-C-833 (V-2933): the cottage's preview keeps its flat paint, the whole house at 0.4")
 	var start: Vector2i = p.at
 	var turns: Array = []
 	var still := true
@@ -1807,6 +1819,7 @@ func _watering_loop() -> void:
 	await _place_from_book("well")
 	var p = scene._placement
 	_check(p != null and p.type == "well" and p.base == Vector2i(1, 1) and p._bar.secondary == "Rotate", "the well's placement: 1×1, Rotate as the cottage's")
+	_check(_preview_see_through(p), "SEN-C-833 (V-2933): the well's preview keeps its flat paint, every mesh of it (the ring too) at 0.4")
 	p._bar.confirmed.emit()
 	for _i in 3: await process_frame
 	var wells: Array = ParcelFarm.wells(farming.rules, farming.farm)
