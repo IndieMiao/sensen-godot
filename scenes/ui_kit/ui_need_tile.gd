@@ -165,6 +165,21 @@ func _restack() -> void:
 			_name.custom_minimum_size.x = room
 	update_minimum_size()
 
+## SEN-C-795: the name on its own centred line above `have/need` even when one line would fit (UiNeedGrid.uniform: the
+## tiles of a grid fold alike once one of them does). Wrapped within the column's room as fit_width does when it alone is wider.
+func stack() -> void:
+	if _line == null or stacked(): return
+	_line.remove_child(_name)
+	_col.add_child(_name)
+	_col.move_child(_name, 1)
+	_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_name.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var room := fit_room()
+	if room > 0.0 and _name.get_combined_minimum_size().x > room:
+		_name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_name.custom_minimum_size.x = room
+	update_minimum_size()
+
 ## C-704 (SEN-C-701 design v2 §7): tiles in equal columns (UiNeedGrid): `columns` at most, fewer when one would be
 ## narrower than `min_column` (the Blueprints card's 124: two).
 static func grid(tiles: Array, columns := UiNeedGrid.COLUMNS, min_column := UiNeedGrid.MIN_COLUMN) -> UiNeedGrid:
