@@ -121,7 +121,8 @@ func _warm_off() -> void:
 ## C-368: whether `view` draws its rod, line and every oval with `kit`'s own objects.
 func _built_from_kit(view: Node3D, kit: Dictionary) -> bool:
 	if kit.is_empty() or view._rod_material != kit.rod or view._line_material != kit.line: return false
-	if view.get_node("Rod").material_override != kit.rod or view.get_node("FishingLine").material_override != kit.line: return false
+	# C-842: as drawn (_drawn: under GL Compatibility the rod's is GlesAlbedo's matte of the kit's, every cast's the same)
+	if view.get_node("Rod").material_override != _drawn(kit.rod) or view.get_node("FishingLine").material_override != _drawn(kit.line): return false
 	var ovals := 0
 	for parent: Node3D in [view._bobber, view._reel, view._crank, view._catch]:
 		for child in parent.get_children():
@@ -244,6 +245,7 @@ func _kit_warm() -> void:
 	var right := true
 	var built_at := -1
 	var warm_done := -1
+	var rod_drawn: Material = null
 	for i in 80:
 		await process_frame
 		if built_at < 0 and is_instance_valid(pier.next_view): built_at = i
@@ -256,10 +258,11 @@ func _kit_warm() -> void:
 			seen[piece] = true
 			now.append(str(piece.name))
 			var role := str(piece.name)
+			if role == "Rod": rod_drawn = piece.material_override
 			var want = kit.get("rod") if role == "Rod" else kit.get("line") if role == "FishingLine" \
 				else kit.ovals.values()[0] if role == "OvalShadow" else kit.ovals.get(role)
 			var shadow := GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if role == "OvalShadow" else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			right = right and want != null and piece.material_override == want and piece.visible and piece.cast_shadow == shadow \
+			right = right and want != null and piece.material_override == _drawn(want) and piece.visible and piece.cast_shadow == shadow \
 				and piece.scale.is_equal_approx(Vector3.ONE * load("res://modules/fishing/fishing_presentation.gd").WARM_SCALE) \
 				and (role in ["Rod", "FishingLine"] or piece.mesh == kit.sphere)
 		if not now.is_empty():
@@ -283,6 +286,12 @@ func _kit_warm() -> void:
 		and pier.next_view._built and _built_from_kit(pier.next_view, kit),
 		"kit: the next cast's presentation is built ahead from the kit, hidden, after the drawing (frame %d, drawing gone %d)" % [built_at, warm_done])
 	_check(FileAccess.get_file_as_string(mark) == pier.kit_warm_key(), "kit: the finished drawing is marked for this build, renderer and driver")
+	# C-842: under GL Compatibility GlesAlbedo swaps the rod's vertex-coloured material for a vcol_matte in the drawing and
+	# in every cast alike, so what the drawing builds is what the first cast draws (the RD renderers: the kit's own).
+	var cast_rod: Material = pier.next_view.get_node("Rod").material_override if is_instance_valid(pier.next_view) else null
+	_check(rod_drawn != null and rod_drawn == cast_rod and (rod_drawn is ShaderMaterial) == GlesAlbedo.on()
+		and (rod_drawn == kit.rod) != GlesAlbedo.on(),
+		"kit: the drawing's rod and the next cast's are the very material drawn (%s, GLES swap %s)" % [rod_drawn, GlesAlbedo.on()])
 	await _until_read(pier)
 	_walk_same(pier)
 	await _drop(pier)
@@ -400,7 +409,7 @@ func _kit_pier(mark: String, method: String) -> Dictionary:
 			var want = kit.get("rod") if role == "Rod" else kit.get("line") if role == "FishingLine" \
 				else kit.ovals.values()[0] if role == "OvalShadow" else kit.get("ovals", {}).get(role)
 			var shadow := GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if role == "OvalShadow" else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			right = right and want != null and piece.material_override == want and piece.visible and piece.cast_shadow == shadow
+			right = right and want != null and piece.material_override == _drawn(want) and piece.visible and piece.cast_shadow == shadow
 	out["in_right"] = right
 	var held := [kit.get("rod"), kit.get("line"), kit.get("sphere")]
 	var gone: WeakRef = weakref(warm)

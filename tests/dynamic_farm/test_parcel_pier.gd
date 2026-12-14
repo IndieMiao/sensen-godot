@@ -136,6 +136,13 @@ func _check(ok: bool, label: String) -> void:
 		failures += 1
 		push_error("FAIL " + label)
 
+## C-842: the material a piece given `m` is drawn with. Under GL Compatibility the GlesColour autoload (GlesAlbedo,
+## SGODOT-458) swaps a vertex-coloured StandardMaterial3D (the kit's rod; not its line or ovals) for its vcol_matte as the
+## piece comes into the tree, one per look: the kit's drawing and every cast's rod then draw that very matte, so the
+## drawing builds the program the casts use. Under the RD renderers nothing is swapped.
+func _drawn(m: Material) -> Material:
+	return GlesAlbedo.matte(m) if GlesAlbedo.on() and GlesAlbedo.swaps(m) else m
+
 ## Waits until `done` holds or `budget_s` of game time has gone by, calling `each` every frame (C-261). Game time is what the
 ## pier's walk, reel and retry timers advance by; on a loaded machine it falls behind the wall clock (SlowFrames), and the
 ## wall-clock deadlines this test had (the second reel's 45 s, C-231's V-849) ran out before the game had played out.

@@ -234,7 +234,7 @@ func _ready_visit() -> void:
 			var role := str(piece.name)
 			var want = kit.rod if role == "Rod" else kit.line if role == "FishingLine" else kit.ovals.values()[0] if role == "OvalShadow" \
 				else kit.ovals.get(role)
-			right = right and want != null and piece.material_override == want
+			right = right and want != null and piece.material_override == _drawn(want)
 	_check(pier.kit_ready and pier.kit_hot and pier._kit_warm_due() and pier.fishing_kit == kit and right,
 		"ready: no mark here, yet hot: the map's very kit drawn whole on the way in (its 11 pieces)")
 	var gone: WeakRef = weakref(warm)
@@ -370,6 +370,7 @@ func _partial(hot: bool) -> void:
 	var again: Node3D = (load(SCENE) as PackedScene).instantiate()
 	again.setup({"store": _flaky("again_" + tag), "parcel_id": PARCEL})
 	again.splash_fx = false
+	again.render_method = "mobile"   # C-842: as every visit here (a ready GL visit draws none: _ready_gl)
 	again.kit_mark_path = _no_mark("c376_again_%s.txt" % tag)
 	root.add_child(again)
 	_check(again.kit_ready and again.kit_hot and again.fishing_kit.rod == rod, "%s: a later visit is ready (hot), with the same kit" % tag)
