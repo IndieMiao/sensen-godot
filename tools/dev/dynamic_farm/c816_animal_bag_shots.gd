@@ -10,6 +10,8 @@ extends SceneTree
 ## an answer (the waiting frames B4, E3) or fail it (B6).
 ## The drags are driven through the page's own down / move / up (the finger's path), the finger itself not drawn.
 const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
+## Seconds a frame waits before it is taken (the page's tweens done).
+const SETTLE := 0.8
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
 const Fixture = preload("res://tests/dynamic_farm/selection_fixtures.gd")
@@ -123,6 +125,10 @@ func _save() -> Dictionary:
 	var herds := [["hen_white", "hen_brown", "hen_white", "hen_brown"], ["cow", "cow"], ["hen_white", "hen_brown", "hen_white", "hen_brown", "hen_white", "hen_brown"]]
 	for i in 3: s.buildings[i + 1].animals = herds[i]
 	s.bag_animals = {"coop": ["hen_white", "hen_white"], "barn": ["cow"]}
+	# an egg laid by the first coop's fifth hen (the one B5 places there): taken back in E3, it comes with it (E4,
+	# `Chicken moved to Bag · +1 Egg`)
+	s.drops = [{"id": 1, "item": "egg", "amount": 1, "building": int(s.buildings[1].id), "animal": 4, "spot": 0, "ready_at": now - 60000}]
+	s.drop_seq = 1
 	s.bag = BAG.duplicate()
 	s.energy = {"value": 60, "at": now, "rested_on": null}
 	return s
@@ -204,15 +210,15 @@ func _frames_v5() -> void:
 	page.move(page.upper.get_global_rect().get_center() + Vector2(10, 20))
 	await _frames(6)
 	await _shot("E2_drag_up")
-	# E3: let go in In Bag, the answer held: three dots on the hens; E4: the answer, `Chicken moved to Bag`.
+	# E3: let go in In Bag, the answer held: three dots on the hens; E4: the answer, `Chicken moved to Bag · +1 Egg`.
 	store.hold = true
 	page.up(page.upper.get_global_rect().get_center() + Vector2(10, 20))
-	await create_timer(0.4).timeout
 	await _shot("E3_to_bag_pending")
 	store.hold = false
 	await _frames(12)
 	await _shot("E4_to_bag_done")
 	report.after_stow = farming.animals_model()
+	report.stow_toast = farming._toast.current_text()
 	await create_timer(3.0).timeout
 	page.down(_at(page._back))
 	page.up(_at(page._back))
@@ -270,7 +276,9 @@ func _r(r: Rect2) -> Array: return [r.position.x, r.position.y, r.size.x, r.size
 func _frames(n: int) -> void:
 	for _i in n: await process_frame
 
+## Taken once the page's tweens (a page turn, the drop's ring and dots, a toast coming in) have settled (W-2790, C-816#65).
 func _shot(name: String) -> void:
+	await create_timer(SETTLE).timeout
 	await RenderingServer.frame_post_draw
 	var image := root.get_texture().get_image()
 	if image != null: image.save_png(out.path_join("C-816-%s.png" % name))

@@ -3239,7 +3239,7 @@ func _place_animal(kind: String, building: int) -> void:
 	var icon := animal_picture(str(looks[0])) if not looks.is_empty() else null
 	await _animal_command({"type": "place_animal", "building": building}, AnimalsPage.placed_line(kind), AnimalsPage.COPY.place_failed, icon)
 
-## The page took one of house `building`'s animals back (C-784 §5): one stow_animal; `Chicken moved to Bag · Egg ×1`
+## The page took one of house `building`'s animals back (C-784 §5): one stow_animal; `Chicken moved to Bag · +1 Egg`
 ## (what it had laid comes along), or `Couldn't move. Try again.`.
 func _stow_animal(building: int) -> void:
 	var house := {}

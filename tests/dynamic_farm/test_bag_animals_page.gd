@@ -12,7 +12,7 @@ extends SceneTree
 ## - away: `Only on your farm`, the animals do not lift; nothing at all: `No animals`;
 ## - the rules on the client (parcel_farm.gd) against the server on the shared cases (fixtures/animal_bag_cases.json, also run
 ##   by server/test/parcels/livestock_bag.test.ts): buying into the bag, place_animal, stow_animal, a demolished house's
-##   animals into the bag, SEN-C-600's stored_animals read into the bag;
+##   animals into the bag, SEN-C-600's stored_animals read into the bag, a house's starting hen only for a player with none;
 ## - on the farm (the scene, a local save): new animals light the Bag end's disc and the bag opens on Animals; a hen dragged
 ##   onto the coop is saved there (`Chicken placed in Coop`), one dragged back from the open coop is in the bag again
 ##   (`Chicken moved to Bag`); a failed send says `Couldn't place. Try again.` and the hen is back in the bag.
@@ -112,6 +112,10 @@ func _reasons() -> void:
 	_check(Page.reason(coop, "barn") == "-", "another kind's house: faded, nothing written")
 	var m := {"away": false, "bag": [], "houses": [{"id": 1, "type": "coop", "have": 1, "cap": 6}]}
 	_check(Page.needed(m, "sheep_pen") == "Sheep Pen needed" and Page.needed(m, "coop") == "", "no house of its kind: `Sheep Pen needed`")
+	var names := func(id: String) -> String: return {"egg": "Egg"}.get(id, id)
+	var moved: String = Page.moved_line("coop", {"egg": 1}, names)
+	_check(moved == "Chicken moved to Bag · +1 Egg", "taken back with an egg: `Chicken moved to Bag · +1 Egg` (%s)" % moved)
+	_check(Page.moved_line("coop", {"egg": 0}, names) == "Chicken moved to Bag", "nothing laid: `Chicken moved to Bag`")
 
 # ---------------------------------------------------------------- the page in a panel
 

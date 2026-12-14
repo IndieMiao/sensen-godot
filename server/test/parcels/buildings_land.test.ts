@@ -284,8 +284,11 @@ describe('a coop built before Ranching opens stays empty (R25)', () => {
     const up = run({ ...s, coins: 100, bag: { ...s.bag, crop_carrot: 5, crop_wheat: 5 } }, [{ type: 'upgrade_farm' }]);
     expect(up.level).toBe(2);
     expect(up.buildings[0].animals).toEqual(['hen_white']);
-    // From Lv2 a new coop comes with its hen at once.
-    expect(run({ ...up, bag: { ...up.bag, wood: 10, stone: 5 } }, [place('coop', 20, 5)]).buildings[1].animals).toEqual(['hen_white']);
+    // From Lv2 a new coop comes with its hen at once, to a player with no chicken; SEN-C-816 (the quota is the player's): with
+    // a chicken already, a second coop goes down empty.
+    expect(run({ ...up, bag: { ...up.bag, wood: 10, stone: 5 } }, [place('coop', 20, 5)]).buildings[1].animals).toEqual([]);
+    const none = { ...up, buildings: up.buildings.filter(b => b.type !== 'coop'), bag: { ...up.bag, wood: 10, stone: 5 } };
+    expect(run(none, [place('coop', 20, 5)]).buildings.find(b => b.type === 'coop')!.animals).toEqual(['hen_white']);
   });
 });
 

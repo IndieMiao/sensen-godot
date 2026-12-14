@@ -1746,12 +1746,18 @@ static func bag_blueprints_to_claimed(rule_set: Dictionary, state: Dictionary) -
 
 ## SEN-C-776 (R25): empty livestock buildings get their starting animals (server settleEmptyHouses). SEN-C-775 (R15): only a
 ## type whose animals are open (animals_open); the barn and pen bring none. SEN-C-816: a taken-down house's animals are in
-## the bag, not brought back.
+## the bag, not brought back; the starting animals count against the quota (_starter_animals).
 static func _settle_empty_houses(rule_set: Dictionary, next: Dictionary) -> void:
 	for b: Dictionary in next.buildings:
 		var rule := livestock_of(rule_set, b)
-		if not rule.is_empty() and b.get("animals") is Array and (b.animals as Array).is_empty() and animals_open(rule_set, next, rule):
-			b.animals = (rule.animals as Array).duplicate()
+		if not rule.is_empty() and b.get("animals") is Array and (b.animals as Array).is_empty():
+			b.animals = _starter_animals(rule_set, next, str(b.type), rule)
+
+## The starting animals a house of `type` gets when built or opened (SEN-C-775, SEN-C-776; none before it opens). SEN-C-816:
+## the quota is per player, so none when the player already has that kind in a house or the bag (the server's starterAnimals).
+static func _starter_animals(rule_set: Dictionary, next: Dictionary, type: String, rule: Dictionary) -> Array:
+	if not animals_open(rule_set, next, rule) or owned_animals(next, type) > 0: return []
+	return (rule.animals as Array).slice(0, house_cap(rule))
 
 ## Prices and refunds into the save (server farm.ts refundPrice), coins capped.
 static func _refund(next: Dictionary, price: Dictionary) -> void:
@@ -2523,8 +2529,9 @@ static func _place(rule_set: Dictionary, next: Dictionary, command: Dictionary, 
 	next.coins = int(next.coins) - int(price.coins)
 	if rule.has("sapling"): _take(next.bag, rule.blueprint, 1)
 	if rule.has("livestock"):
-		# SEN-C-776 (R25), SEN-C-775 (R15): before its animals open (farm and Ranching level) the house goes down empty.
-		building.animals = (rule.livestock.animals as Array).duplicate() if animals_open(rule_set, next, rule.livestock) else []
+		# SEN-C-776 (R25), SEN-C-775 (R15): before its animals open (farm and Ranching level) the house goes down empty;
+		# SEN-C-816: so too when the player already has that kind.
+		building.animals = _starter_animals(rule_set, next, type, rule.livestock)
 	next.buildings.append(building)
 	next.house = home_of(next.buildings)
 	return {"code": "", "detail": {}}

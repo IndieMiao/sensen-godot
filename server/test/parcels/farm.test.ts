@@ -2260,12 +2260,12 @@ describe('moving and demolishing a building (C-229, SEN-C-776)', () => {
     expect(gone.house).toEqual(s.house);
     // SEN-C-816 (SEN-Q-1254 A): every animal of the houses taken down is in the bag, the pen's one sheep too.
     expect(gone.bag_animals).toEqual(Object.fromEntries(s.buildings.filter(b => b.animals?.length).map(b => [b.type, b.animals])));
-    // Again, anywhere, at the full price: the new houses come as the rules bring them (the coop its hen, the pen none), the
-    // animals stay in the bag until placed.
+    // Again, anywhere, at the full price: the new houses go down empty (the coop's starting hen only for a player with no
+    // chicken, the quota), the animals stay in the bag until placed.
     const again = run({ ...gone, coins: 1800, bag: { ...gone.bag, wood: 45, stone: 33 } },
       [at('barn', 60, 20, 1), at('sheep_pen', 80, 20), at('coop', 60, 40), at('well', 20, 60)]);
     expect(again.buildings.find(b => b.type === 'sheep_pen')!.animals).toEqual([]);
-    expect(again.buildings.find(b => b.type === 'coop')!.animals).toEqual(['hen_white']);
+    expect(again.buildings.find(b => b.type === 'coop')!.animals).toEqual([]);
     expect(again.bag_animals).toEqual(gone.bag_animals);
     expect(again.coins).toBe(0);
     expect([again.bag.wood, again.bag.stone]).toEqual([undefined, undefined]);
@@ -2305,7 +2305,8 @@ describe('moving and demolishing a building (C-229, SEN-C-776)', () => {
     expect(stored.drop_seq).toBe(twice.drop_seq);
     expect(stored.bag.crop_carrot).toBe(twice.bag.crop_carrot);
     expect(stored.bag.crop_corn).toBe(twice.bag.crop_corn);
-    const placed = run({ ...stored, bag: { ...stored.bag, wood: 8, stone: 4 } }, [at('coop', 20, 40), { type: 'feed', building: 6 }], T0 + 120 * MIN);
+    const placed = run({ ...stored, bag: { ...stored.bag, wood: 8, stone: 4 } }, [at('coop', 20, 40), { type: 'place_animal', building: 6 }, { type: 'feed', building: 6 }],
+      T0 + 120 * MIN);
     expect(placed.drops.map(d => d.id)).toEqual([twice.drop_seq + 1]);
   });
 

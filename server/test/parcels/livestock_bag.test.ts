@@ -71,6 +71,22 @@ describe('SEN-C-816 bag_animals in the save', () => {
     expect(ownedAnimals(r, 'coop')).toBe(1);
   });
 
+  it('demolishing a full coop and building it again, over and over, never gives a hen past the quota (V-2870)', () => {
+    const hens = ['hen_white', 'hen_brown', 'hen_white', 'hen_brown', 'hen_white', 'hen_brown'];
+    let s: ParcelFarmState = { ...withEconomy(emptyFarm()), level: 15, coins: 100_000, bag: { wood: 500, stone: 500 },
+      blueprints_claimed: { coop: T0 }, buildings: [{ id: 1, type: 'coop', model: 'chicken_yard', x: 20, y: 20, width: 7, depth: 5,
+        rotation: 0, built_at: T0, animals: hens }] };
+    for (let i = 0; i < 4; i++) {
+      const id = s.buildings.find(b => b.type === 'coop')!.id;
+      const r = applyFarmCommands(rules, s, [{ type: 'store_building', building: id },
+        { type: 'place_building', building: 'coop', x: 20, y: 20, rotation: 0 }], T0);
+      if (!r.ok) throw new Error(`${r.code} @${r.index}`);
+      s = r.state;
+      expect(s.buildings.find(b => b.type === 'coop')!.animals).toEqual([]);
+      expect(ownedAnimals(s, 'coop')).toBe(6);
+    }
+  });
+
   it('a house holds buy.max, the kind\'s quota', () => {
     expect(['coop', 'barn', 'sheep_pen'].map(t => houseCap(rules.buildings[t].livestock!))).toEqual([6, 4, 8]);
   });

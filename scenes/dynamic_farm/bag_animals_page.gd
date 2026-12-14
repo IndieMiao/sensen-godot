@@ -32,7 +32,7 @@ signal stow_requested(building: int)
 ## Player-visible words (SEN-C-784 §9 drafts; PM finalises them per SEN-C-45), in English (LOCK-23).
 const COPY := {"in_bag": "In Bag", "on_farm": "On this farm", "none": "No animals", "no_houses": "No animal houses",
 	"away": "Only on your farm", "full": "Full", "needed": "%s needed", "count": "%d/%d", "open": "‹  %s",
-	"placed": "%s placed in %s", "moved": "%s moved to Bag", "gain": "%s ×%d", "place_failed": "Couldn't place. Try again.",
+	"placed": "%s placed in %s", "moved": "%s moved to Bag", "gain": "+%d %s", "place_failed": "Couldn't place. Try again.",
 	"move_failed": "Couldn't move. Try again."}
 ## The server's refusals that say the save is not what the page showed (a house filled or gone, the animal gone; C-784
 ## §4: no toast, the refreshed page shows why).
@@ -172,11 +172,11 @@ static func placed_line(kind: String) -> String:
 	return COPY.placed % [k.name, k.house]
 
 ## The toast after taking one back: `Chicken moved to Bag`, with what it had laid (`gains`, item -> count, named by
-## `names`) after a dot: `Chicken moved to Bag · Egg ×1`.
+## `names`) after a dot as the harvest toast writes it: `Chicken moved to Bag · +1 Egg` (PM, C-816#45).
 static func moved_line(kind: String, gains: Dictionary, names: Callable) -> String:
 	var line: String = COPY.moved % names_of(kind).name
 	for id: String in gains:
-		if int(gains[id]) > 0: line += " · " + COPY.gain % [str(names.call(id)), int(gains[id])]
+		if int(gains[id]) > 0: line += " · " + COPY.gain % [int(gains[id]), str(names.call(id))]
 	return line
 
 ## The page in the bag panel, in place of the item slots: a scroll as high as the slots' box was (`height`, All's rows,
