@@ -70,29 +70,59 @@ void vertex() {
 	}
 }
 
+// Resolve the atlas region before applying the crop palette. A beet shares the
+// carrot's geometry, never its orange root or a red wash over its leaf blades.
+uniform bool sowing;
+uniform bool carrot_uv;
+uniform bool orchard_uv;
+uniform vec4 leaf : source_color;
+uniform vec4 fruit : source_color;
+uniform vec4 fruit_shade : source_color;
+
 void fragment() {
-	// Read the centres of the painted 4x4 palette tiles, avoiding their
-	// original gradients, kernels and veins. Keep the slot's colour family.
-	vec2 swatch = (floor(UV * 4.0) + 0.5) * 0.25;
-	vec3 c = src_linear(textureLod(albedo_tex, swatch, 0.0).rgb) * src_linear(albedo.rgb);
-	if (c.g > c.r * 1.02) {
-		sun_paint = c.g > 0.32 ? paint(0xacc73c) : paint(0x85b150);
-		shade_paint = c.g > 0.32 ? paint(0x698f43) : paint(0x42764a);
-	} else if (c.b > c.g * 0.8 && c.r > c.g * 1.3) {
-		sun_paint = paint(0xf65d55);
-		shade_paint = paint(0xba3649);
-	} else if (c.r > 0.58 && c.g < 0.33) {
-		sun_paint = paint(0xfc932d);
-		shade_paint = paint(0xd95530);
-	} else if (c.r > 0.55 && c.b < 0.23) {
-		sun_paint = paint(0xffcf42);
-		shade_paint = paint(0xd58523);
-	} else if (c.r > 0.51) {
-		sun_paint = paint(0xffe2a7);
-		shade_paint = paint(0xcd975a);
+	ivec2 cell = ivec2(floor(UV * 4.0));
+	int tile = cell.y * 4 + cell.x;
+	bool body;
+	bool blossom = false;
+	bool bud = false;
+	if (carrot_uv) {
+		// Two full-height islands. The lower half of a blade is still green.
+		body = UV.x >= 0.5;
+	} else if (orchard_uv) {
+		// orchard_patch: four fruits above, leaves below, eight small
+		// stem, bloom and fruit-set chips in the lower right corner.
+		body = UV.y < 0.5;
+		int chip = int(UV.x * 8.0) + int(UV.y * 8.0) * 8;
+		blossom = chip == 55 || chip >= 62;
+		bud = chip == 61;
 	} else {
-		sun_paint = paint(0xd39c54);
-		shade_paint = paint(0x9c603b);
+		// harvest_atlas: heads, grain, cobs, pumpkins and tubers.
+		body = (tile >= 4 && tile <= 10) || tile == 12;
+		blossom = tile == 3 || tile == 14;
+		bud = tile == 13;
+	}
+
+	if (sowing && !(orchard_uv && UV.x < 0.5)) {
+		sun_paint = paint(0xffdb86);
+		shade_paint = paint(0xc88b4c);
+	} else if (body) {
+		sun_paint = src_linear(fruit.rgb);
+		shade_paint = src_linear(fruit_shade.rgb);
+	} else if (blossom) {
+		sun_paint = paint(0xffedbc);
+		shade_paint = paint(0xf69b84);
+	} else if (bud) {
+		sun_paint = paint(0xcadc68);
+		shade_paint = paint(0x84ab53);
+	} else {
+		// One centre tap per leaf. Keep the relative lightness of the old
+		// islands, with no veins and no horizontal stripe across a blade.
+		vec2 swatch = (vec2(cell) + 0.5) * 0.25;
+		if (carrot_uv) { swatch.y = 0.625; }
+		float value = src_linear(textureLod(albedo_tex, swatch, 0.0).rgb).g;
+		vec3 green = src_linear(leaf.rgb);
+		sun_paint = green * mix(0.87, 1.13, smoothstep(0.21, 0.53, value));
+		shade_paint = green * vec3(0.44, 0.56, 0.81) + vec3(0.0, 0.009, 0.025);
 	}
 	sun_paint = mix(shade_paint, sun_paint, smoothstep(0.0, 0.32, growth));
 	roundness = 1.0;

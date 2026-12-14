@@ -1014,6 +1014,23 @@
         "wool_bundle": [2, 2],
         "workshop_goods": [1, 2]
       }
+    },
+    "daily_order": {
+      "template": "daily_order",
+      "min_level": 6,
+      "bonus": 200,
+      "sizes": [
+        {"buildings": 1, "goods": [1, 1], "goods_qty": [1, 1], "raw": [2, 3]},
+        {"buildings": 3, "goods": [3, 5], "goods_qty": [1, 2], "raw": [0, 0]}
+      ],
+      "raw_qty": {
+        "fresh_greens": [5, 6],
+        "timber_run": [6, 8],
+        "stone_order": [6, 8],
+        "egg_basket": [3, 4],
+        "fresh_milk": [2, 2],
+        "wool_bundle": [2, 2]
+      }
     }
   },
   "fishing": {

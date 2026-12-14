@@ -3,8 +3,8 @@ render_mode unshaded, cull_disabled;
 // UV.y = 0: a six-sided taper. UV.y = 1: ten mesh drops with staggered flights.
 // The animation, not TIME, drives every vertex; seeking, pausing and replaying are deterministic.
 uniform float beat : hint_range(0.0, 1.0) = 0.0;
-uniform vec4 pool : source_color = vec4(0.32, 0.68, 0.76, 1.0);
-uniform vec4 light_catcher : source_color = vec4(0.80, 0.94, 0.88, 1.0);
+uniform vec4 pool : source_color = vec4(0.0, 0.69, 0.745, 1.0);
+uniform vec4 light_catcher : source_color = vec4(0.447, 0.878, 0.969, 1.0);
 // Landing is stored relative to the moving lip, so the impact stays planted on one tile.
 uniform vec3 landing = vec3(-0.108, -0.446, 0.246);
 varying float sheen;
@@ -37,5 +37,5 @@ void vertex() {
     }
 }
 void fragment() {
-    ALBEDO = mix(pool.rgb, light_catcher.rgb, sheen);
+    ALBEDO = mix(pool.rgb, light_catcher.rgb, smoothstep(0.27, 0.51, sheen));
 }
