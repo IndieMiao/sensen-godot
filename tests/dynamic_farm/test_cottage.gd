@@ -808,7 +808,6 @@ func _dish_and_mark_art() -> void:
 	var glyphs: GDScript = load("res://scenes/dynamic_farm/cook_glyphs.gd")
 	var seen := {}
 	for recipe: String in copy.DISHES:
-		# SEN-C-852: the three SEN-C-777 dishes too (Lettuce Salad, Pea Soup, Beet Soup: SEN-C-832's art), no mystery dish left.
 		var t: Texture2D = copy.dish_icon(recipe)
 		_check(t != null and t.resource_path == "res://assets/ui/v3/items/icon_item_dish_%s.png" % recipe and not seen.has(t)
 			and copy.item_icon("dish_%s@good" % recipe) == t, "%s shows its own dish art" % recipe)
