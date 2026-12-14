@@ -573,7 +573,18 @@
       "rod_reed": 80,
       "rod_carbon": 600,
       "bait_worm": 2,
-      "bait_lure": 6
+      "bait_lure": 6,
+      "wood": 10,
+      "stone": 20
+    },
+    "shops": {
+      "home_stall": {
+        "goods": ["seed_carrot", "seed_wheat", "seed_potato", "wood", "stone"],
+        "daily": {"wood": 20, "stone": 20}
+      },
+      "tackle_stall": {
+        "goods": ["rod_reed", "rod_carbon", "bait_worm", "bait_lure"]
+      }
     },
     "gather": {
       "recipe_version": "outer-groves-v2",
@@ -630,6 +641,7 @@
     "min": 240,
     "max": 600,
     "default_core": 717,
+    "depth": 6,
     "steps": [
       { "level": 2, "cells": 30, "coins": 100, "items": { "wood": 6, "stone": 4 } },
       { "level": 3, "cells": 40, "coins": 300, "items": { "wood": 10, "stone": 6 } },

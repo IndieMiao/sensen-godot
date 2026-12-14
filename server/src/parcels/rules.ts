@@ -196,11 +196,21 @@ export interface RepeatRule { mult: number; exempt: string[] }
  * “原价”按哪个价在 SEN-Q-1254 待批，这里按推荐 A（再盖回来的价）。没有这一项等于不退。
  */
 export interface DemolishRule { refund: number }
+/**
+ * SEN-C-778（最终版第 14 节 R47、R48，所有者 SEN-Q-1201、SEN-Q-1231 复议 LOCK-17、LOCK-19）：农场外的无人小摊，键是摊位编号
+ * （home_stall 自家门口的小摊、tackle_stall 码头的渔具摊）。goods 是这个摊卖的东西，都要在 buy_prices 里，一样东西只在一个摊上；
+ * daily 是其中每个玩家日最多买几个（玩家日同体力的 day）。不在任何摊上的在售东西（装扮部件除外）都是驿站 Jasmine 卖的（MARKET_SHOP）。
+ */
+export interface ShopRule { goods: string[]; daily?: Record<string, number> }
+/** SEN-C-778：驿站 Jasmine 的柜台；economy.shops 不能用这个编号。 */
+export const MARKET_SHOP = 'market';
 export interface EconomyRules {
   /** 能卖的物品与单价（金币）；不在表里的不能卖。 */
   sell_prices: Record<string, number>;
-  /** C-149：Jasmine 柜台能买的物品与单价（金币）；不在表里的不能买。没有这一项等于什么都不卖。 */
+  /** C-149：能买的物品与单价（金币）；不在表里的不能买。没有这一项等于什么都不卖。SEN-C-778 起在哪买见 shops。 */
   buy_prices: Record<string, number>;
+  /** SEN-C-778：无人小摊各卖什么、每天限量；没有这一项等于都在 Jasmine 那里卖、不限量。 */
+  shops?: Record<string, ShopRule>;
   gather: {
     /** 锁定的外围美术配方版本（499-art-recipe.json 的 outer_groves.version）；编号里的版本不同就拒收。 */
     recipe_version: string;
@@ -385,6 +395,18 @@ function parseBuildingGrants(r: ParcelRules, fail: (what: string) => never): voi
   }
 }
 
+/** SEN-C-778：在售的 item 在哪个摊卖：economy.shops 里的摊位编号，不在任何摊上的是 MARKET_SHOP（Jasmine）。 */
+export function shopOf(rules: ParcelRules, item: string): string {
+  for (const [id, shop] of Object.entries(rules.economy.shops ?? {})) if (shop.goods.includes(item)) return id;
+  return MARKET_SHOP;
+}
+
+/** SEN-C-778：item 每个玩家日最多买几个（它所在的摊的 daily）；不限量为 undefined。 */
+export function shopDaily(rules: ParcelRules, item: string): number | undefined {
+  const shop = rules.economy.shops?.[shopOf(rules, item)];
+  return shop?.daily && Object.hasOwn(shop.daily, item) ? shop.daily[item] : undefined;
+}
+
 /** Jasmine 卖的 item 是哪种作物的种子、要几级（C-231）：不是种子或没写等级为 1。 */
 export function seedLevel(rules: ParcelRules, item: string): number {
   let level = 1;
@@ -547,6 +569,24 @@ function parseEconomy(e: EconomyRules | undefined, fail: (what: string) => never
   const dem = e!.demolish;
   if (dem !== undefined && (!isMap(dem) || typeof dem.refund !== 'number' || !Number.isFinite(dem.refund) || dem.refund < 0 || dem.refund > 1))
     fail('economy.demolish 不对');
+  // SEN-C-778：每个摊至少卖一样、都在 buy_prices 里、一样东西只在一个摊上；限量 1–999 个、只限这个摊卖的东西。
+  if (e!.shops !== undefined) {
+    if (!isMap(e!.shops)) fail('economy.shops 不对');
+    const sold = new Set<string>();
+    for (const [id, shop] of Object.entries(e!.shops!)) {
+      const where = `economy.shops.${id}`;
+      if (!isId(id) || id === MARKET_SHOP || !isMap(shop) || !Array.isArray(shop.goods) || !shop.goods.length) fail(`${where} 不对`);
+      for (const item of shop.goods) {
+        if (!isId(item) || !Object.hasOwn(e!.buy_prices, item) || sold.has(item)) fail(`${where}.goods ${String(item)} 不对`);
+        sold.add(item);
+      }
+      if (shop.daily !== undefined) {
+        if (!isMap(shop.daily)) fail(`${where}.daily 不对`);
+        for (const [item, n] of Object.entries(shop.daily!))
+          if (!shop.goods.includes(item) || !count(n, 1, 999)) fail(`${where}.daily.${item} 不对`);
+      }
+    }
+  }
 }
 
 /**
