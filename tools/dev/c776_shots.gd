@@ -131,7 +131,7 @@ func _farm_scene() -> void:
 		if b.type == "well": well = int(b.id)
 	arrange.select(well)
 	await _frames(30)
-	print("ARRANGE store_key=%s move=%s" % [arrange.store_key != null, arrange.move_key != null])
+	print("ARRANGE demolish_key=%s move=%s" % [arrange.demolish_key != null, arrange.move_key != null])
 	await _shot("c776_arrange_card")
 	await _close()
 

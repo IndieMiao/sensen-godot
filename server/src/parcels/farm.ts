@@ -83,7 +83,7 @@
  * 正在产的计时都不变，不花蓝图、材料和体力。store_building 把一栋建筑收回成蓝图：蓝图一张和规则 materials 全数退进背包（D1），
  * 地上已经下了的产物进背包，动物跟着拆掉（再摆放时照规则带上，和 C-209 一样；SEN-C-600 起买过的动物记下、再摆时带回）；小屋不能收回（D3，CANNOT_STORE），
  * 喂过还没下的不能收回（D2，PRODUCING，带最晚那份的 ready_at），不退饲料、不丢产出。两条命令都不花体力，只能由地块主人发
- * （路由按 token 查本人地块）。不加存档字段，版本号不变。
+ * （路由按 token 查本人地块）。不加存档字段，版本号不变。SEN-C-800 起 store_building 下线，拆掉走 save_layout（见下）。
  *
  * 小屋室内厨房（C-224，0.4.7，见 kitchen.ts）：cook / cook_inputs / collect_dish 在小屋的灶上做菜，玩烹饪小游戏，服务端凭种子和输入重放判品质；
  * eat 吃背包里的菜回体力（每天有上限，可以吃到体力上限 + 50）；菜在 Jasmine 那里按菜谱的三档售价卖。都不花体力。
@@ -128,7 +128,14 @@
  *   开始吃的时刻 = max(现在, 它上一份下的时刻)，下的时刻 = 开始 + 这一份的周期（首次进入后 newbie.hours 小时内按新手期）。
  *   掉落物在喂的那一刻就写好（和以前一样），所以不用结算，你不在也照下。这栋地上的产物（喂了没下的加下了没捡的）不超过
  *   只数 × 每只份数（TROUGH_FULL，rules.ts troughCap）。落点不够时叠在已有落点上。
- * - 收回（store_building）、换数据集拆掉养殖建筑时，比规则带的只数多的动物记进 stored_animals（牛棚、羊圈有 1 只就记）。
+ * - 换数据集拆掉养殖建筑时，比规则带的只数多的动物记进 stored_animals（牛棚、羊圈有 1 只就记）。
+ * 编辑模式（SEN-C-800，设计稿 SEN-C-783 第 3 版第 4、5 节，所有者 SEN-Q-1264 选 A、SEN-Q-1254 选 A）：收起下线，store_building 去掉；
+ * 挪、转、拆在客户端本机记着，Save 时一条 save_layout 发来这块地全部改动：改过的建筑最终的 x、y、rotation（moves），要拆的（demolish）。
+ * 按最终布局整体判（不按先后，两座互换位置也能存）：每座挪过的建筑在最终布局里照 place_building 的占地校验（别的建筑按它们最终的位置，
+ * 拆掉的不占地），全部合法才一起落盘，否则一处不改，拒绝的细节带 building。拆掉退再盖回来的价的 1/5（同一类拆几座按座数依次少一算），
+ * 已下的产物进背包，正在产的那份没了、照样能拆（SEN-Q-1254 A，以前的 PRODUCING 不再有）；小屋不能拆（CANNOT_DEMOLISH）；
+ * 棚里有动物的先不让拆（HAS_ANIMALS），等 SEN-C-784 的背包动物页做好再放开（PM 在 SEN-C-800 定的默认）。不花体力，不加存档字段。
+ * 拆果树（SEN-C-775 的果树价钱是 0）按所有者 SEN-Q-1296 选 A 退当时树苗价的 economy.demolish.sapling（金币），熟了挂着的果子进背包（demolishBack）。
  * 多块地（SEN-C-752，见 plots.ts）：这里的 ParcelFarmState 是一块地的扁平农场（人身上的东西加这块地上的东西），命令都在它上面做，
  * 客户端拿到的也是它，和以前逐字段相同。库里按块存：地上的东西（plots.ts PLOT_FIELDS）在 plots 里每块一项，每座建筑记所在地块，
  * 其余跟人走；存储层读出时拼、写回时拆。旧格式的存档就是第一块地的扁平农场，下次写入时存成按块存。
@@ -287,7 +294,7 @@ export interface ParcelFarmState {
   /** SEN-C-507：服务端存的穿搭（联机同一种格式），保存时每件都已拥有；没存过的存档没有这一项。 */
   outfit?: Appearance;
   /**
-   * SEN-C-600：收回（store_building）或换数据集时拆掉的养殖建筑里不止 1 只的动物，按建筑类型、按拆的先后；再摆这一类时
+   * SEN-C-600：收回（C-229 的 store_building，SEN-C-800 下线）或换数据集时拆掉的养殖建筑里不止 1 只的动物，按建筑类型、按拆的先后；再摆这一类时
    * 取第一份带上（买过的动物不丢）。没有这样拆过的存档没有这一项。
    */
   stored_animals?: Record<string, string[][]>;
@@ -306,6 +313,9 @@ export interface ParcelFarmState {
    */
   land_cap?: number;
 }
+
+/** SEN-C-800：save_layout 里一座建筑最终的位置（新占地 x、y 最小的格）和朝向（转几个 90°）。 */
+export interface LayoutMove { building: number; x: number; y: number; rotation: number }
 
 export type FarmCommand =
   /** 旧客户端（0.4.4 及更早）放首栋小屋，等于 place_building cottage，只是第二栋时仍报 HOUSE_PLACED。 */
@@ -352,11 +362,8 @@ export type FarmCommand =
   | { type: 'claim_coffee' | 'drink_coffee' }
   /** C-229：把编号为 building 的建筑挪到 x,y（新占地 x、y 最小的格）、转 rotation 个 90°。 */
   | { type: 'move_building'; building: number; x: number; y: number; rotation: number }
-  /**
-   * C-229：把编号为 building 的建筑收回成蓝图。SEN-C-776（所有者 SEN-Q-1245“不能收起”“拆掉退1/5 原价和材料”）起是拆掉：
-   * 退再盖回来的价的 economy.demolish.refund，已经下了的产物进背包，动物记下（再盖这一类时带回）。命令名不变。
-   */
-  | { type: 'store_building'; building: number }
+  /** SEN-C-800：编辑模式的 Save，这块地上挪过的建筑最终的位置和朝向、要拆的建筑，按最终布局整体判（见文件头）。 */
+  | { type: 'save_layout'; moves: LayoutMove[]; demolish: number[] }
   /** SEN-C-776（R29）：在 Scott 处买这块地的下一块扩地。 */
   | { type: 'expand_land' }
   /** SEN-C-507：保存穿搭；每件都要认得、已拥有（wardrobe.ts outfitRefusal）。 */
@@ -409,7 +416,7 @@ export interface FarmContext {
 }
 
 /** 需要地块几何的命令（C-37；C-354 加清院子杂物）：路由只为这些命令去取几何。 */
-export const SPATIAL_COMMANDS: readonly FarmCommand['type'][] = ['place_house', 'place_building', 'move_building', 'till', 'gather', 'clear_obstacle',
+export const SPATIAL_COMMANDS: readonly FarmCommand['type'][] = ['place_house', 'place_building', 'move_building', 'save_layout', 'till', 'gather', 'clear_obstacle',
   // SEN-C-776：扩地的格数和价钱按这块地的核心格算（land.ts）。
   'expand_land'];
 
@@ -579,7 +586,45 @@ function settleEmptyHouses(rules: ParcelRules, s: ParcelFarmState): void {
 }
 
 /**
- * SEN-C-600：拆掉一栋养殖建筑时，比规则带的只数（starter，SEN-C-775 起牛棚、羊圈是 0）多的动物记进 stored_animals（再摆这一类时带回）。
+ * SEN-C-800：这座能不能拆：小屋不能（CANNOT_DEMOLISH），规则里没有这一类的不知道退什么（UNKNOWN_BUILDING），
+ * 棚里有动物的先不让拆（HAS_ANIMALS，SEN-C-784 做好背包动物页后放开）。能拆返回 null。
+ */
+function demolishRefusal(rules: ParcelRules, b: BuildingState): { code: string; detail: Record<string, unknown> } | null {
+  if (b.type === HOME_BUILDING) return { code: 'CANNOT_DEMOLISH', detail: { building: b.id } };
+  if (!Object.hasOwn(rules.buildings, b.type)) return { code: 'UNKNOWN_BUILDING', detail: { building: b.type } };
+  if (b.animals?.length) return { code: 'HAS_ANIMALS', detail: { building: b.id, animals: b.animals.length } };
+  return null;
+}
+
+/**
+ * SEN-C-800：拆掉 b 退的金币和材料（s 是拆之前的）：建筑退再盖回来的价（这块地上同种第 n 座，n = 拆之前的座数）的 economy.demolish.refund；
+ * 果树不走蓝图（价钱是 0），按所有者 SEN-Q-1296 选 A 退“当时树苗价”的 economy.demolish.sapling：拆掉以后在 Jasmine 那里再买一棵这种树苗的价
+ * （saplingPrice，种着的少了这一棵），四舍五入，只退金币。
+ */
+export function demolishBack(rules: ParcelRules, s: ParcelFarmState, b: BuildingState): BuildingPrice {
+  if (!rules.buildings[b.type].sapling) return demolishRefund(rules, b.type, s.buildings.filter(x => x.type === b.type).length);
+  const price = saplingPrice(rules, { ...s, buildings: s.buildings.filter(x => x.id !== b.id) }, b.type);
+  return { coins: Math.floor(price * (rules.economy.demolish?.sapling ?? 0) + 0.5 + 1e-9), materials: {} };
+}
+
+/**
+ * SEN-C-776、SEN-C-800（SEN-Q-1245 细则 8、SEN-Q-1254 A）：拆掉一座：退再盖回来的价的 1/5（blueprints.ts demolishRefund，按拆之前
+ * 这块地上这一类的座数；果树见 demolishBack），已经下了的产物和果树上熟了的果子进背包，正在产的那份没了；这块地上的座数少一。
+ * 就地修改 s，先过 demolishRefusal。
+ */
+function demolish(rules: ParcelRules, s: ParcelFarmState, b: BuildingState, now: number): void {
+  refundPrice(s, demolishBack(rules, s, b));
+  for (const d of s.drops) if (d.building === b.id && d.ready_at <= now) s.bag[d.item] = (s.bag[d.item] ?? 0) + d.amount;
+  // SEN-C-800：果树上熟了挂着的果子是做好的东西，进背包。
+  const fruit = rules.buildings[b.type].fruit;
+  const ripe = fruit ? fruitsHanging(rules, b, now) * fruit.amount : 0;
+  if (ripe > 0) s.bag[fruit!.item] = (s.bag[fruit!.item] ?? 0) + ripe;
+  s.drops = s.drops.filter(d => d.building !== b.id);
+  s.buildings = s.buildings.filter(x => x.id !== b.id);
+}
+
+/**
+ * SEN-C-600：换数据集拆掉一栋养殖建筑时，比规则带的只数（starter，SEN-C-775 起牛棚、羊圈是 0）多的动物记进 stored_animals（再摆这一类时带回）。
  * 就地修改 s。
  */
 function stashAnimals(s: ParcelFarmState, b: BuildingState, starter: number): void {
@@ -843,10 +888,22 @@ export function parseFarmCommands(raw: unknown): FarmCommand[] | null {
           || ![0, 1, 2, 3].includes(c.rotation as number)) return null;
         out.push({ type: 'move_building', building: c.building as number, x: c.x, y: c.y, rotation: c.rotation as number });
         break;
-      case 'store_building':
-        if (!Number.isInteger(c.building) || (c.building as number) < 1 || (c.building as number) > MAX_ID) return null;
-        out.push({ type: 'store_building', building: c.building as number });
+      case 'save_layout': {
+        // SEN-C-800：每座建筑最多出现一次（挪和拆不能同时有），至少改了一处。
+        const id = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= MAX_ID;
+        if (!Array.isArray(c.moves) || !Array.isArray(c.demolish) || c.moves.length + c.demolish.length < 1
+          || c.moves.length > MAX_BUILDINGS || c.demolish.length > MAX_BUILDINGS) return null;
+        const moves: LayoutMove[] = [];
+        for (const m of c.moves as Record<string, unknown>[]) {
+          if (!m || typeof m !== 'object' || !id(m.building) || !coord(m.x) || !coord(m.y) || ![0, 1, 2, 3].includes(m.rotation as number)) return null;
+          moves.push({ building: m.building, x: m.x, y: m.y, rotation: m.rotation as number });
+        }
+        if (!c.demolish.every(id)) return null;
+        const ids = [...moves.map(m => m.building), ...c.demolish];
+        if (new Set(ids).size !== ids.length) return null;
+        out.push({ type: 'save_layout', moves, demolish: [...c.demolish] });
         break;
+      }
       case 'accept_request': case 'deliver_request': case 'drop_request':
         if (!Number.isInteger(c.request) || (c.request as number) < 1 || (c.request as number) > MAX_ID) return null;
         out.push({ type: c.type, request: c.request as number });
@@ -1067,23 +1124,20 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         s.house = homeOf(s.buildings);
         break;
       }
-      case 'store_building': {
-        // C-229（SEN-Q-344 D2、D3）：小屋不收；喂过还没下的不收。SEN-C-776（SEN-Q-1245 细则 8）：拆掉，退再盖回来的价的 1/5
-        // （blueprints.ts demolishRefund），已下的产物进背包，动物记下（再盖时带回）；这块地上的座数少一。
-        const b = s.buildings.find(x => x.id === c.building);
-        if (!b) return fail('NO_BUILDING', { building: c.building });
-        if (b.type === HOME_BUILDING) return fail('CANNOT_STORE', { building: c.building });
-        const rule = Object.hasOwn(rules.buildings, b.type) ? rules.buildings[b.type] : undefined;
-        if (!rule) return fail('UNKNOWN_BUILDING', { building: b.type });
-        const mine = s.drops.filter(d => d.building === b.id);
-        const waiting = mine.filter(d => d.ready_at > now);
-        if (waiting.length) return fail('PRODUCING', { ready_at: Math.max(...waiting.map(d => d.ready_at)) });
-        refundPrice(s, demolishRefund(rules, b.type, s.buildings.filter(x => x.type === b.type).length));
-        for (const d of mine) s.bag[d.item] = (s.bag[d.item] ?? 0) + d.amount;
-        // SEN-C-600：买过的动物不丢，再摆这一类时带回。
-        stashAnimals(s, b, rule.livestock?.animals.length ?? 0);
-        s.drops = s.drops.filter(d => d.building !== b.id);
-        s.buildings = s.buildings.filter(x => x.id !== b.id);
+      case 'save_layout': {
+        // SEN-C-800：先核对每座都在、要拆的能拆，再拆、再一起挪到最终位置，最后按最终布局逐座核对挪过的（s 是副本，拒绝时整批不落盘）。
+        for (const id of [...c.moves.map(m => m.building), ...c.demolish])
+          if (!s.buildings.some(b => b.id === id)) return fail('NO_BUILDING', { building: id });
+        for (const id of c.demolish) {
+          const refused = demolishRefusal(rules, s.buildings.find(b => b.id === id)!);
+          if (refused) return fail(refused.code, refused.detail);
+        }
+        for (const id of c.demolish) demolish(rules, s, s.buildings.find(b => b.id === id)!, now);
+        for (const m of c.moves) Object.assign(s.buildings.find(b => b.id === m.building)!, { x: m.x, y: m.y, rotation: m.rotation });
+        for (const m of c.moves) {
+          const spot = spotRefusal(rules, s, s.buildings.find(b => b.id === m.building)!, m.building, ctx);
+          if (spot) return fail(spot.code, { ...spot.detail, building: m.building });
+        }
         s.house = homeOf(s.buildings);
         break;
       }
