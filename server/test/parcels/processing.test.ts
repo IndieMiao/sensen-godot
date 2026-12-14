@@ -59,7 +59,7 @@ describe('dynamic_farm.json batch 4 (SEN-C-777)', () => {
       hash_browns: ['oven', { crop_potato: 3 }, 15, 24, 3], bread: ['oven', { egg: 1, wheat_flour: 1 }, 20, 40, 4],
       corn_tortilla: ['oven', { egg: 1, corn_flour: 1 }, 15, 46, 5], pumpkin_pie: ['oven', { egg: 1, crop_pumpkin: 1, wheat_flour: 1 }, 45, 71, 6],
       sweet_potato_pie: ['oven', { egg: 1, crop_sweet_potato: 2, wheat_flour: 1 }, 120, 87, 7], apple_pie: ['oven', { fruit_apple: 2, egg: 1, wheat_flour: 1 }, 60, 83, 12],
-      golden_pumpkin_pie: ['oven', { egg: 1, golden_pumpkin: 1, wheat_flour: 1 }, 120, 395, 12], honey_cake: ['oven', { egg: 1, honey: 1, wheat_flour: 1 }, 90, 113, 13],
+      golden_pumpkin_pie: ['oven', { egg: 1, crop_golden_pumpkin: 1, wheat_flour: 1 }, 120, 395, 12], honey_cake: ['oven', { egg: 1, honey: 1, wheat_flour: 1 }, 90, 113, 13],
       ketchup: ['jam_pot', { crop_tomato: 3, beet_sugar: 1 }, 30, 49, 6], strawberry_jam: ['jam_pot', { crop_strawberry: 3, beet_sugar: 1 }, 60, 63, 8],
       lemon_jam: ['jam_pot', { fruit_lemon: 3, beet_sugar: 1 }, 120, 85, 9], raisins: ['jam_pot', { crop_grape: 4 }, 480, 146, 10],
       kimchi: ['jam_pot', { crop_cabbage: 2, crop_chili: 1 }, 120, 65, 11], salted_duck_egg: ['jam_pot', { duck_egg: 3 }, 240, 199, 12],
@@ -97,7 +97,8 @@ describe('dynamic_farm.json batch 4 (SEN-C-777)', () => {
     expect(c.sickle).toEqual({ items: { stone: 4, crop_wheat: 10, wood: 8 }, min_level: 4, crafting: 1, xp: 30, nth: 1 });
     expect([c.fish_trap.nth, c.fish_trap_2.item, c.fish_trap_2.nth, c.fish_trap_3.min_level, c.fish_trap_3.crafting]).toEqual([1, 'fish_trap', 2, 7, 6]);
     expect(c.bait_pea).toEqual({ items: { crop_pea: 2 }, min_level: 4, crafting: 1, xp: 2 });
-    expect(Object.keys(c)).toHaveLength(15);
+    // SEN-C-780 (R41): and the three made again and again from rare materials (rare.test.ts).
+    expect(Object.keys(c)).toHaveLength(18);
     expect([rules.economy.buy_prices.copper_ingot, rules.economy.buy_prices.iron_ingot]).toEqual([60, 120]);
     // The tools' reach (the client splits a press into this many harvest / sow commands) and the big watering can's 6.
     expect(p.tools).toEqual({ harvest: [{ item: 'sickle', cells: 3 }, { item: 'sickle_2', cells: 4 }, { item: 'copper_sickle', cells: 5 },

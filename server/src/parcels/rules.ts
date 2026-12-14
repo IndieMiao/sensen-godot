@@ -24,6 +24,8 @@
  * 养殖等级开放（livestock.open、buy.prices[].ranching、buy.first）、鸡 30 分钟一个蛋加新手期、饲料槽（trough_hours），见 farm.ts。
  * 动态农场第 4 批（SEN-C-777，C-748 最终版第 8、11 节）：7 种加工建筑和工作台（buildings，蓝图 3–12 级）、37 个配方和工作台的工具、
  * 鱼笼、鱼饵、加工排队上限和自动喂料器（processing，见 processing.ts）；加工品的售价、铜锭和铁锭（Jasmine 卖）在 economy。
+ * 动态农场第 7 批（SEN-C-780，C-748 最终版第 12 节 R41）：稀有材料的掉率和保底（rare，见 rare.ts）、金南瓜（crops，金种子当种子）、
+ * 工作台能反复做的琥珀灯、铃铛风铃、珍珠发簪（processing.crafts，售价在 economy）。
  * 默认值按所有者拍板 Q-39（C-34#14）与 Q-40（C-33#14），经济按 C-30#29 第 3–5 题（C-30#30 写入的推荐）。
  * 来源是 assets/farm/data/dynamic_farm.json；它不在 content_version 的指纹里，改它不影响旧农场存档。
  */
@@ -44,6 +46,7 @@ import { parseSkillRules, SKILLS, type SkillId, type SkillRules } from './skills
 import { parseLandRules, type LandRules } from './land.js';
 import { parseProcessingRules, type ProcessingRules } from './processing.js';
 import { parseNewPlotRules, type NewPlotRules } from './new_plots.js';
+import { parseRareRules, type RareRules } from './rare.js';
 
 /**
  * energy：播一格这种作物花的体力（C-148，照 P0 作物表：胡萝卜 3）。
@@ -311,6 +314,8 @@ export interface ParcelRules {
   processing?: ProcessingRules;
   /** SEN-C-779 第二、三块地：门槛、开垦区、价钱、特色产线、放弃退多少（R31–R35，见 new_plots.ts）；没有这一项等于不卖新地。 */
   new_plots?: NewPlotRules;
+  /** SEN-C-780 稀有材料：内容 8 级起的掉率、150 次保底、每个技能掉哪种（R41，见 rare.ts）；没有这一项等于不掉稀有材料。 */
+  rare?: RareRules;
 }
 
 export const RULES_FILE = 'dynamic_farm.json';
@@ -408,6 +413,7 @@ export function parseParcelRules(raw: unknown): ParcelRules {
   parseLandRules(r, fail);
   parseProcessingRules(r, fail);
   parseNewPlotRules(r, fail);
+  parseRareRules(r, fail);
   return r;
 }
 

@@ -52,7 +52,9 @@ describe('dynamic_farm.json skills (SEN-C-754)', () => {
     // SEN-C-775 (R14): the twelve batch-2 crops join the graph (C-748 final §5–6).
     expect(k.farming).toEqual({ crop_carrot: 1, crop_wheat: 1, crop_potato: 1, crop_cabbage: 2, crop_corn: 2, crop_pumpkin: 5, crop_pineapple: 6,
       crop_sweet_potato: 6, crop_strawberry: 8, crop_melon: 10, crop_pea: 2, crop_lettuce: 3, crop_beet: 4, crop_tomato: 4, crop_soybean: 4,
-      crop_onion: 5, crop_cotton: 7, crop_grape: 9, crop_chili: 11, crop_tea: 12, crop_sunflower: 14, crop_artichoke: 16 });
+      crop_onion: 5, crop_cotton: 7, crop_grape: 9, crop_chili: 11, crop_tea: 12, crop_sunflower: 14, crop_artichoke: 16,
+      // SEN-C-780 (R41): the golden pumpkin, Farming 11.
+      crop_golden_pumpkin: 11 });
     expect(k.products).toEqual({ egg: [1, 3], milk: [3, 6], wool: [6, 6] });
     // LOCK-02 review (SEN-Q-1231 / SEN-Q-1232): gathering is Foraging, breaking stone is Mining
     expect(k.gather).toEqual({ tree: ['foraging', 1], flower: ['foraging', 1], rock: ['mining', 1] });
