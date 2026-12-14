@@ -230,6 +230,7 @@ func _render(config: AvatarConfig) -> Image:
 	camera.make_current()
 	# Untyped: AvatarRig's loader names the AppRouter autoload, which a --script test's own compile precedes.
 	var rig = _avatar().create_rig()
+	rig.set_meta(&"avatar_finish", &"room")
 	for child in rig.get_children():
 		if child is RigActivity:
 			rig.remove_child(child)

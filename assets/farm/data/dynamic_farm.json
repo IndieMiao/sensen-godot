@@ -769,6 +769,9 @@
       { "level": 8, "cells": 20, "coins": 2200, "items": { "wood": 24, "stone": 20 } }
     ]
   },
+  "away": {
+    "min_minutes": 30
+  },
   "processing": {
     "queue_hours": 10,
     "xp": { "base": 2, "per_seconds": 1800 },

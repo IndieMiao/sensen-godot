@@ -8,6 +8,15 @@ const TYPES := {"wild_pz_tree_20": "Linden", "wild_pz_tree_20_g": "OrchardElm",
 	"wild_pz_rock_13": "Cobble", "wild_pz_softrock_10": "Flint"}
 static var _meshes := {}
 
+enum Finish { MEADOW, COTTAGE, WELL, CONIFER, BROADLEAF, ROCK, CLIFF }
+
+static func paint(finish: Finish, source: Mesh) -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://modules/dynamic_farm/parcel_paint.gdshader")
+	mat.set_shader_parameter("surface_kind", finish)
+	mat.set_shader_parameter("height_m", maxf(source.get_aabb().end.y, 0.001))
+	return mat
+
 static func mesh(key: String) -> Mesh:
 	if _meshes.is_empty():
 		var root := LIBRARY.instantiate()
@@ -46,7 +55,7 @@ static func meadow(data: Dictionary, walk: RefCounted) -> Node3D:
 		node.multimesh.mesh = mesh(key)
 		node.multimesh.instance_count = batches[key].size()
 		for j in batches[key].size(): node.multimesh.set_instance_transform(j,batches[key][j])
-		node.material_override = Art.material()
-		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.material_override = paint(Finish.MEADOW, node.multimesh.mesh)
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		root.add_child(node)
 	return root

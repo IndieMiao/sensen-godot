@@ -62,6 +62,7 @@ const SHADERS: Array[String] = [
 	"res://modules/farm/shaders/garden_soil.gdshader",
 	"res://modules/farm/shaders/garden_path.gdshader",
 	"res://modules/dynamic_farm/island_sky.gdshader",
+	"res://modules/dynamic_farm/parcel_paint.gdshader",
 	"res://modules/avatar/shaders/avatar_toon.gdshader",
 	"res://modules/dynamic_farm/target_cell.gdshader",
 	"res://modules/dynamic_farm/crop_sway.gdshader",
@@ -90,8 +91,8 @@ const KINDS := {
 	"model": {},
 	# Art.material(): opaque vertex paint in linear colour (the glTF models).
 	"art": {"vertex_color_use_as_albedo": true},
-	# farm_mesh's ground edges: vertex paint in sRGB (the procedural meshes).
-	"ground_edge": {"vertex_color_use_as_albedo": true, "vertex_color_is_srgb": true},
+	# Matte wet and dry beds and the transition between them.
+	"bed": {"diffuse_mode": BaseMaterial3D.DIFFUSE_TOON},
 	# The player's blob shadow (blob_shadow.gd): unshaded, alpha-blended, not shadowed.
 	"blob_shadow": {"shading_mode": BaseMaterial3D.SHADING_MODE_UNSHADED, "transparency": BaseMaterial3D.TRANSPARENCY_ALPHA,
 		"disable_receive_shadows": true},
@@ -115,12 +116,12 @@ const KINDS := {
 }
 
 ## C-377: the looks the parcel draws first (its ground, the ground's earth edge, then its meadow and scenery: the fieldkit's
-## botanicals with Art.material()), whose pipelines are built ahead: [what it is drawn with (a .gdshader file or a set-up,
+## painted botanicals), whose pipelines are built ahead: [what it is drawn with (a .gdshader file or a set-up,
 ## as made here), its vertex layout (LAYOUTS)].
 const PIPELINES := [
 	["res://modules/dynamic_farm/parcel_ground.gdshader", "ground"],
-	["ground_edge", "ground"],
-	["art", "model"],
+	["res://modules/dynamic_farm/parcel_paint.gdshader", "ground"],
+	["res://modules/dynamic_farm/parcel_paint.gdshader", "model"],
 ]
 ## The vertex layouts, as a triangle's arrays: farm_mesh's ground (normal and colour, indexed) and the glTF models' (the
 ## importer's: normal, tangent and colour, indexed, compressed). tests/dynamic_farm/test_shader_warmup.gd checks they are

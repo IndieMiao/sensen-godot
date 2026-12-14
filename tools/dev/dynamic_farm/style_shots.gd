@@ -117,7 +117,8 @@ func _farm() -> bool:
 	seeded.grants = {"watering": FIXED_MS - 8 * DAY}
 	seeded.level = 7
 	seeded.coins = 500
-	seeded.bag = {"hoe_starter": 1, "pail": 1, "blueprint_cottage": 1, "blueprint_well": 1}
+	# The well's Timber and Stone (SEN-C-776 R24: 2 + 4, server/test/parcels/farm.test.ts), or placing it is refused.
+	seeded.bag = {"hoe_starter": 1, "pail": 1, "blueprint_cottage": 1, "blueprint_well": 1, "wood": 2, "stone": 4}
 	store._save(seeded, 1)
 	# First opening: where the cottage, the well and the field go, by the game's own placement and tilling rules.
 	var scene: Node = await _open_farm(raw, store)

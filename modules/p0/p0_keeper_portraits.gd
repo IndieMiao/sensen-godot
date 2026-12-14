@@ -187,6 +187,7 @@ func _draw(key: String, tex: ImageTexture) -> void:
 	if tex == null or slots.is_empty(): return
 	_stage(CARD if card else HEAD)
 	var rig := Avatar.create_rig()
+	if look.begins_with("parcel:"): rig.set_meta(&"avatar_finish", &"room")
 	for child in rig.get_children():   # a still picture: no distance polling
 		if child is RigActivity:
 			rig.remove_child(child)

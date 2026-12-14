@@ -89,6 +89,7 @@ const Processing = preload("res://modules/dynamic_farm/parcel_processing.gd")
 ## Which task the player last saw in the drop-down or the phone, per parcel on this device: a newer one marks the task
 ## and phone buttons (`badge/notify`) until it is seen. SEN-C-598: the phone button away from the farm keeps it too.
 const PhoneSeen = preload("res://modules/dynamic_farm/parcel_phone_seen.gd")
+const Away = preload("res://modules/dynamic_farm/parcel_away.gd")
 const PHONE_SEEN_PATH := PhoneSeen.PATH
 ## The phone's bottom sits this far above its button (C-L5), its right edge this far in from the screen's (C-L5), and the
 ## phone button this far above the action key (C-L3's column spacing).
@@ -202,6 +203,9 @@ const SECOND_GAP := 6.0
 const TIP_TOP := UiTokens.SIZE_SCREEN_SAFE_INSET + UiTokens.SIZE_TOUCH_MIN + UiTokens.SPACE_PAGE
 const LOADING := "Loading your farm…"
 const OPEN_FAILED := "Could not open your farm."
+## SEN-C-829 (R37): the card back on the farm after a while away (copy finalised by PM per SEN-C-45 in SEN-C-829#14: no
+## subtitle).
+const AWAY_LINES := {"title": "While you were away", "other": "Other items", "count": "×%d", "ok": "OK"}
 ## The Energy card's scrim (P0Ui.open_energy_card: UiTokens.OPACITY_SCRIM_MODAL over P0's veil colour).
 const SCRIM := Color(0.184, 0.227, 0.2, UiTokens.OPACITY_SCRIM_MODAL)
 
@@ -333,6 +337,11 @@ var _eat: UiCommandButton   # C-224: a selected dish's Eat key
 ## Items announced by the last gain (floats and flights): id -> count.
 var last_gains := {}
 var _redraw_left := 0.0
+## SEN-C-829: where this device marks the time last on each farm (ParcelAway; tests point it elsewhere), the time to the
+## next mark, and the open while-away card (null none; it stands on the Energy card's layer, `energy_modal` "away").
+var away_path := Away.record_path
+var away_card: UiRewardMoment
+var _away_mark_left := 0.0
 var _names := {}
 var _gather := {}
 var _outer_layout: Array = []
@@ -548,6 +557,7 @@ func enter() -> void:
 		announce_gains(result.gift, _player_screen())
 	elif result.get("granted", false):
 		announce_gains(rules.welcome_gift, _player_screen())
+	if result.get("ok", false): welcome_back()
 
 ## Core cells of the protected path (Space.protected_path), shared with house placement (C-33).
 func protected_path() -> Dictionary:
@@ -584,6 +594,10 @@ func update(delta: float, facing_cell: Vector2i, steering: bool, player = null, 
 		_update_visit(delta, player)
 		return
 	_steering_now = steering
+	_away_mark_left -= delta
+	if _away_mark_left <= 0.0:
+		_away_mark_left = Away.MARK_S
+		mark_away()
 	if steering:
 		picked = null
 		picked_object = -1
@@ -1691,12 +1705,65 @@ func ask_flatten(cell: Vector2i, action: Dictionary) -> void:
 	_open_energy_layer(center, UiTokens.COLOR_SCRIM_MODAL)
 	energy_modal = "flatten"
 
+## SEN-C-829 (R37): back on the farm at least the rules' time (ParcelAway.min_ms) after this device last marked it, the card
+## says what the farm made meanwhile; sooner, with no mark or nothing made, nothing shows. The time is marked now either way.
+## The owner's farm only, once loaded: entering it, or the app coming back to it (_notification).
+func welcome_back() -> void:
+	if visiting or farm.is_empty(): return
+	var block := str(_data.get("block_id", ""))
+	var now := server_now()
+	var since := Away.seen(away_path, block)
+	Away.mark(away_path, block, now)
+	_away_mark_left = Away.MARK_S
+	var made := Away.made(rules, farm, since, now)
+	if not made.is_empty(): show_away_card(made)
+
+## Marks now as the time last on this farm (ParcelAway.mark): while it is open, when it is put away or left, and when the
+## app goes to the background. The owner's farm only, once loaded.
+func mark_away() -> void:
+	if visiting or farm.is_empty(): return
+	Away.mark(away_path, str(_data.get("block_id", "")), server_now())
+
+## SEN-C-829: the while-away card on the Energy card's layer (the level-up card's look, UiRewardMoment: the home over it,
+## `While you were away`, one row per item made with its icon and count, the most first within crops, fruit, the line,
+## animals, goods and fish; past ParcelAway.MAX_ROWS the rest as `Other items` with the bag's icon) and OK. OK, a scrim tap
+## or Back closes it; nothing is collected.
+func show_away_card(made: Array) -> void:
+	close_energy()
+	var m := UiRewardMoment.new()
+	m.name = "AwayCard"
+	m.tone = UiRewardMoment.Tone.REWARD
+	m.event = AWAY_LINES.title
+	m.hero = UiArt.hero("home")
+	m.rows = Away.rows(made).map(func(r: Array) -> Dictionary:
+		var id := str(r[0])
+		var other := id == Away.OTHER
+		var label := AWAY_LINES.other if other else item_name(id)
+		return {"icon": UiArt.bag_end() if other else item_icon(id), "label": label if label != "" else id.capitalize(),
+			"value": AWAY_LINES.count % int(r[1])})
+	m.primary = AWAY_LINES.ok
+	m.primary_pressed.connect(close_energy)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	center.add_child(m)
+	_open_energy_layer(center, UiTokens.COLOR_SCRIM_MODAL)
+	energy_modal = "away"
+	away_card = m
+
+## SEN-C-829: the app going to the background or the farm leaving the tree marks the time, the app coming back to the farm may
+## show the card; both only while the farm is the page (the scene's suspend() marks it when another page goes over it).
+func _notification(what: int) -> void:
+	if (what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_EXIT_TREE) and can_process(): mark_away()
+	elif what == NOTIFICATION_APPLICATION_RESUMED and can_process(): welcome_back()
+
 ## Closes the Energy card or panel (M-05; touches go through at once); false when neither was open.
 func close_energy() -> bool:
 	if _energy_layer == null: return false
 	var layer := _energy_layer
 	_energy_layer = null
 	energy_modal = ""
+	away_card = null
 	var veil := layer.get_node_or_null("Scrim") as Control
 	if veil != null: veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var content := layer.get_child(layer.get_child_count() - 1) as Control
