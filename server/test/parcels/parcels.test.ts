@@ -1719,8 +1719,8 @@ describe.skipIf(!DSN)('PgStore: dynamic farm parcels across processes and restar
       const results = await Promise.all(Array.from({ length: 10 }, (_, i) => enterAs(i % 2 ? two : one, ada, R6)));
       expect(results.map(r => r.statusCode)).toEqual(Array(10).fill(200));
       const row = await pool!.query('SELECT dataset_version, farm_version, farm_state FROM parcel_claims WHERE parcel_id = $1', [A.parcel_id]);
-      // SEN-C-780: the save keeps the rare rolls' salt from the first entry (the client's view never shows it).
-      const want = { ...saveFor(null, A.parcel_id, rebased(before) as unknown as ParcelFarmState), rare: { since: {}, rolls: 0, salt: expect.any(Number) } };
+      // SEN-C-848: the save keeps the roll key set when it was claimed (the client's view never shows it).
+      const want = { ...saveFor(null, A.parcel_id, rebased(before) as unknown as ParcelFarmState), roll_key: expect.stringMatching(/^[0-9a-f]{64}$/) };
       expect(row.rows[0]).toEqual({ dataset_version: R6, farm_version: 5, farm_state: want });
     } finally { await one.close(); await two.close(); await other.end(); }
   });
