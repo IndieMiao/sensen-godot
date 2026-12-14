@@ -73,7 +73,8 @@ extends Node3D
 ## C-828 (SEN-C-826, the owner's SEN-Q-1329): the bar is the bottom chat dock (the public screen, the input pill and the
 ## mic key in the row; typing straight in over the keyboard, no drawer). The bait chip stays at x 264 on the row, out of
 ## the way while typing. From the cast to the result (the fishing panel up: Wait / Hook / Reel at the foot) the dock folds
-## to its left chip and comes back after; a bite while typing ends typing (the Hook key shows), the words kept. The scene
+## to its left chip and comes back after (the chip on PHONE_LAYER, over the panel's input shield, V-2945); a bite while
+## typing ends typing (the Hook key shows), the words kept. The scene
 ## row keeps the team pill alone while the dock holds the mic key.
 ## SEN-C-598 (design SEN-C-597 D-1630 frames 3, 4; owner SEN-Q-964): the farm's phone button at the right, at the farm's
 ## height, the Hook key (centred at the foot) left where it is. It stands on its own layer (PHONE_LAYER) over the fishing
@@ -1901,6 +1902,15 @@ func _build_hud() -> void:
 	phone_layer.name = "PhoneLayer"
 	phone_layer.layer = PHONE_LAYER
 	add_child(phone_layer)
+	# C-828 (V-2945): the chat's folded chip on this layer too, over the fishing panel's input shield, so a tap on it while
+	# fishing types; it stands where the chat puts it.
+	var chip_host := Control.new()
+	chip_host.name = "ChatChipHost"
+	chip_host.theme = UiKit.theme()
+	chip_host.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	chip_host.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	phone_layer.add_child(chip_host)
+	chat.put_chip_in(chip_host)
 	phone_key = PhoneKey.new()
 	phone_layer.add_child(phone_key)
 	phone_key.place_tip(safety_toast_top(), [_top, coins, _voice_row.call("toast_below")])   # SEN-C-661 coins on the second row; SEN-C-542 (3C) team row

@@ -1162,9 +1162,26 @@ func _fishing_fold(pier: Node3D, room: RoomStub) -> void:
 	_said(room, 2, "biting yet?")
 	await _frames(2)
 	_check(chat.unread and chat.chip.unread, "a line while folded: the chip's dot")
-	_tap(chat.chip)
+	# V-2945: a real tap through the viewport's hit test (the fishing panel's input shield, layer 30, covers the screen):
+	# the chip stands on the phone layer over it
+	var shield: Control = pier.panel.get_node("FishingInputShield")
+	var chip_layer := -1
+	var up: Node = chat.chip.get_parent()
+	while up != null and not up is CanvasLayer: up = up.get_parent()
+	if up is CanvasLayer: chip_layer = (up as CanvasLayer).layer
+	_check(shield.is_visible_in_tree() and shield.mouse_filter == Control.MOUSE_FILTER_STOP and chip_layer > int(pier.panel.layer),
+		"the chip on a layer over the fishing panel's input shield (%d over %d)" % [chip_layer, int(pier.panel.layer)])
+	var at: Vector2 = chat.chip.get_global_transform_with_canvas() * (chat.chip.size * 0.5)
+	for pressed in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.pressed = pressed
+		e.position = at
+		e.global_position = at
+		root.push_input(e, true)
+		await process_frame
 	await _until(func() -> bool: return chat.typing, 1.0)
-	_check(chat.typing and not chat.unread, "a tap on the chip types straight in, the dot gone")
+	_check(chat.typing and not chat.unread, "a real tap on the chip while fishing types straight in, the dot gone (at %s)" % at)
 	chat.field.text = "not yet"
 	chat.field.text_changed.emit(chat.field.text)
 	await _until(func() -> bool: return pier.panel.phase != "waiting", REPLY_S + 30.0)

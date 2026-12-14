@@ -1011,6 +1011,14 @@ func mode() -> String:
 	if typing: return "typing"
 	return "folded" if folded else "bar"
 
+## C-828 (V-2945): the folded chip goes into `host` (a full-rect Control on a layer over the play's own input: the pier's
+## phone layer, over the fishing panel's input shield), so a tap on it reaches it; it stands where it would stand here.
+func put_chip_in(host: Control) -> void:
+	if host == null or chip.get_parent() == host: return
+	chip.get_parent().remove_child(chip)
+	host.add_child(chip)
+	_place_bar()
+
 ## §4: a play puts keys at the screen's foot (`on`), or took them away: the dock folds to the chip / comes back.
 func fold(on: bool) -> void:
 	if on == folded: return
@@ -1080,7 +1088,7 @@ func _refresh_bar(fresh := false) -> void:
 	if bar == null: return
 	var showing := shows()
 	bar.visible = showing and mode() == "bar"
-	chip.visible = showing and mode() == "folded"
+	chip.visible = _chip_shows()
 	var is_muted := muted()
 	pill_icon.texture = LOCK_ICON if is_muted else CHAT_ICON
 	_set_pill_text(pill_muted_text() if is_muted else PLACEHOLDER)
@@ -1106,6 +1114,10 @@ func _set_pill_text(t: String) -> void:
 ## The input's room for its words: 180 less its 12 sides, the icon and the gap.
 static func pill_room() -> float:
 	return PILL_W - 24.0 - PILL_ICON - 8.0
+
+## The folded chip shows: the dock up and folded, and this layer showing (the chip may stand on another layer).
+func _chip_shows() -> bool:
+	return shows() and mode() == "folded" and is_visible_in_tree()
 
 ## The screen's lines (§1): the sent ones, newest at the foot, as many as stand whole in FEED_MAX_H.
 func _build_feed() -> void:
@@ -1289,7 +1301,10 @@ func _place_bar() -> void:
 	feed.position = Vector2(0, -FEED_GAP - FEED_MAX_H)
 	feed.size = Vector2(FEED_W, FEED_MAX_H)
 	chip.size = Vector2(UiTokens.SIZE_TOUCH_MIN, UiTokens.SIZE_TOUCH_MIN)
-	chip.position = Vector2(LEFT - (UiTokens.SIZE_TOUCH_MIN - FOLD_SIDE) * 0.5, top + (PILL_H - UiTokens.SIZE_TOUCH_MIN) * 0.5)
+	var at := Vector2(LEFT - (UiTokens.SIZE_TOUCH_MIN - FOLD_SIDE) * 0.5, top + (PILL_H - UiTokens.SIZE_TOUCH_MIN) * 0.5)
+	if chip.get_parent() == self: chip.position = at
+	elif chip.get_parent() is Control and is_inside_tree() and chip.is_inside_tree():   # on another layer: the same place on the screen
+		chip.position = (chip.get_parent() as Control).get_global_transform_with_canvas().affine_inverse() * (get_global_transform_with_canvas() * at)
 
 ## The pill's rect in this layer (tests, shots, the pier's bait chip).
 func pill_rect() -> Rect2: return Rect2(bar.position + pill.position, pill.size)
@@ -1302,12 +1317,15 @@ func mic_rect() -> Rect2:
 	var c := bar.position + mic.position + mic.size * 0.5
 	return Rect2(c - Vector2(MIC_SIDE, MIC_SIDE) * 0.5, Vector2(MIC_SIDE, MIC_SIDE))
 
-## The folded chip's disc (Ø40) in this layer.
+## The folded chip's disc (Ø40) in this layer (wherever the chip stands, put_chip_in).
 func chip_rect() -> Rect2:
 	var c := chip.position + chip.size * 0.5
+	if chip.get_parent() != self and chip.is_inside_tree() and is_inside_tree():
+		c = get_global_transform_with_canvas().affine_inverse() * (chip.get_global_transform_with_canvas() * (chip.size * 0.5))
 	return Rect2(c - Vector2(FOLD_SIDE, FOLD_SIDE) * 0.5, Vector2(FOLD_SIDE, FOLD_SIDE))
 
 func _process(dt: float) -> void:
+	if chip.visible != _chip_shows(): chip.visible = _chip_shows()   # this layer hidden or shown by its scene
 	if bar.visible or chip.visible:
 		_place_bar()
 		if not _quiet and _last_line_ms >= 0 and int(ticks_ms.call()) - _last_line_ms >= int(FADE_S * 1000.0): _set_quiet(true)
