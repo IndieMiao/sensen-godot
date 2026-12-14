@@ -123,6 +123,7 @@ func _gift_save() -> Dictionary:
 	if not placed.get("ok", false): push_error("c816 gift save: %s" % placed)
 	s = placed.state
 	s.level = 2
+	s.sales = 1   # past the first sale: the guide's line is the hen's (`place_hen`)
 	s.bag_animals = {"coop": ["hen_white"]}
 	s.bag = {"hoe_starter": 1, "pail": 1, "seed_carrot": 3, "crop_carrot": 5, "crop_corn": 7}
 	s.energy = {"value": 60, "at": now, "rested_on": null}
