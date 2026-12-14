@@ -68,7 +68,7 @@
  *   过了退 refund_fail。声称提竿晚过窗口时，服务端时钟也要真的过了窗口（REEL_INPUT），不然一咬钩就能报晚拿全退。
  *
  * 稀有材料（SEN-C-780，R41，见 rare.ts）：在钓点咬钩后结算的一竿（上鱼、脱钩、自己收竿都算，咬钩前收线不算）按钓点等级掷珍珠，
- *   夜钓（9 级）起才掉；掷数是服务端随机数（FarmContext.rare_seed），结算以后才定，所以投竿时客户端看不出这一竿掉不掉。
+ *   夜钓（9 级）起才掉；掷数按存档里服务端定的盐（FarmContext.rare_salted，客户端看不到盐），所以投竿时客户端看不出这一竿掉不掉。
  */
 import { onLanded, skillLevel } from './skills.js';
 import { rollRare, type RareRoll } from './rare.js';
