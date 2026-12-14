@@ -4,7 +4,7 @@ extends SceneTree
 ## - every shared kitchen case (fixtures/kitchen_cases.json, also run by server/test/parcels/kitchen.test.ts): cooking takes the
 ##   ingredients, the server's replay judges the quality at collect, eating stops at the day's cap and 50 over Max, dishes sell;
 ## - every shared minigame plan and judgement (fixtures/cook_game_cases.json): the same plans from the same seeds and the same
-##   results for the bots' inputs, all fifteen recipes with and without the spice rack;
+##   results for the bots' inputs, all eighteen recipes (SEN-C-777: three more) with and without the spice rack;
 ## - a pot mid-cook and the day's meals survive the save's JSON and the local store, and collect the same after a reload.
 ##   godot --headless --path "$QA" --script res://tests/dynamic_farm/test_kitchen.gd
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
@@ -34,14 +34,15 @@ func _run() -> void:
 	print("KITCHEN_TESTS checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 
-## The shipped kitchen: fifteen recipes in three games (SEN-Q-360 table ⑤), the owner's numbers (SEN-Q-342); malformed refused.
+## The shipped kitchen: fifteen recipes in three games (SEN-Q-360 table ⑤), SEN-C-777 three more (C-748 final §8), the owner's numbers
+## (SEN-Q-342); malformed refused.
 func _rules() -> void:
 	var rules := ParcelFarm.rules()
 	var k: Dictionary = rules.get("kitchen", {})
-	_check(k.get("recipes", {}).size() == 15, "rules: fifteen recipes")
+	_check(k.get("recipes", {}).size() == 18, "rules: eighteen recipes")
 	var by := {"order": [], "heat": [], "chop": []}
 	for id in k.recipes: by[Kitchen.game_of(k, k.recipes[id])].append(id)
-	_check(by.order.size() == 6 and by.heat.size() == 6 and by.chop.size() == 3, "rules: 6 Add in Order, 6 Heat Control, 3 Chop Rhythm")
+	_check(by.order.size() == 8 and by.heat.size() == 6 and by.chop.size() == 4, "rules: 8 Add in Order, 6 Heat Control, 4 Chop Rhythm")
 	_check(k.tiers["1"].energy == [20, 25, 30] and k.tiers["3"].energy == [70, 80, 90] and int(k.meals.daily_cap) == 100
 		and int(k.meals.cabinet_cap) == 150 and int(k.meals.over_max) == 50, "rules: meals as the owner's table")
 	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(ParcelFarm.RULES_PATH))
@@ -85,7 +86,7 @@ func _cases() -> void:
 func _games() -> void:
 	var games: Dictionary = ParcelFarm.rules().kitchen.games
 	var shared = JSON.parse_string(FileAccess.get_file_as_string("res://tests/dynamic_farm/fixtures/cook_game_cases.json"))
-	_check(shared is Dictionary and shared.games.size() == 60, "game cases: 15 recipes × spice rack or not × 2 seeds")
+	_check(shared is Dictionary and shared.games.size() == 72, "game cases: 18 recipes × spice rack or not × 2 seeds")
 	var same_plans := 0
 	var same_results := 0
 	var runs := 0

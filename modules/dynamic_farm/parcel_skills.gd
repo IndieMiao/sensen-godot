@@ -227,6 +227,29 @@ static func _content_levels(rule_set: Dictionary, state: Dictionary, id: String)
 			for r in rule_set.get("kitchen", {}).get("recipes", {}).values():
 				if not r.has("unlock") or bought.has(str(r.unlock)): tiers[str(int(r.tier))] = true
 			for t in k.cooking.tiers: if tiers.has(t): out.append(int(k.cooking.tiers[t]))
+			out.append_array(_workshop_levels(rule_set, state, "cooking"))
+		"crafting":
+			# SEN-C-777: the workbench's things once the farm is at their level and has a workbench (or its blueprint's level).
+			out.append_array(_workshop_levels(rule_set, state, "crafting"))
+			var p: Dictionary = rule_set.get("processing", {})
+			if p.has("crafts_at") and _workshop_open(rule_set, state, str(p.crafts_at)):
+				for c in p.get("crafts", {}).values(): if _farm_level(state) >= int(c.min_level): out.append(int(c.crafting))
+	return out
+
+## SEN-C-777: the farm has a processing building of `type` standing, or is at its blueprint's level (server workshopOpen).
+static func _workshop_open(rule_set: Dictionary, state: Dictionary, type: String) -> bool:
+	for b in state.get("buildings", []):
+		if b is Dictionary and str(b.get("type", "")) == type: return true
+	var bp: Dictionary = rule_set.get("economy", {}).get("blueprints", {}).get(type, {})
+	if bp.is_empty(): return false
+	return _farm_level(state) >= (1 if bool(bp.get("start", false)) else int(bp.get("min_level", 1)))
+
+## SEN-C-777 (R3): the levels of `skill`'s processing recipes whose building the farm has (server workshopLevels).
+static func _workshop_levels(rule_set: Dictionary, state: Dictionary, skill: String) -> Array:
+	var p: Dictionary = rule_set.get("processing", {})
+	var out: Array = []
+	for r in p.get("recipes", {}).values():
+		if str(p.buildings.get(r.building, "")) == skill and _workshop_open(rule_set, state, str(r.building)): out.append(int(r.level))
 	return out
 
 ## R3: min(level, the newest content the farm can do up to it) − the content's level, never below 0.

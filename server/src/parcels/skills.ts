@@ -19,7 +19,9 @@
  *   钓鱼：钓上一条给 fishing.xp（8，现在只有码头一个钓点），内容等级 fishing.fish[鱼]；SEN-C-796 起按钓点：经验
  *   xp_by_level[钓点等级]、内容等级是钓点等级，“现在能做的最高内容”是现在能去的最高钓点（onLanded、contentLevels）。
  *   烹饪：出锅一道给 cooking.xp（10），每个玩家日前 cooking.daily 道（12），内容等级按菜谱档 cooking.tiers（一档 1、二档 3、三档 10）。
- *   披萨的经验和等级是披萨店自己的（SEN-C-753 pizza.ts），这里只有它的经验表给个人页显示；制造、冶炼现在没有来源。
+ *   披萨的经验和等级是披萨店自己的（SEN-C-753 pizza.ts），这里只有它的经验表给个人页显示；冶炼现在没有来源。
+ *   SEN-C-777（R5）：加工（processing.ts）收一件给 2，每 30 分钟机时加 1，内容等级是配方的等级（食品加工记烹饪，织布、工作台记制造）；
+ *   工作台当场做的工具、鱼笼、鱼饵给规则里的 xp，内容等级是它的制造等级。“现在能做”里算上建筑有了（或到了蓝图等级）的配方。
  * - R6 开放顺序：list.<技能>.open 是农场到几级开这个技能（种植、采集、挖矿、披萨 1；养殖、钓鱼 2；烹饪 3；制造 4；冶炼不写，
  *   等矿洞上线）；没到的 openRefusal 拒绝 CONDITION_NOT_MET {level, min_level, skill}。shown 是个人页从农场几级起显示
  *   （采集 5、挖矿 7），之前照攒经验、显示时一次补上。
@@ -230,10 +232,29 @@ function contentLevels(rules: ParcelRules, s: ParcelFarmState, id: SkillId): num
       const bought = s.kitchen?.upgrades ?? {};
       const tiers = new Set(Object.values(rules.kitchen?.recipes ?? {})
         .filter(r => r.unlock === undefined || Object.hasOwn(bought, r.unlock)).map(r => String(r.tier)));
-      return Object.entries(k.cooking.tiers).filter(([t]) => tiers.has(t)).map(([, n]) => n);
+      return [...Object.entries(k.cooking.tiers).filter(([t]) => tiers.has(t)).map(([, n]) => n), ...workshopLevels(rules, s, 'cooking')];
+    }
+    case 'crafting': {
+      // SEN-C-777：工作台上的东西要农场到级、有工作台（或到了它蓝图的等级）。
+      const p = rules.processing;
+      const bench = p?.crafts_at !== undefined && workshopOpen(rules, s, p.crafts_at);
+      return [...workshopLevels(rules, s, 'crafting'),
+        ...Object.values(bench ? p!.crafts ?? {} : {}).filter(c => farmLevelOf(s) >= c.min_level).map(c => c.crafting)];
     }
     default: return [];
   }
+}
+
+/** SEN-C-777：这类加工建筑这个农场有没有（地上盖着一座，或者到了它蓝图的等级）。 */
+function workshopOpen(rules: ParcelRules, s: ParcelFarmState, type: string): boolean {
+  return (s.buildings ?? []).some(x => x.type === type) || farmLevelOf(s) >= (blueprintLevel(rules, type) ?? Infinity);
+}
+
+/** SEN-C-777（R3）：记 skill 的加工配方里、建筑这个农场有的那些配方的等级（做中间品也算它自己的等级）。 */
+function workshopLevels(rules: ParcelRules, s: ParcelFarmState, skill: SkillId): number[] {
+  const p = rules.processing;
+  if (!p) return [];
+  return Object.values(p.recipes).filter(r => p.buildings[r.building] === skill && workshopOpen(rules, s, r.building)).map(r => r.level);
 }
 
 /** R3：差 = min(技能等级, 这个农场现在能做的最高内容) − 内容等级（不到 0 按 0）。 */

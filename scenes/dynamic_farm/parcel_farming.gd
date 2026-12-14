@@ -82,6 +82,10 @@ const Regrow = preload("res://modules/dynamic_farm/parcel_regrow.gd")
 const Skills = preload("res://modules/dynamic_farm/parcel_skills.gd")
 const WildArt = preload("res://modules/dynamic_farm/parcel_wild_art.gd")
 const Proxy = preload("res://modules/dynamic_farm/farm_prop_proxy.gd")
+## SEN-C-777: a processing building's panel and its words.
+const WorkshopPanel = preload("res://scenes/dynamic_farm/workshop_panel.gd")
+const ProcessingCopy = preload("res://modules/dynamic_farm/processing_copy.gd")
+const Processing = preload("res://modules/dynamic_farm/parcel_processing.gd")
 ## Which task the player last saw in the drop-down or the phone, per parcel on this device: a newer one marks the task
 ## and phone buttons (`badge/notify`) until it is seen. SEN-C-598: the phone button away from the farm keeps it too.
 const PhoneSeen = preload("res://modules/dynamic_farm/parcel_phone_seen.gd")
@@ -229,6 +233,7 @@ var held := false:
 		held = value
 		if value:
 			close_bag()
+			close_workshop()
 			close_energy()
 			close_phone()
 			if drop_down != null: drop_down.fold()
@@ -294,6 +299,8 @@ var _toast: ToastLayer
 ## the FARM_UI_BUILD line ({"us": the whole, "parts": [part, µs it took]}), which a device's cold entry is timed by.
 var ui_parts: Array = []
 var _ui: Control
+## SEN-C-777: the processing building's panel open over the farm (open_workshop), else null.
+var workshop: Control
 ## The open bag panel (null when closed; one closing plays out on its own) and its slots by item id.
 var _bag: UiModalPanel
 var _slots: GridContainer
@@ -1387,7 +1394,9 @@ func work(cell: Vector2i, action: Dictionary) -> Dictionary:
 		else str(action.verb)
 	var seconds: float = _body.labour_seconds(clip, LABOUR_S) if _body.has_method("labour_seconds") else LABOUR_S
 	_body.labour(clip, cells, seconds)
-	var result := await send(action.command, seconds)
+	# SEN-C-777 (R20): a sickle harvests, a seed bag sows, the cells around this one in the same press.
+	var extra := tool_extras(cell, action)
+	var result := await send(action.command, seconds, true, extra)
 	job = null
 	# C-606: the pail stays in hand while it holds water, to the next cell; the Water that empties it puts it away.
 	if action.verb in ["fill", "water"] and is_inside_tree() and _body.has_method("keep_pail"):
@@ -1398,7 +1407,9 @@ func work(cell: Vector2i, action: Dictionary) -> Dictionary:
 		if action.verb == "till":
 			_crop_art.pop(cell, &"soil")
 			_crop_art.dust(cell)
-		elif action.verb == "sow": _crop_art.pop(cell, &"plant")
+		elif action.verb == "sow":
+			_crop_art.pop(cell, &"plant")
+			for c: Dictionary in extra: _crop_art.pop(ParcelFarm.parse_key(c.cell), &"plant")
 		elif action.verb == "flatten": _crop_art.dust(cell)   # C-292: the soil block goes with a puff of dust
 		elif action.verb == "water": _crop_art.wet_in(cell)
 	# C-691 (SEN-C-690 §2.2): the work's own sound in the same frame (the key's press makes none): the spade into the
@@ -1406,6 +1417,49 @@ func work(cell: Vector2i, action: Dictionary) -> Dictionary:
 	# on the bar chimes later, announce_gains).
 	if bool(result.get("ok", false)) and WORK_SOUNDS.has(action.verb): Sfx.play(WORK_SOUNDS[action.verb])
 	return result
+
+## SEN-C-777 (R20; C-748 final §8): with a sickle (3, 4, 5 or 9 cells) a Harvest also takes the ripe crops nearest `cell` (the
+## cells next to it first, the sides, then the corners, then further out); with a seed bag a Sow also sows the empty tilled
+## cells of its row (the same seed; “一排 3 格”, SEN-C-777#31): left and right, side by side. As many as the best tool in the bag works. Each is its own `harvest` / `sow` command in the same
+## batch, priced and checked as one press each; the batch is tried on the save first and cut to what goes through (the server
+## takes a batch whole or not at all). [] for any other verb or without the tool.
+func tool_extras(cell: Vector2i, action: Dictionary) -> Array:
+	var verb := str(action.get("verb", ""))
+	if not verb in ["harvest", "sow"] or not action.get("command") is Dictionary or action.command.is_empty(): return []
+	var n := Processing.tool_cells(rules, farm, verb) - 1
+	if n <= 0: return []
+	var now := server_now()
+	var near: Array = []
+	for r in range(1, 3):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) == r: near.append(cell + Vector2i(dx, dy))
+	near.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		var da := (a - cell).length_squared()
+		var db := (b - cell).length_squared()
+		return da < db if da != db else (a.y < b.y or (a.y == b.y and a.x < b.x)))
+	var extra: Array = []
+	if verb == "sow":
+		# R20 “一排 3 格” (SEN-C-777#31): the seed bag sows one row, the tapped cell's left and right neighbours outward, a row
+		# side stopping at its first cell not empty tilled ground (so the cells sown stay side by side).
+		var open := func(at: Vector2i) -> bool:
+			return farm.crops.get(ParcelFarm.key(at)) == null and ParcelFarm.key(at) in farm.tilled
+		var reach := {-1: true, 1: true}
+		for d in range(1, n + 1):
+			for side: int in [-1, 1]:
+				if extra.size() >= n or not reach[side]: continue
+				var at := cell + Vector2i(side * d, 0)
+				reach[side] = open.call(at)
+				if reach[side]: extra.append({"type": "sow", "cell": ParcelFarm.key(at), "crop": action.command.crop})
+		near = []
+	for at: Vector2i in near:
+		if extra.size() >= n: break
+		var key := ParcelFarm.key(at)
+		var crop = farm.crops.get(key)
+		if verb == "harvest" and crop is Dictionary and not ParcelFarm.is_dry(crop) and now >= int(crop.ripe_at):
+			extra.append({"type": "harvest", "cell": key})
+	while not extra.is_empty() and not bool(ParcelFarm.apply(rules, farm, [action.command] + extra, now).get("ok", false)): extra.pop_back()
+	return extra
 
 ## The cells one press works: the whole block of an obstacle (a tree covers four), else the cell.
 func work_cells(cell: Vector2i, action: Dictionary) -> Array[Vector2i]:
@@ -1424,12 +1478,13 @@ func work_cells(cell: Vector2i, action: Dictionary) -> Array[Vector2i]:
 ## Sends one command; the store's reply replaces the local farm either way. `hold_s`: the reply is
 ## shown no sooner than this after sending (the labour clip's length). `announce` false (C-236): the caller shows the
 ## gains itself, later (they are in the result's `gains`); refusals are shown here either way.
-func send(command: Dictionary, hold_s := 0.0, announce := true) -> Dictionary:
+## SEN-C-777: `extra` commands go in the same batch after it (a sickle's or seed bag's other cells, tool_extras).
+func send(command: Dictionary, hold_s := 0.0, announce := true, extra: Array = []) -> Dictionary:
 	busy = true
 	var shown_at := Time.get_ticks_msec() + int(hold_s * 1000.0)
 	var before: Dictionary = farm.get("bag", {}).duplicate()
 	var energy_before := energy_value()
-	var result: Dictionary = await store.send(farm_version, [command])
+	var result: Dictionary = await store.send(farm_version, [command] + extra)
 	if is_inside_tree() and Time.get_ticks_msec() < shown_at:
 		await get_tree().create_timer((shown_at - Time.get_ticks_msec()) / 1000.0).timeout
 	busy = false
@@ -1444,6 +1499,7 @@ func send(command: Dictionary, hold_s := 0.0, announce := true) -> Dictionary:
 		if not announce: return result
 		var gives: bool = command.type in ["harvest", "gather", "clear_obstacle", "clear_wild", "pick_fruit"]
 		var cost := ParcelFarm.energy_cost(rules, command)
+		for c: Dictionary in extra: cost += ParcelFarm.energy_cost(rules, c)
 		var energy: int = -cost if cost > 0 else energy_value() - energy_before if command.type in ["eat", "drink_coffee"] else 0
 		# C-683: the item lines and the Energy under them, as one group clear of the guide bar.
 		var from := float_clear_of_guide(_gain_screen(command), (float_lines(gains) if gives else 0) + (1 if energy != 0 else 0))
@@ -1467,6 +1523,9 @@ func send(command: Dictionary, hold_s := 0.0, announce := true) -> Dictionary:
 		_toast.show_toast(REFUSALS[POUR_REFUSALS[result.code]], ToastLayer.Severity.REFUSED)
 	elif result.get("code") in ["NO_LAND", "OUTSIDE_LAND"]:
 		_toast.show_toast(land_toast(str(result.code), farm), ToastLayer.Severity.REFUSED)
+	elif command.type in ["process", "collect_goods", "craft"]:
+		# SEN-C-777 (copy SEN-C-777#26): a workshop's refusal the panel did not foresee.
+		_toast.show_toast(ProcessingCopy.FAILED, ToastLayer.Severity.REFUSED)
 	else:
 		_toast.show_toast("That didn't work.", ToastLayer.Severity.REFUSED)
 	return result
@@ -1691,6 +1750,7 @@ func _adopt(result: Dictionary) -> void:
 	_draw_gathered()
 	if livestock != null: livestock.sync(farm, rules, server_now())
 	if not visiting: _draw_bag()   # C-391: no bag on another's farm (nor its seen-marks kept on this device)
+	if workshop != null: workshop.refresh(farm)   # SEN-C-777
 	_refresh_tip()
 	_refresh_tasks()
 	state_changed.emit(farm.duplicate(true))
@@ -2023,7 +2083,7 @@ func _draw_bag() -> void:
 	var seeds_item := {"icon": item_icon(sow_seed if not sow_seed.is_empty() else Guide.SEED)} if seed.is_empty() \
 		else {"id": seed, "icon": item_icon(seed), "title": item_name(seed), "quantity": int(shown_bag()[seed])}
 	if seeds_item != _bar.seeds_item: _bar.seeds_item = seeds_item
-	if _bag == null and phone == null and _energy_layer == null: _bar.visible = not farm.is_empty() and not held
+	if _bag == null and phone == null and _energy_layer == null and workshop == null: _bar.visible = not farm.is_empty() and not held
 	# C-246: while an object is being gathered the key keeps its tool (`_refresh_key`); a reply does not swap it.
 	if not swinging: _keys.tool_icon = _key_badge()
 	if _bag != null and _slots != null: _draw_bag_slots(ids)
@@ -2307,6 +2367,7 @@ func _cell_screen(cell: Vector2i) -> Vector2:
 func open_bag(focus := "", tab := "", page := "") -> void:
 	if _bag != null or farm.is_empty(): return
 	_bar.cancel_drag()
+	close_workshop()   # SEN-C-777: one overlay at a time
 	# G-02 (C-185 §3.5): one overlay at a time; the task drop-down folds first.
 	close_phone()
 	close_energy()
@@ -2433,6 +2494,55 @@ func close_bag(fade := false) -> bool:
 	return true
 
 func bag_open() -> bool: return _bag != null
+
+# ------------------------------------------------------------------ SEN-C-777 processing buildings
+## A processing building's panel (WorkshopPanel) over the farm, as the bag is: one overlay at a time (the bag, the phone and
+## the drop-down close first). Its keys send `process`, `collect_goods` and `craft`; the answer redraws it.
+func open_workshop(id: int) -> void:
+	if workshop != null or farm.is_empty() or visiting or held: return
+	close_bag()
+	close_phone()
+	close_energy()
+	if drop_down != null: drop_down.fold()
+	workshop = WorkshopPanel.new(farm, id, server_now)
+	workshop.close_requested.connect(close_workshop)
+	workshop.command_requested.connect(workshop_command)
+	workshop.clear_top = maxf(hud_bottom, 0.0)
+	_ui.add_child(workshop)
+	_ui.move_child(_toast, -1)
+	workshop.open()
+	workshop.stagger(workshop.entering())
+	UiMotion.bar_shown(_bar, false, _bar.position.y)
+	_refresh_tip()
+
+func workshop_open() -> bool: return workshop != null
+
+func close_workshop() -> bool:
+	if workshop == null: return false
+	workshop.close()
+	workshop = null
+	# The quick bar back as close_bag brings it (M-16).
+	_place_bar()
+	if not farm.is_empty() and not held:
+		var rest := _bar.position.y
+		_bar.position.y = rest + UiMotion.BAR_HIDE_Y
+		UiMotion.bar_shown(_bar, true, rest)
+	_refresh_tip()
+	return true
+
+## Sends a panel's command; what came into the bag rises as floats (collected goods, a crafted tool), what was queued says so.
+func workshop_command(command: Dictionary) -> Dictionary:
+	if busy: return {}
+	if command.type == "process": WorkshopPanel.last_recipe[int(command.building)] = str(command.recipe)
+	var result := await send(command, 0.0, false)
+	if not result.get("ok", false) or not is_inside_tree(): return result
+	var gains: Dictionary = result.get("gains", {})
+	if command.type == "process":
+		_toast.show_toast(ProcessingCopy.QUEUED % [ParcelItems.name_of(str(command.recipe)), int(command.count)], ToastLayer.Severity.SUCCESS, "", 0.0,
+			ParcelItems.icon_of(str(command.recipe)))
+	elif not gains.is_empty():
+		announce_gains(gains, get_viewport().get_visible_rect().size * Vector2(0.5, 0.35))
+	return result
 
 ## C-224: the selected dish's Eat key (Meals.eat_state); SEN-C-629: the Coffee's Drink key in its place
 ## (ParcelCoffee.drink_state); hidden for anything else.
@@ -2757,7 +2867,7 @@ func _refresh_tip() -> void:
 	# C-281: a seed picked in the bag changes the Sow line while the step stays; C-287: the Harvest and gather lines
 	# follow the key (walk up to it, then press).
 	elif not step.is_empty() and _tip.tip != _tip_line(step): _tip.show_tip(_tip_line(step))
-	_tip.visible = not tip_step.is_empty() and tip_step != _tip_closed and not held and _bag == null and phone == null \
+	_tip.visible = not tip_step.is_empty() and tip_step != _tip_closed and not held and _bag == null and phone == null and workshop == null \
 		and not (drop_down != null and drop_down.showing) and _energy_layer == null and not tip_yield
 	# Under the top bar (the main farm puts its TipCard under the HUD, clear of the key and the bar).
 	if _tip.visible: _tip_box.offset_top = tip_top if tip_top >= 0.0 else TIP_TOP + _safe_top()
@@ -2925,6 +3035,7 @@ func _place_drop_down() -> void:
 func open_phone(tab := Phone.TASKS_TAB) -> void:
 	if phone != null or farm.is_empty() or held: return
 	close_bag()
+	close_workshop()
 	close_energy()
 	drop_down.fold()
 	_bar.cancel_drag()

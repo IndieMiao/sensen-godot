@@ -68,6 +68,11 @@ add('a Stone short: refused, naming Stone', at(3, { crop_corn: 6, egg: 10, wood:
 add('Lv4 -> Lv5 gives no well blueprint (SEN-C-776 R23)', enough(4));
 add('Lv5 -> Lv6 asks Foraging 7 (R10)', at(5, goods(5), 1100, { cooking: 5, foraging: 6, ranching: 7 }));
 add('Lv7 -> Lv8 asks Mining 4 (R10)', at(7, goods(7), 1400, { cooking: 9, farming: 6, mining: 3 }));
+// SEN-C-777：6 级要交的生菜沙拉是厨房的菜，哪种品质都算，先交普通的。
+add('Lv5 -> Lv6: Lettuce Salad in any quality, the Normal ones first, then Good',
+  (() => { const s = enough(5); delete s.bag.dish_lettuce_salad; s.bag = { ...s.bag, dish_lettuce_salad: 1, 'dish_lettuce_salad@good': 2, 'dish_lettuce_salad@perfect': 5 }; return s; })());
+add('Lv5 -> Lv6: Lettuce Salad short counted in all qualities',
+  (() => { const s = enough(5); delete s.bag.dish_lettuce_salad; s.bag = { ...s.bag, 'dish_lettuce_salad@good': 1, 'dish_lettuce_salad@perfect': 2 }; return s; })());
 add('Lv14 -> Lv15: three goods, one of them any fish', enough(14));
 add('Lv15 is the top: refused', at(15, { wood: 999 }, 99999));
 add('an old save without a level upgrades from Lv1', (() => { const s = enough(1) as Partial<ParcelFarmState>; delete s.level; return s as ParcelFarmState; })());

@@ -84,6 +84,8 @@ const VoiceUi := preload("res://scenes/dynamic_farm/voice_team_ui.gd")
 const VoiceTeam := preload("res://modules/dynamic_farm/parcel_voice_team.gd")
 ## C-224: the cottage's door on the farm and the interior it opens.
 const CottageDoor = preload("res://scenes/dynamic_farm/cottage_door.gd")
+## SEN-C-777: the processing buildings' and the workbench's buttons and strips (LOCK-07 v2), and their panel.
+const WorkshopDoors = preload("res://scenes/dynamic_farm/workshop_doors.gd")
 const Space = preload("res://modules/dynamic_farm/parcel_space.gd")
 const TownEntry = preload("res://scenes/dynamic_farm/town_entry.gd")
 const Visit = preload("res://modules/dynamic_farm/parcel_visit.gd")
@@ -284,6 +286,8 @@ var _stall: Control         # SEN-C-778: the home stall's panel while it is open
 var _stall_opening := false
 var _in_cottage := false    # the cottage is pushed over the farm; reread the save on the way back
 var _cottage_opening := false
+var _workshops: Control     # SEN-C-777: the processing buildings' buttons (WorkshopDoors)
+var _workshop_opening := false
 var _facing := Vector3.BACK
 # The buildings (C-33 the first house, C-150 any type) on the owner's parcel, through ParcelFarming's save, by
 # building id: {node, proxy, wire}; none in the art preview.
@@ -506,6 +510,10 @@ func _ready() -> void:
 		_stall_key.open_requested.connect(open_home_stall)
 		_canvas.add_child(_stall_key)
 		_canvas.move_child(_stall_key, 1)
+		_workshops = WorkshopDoors.new(self)
+		_workshops.open_requested.connect(open_workshop)
+		_canvas.add_child(_workshops)
+		_canvas.move_child(_workshops, 0)
 		# C-148: the parcel's Energy in the top bar, P0's chip just before the coins.
 		# C-186 (C-185 §3.1 A, attachment-1820): the clay Energy capsule hangs on the avatar's right.
 		_header.add_child(_farming.energy_chip)
@@ -1670,11 +1678,11 @@ func _process(delta: float) -> void:
 			_actor.position, _facing)
 	_ease_turn(dt)
 	if _door != null:
-		var facilities: bool = _farming.loaded() and not _farming.held and _placement == null and _arrange == null \
-			and not book_open() and not profile_open() and not _farming.bag_open() and not _farming.phone_open() \
-			and _farming.energy_modal == "" and not stall_open()
+		var facilities := _facilities_shown()
 		_door.refresh(_actor.position, facilities)
 		if _stall_key != null: _stall_key.refresh(_actor.position, facilities)
+	if _workshops != null and _farming != null:
+		_workshops.refresh(_actor.position, _facilities_shown(), _farming.server_now())
 	if steering: _showing_house = false
 	if _shake_left > 0.0: _shake_left = maxf(0.0, _shake_left - dt)
 	if not _overview and not _showing_house and _arrange == null:
@@ -1691,6 +1699,12 @@ func loading_timed_out(delta: float) -> bool:
 
 ## The Energy card's Rest tile (`Show home`, C-148): the camera turns to the cottage and stays there until the
 ## player moves; it never walks the player there or rests for them (LOCK-09: tiles only guide).
+## Whether the farm's facility buttons show now (C-224's cottage door, SEN-C-778's home stall, SEN-C-777's workshops): the
+## farm open, no mode or overlay holding the screen.
+func _facilities_shown() -> bool:
+	return _farming.loaded() and not _farming.held and _placement == null and _arrange == null and not book_open() and not profile_open() \
+		and not _farming.bag_open() and not _farming.phone_open() and _farming.energy_modal == "" and not stall_open() and not _farming.workshop_open()
+
 ## SEN-C-778: a cell's middle on the ground, in scene space (the home stall finds the door's cell nearest it).
 func cell_point(cell: Vector2i) -> Vector3:
 	return _walk.point(cell)
@@ -1746,6 +1760,19 @@ func open_cottage() -> void:
 		"farm_version": _farming.farm_version, "clock_offset": _farming.server_now() - int(Time.get_unix_time_from_system() * 1000.0),
 		"cell_m": _walk.cell_m, "item_names": _farming.item_names()})
 	_in_cottage = room != null
+
+## SEN-C-777: a processing building's button, strip or body: the player walks up beside its footprint and its panel opens
+## (ParcelFarming.open_workshop).
+func open_workshop(id: int) -> void:
+	if _workshop_opening or _farming == null or not _farming.loaded() or _farming.busy or _farming.workshop_open(): return
+	var b := {}
+	for x: Dictionary in ParcelFarm.buildings_of(_farming.farm): if int(x.id) == id: b = x
+	if b.is_empty(): return
+	_workshop_opening = true
+	var reached := await approach(ParcelFarm.building_footprint(b))
+	_workshop_opening = false
+	if reached != "ok" or _suspended: return
+	_farming.open_workshop(id)
 
 ## SEN-C-629: the Energy card's Coffee tile, `Show on map` (LOCK-08): the farm leaves for the map, which opens on
 ## Washington Square's pin (Jasmine's Travel Post). The player is not moved and nothing is entered.
@@ -2594,6 +2621,7 @@ func _on_tapped(at: Vector2) -> void:
 	if visits != null and visits.pick(at): return   # C-392 / C-391: another player's name card took the tap (R5)
 	if _door != null and _door.tap(at, from, dir): return
 	if _stall_key != null and _stall_key.tap(at, from, dir): return   # SEN-C-778
+	if _workshops != null and _workshops.tap(at, from, dir): return
 	var cell: Vector2i = _walk.cell_at(hit) if hit is Vector3 else Vector2i(-1, -1)
 	_last_tap = {"at": at, "ms": now, "cell": cell, "from": from, "dir": dir}
 	_farming.tap(cell, from, dir)

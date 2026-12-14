@@ -28,11 +28,13 @@ const k = rules.kitchen!;
 const T0 = 1795406400000;
 const raw = () => JSON.parse(readFileSync(path.join(DEFAULT_CONTENT_DIR, 'dynamic_farm.json'), 'utf8'));
 
-function home(bag: Record<string, number> = {}, energy = 200): ParcelFarmState {
+/** SEN-C-777：菜谱按档次开（烹饪 1 / 3 / 10）、厨房升级按烹饪等级开；这里的农场默认烹饪 cooking（10）级，三档都能做。 */
+const cookingXp = (level: number): number => level <= 1 ? 0 : rules.skills!.list.cooking.xp[level - 2];
+function home(bag: Record<string, number> = {}, energy = 200, cooking = 10): ParcelFarmState {
   const s = welcome(rules, emptyFarm(), T0 - 3_600_000)!;
   const placed = applyFarmCommands(rules, s, [{ type: 'place_building', building: 'cottage', x: 10, y: 10, rotation: 0 }], T0 - 3_600_000);
   if (!placed.ok) throw new Error(placed.code);
-  return { ...placed.state, bag: { ...bag }, energy: { value: energy, at: T0, rested_on: null } };
+  return { ...placed.state, bag: { ...bag }, energy: { value: energy, at: T0, rested_on: null }, skills: { xp: { cooking: cookingXp(cooking) }, firsts: [] } };
 }
 const run = (s: ParcelFarmState, commands: FarmCommand[], now: number): ParcelFarmState => {
   const out = applyFarmCommands(rules, s, commands, now);
@@ -42,11 +44,16 @@ const run = (s: ParcelFarmState, commands: FarmCommand[], now: number): ParcelFa
 const cook = (recipe: string, stove = 1): FarmCommand => ({ type: 'cook', stove, recipe });
 
 describe('kitchen rules (C-224)', () => {
-  it('the shipped rules: 15 recipes from the owner’s table, 6 Add in Order, 6 Heat Control, 3 Chop Rhythm (SEN-Q-360 table ⑤)', () => {
+  it('the shipped rules: 15 recipes from the owner’s table, 6 Add in Order, 6 Heat Control, 3 Chop Rhythm (SEN-Q-360 table ⑤); SEN-C-777 three more', () => {
     const by = (kind: string) => Object.keys(k.recipes).filter(id => gameOf(k, k.recipes[id]) === kind);
-    expect(by('order')).toEqual(['cabbage_potato_stew', 'corn_cake', 'creamy_carrot_soup', 'fresh_fish_soup', 'pumpkin_pie', 'creamy_sea_bass_pot']);
+    expect(by('order')).toEqual(['cabbage_potato_stew', 'corn_cake', 'creamy_carrot_soup', 'fresh_fish_soup', 'pumpkin_pie', 'creamy_sea_bass_pot',
+      'pea_soup', 'beet_soup']);
     expect(by('heat')).toEqual(['egg_pancake', 'grilled_fish', 'herbal_tea', 'custard_roll', 'herb_grilled_fish', 'pan_fried_fish']);
-    expect(by('chop')).toEqual(['carrot_cake', 'herb_roast_potatoes', 'harvest_bake']);
+    expect(by('chop')).toEqual(['carrot_cake', 'herb_roast_potatoes', 'harvest_bake', 'lettuce_salad']);
+    // SEN-C-777 (C-748 final §8): Lettuce Salad (1 lettuce, 20 Energy), Pea Soup (2 peas, 20), Beet Soup (2 beets, 30), all tier 1; sold at
+    // what their produce sells for, Good and Perfect as the shipped dishes (×1.08, ×1.25).
+    expect([k.recipes.lettuce_salad, k.recipes.pea_soup, k.recipes.beet_soup].map(r => [r.tier, r.items, r.energy ?? null, r.sell])).toEqual([
+      [1, { crop_lettuce: 1 }, null, [14, 15, 18]], [1, { crop_pea: 2 }, null, [12, 13, 15]], [1, { crop_beet: 2 }, [30, 35, 40], [16, 17, 20]]]);
     // SEN-C-223 4.1 / 4.2 (Q-342): energy by tier and quality, cook time, the day's cap, 50 over Max.
     expect(k.tiers).toEqual({ 1: { cook_seconds: 5, energy: [20, 25, 30] }, 2: { cook_seconds: 15, energy: [40, 45, 50] }, 3: { cook_seconds: 30, energy: [70, 80, 90] } });
     expect(k.meals).toEqual({ daily_cap: 100, cabinet_cap: 150, over_max: 50 });
@@ -200,11 +207,11 @@ describe('kitchen upgrades bought at Scott’s (SEN-C-225)', () => {
   const at = (level: number, coins: number, bag: Record<string, number>) => ({ ...home(bag), level, coins });
   const buy = (upgrade: string): FarmCommand => ({ type: 'buy_kitchen_upgrade', upgrade });
 
-  it('the shipped prices are table 4.3’s: 800 / 1,500 / 3,000 coins, Timber and Stone, at Lv3 / 4 / 5; the cabinet keeps 6', () => {
+  it('the shipped prices are table 4.3’s: 800 / 1,500 / 3,000 coins, Timber and Stone; SEN-C-777 at Cooking 3 / 6 / 10 (the wing farm Lv8); the cabinet keeps 6', () => {
     expect(k.upgrades).toEqual({
-      spice_rack: { coins: 800, items: { wood: 10, stone: 10 }, min_level: 3 },
-      warming_cabinet: { coins: 1500, items: { wood: 20, stone: 15 }, min_level: 4 },
-      extension: { coins: 3000, items: { wood: 40, stone: 30 }, min_level: 5 },
+      spice_rack: { coins: 800, items: { wood: 10, stone: 10 }, min_level: 3, cooking: 3 },
+      warming_cabinet: { coins: 1500, items: { wood: 20, stone: 15 }, min_level: 3, cooking: 6 },
+      extension: { coins: 3000, items: { wood: 40, stone: 30 }, min_level: 8, cooking: 10 },
     });
     expect(k.cabinet).toBe(6);
   });
@@ -221,9 +228,10 @@ describe('kitchen upgrades bought at Scott’s (SEN-C-225)', () => {
   it('short of the level, a material or the coins: refused in that order and nothing taken; bought once only', () => {
     const rich = { wood: 99, stone: 99 };
     for (const [s, upgrade, code] of [
-      [at(2, 9000, rich), 'spice_rack', 'CONDITION_NOT_MET'], [at(3, 9000, rich), 'warming_cabinet', 'CONDITION_NOT_MET'],
-      [at(4, 9000, rich), 'extension', 'CONDITION_NOT_MET'], [at(5, 9000, { wood: 39, stone: 99 }), 'extension', 'NOT_ENOUGH'],
-      [at(5, 9000, { wood: 99, stone: 29 }), 'extension', 'NOT_ENOUGH'], [at(5, 2999, rich), 'extension', 'NOT_ENOUGH_COINS'],
+      [at(2, 9000, rich), 'spice_rack', 'CONDITION_NOT_MET'], [{ ...at(3, 9000, rich), skills: home({}, 200, 5).skills }, 'warming_cabinet', 'SKILL_LOW'],
+      [at(7, 9000, rich), 'extension', 'CONDITION_NOT_MET'], [{ ...at(8, 9000, rich), skills: home({}, 200, 9).skills }, 'extension', 'SKILL_LOW'],
+      [at(8, 9000, { wood: 39, stone: 99 }), 'extension', 'NOT_ENOUGH'],
+      [at(8, 9000, { wood: 99, stone: 29 }), 'extension', 'NOT_ENOUGH'], [at(8, 2999, rich), 'extension', 'NOT_ENOUGH_COINS'],
       [at(1, 0, {}), 'oven', 'UNKNOWN_UPGRADE'],
     ] as const) {
       const out = applyFarmCommands(rules, s, [buy(upgrade)], T0);
@@ -236,11 +244,11 @@ describe('kitchen upgrades bought at Scott’s (SEN-C-225)', () => {
     const again = { ...bought, coins: 9000, bag: { ...bought.bag, ...rich } };
     expect(applyFarmCommands(rules, again, [buy('spice_rack')], T0 + 1)).toMatchObject({ ok: false, code: 'ALREADY_BUILT' });
     const noHouse = { ...at(3, 900, rich), buildings: [], house: null };
-    expect(upgradeRefusal(k, noHouse, 'spice_rack', false)).toEqual({ code: 'NO_HOUSE' });
+    expect(upgradeRefusal(k, noHouse, 'spice_rack', false, rules)).toEqual({ code: 'NO_HOUSE' });
   });
 
   it('the effects are saved with the farm: after a JSON round trip (re-entering) the second stove, the rack dishes, the 150 cap and the cabinet are still there', () => {
-    const s = run(at(5, 5300, { wood: 70, stone: 55, crop_potato: 2, wild_herb: 1, crop_carrot: 2 }),
+    const s = run(at(8, 5300, { wood: 70, stone: 55, crop_potato: 2, wild_herb: 1, crop_carrot: 2 }),
       [buy('spice_rack'), buy('warming_cabinet'), buy('extension')], T0);
     const reread = withEconomy(JSON.parse(JSON.stringify(s)));
     expect(reread.kitchen.upgrades).toEqual({ spice_rack: T0, warming_cabinet: T0, extension: T0 });
@@ -371,8 +379,10 @@ describe('kitchen over HTTP (C-224)', () => {
     const send = (base_version: number, commands: object[]) =>
       app.inject({ method: 'POST', url: '/v1/parcels/mine/commands', headers: bearer(token), payload: { base_version, commands } });
     expect((await send(1, [{ type: 'place_house', x: 9, y: 9 }])).statusCode).toBe(200);
-    // A farm at Lv3 with 799 coins and the materials (reaching Lv3 by play is parcels.test.ts's; here the save is set up directly).
-    const seeded = await parcelStore.updateFarm(player_id, 2, f => ({ ok: true, state: { ...f, level: 3, coins: 799, bag: { ...f.bag, wood: 10, stone: 10 } } }), clock);
+    // A farm at Lv3 and Cooking 3 (SEN-C-777) with 799 coins and the materials (reaching Lv3 by play is parcels.test.ts's; here the save is
+    // set up directly).
+    const seeded = await parcelStore.updateFarm(player_id, 2, f => ({ ok: true, state: { ...f, level: 3, coins: 799, bag: { ...f.bag, wood: 10, stone: 10 },
+      skills: { xp: { cooking: cookingXp(3) }, firsts: [] } } }), clock);
     expect(seeded.kind).toBe('applied');
     const short = await send(3, [{ type: 'buy_kitchen_upgrade', upgrade: 'spice_rack' }]);
     expect(short.statusCode).toBe(422);
