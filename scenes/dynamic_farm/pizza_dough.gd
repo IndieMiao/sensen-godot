@@ -9,8 +9,9 @@ extends Node2D
 ## runs): the sauce is coloured here, thicker inside and thin, the dough showing through, at its edge, streaked the way
 ## each stroke went; the cheese is the art's shreds. Neither edge is a clean line: a fine noise wobbles it either side of
 ## the painted line, as a spread sauce or a scattered handful would (the same everywhere: it moves no cell).
-## Baking swaps the art's raw finishes for baked or burnt ones (bake_look). A half and half order has the dashed divider
-## (neutral: both halves the same brightness, GEN-007). On the cutting board (SEN-C-440, C-435 §5) the cuts are drawn
+## Baking swaps the art's raw finishes for baked or burnt ones (bake_look); SEN-C-819: what goes on after the oven is
+## drawn on its own layer over the scorch, its colours as they are however long the pizza baked. A half and half order
+## has the dashed divider (neutral: both halves the same brightness, GEN-007). On the cutting board (SEN-C-440, C-435 §5) the cuts are drawn
 ## across the pizza and the guide lines not cut yet are dashed (set_cuts); a new cut flashes white once.
 ## SEN-C-483 (brick oven): each sector of the pizza browns on its own (set_sectors): the crust's edge in the sector's colour
 ## under the toppings, and a scorch over the top where it is past right. The whole node turns with the peel (`rotation`).
@@ -120,12 +121,18 @@ var cut_guides: Array = []
 ## The newest cut's flash (1 → 0) and its line.
 var flash := 0.0: set = set_flash
 var flash_line := 0.0
+## SEN-C-819: the ingredients that go on after the oven (the rules' `after`): a drawn one (the balsamic) is a stroke, not
+## an "after" piece, so it is known by its id.
+var after_ids: Array = []
+## A piece being dragged (its action index): drawn by the page under the finger, not here.
+var lifted := -1: set = set_lifted
 
 var _dough: Sprite2D
 var _ball: Node2D
 var _sauce: Array[Sprite2D] = []
 var _cheese: Array[Sprite2D] = []
 var _pieces: Node2D
+var _after: Node2D
 var _cuts: Node2D
 var _guide: Node2D
 ## SEN-C-753 (SEN-C-745 §5.5): the dashed placement hint for the ingredient in hand in its first uses: {id, where (cover,
@@ -184,6 +191,11 @@ func _init(sauce_kinds := 1) -> void:
 	_scorch.dough = self
 	_scorch.over = true
 	add_child(_scorch)
+	_after = Pieces.new()
+	_after.name = "AfterPieces"
+	_after.dough = self
+	_after.after = true
+	add_child(_after)
 	_cuts = Cuts.new()
 	_cuts.name = "Cuts"
 	_cuts.dough = self
@@ -245,7 +257,7 @@ func set_radius(v: float) -> void:
 	_fit(_cheese[0], 2.0 * radius * RIM / LAYER_DISC)
 	_fit(_cheese[1], 2.0 * radius * RIM / LAYER_DISC * 0.55)
 	_masks()
-	_pieces.queue_redraw()
+	redraw_pieces()
 	_guide.queue_redraw()
 	for b in [_ball, get_node_or_null(^"BallLight")]:
 		if b != null: b.queue_redraw()
@@ -320,6 +332,19 @@ func show_dough() -> void:
 func show_paint() -> void:
 	_masks()
 
+## Only the toppings and pinches changed (a stroke being drawn).
+func redraw_pieces() -> void:
+	_pieces.queue_redraw()
+	_after.queue_redraw()
+
+func set_lifted(i: int) -> void:
+	lifted = i
+	if _pieces != null: redraw_pieces()
+
+## SEN-C-819: the piece went on after the oven (a leaf, a shaving, the burrata, the balsamic's zigzag).
+func after_piece(p: Dictionary) -> bool:
+	return p.k == "after" or after_ids.has(str(p.get("id", "")))
+
 func _masks() -> void:
 	if work == null:
 		for s in _sauce + _cheese: s.visible = false
@@ -352,7 +377,8 @@ func _set_mask(s: Sprite2D, raster: PackedFloat32Array, way := PackedVector2Arra
 	else: m.set_shader_parameter("mask", ImageTexture.create_from_image(image))
 
 ## The finishes for where the baking is (PizzaShop.doneness, or "raw" before the oven): raw dough and cheese until the
-## first bake is out, baked after it, a shade darker one bake over, the art's burnt crust and cheese past that.
+## first bake is out, baked after it, a shade darker one bake over, the art's burnt crust and cheese past that. The shade
+## is the sauce's and what was on the pizza in the oven; what goes on after it keeps its colours (SEN-C-819).
 func bake_look(look: String) -> void:
 	finish = look
 	_dough.texture = piece("dough_raw" if look == "raw" else "dough_burnt" if look == "burnt" else "dough_baked")
@@ -446,16 +472,18 @@ class Sectors extends Node2D:
 			for i in range(steps, -1, -1): pts.append(Vector2(cos(a0 + span * i / steps), sin(a0 + span * i / steps)) * inner)
 			if over: pts = PackedVector2Array([Vector2.ZERO] + Array(pts.slice(0, steps + 1)))
 			draw_colored_polygon(pts, c)
-## The toppings and pinches, in the order they were put down.
+## The toppings and pinches, in the order they were put down: those on the pizza in the oven, or (`after`, SEN-C-819)
+## those put on after it, over the scorch and not shaded.
 class Pieces extends Node2D:
 	var dough: Node2D
-	## A piece being dragged (its action index): drawn by the page under the finger, not here.
-	var lifted := -1
+	var after := false
+	## The pieces this layer draws (not the one being dragged).
+	func shown() -> Array:
+		if dough.work == null: return []
+		return dough.work.pieces.filter(func(p): return int(p.i) != dough.lifted and dough.after_piece(p) == after)
 	func _draw() -> void:
-		if dough.work == null: return
 		var side: float = dough.radius * PIECE
-		for p: Dictionary in dough.work.pieces:
-			if int(p.i) == lifted: continue
+		for p: Dictionary in shown():
 			if p.k == "line":
 				_line(p)
 				continue
