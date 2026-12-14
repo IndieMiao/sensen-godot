@@ -105,7 +105,7 @@ func _upgrade_cards() -> void:
 	_check(UpgradeCard.model(rules, farm, "queue").reason == "Farm Lv10 needed", "the queue's card at Lv9: `Farm Lv10 needed`")
 	farm.level = 10
 	var q: Dictionary = UpgradeCard.model(rules, farm, "queue")
-	_check(q.name == "Processing Queue" and q.effect == "Workshops queue 16 hours" and q.reason == "" and not q.built
+	_check(q.name == "Processing Queue" and q.effect == "Workshops queue 16h" and q.reason == "" and not q.built
 		and q.tiles.map(func(t): return [t.id, t.need]) == [["wood", 20], ["stone", 20], ["coins", 3000]], "the queue's card: 16 hours, Buy")
 	farm.skills.xp.cooking = _xp("cooking", 10)
 	_check(UpgradeCard.model(rules, farm, "queue").reason == "Cooking Lv11 needed", "Cooking 10: `Cooking Lv11 needed`")
@@ -205,8 +205,19 @@ func _farm() -> void:
 	farming.farm.bag.seed_bag = 1
 	farming.farm.bag.seed_carrot = 2
 	var sow := {"verb": "sow", "command": {"type": "sow", "cell": ParcelFarm.key(c), "crop": "crop_carrot"}}
-	_check(farming.tool_extras(c, sow) == [{"type": "sow", "cell": ParcelFarm.key(c + Vector2i.UP), "crop": "crop_carrot"}],
+	_check(farming.tool_extras(c, sow) == [{"type": "sow", "cell": ParcelFarm.key(c + Vector2i.LEFT), "crop": "crop_carrot"}],
 		"the seed bag: as many as the seeds go (2 seeds: one more)")
+	farming.farm.bag.seed_carrot = 9
+	_check(farming.tool_extras(c, sow) == [{"type": "sow", "cell": ParcelFarm.key(c + Vector2i.LEFT), "crop": "crop_carrot"},
+		{"type": "sow", "cell": ParcelFarm.key(c + Vector2i.RIGHT), "crop": "crop_carrot"}], "the seed bag: one row of 3, left and right (R20)")
+	# Its left not tilled: the row goes right (2 on), never up into an L (SEN-C-777#31).
+	farming.farm.tilled.erase(ParcelFarm.key(c + Vector2i.LEFT))
+	farming.farm.tilled.append(ParcelFarm.key(c + Vector2i(2, 0)))
+	_check(farming.tool_extras(c, sow) == [{"type": "sow", "cell": ParcelFarm.key(c + Vector2i.RIGHT), "crop": "crop_carrot"},
+		{"type": "sow", "cell": ParcelFarm.key(c + Vector2i(2, 0)), "crop": "crop_carrot"}],
+		"the left not tilled: the row runs right, not up (%s)" % [farming.tool_extras(c, sow)])
+	farming.farm.tilled.erase(ParcelFarm.key(c + Vector2i.RIGHT))
+	_check(farming.tool_extras(c, sow).is_empty(), "neither side tilled: the tapped cell alone, the one beyond a gap not sown")
 	farming.farm = kept
 	# The workbench: Craft the scythe.
 	farming.open_workshop(4)

@@ -1,7 +1,7 @@
 extends RefCounted
 ## SEN-C-777 (the dynamic farm's batch 4, C-748 final §8 and §11): every player-visible word of the processing buildings, the
 ## workbench and Scott's two upgrades in one place, English (LOCK-23), for PM to finalise per SEN-C-45. Durations are P0's
-## in-sentence spans (`42m`, `2h`, `9h 12m`; P0Logic.span).
+## in-sentence spans (`42m`, `2h`, `9h 12m`; P0Logic.span). Finalised by PM per SEN-C-45 in SEN-C-777#24 and #26.
 
 ## A processing building's name strip on the farm (LOCK-07 v2: the icon and the name, one fact): goods waiting, or the time
 ## left on what it is making; an idle one its name alone.
@@ -13,7 +13,7 @@ const QUEUE_EMPTY := "Nothing queued"
 const COLLECT := "Collect"
 const COLLECT_N := "Collect %d"
 const AGAIN := "Again"
-const FILL := "Fill"
+const FILL := "Fill Queue"
 const MAKE := "Make"
 const ROW_FACTS := "%s · %d coins"
 const QUEUE_FULL := "Queue full"
@@ -27,10 +27,11 @@ const RECIPES := "Recipes"
 const TOOLS := "Tools"
 const OWNED := "Owned"
 const CRAFT := "Craft"
-## After a send: what came into the bag, what went into the queue, a refusal the save did not show.
+## After a send: what went into the queue, what came into the bag (`+1 Copper Sickle`, as a harvest's float), a workshop's
+## refusal the panel did not show (as `Couldn't buy. Try again.`).
 const QUEUED := "%s ×%d queued"
-const MADE := "Received %s ×%d"
-const FAILED := "That didn't work."
+const MADE := "+%d %s"
+const FAILED := "Couldn't make. Try again."
 ## The pier's fish traps (R20): the facility's strip and the panel's tag, a trap's row, its states and keys.
 const TRAPS := "Fish Traps"
 const TRAP_N := "Fish Trap %d"
@@ -39,7 +40,7 @@ const TRAP_READY := "Ready · %d fish"
 const SET := "Set"
 ## Scott's two upgrades (R22, R37): the Kitchen Upgrades panel has the queue's, the Animals panel the feeder's.
 const UPGRADES := {"queue": "Processing Queue", "feeder": "Auto Feeder"}
-const UPGRADE_EFFECTS := {"queue": "Workshops queue %d hours", "feeder": "Troughs hold %d hours"}
+const UPGRADE_EFFECTS := {"queue": "Workshops queue %dh", "feeder": "Troughs hold %dh"}
 const UPGRADE_ICONS := {"queue": "res://assets/p0/icons/clock.svg", "feeder": "res://assets/p0/icons/pot.svg"}
 const BUY := "Buy"
 const BUILT := "Built"

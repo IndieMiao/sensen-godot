@@ -11,8 +11,8 @@ const DISHES := {
 	"cabbage_potato_stew": "Cabbage Stew", "corn_cake": "Corn Cake", "creamy_carrot_soup": "Creamy Carrot Soup",
 	"custard_roll": "Custard Roll", "fresh_fish_soup": "Fresh Fish Soup", "herb_roast_potatoes": "Herb Potatoes",
 	"herb_grilled_fish": "Herb Grilled Fish", "pan_fried_fish": "Pan-fried Fish", "harvest_bake": "Harvest Bake",
-	"pumpkin_pie": "Pumpkin Pie", "creamy_sea_bass_pot": "Sea Bass Pot",
-	# SEN-C-777 (C-748 final §8): three more, names until PM finalises them (C-45).
+	"pumpkin_pie": "Pumpkin Pie Slice", "creamy_sea_bass_pot": "Sea Bass Pot",
+	# SEN-C-777 (C-748 final §8): three more (copy SEN-C-777#26; the pie above a Slice, the oven's good is the Pumpkin Pie).
 	"lettuce_salad": "Lettuce Salad", "pea_soup": "Pea Soup", "beet_soup": "Beet Soup",
 }
 const GAMES := {"order": "Add in Order", "heat": "Heat Control", "chop": "Chop Rhythm"}

@@ -1387,18 +1387,18 @@ func close_traps() -> void:
 	traps_panel.close()
 	traps_panel = null
 
-## A trap's Set or Collect; what came into the bag is toasted (`Received Carp ×2`).
+## A trap's Set or Collect; what came into the bag is toasted (`+2 Carp`).
 func trap_command(command: Dictionary) -> Dictionary:
 	if busy: return {}
 	var before: Dictionary = farm.get("bag", {}).duplicate()
 	var result := await send([command])
 	if not is_inside_tree(): return result
 	if not result.get("ok", false):
-		toast.show_toast(Copy.FAILED, ToastLayer.Severity.REFUSED)
+		toast.show_toast("That didn't work.", ToastLayer.Severity.REFUSED)
 		return result
 	for id: String in farm.get("bag", {}):
 		var got := int(farm.bag[id]) - int(before.get(id, 0))
-		if got > 0: toast.show_toast(Copy.MADE % [ParcelItems.name_of(id), got], ToastLayer.Severity.SUCCESS, "", 0.0, ParcelItems.icon_of(id))
+		if got > 0: toast.show_toast(Copy.MADE % [got, ParcelItems.name_of(id)], ToastLayer.Severity.SUCCESS, "", 0.0, ParcelItems.icon_of(id))
 	return result
 
 ## The parcel save's commands from the pier (the panel's cast, reel and line-in; the first visit's gift).

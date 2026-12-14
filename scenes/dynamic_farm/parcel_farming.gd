@@ -1415,9 +1415,9 @@ func work(cell: Vector2i, action: Dictionary) -> Dictionary:
 	if bool(result.get("ok", false)) and WORK_SOUNDS.has(action.verb): Sfx.play(WORK_SOUNDS[action.verb])
 	return result
 
-## SEN-C-777 (R20; C-748 final §8): with a sickle (3, 4, 5 or 9 cells) a Harvest also takes the ripe crops nearest `cell`, with a
-## seed bag a Sow also sows the empty tilled cells nearest it (the same seed): the cells next to it first (the sides, then the
-## corners), then further out, as many as the best tool in the bag works. Each is its own `harvest` / `sow` command in the same
+## SEN-C-777 (R20; C-748 final §8): with a sickle (3, 4, 5 or 9 cells) a Harvest also takes the ripe crops nearest `cell` (the
+## cells next to it first, the sides, then the corners, then further out); with a seed bag a Sow also sows the empty tilled
+## cells of its row (the same seed; “一排 3 格”, SEN-C-777#31): left and right, side by side. As many as the best tool in the bag works. Each is its own `harvest` / `sow` command in the same
 ## batch, priced and checked as one press each; the batch is tried on the save first and cut to what goes through (the server
 ## takes a batch whole or not at all). [] for any other verb or without the tool.
 func tool_extras(cell: Vector2i, action: Dictionary) -> Array:
@@ -1436,14 +1436,25 @@ func tool_extras(cell: Vector2i, action: Dictionary) -> Array:
 		var db := (b - cell).length_squared()
 		return da < db if da != db else (a.y < b.y or (a.y == b.y and a.x < b.x)))
 	var extra: Array = []
+	if verb == "sow":
+		# R20 “一排 3 格” (SEN-C-777#31): the seed bag sows one row, the tapped cell's left and right neighbours outward, a row
+		# side stopping at its first cell not empty tilled ground (so the cells sown stay side by side).
+		var open := func(at: Vector2i) -> bool:
+			return farm.crops.get(ParcelFarm.key(at)) == null and ParcelFarm.key(at) in farm.tilled
+		var reach := {-1: true, 1: true}
+		for d in range(1, n + 1):
+			for side: int in [-1, 1]:
+				if extra.size() >= n or not reach[side]: continue
+				var at := cell + Vector2i(side * d, 0)
+				reach[side] = open.call(at)
+				if reach[side]: extra.append({"type": "sow", "cell": ParcelFarm.key(at), "crop": action.command.crop})
+		near = []
 	for at: Vector2i in near:
 		if extra.size() >= n: break
 		var key := ParcelFarm.key(at)
 		var crop = farm.crops.get(key)
 		if verb == "harvest" and crop is Dictionary and not ParcelFarm.is_dry(crop) and now >= int(crop.ripe_at):
 			extra.append({"type": "harvest", "cell": key})
-		elif verb == "sow" and crop == null and key in farm.tilled:
-			extra.append({"type": "sow", "cell": key, "crop": action.command.crop})
 	while not extra.is_empty() and not bool(ParcelFarm.apply(rules, farm, [action.command] + extra, now).get("ok", false)): extra.pop_back()
 	return extra
 
@@ -1511,6 +1522,9 @@ func send(command: Dictionary, hold_s := 0.0, announce := true, extra: Array = [
 		_toast.show_toast(LAND_FULL_TOAST, ToastLayer.Severity.REFUSED)
 	elif result.get("code") == "OUTSIDE_LAND":
 		_toast.show_toast(OUTSIDE_LAND_TOAST, ToastLayer.Severity.REFUSED)
+	elif command.type in ["process", "collect_goods", "craft"]:
+		# SEN-C-777 (copy SEN-C-777#26): a workshop's refusal the panel did not foresee.
+		_toast.show_toast(ProcessingCopy.FAILED, ToastLayer.Severity.REFUSED)
 	else:
 		_toast.show_toast("That didn't work.", ToastLayer.Severity.REFUSED)
 	return result

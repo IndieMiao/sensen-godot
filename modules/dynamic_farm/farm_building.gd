@@ -57,7 +57,7 @@ const KINDS := {
 		"profile": {"solid": true, "shape": "box", "center_xz_m": [0.0, 0.0], "size_xz_m": [2.3, 2.1], "height_m": 1.1}},
 	"loom": {"asset": "house_east_asian", "name": "Loom",
 		"profile": {"solid": true, "shape": "box", "center_xz_m": [0.0, 0.04], "size_xz_m": [2.3, 2.3], "height_m": 1.1}},
-	"tea_house": {"asset": "house_mushroom", "name": "Tea House",
+	"tea_house": {"asset": "house_mushroom", "name": "Tea Stall",
 		"profile": {"solid": true, "shape": "box", "center_xz_m": [0.0, 0.0], "size_xz_m": [2.05, 2.05], "height_m": 1.1}},
 	"press": {"asset": "house_barn", "name": "Press",
 		"profile": {"solid": true, "shape": "box", "center_xz_m": [0.0, 0.0], "size_xz_m": [2.3, 2.1], "height_m": 1.1}},

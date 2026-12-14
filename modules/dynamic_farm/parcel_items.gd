@@ -45,7 +45,7 @@ const NAMES := {"hoe_starter": "Starter Spade", "blueprint_cottage": "Cottage Bl
 	"iron_ingot": "Iron Ingot", "golden_pumpkin": "Golden Pumpkin", "lucky_bell": "Lucky Bell", "pearl": "Pearl", "gold_seed": "Gold Seed",
 	"blueprint_mill": "Mill Blueprint", "blueprint_workbench": "Workbench Blueprint", "blueprint_oven": "Oven Blueprint",
 	"blueprint_jam_pot": "Jam Pot Blueprint", "blueprint_dairy": "Dairy Blueprint", "blueprint_loom": "Loom Blueprint",
-	"blueprint_tea_house": "Tea House Blueprint", "blueprint_press": "Press Blueprint",
+	"blueprint_tea_house": "Tea Stall Blueprint", "blueprint_press": "Press Blueprint",
 	"crop_pea": "Pea", "seed_pea": "Pea Seeds", "crop_lettuce": "Lettuce", "seed_lettuce": "Lettuce Seeds", "crop_beet": "Beet",
 	"seed_beet": "Beet Seeds", "crop_tomato": "Tomato", "seed_tomato": "Tomato Seeds", "crop_soybean": "Soybean", "seed_soybean": "Soybean Seeds",
 	"crop_onion": "Onion", "seed_onion": "Onion Seeds", "crop_cotton": "Cotton", "seed_cotton": "Cotton Seeds", "crop_grape": "Grape",

@@ -19,6 +19,8 @@ var checks := 0
 var failures := 0
 ## Loaded at run time (its P0 names need the autoloads; test_parcel_fishing.gd does the same).
 var ParcelItems: GDScript
+var KitchenCopy: GDScript
+var ProcessingCopy: GDScript
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -31,6 +33,8 @@ func _check(ok: bool, label: String) -> void:
 
 func _run() -> void:
 	ParcelItems = load("res://modules/dynamic_farm/parcel_items.gd")
+	KitchenCopy = load("res://modules/dynamic_farm/kitchen_copy.gd")
+	ProcessingCopy = load("res://modules/dynamic_farm/processing_copy.gd")
 	_rules()
 	_cases()
 	_queue_facts()
@@ -161,6 +165,10 @@ func _bag_and_names() -> void:
 	var rules := ParcelFarm.rules()
 	var cats := BagPages.categories(rules)
 	_check(BagPages.PAGES == ["All", "Seeds", "Materials", "Fish", "Goods"], "bag: All · Seeds · Materials · Fish · Goods")
+	# Copy finalised in SEN-C-777#24 and #26: the oven's pie and the kitchen's dish told apart, the tea workshop not the town's Tea House.
+	_check(ParcelItems.name_of("pumpkin_pie") == "Pumpkin Pie" and KitchenCopy.dish_name("pumpkin_pie") == "Pumpkin Pie Slice"
+		and ParcelItems.name_of("blueprint_tea_house") == "Tea Stall Blueprint" and ProcessingCopy.FILL == "Fill Queue"
+		and ProcessingCopy.MADE % [1, "Copper Sickle"] == "+1 Copper Sickle", "copy: Pumpkin Pie / Pumpkin Pie Slice, Tea Stall, Fill Queue, +1")
 	_check((cats.Goods as Array).size() == 37 and (cats.Goods as Array).has("wheat_flour") and (cats.Goods as Array).has("alpaca_blanket"),
 		"bag: the Goods page holds the 37 goods")
 	_check((cats.tools as Array).has("sickle") and (cats.tools as Array).has("fish_trap") and not (cats.tools as Array).has("bait_pea"),

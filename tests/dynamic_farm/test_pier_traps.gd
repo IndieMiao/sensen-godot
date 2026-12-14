@@ -78,7 +78,7 @@ func _run() -> void:
 	var fish := 0
 	for id: String in pier.farm.bag: if id.begins_with("fish_") and id != "fish_trap": fish += int(pier.farm.bag[id])
 	_check(result.get("ok", false) and fish == 3 and not pier.farm.has("traps"), "eight hours on: Collect, three fish in the bag (%s, %d, %s)" % [result.get("code"), fish, pier.farm.get("traps")])
-	_check(pier.toast.current_text().begins_with("Received "), "the catch is toasted (%s)" % pier.toast.current_text())
+	_check(pier.toast.current_text().begins_with("+"), "the catch is toasted (%s)" % pier.toast.current_text())
 	pier.close_traps()
 	print("PIER_TRAPS_TESTS checks=%d failures=%d" % [checks, failures])
 	root.remove_child(pier)
