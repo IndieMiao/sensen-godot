@@ -16,7 +16,7 @@ extends "res://tests/dynamic_farm/test_parcel_pier.gd"
 
 const WATER_SHADER := "res://scenes/aquatic_park/bay_water.gdshader"
 const FINISH_SHADER := "res://assets/aquatic_park/pier_finish.gdshader"
-## The old mirror's inputs (C-364's bay_reflection): none of them is left in the flat water.
+## The old mirror's inputs (C-364's reflection script, removed in SEN-C-833): none of them is left in the flat water.
 const MIRROR_UNIFORMS: Array[String] = ["pier_reflection", "have_mirror", "use_sun_mask"]
 
 ## A headless run's draw: once each frame, after every other node's _process (as the main loop draws after them all).
