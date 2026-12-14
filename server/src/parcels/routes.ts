@@ -3,6 +3,8 @@
  * 认领、地块内命令和放弃需要账号（开发服 GUEST_WRITES=1 时游客也可写），与 /v1/farms 一致。
  * 装上即建号（C-100，PARCEL_GUEST_WRITES=1）只放开认领、进入（发赠品）和地块内命令（存档、市场、木匠）给游客；
  * 放弃重选和 Journey 其它写接口不变。接口与表结构说明见 docs/plans/C-31.md、docs/plans/C-100.md。
+ * 第二、三块地（SEN-C-779，docs/plans/C-779.md）：进入、命令、读农场都可以带 parcel_id 指定玩家的哪块地（不带为第一块地）；
+ * 买地 POST /v1/parcels/mine/plots、报价 GET /v1/parcels/mine/plots/offer、放弃新地 POST /v1/parcels/mine/plots/abandon。
  */
 import { randomInt } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -11,7 +13,7 @@ import { EVENTS, farmCommandEvents } from '../analytics/events.js';
 import { NO_ANALYTICS, type Analytics } from '../analytics/mixpanel.js';
 import { energyOf } from './energy.js';
 import { landCap } from './land.js';
-import { applyFarmCommands, emptyFarm, grant, parseFarmCommands, rebaseFarm, retireDraftBuildings, settleFarm, SPATIAL_COMMANDS, welcome, withEconomy, type FarmOutcome } from './farm.js';
+import { abandonPlotFarm, applyFarmCommands, emptyFarm, grant, parseFarmCommands, rebaseFarm, retireDraftBuildings, settleFarm, SPATIAL_COMMANDS, welcome, withEconomy, type FarmOutcome } from './farm.js';
 import { GeometryUnavailable, type ParcelGeometry, type ParcelGeometrySource } from './geometry.js';
 import { parseYard, type YardMap } from './regrow.js';
 import { planYard, type YardRecipe } from './yard.js';
@@ -21,7 +23,8 @@ import { mapMini } from './map_mini.js';
 import { settleBoard } from './requests.js';
 import { communityOf, isNewerDataset, publishRules, type ParcelRules, type PublishedRules } from './rules.js';
 import { activeZone, zoneView, type StarterZones } from './starter_zone.js';
-import { DEFAULT_LAYER, sameParcel, type OwnedParcel, type ParcelStore } from './store.js';
+import { DEFAULT_LAYER, sameParcel, type OwnedParcel, type ParcelClaim, type ParcelStore } from './store.js';
+import { boughtOf, lineCarryStart, lineReady, linePerDay, plotOffer, type PlotOffer } from './new_plots.js';
 import { partPrice, partsBoughtOf, wardrobeView, type WardrobeCatalog } from './wardrobe.js';
 
 export interface ParcelRouteDeps {
@@ -41,6 +44,8 @@ export interface ParcelRouteDeps {
   starterZones?: StarterZones;
   /** 放弃地块成功后（C-397）：拜访那边送走这块地上的访客。不传就不管。 */
   abandoned?: (playerId: string, parcel: OwnedParcel) => void | Promise<void>;
+  /** SEN-C-779 放弃一块买来的地之后：拜访那边只送走这块地上的访客（玩家别的地照旧）。不传就不管。 */
+  plotAbandoned?: (playerId: string, parcel: OwnedParcel) => void | Promise<void>;
   /** 产品分析上报（C-203）；不传不上报。 */
   analytics?: Analytics;
   /** 投竿种子（C-241）：0 到 2^32-1；不传用密码学随机数，客户端推不出来。测试可以换成固定的。 */
@@ -98,6 +103,8 @@ export const MAX_BBOX_SPAN_DEG = 0.25;
 export const BBOX_LIMIT = 500;
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+/** SEN-C-779：请求里指定玩家的哪块地：不带为 undefined（第一块地），带了要是地块编号，不对为 null。 */
+const parcelArg = (v: unknown): string | undefined | null => v === undefined ? undefined : typeof v === 'string' && PARCEL_ID_RE.test(v) ? v : null;
 /** 与客户端 parcel_metadata 一致：GeoJSON 顺序 [lng, lat]。 */
 const parseCenter = (v: unknown): { lat: number; lng: number } | null =>
   Array.isArray(v) && v.length === 2 && isNum(v[0]) && isNum(v[1]) && Math.abs(v[0]) <= 180 && Math.abs(v[1]) <= 85
@@ -142,6 +149,21 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
     community_id: p.community_id, layer: p.layer, parcel_id: p.parcel_id, dataset_version: p.dataset_version,
     center: [p.center.lng, p.center.lat], claimed_at: p.claimed_at, farm_version: p.farm_version, farm: farmView(deps.rules, p, now()),
   });
+  /**
+   * SEN-C-779：玩家的每块地一行（第一块地在前）：编号、数据集、中心点、第几块（0 是第一块地）；买来的地另带特色产线 line：产线编号、
+   * 出什么、每天几个、什么时候有货可收（ready_at，已经有货的是现在）。地图给自家的楼上色、地块卡写“你的第二块地”、收产线用它。不带农场。
+   */
+  const plotsView = (plots: OwnedParcel[]) => plots.map(p => {
+    const bought = boughtOf(p.farm.bought);
+    const at = now();
+    const line = bought && deps.rules.new_plots && Object.hasOwn(deps.rules.new_plots.lines, bought.line) ? (() => {
+      const ready = lineReady(deps.rules, bought, at);
+      return { id: bought.line, item: deps.rules.new_plots!.lines[bought.line].item, per_day: linePerDay(deps.rules, bought.nth, bought.cells, bought.line),
+        ready_at: ready.batches > 0 ? at : ready.next_at, batches: ready.batches };
+    })() : null;
+    return { parcel_id: p.parcel_id, dataset_version: p.dataset_version, center: [p.center.lng, p.center.lat], claimed_at: p.claimed_at,
+      nth: bought?.nth ?? 0, ...(bought ? { cells: bought.cells } : {}), ...(line ? { line } : {}) };
+  });
   /** 认领、进入、地块内命令用它：装上即建号打开时游客也能写自己的地块；关着时与其它写接口一样要账号。 */
   const parcelWriter: Auth['writer'] = !deps.guestWrites ? writer : async (req, reply) => {
     const p = await auth(req);
@@ -149,11 +171,15 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
     return p;
   };
 
+  /** SEN-C-779：带 parcel_id 时读玩家的这块地（不是玩家的为 null）；plots 是玩家的全部地块（plotsView）。 */
   app.get('/v1/parcels/mine', async (req, reply) => {
     const p = await auth(req);
     if (!p) return reply.code(401).send({ code: 'UNAUTHENTICATED' });
-    const mine = await deps.store.mine(p.id);
-    return reply.send({ parcel: mine ? parcelView(mine) : null, server_time: now() });
+    const which = parcelArg((req.query as { parcel_id?: unknown }).parcel_id);
+    if (which === null) return reply.code(400).send({ code: 'SCHEMA', server_time: now() });
+    const plots = await deps.store.plots(p.id);
+    const mine = which === undefined ? plots[0] : plots.find(x => x.parcel_id === which);
+    return reply.send({ parcel: mine ? parcelView(mine) : null, plots: plotsView(plots), server_time: now() });
   });
 
   /** 认领：每人一块免费地，只能认领无主地块，认领后永久归属。重复认领自己那块返回 200。
@@ -297,9 +323,12 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
   app.post('/v1/parcels/mine/enter', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (req, reply) => {
     const p = await parcelWriter(req, reply);
     if (!p) return;
-    const body = req.body as { dataset_version?: unknown; yard?: unknown } | undefined | null;
+    const body = req.body as { dataset_version?: unknown; yard?: unknown; parcel_id?: unknown } | undefined | null;
     const want = body?.dataset_version;
     if (want !== undefined && (typeof want !== 'string' || want.length > 128)) return reply.code(400).send({ code: 'SCHEMA', server_time: now() });
+    // SEN-C-779：进玩家的哪块地（不带为第一块地）。
+    const which = parcelArg(body?.parcel_id);
+    if (which === null) return reply.code(400).send({ code: 'SCHEMA', server_time: now() });
     const yard = body?.yard === undefined ? undefined : parseYard(body.yard);
     if (yard === null || (yard && want === undefined)) return reply.code(400).send({ code: 'SCHEMA', server_time: now() });
     const at = now();
@@ -308,7 +337,7 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
     /** C-354：这次写入后认领所在数据集的几何，用来存服务端摆的院子格局；取不到为 null。 */
     let landed: ParcelGeometry | null = null;
     const geo = deps.geometry;
-    const own = geo ? await deps.store.mine(p.id) : null;
+    const own = geo ? await deps.store.mine(p.id, which) : null;
     if (geo && own) {
       let to = own.dataset_version;
       if (want !== undefined && geo.covers(want) && own.dataset_version !== want && isNewerDataset(deps.rules, own.dataset_version, want)) {
@@ -364,13 +393,14 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
       }
       if (settleFarm(deps.rules, settled, at, parcel.parcel_id, parcel.claimed_at)) regrown = true;
       // SEN-C-776（R30）：按这次写入后这块地所在数据集的几何记下开垦区上限（客户端和没有几何的命令读它）；变了才写。
-      if (deps.rules.land && landed && dataset === landed.dataset_version && parcel.parcel_id === landed.parcel_id) {
+      // 买来的地（SEN-C-779）的开垦区买下就定了，不记。
+      if (deps.rules.land && !settled.bought && landed && dataset === landed.dataset_version && parcel.parcel_id === landed.parcel_id) {
         const cap = landCap(deps.rules.land, landed.core_count);
         if (settled.land_cap !== cap) { settled.land_cap = cap; regrown = true; }
       }
       const next = regrown ? settled : topped?.state ?? gifted;
       return next || rebased || tookDown ? { farm: next ?? farm, dataset_version: dataset, granted: Boolean(gifted) } : null;
-    }, at);
+    }, at, which);
     if (out.kind === 'no_parcel') return reply.code(404).send({ code: 'NO_PARCEL', server_time: at });
     if (rebased) req.log.info({ parcel_id: out.parcel.parcel_id, to: out.parcel.dataset_version, ...rebased }, 'parcel rebased to a newer dataset');
     analytics.track(EVENTS.parcelEnter, p.user_id, { community_id: out.parcel.community_id, welcome_gift: out.granted, rebased: rebased !== null }, { time: at });
@@ -389,16 +419,18 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
   app.post('/v1/parcels/mine/commands', { config: { rateLimit: { max: 240, timeWindow: '1 minute' } } }, async (req, reply) => {
     const p = await parcelWriter(req, reply);
     if (!p) return;
-    const b = req.body as { base_version?: unknown; commands?: unknown } | undefined;
+    const b = req.body as { base_version?: unknown; commands?: unknown; parcel_id?: unknown } | undefined;
     const commands = parseFarmCommands(b?.commands);
-    if (!Number.isInteger(b?.base_version) || !commands) return reply.code(400).send({ code: 'SCHEMA', server_time: now() });
+    // SEN-C-779：命令做在玩家的哪块地上（不带为第一块地）。
+    const which = parcelArg(b?.parcel_id);
+    if (!Number.isInteger(b?.base_version) || !commands || which === null) return reply.code(400).send({ code: 'SCHEMA', server_time: now() });
     if (!deps.debugCoins && commands.some(c => c.type === 'debug_coins'))
       return reply.code(403).send({ code: 'DEBUG_COINS_DISABLED', server_time: now() });
     const at = now();
     const geo = deps.geometry && commands.some(c => SPATIAL_COMMANDS.includes(c.type)) ? deps.geometry : undefined;
     let geometry: ParcelGeometry | undefined;
     if (geo) {
-      const own = await deps.store.mine(p.id);
+      const own = await deps.store.mine(p.id, which);
       if (!own) return reply.code(404).send({ code: 'NO_PARCEL', server_time: at });
       if (geo.covers(own.dataset_version)) {
         try {
@@ -417,7 +449,7 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
       return applyFarmCommands(deps.rules, farm, commands, at, { parcel_id: parcel.parcel_id, cast_seed: castSeed, pizza_seed: castSeed, fertilizer_seed: castSeed, claimed_at: parcel.claimed_at,
         geometry, ...(geometry ? { yard: planYard(geometry, deps.yardRecipe!) } : {}), retired: geo?.retired(parcel.dataset_version) ?? false,
         ...(deps.wardrobe ? { wardrobe: deps.wardrobe } : {}), debug_coins: deps.debugCoins === true });
-    }, at);
+    }, at, which);
     if (out.kind !== 'no_parcel')
       for (const e of farmCommandEvents(deps.rules, commands, out, out.parcel.community_id)) analytics.track(e.event, p.user_id, e.props, { time: at });
     if (out.kind === 'applied' && deps.partsBought) {
@@ -445,6 +477,143 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
     const farm = mine ? withEconomy(mine.farm) : null;
     return reply.send({ ...wardrobeView(deps.wardrobe, deps.rules.wardrobe, partsBoughtOf(farm?.parts_bought)),
       coins: farm?.coins ?? null, outfit: farm?.outfit ?? null, farm_version: mine?.farm_version ?? null, server_time: now() });
+  });
+
+  /**
+   * SEN-C-779：要买的那块地能不能卖、核心格多少（报价和买地共用）：数据集要登记过、和第一块地同一座城（OTHER_COMMUNITY）；不在起步区里
+   * （403 IN_STARTER_ZONE，R34，不和新玩家抢）；有地块几何时编号要在数据集里（422 UNKNOWN_PARCEL；已下线 422 DATASET_RETIRED；
+   * 取不到 503 GEOMETRY_UNAVAILABLE），中心点和核心格按几何；核心格不到 new_plots.min_core 的不卖（403 PARCEL_TOO_SMALL）。
+   * 没有地块几何时核心格按 default_core，中心点用请求里的 center（买地时必须带）。
+   */
+  type Quote = { ok: true; claim: ParcelClaim; core: number } | { ok: false; status: number; body: Record<string, unknown> };
+  const quote = async (req: FastifyRequest, home: OwnedParcel, dataset: unknown, parcelId: unknown, center: { lat: number; lng: number } | null): Promise<Quote> => {
+    const rules = deps.rules.new_plots!;
+    if (typeof dataset !== 'string' || dataset.length > 128 || typeof parcelId !== 'string' || !PARCEL_ID_RE.test(parcelId))
+      return { ok: false, status: 400, body: { code: 'SCHEMA' } };
+    const community = communityOf(deps.rules, dataset);
+    if (!community) return { ok: false, status: 422, body: { code: 'UNKNOWN_DATASET' } };
+    if (community !== home.community_id) return { ok: false, status: 422, body: { code: 'OTHER_COMMUNITY' } };
+    const zone = activeZone(deps.starterZones, community);
+    if (zone?.parcels.has(parcelId)) return { ok: false, status: 403, body: { code: 'IN_STARTER_ZONE', starter_zone: zone.id } };
+    const claim: ParcelClaim = { community_id: community, layer: DEFAULT_LAYER, parcel_id: parcelId, dataset_version: dataset, center: center ?? { lng: 0, lat: 0 } };
+    let core = rules.default_core;
+    const geo = deps.geometry;
+    if (geo) {
+      if (!geo.covers(dataset)) return { ok: false, status: 422, body: { code: 'DATASET_RETIRED' } };
+      let geometry: ParcelGeometry | null;
+      try {
+        geometry = await geo.parcel(dataset, parcelId);
+      } catch (e) {
+        if (!(e instanceof GeometryUnavailable)) throw e;
+        req.log.warn({ err: e.message }, 'parcel geometry unavailable');
+        return { ok: false, status: 503, body: { code: 'GEOMETRY_UNAVAILABLE' } };
+      }
+      if (!geometry) return { ok: false, status: 422, body: { code: 'UNKNOWN_PARCEL' } };
+      claim.center = { ...geometry.center };
+      core = geometry.core_count;
+    }
+    if (core < rules.min_core) return { ok: false, status: 403, body: { code: 'PARCEL_TOO_SMALL' } };
+    return { ok: true, claim, core };
+  };
+  const offerView = (o: PlotOffer) => ({ nth: o.nth, min_level: o.min_level, cells: o.cells, coins: o.price.coins, items: o.price.items, lines: o.lines });
+
+  /**
+   * SEN-C-779 买地报价（地图上点一块别人没占的楼时读）：GET /v1/parcels/mine/plots/offer?dataset_version=&parcel_id=。
+   * 回 {offer: {nth, min_level, cells, coins, items, lines: {产线: {item, per_day}}}, level}：nth 1 是第二块地；level 是现在的农场等级。
+   * 不能买时回原因：没有第一块地 404 NO_PARCEL；已经是自己的 409 PLOT_HELD；别人的 409 PARCEL_TAKEN；已经 3 块 409 PLOT_LIMIT；
+   * 其余同买地（quote）。规则里没有 new_plots 404 NO_NEW_PLOTS。等级、金币、材料够不够不在这里拒绝，客户端按 offer 和 level 显示。
+   */
+  app.get('/v1/parcels/mine/plots/offer', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const p = await auth(req);
+    if (!p) return reply.code(401).send({ code: 'UNAUTHENTICATED' });
+    const at = now();
+    if (!deps.rules.new_plots) return reply.code(404).send({ code: 'NO_NEW_PLOTS', server_time: at });
+    const q = req.query as { dataset_version?: unknown; parcel_id?: unknown };
+    const plots = await deps.store.plots(p.id);
+    if (!plots.length) return reply.code(404).send({ code: 'NO_PARCEL', server_time: at });
+    if (plots.some(x => x.parcel_id === q.parcel_id)) return reply.code(409).send({ code: 'PLOT_HELD', server_time: at });
+    const got = await quote(req, plots[0], q.dataset_version, q.parcel_id, null);
+    if (!got.ok) return reply.code(got.status).send({ ...got.body, server_time: at });
+    const [owner] = await deps.store.owners(got.claim.community_id, DEFAULT_LAYER, { ids: [got.claim.parcel_id] });
+    if (owner) return reply.code(409).send({ code: 'PARCEL_TAKEN', server_time: at });
+    const offer = plotOffer(deps.rules, plots.length, got.core);
+    if (!offer) return reply.code(409).send({ code: 'PLOT_LIMIT', server_time: at });
+    return reply.send({ offer: offerView(offer), level: withEconomy(plots[0].farm).level, server_time: at });
+  });
+
+  /**
+   * SEN-C-779 买一块新地（R32–R34）：{dataset_version, parcel_id, line, center?}。line 是 new_plots.lines 里的特色产线（玩家自选，SEN-Q-1233 ④）。
+   * 在第一块地那一行的锁里（store.buyPlot）数已有几块、按报价核对等级（CONDITION_NOT_MET {level, min_level}）、先材料后金币
+   * （NOT_ENOUGH / NOT_ENOUGH_COINS），扣钱、接上新地（买下就整块开好）、记下这块地的归属。成功 201 {parcel: 新地, plots}；
+   * 重试同一块（已经是自己的）200；被别人占了 409 PARCEL_TAKEN（不扣钱）；已经 3 块 422 PLOT_LIMIT；不能卖的同报价。
+   */
+  app.post('/v1/parcels/mine/plots', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const p = await parcelWriter(req, reply);
+    if (!p) return;
+    const at = now();
+    const rules = deps.rules.new_plots;
+    if (!rules) return reply.code(404).send({ code: 'NO_NEW_PLOTS', server_time: at });
+    const b = req.body as { dataset_version?: unknown; parcel_id?: unknown; line?: unknown; center?: unknown } | undefined | null;
+    const center = b?.center === undefined ? null : parseCenter(b.center);
+    if (typeof b?.line !== 'string' || (b.center !== undefined && !center) || (!center && !deps.geometry))
+      return reply.code(400).send({ code: 'SCHEMA', server_time: at });
+    if (!Object.hasOwn(rules.lines, b.line)) return reply.code(422).send({ code: 'UNKNOWN_LINE', server_time: at });
+    const line = b.line;
+    const home = await deps.store.mine(p.id);
+    if (!home) return reply.code(404).send({ code: 'NO_PARCEL', server_time: at });
+    const got = await quote(req, home, b.dataset_version, b.parcel_id, center);
+    if (!got.ok) {
+      // 已经是自己的（重试）照旧 200。
+      const own = typeof b.parcel_id === 'string' ? await deps.store.mine(p.id, b.parcel_id) : null;
+      if (own) return reply.send({ parcel: parcelView(own), plots: plotsView(await deps.store.plots(p.id)), server_time: at });
+      return reply.code(got.status).send({ ...got.body, server_time: at });
+    }
+    const out = await deps.store.buyPlot(p.id, got.claim, (owner, held) => {
+      const offer = plotOffer(deps.rules, held, got.core);
+      if (!offer) return { code: 'PLOT_LIMIT' };
+      const f = withEconomy(owner.farm);
+      if (f.level < offer.min_level) return { code: 'CONDITION_NOT_MET', detail: { level: f.level, min_level: offer.min_level } };
+      for (const [item, need] of Object.entries(offer.price.items))
+        if ((f.bag[item] ?? 0) < need) return { code: 'NOT_ENOUGH', detail: { item, have: f.bag[item] ?? 0, need } };
+      if (f.coins < offer.price.coins) return { code: 'NOT_ENOUGH_COINS', detail: { coins: f.coins, need: offer.price.coins } };
+      for (const [item, need] of Object.entries(offer.price.items)) {
+        f.bag[item] -= need;
+        if (f.bag[item] <= 0) delete f.bag[item];
+      }
+      f.coins -= offer.price.coins;
+      return { farm: f, land: { bought: { nth: offer.nth, at, cells: offer.cells, paid: offer.price, line, line_at: at, carry: lineCarryStart(deps.rules, line) } } };
+    }, at);
+    switch (out.kind) {
+      case 'bought': case 'already_mine':
+        return reply.code(out.kind === 'bought' ? 201 : 200).send({ parcel: parcelView(out.parcel), plots: plotsView(await deps.store.plots(p.id)), server_time: at });
+      case 'rejected': return reply.code(422).send({ code: out.code, ...(out.detail ? { detail: out.detail } : {}), parcel: parcelView(out.parcel), server_time: at });
+      case 'parcel_taken': return reply.code(409).send({ code: 'PARCEL_TAKEN', server_time: at });
+      default: return reply.code(404).send({ code: 'NO_PARCEL', server_time: at });
+    }
+  });
+
+  /**
+   * SEN-C-779 放弃一块买来的地：{parcel_id}。地上的建筑按拆掉退 1/5、已下的产物进背包、动物进背包（SEN-C-816），作物不赔，地价退 1/5
+   * （farm.ts abandonPlotFarm，所有者 SEN-Q-1254 选 A）；这块地回到没人占。回 {abandoned, refund: {coins, items}, parcel: 第一块地, plots}。
+   * 第一块地（主农场）不能放弃：403 HOME_PLOT（SEN-Q-1245）；不是自己的地 404 NO_PARCEL。
+   */
+  app.post('/v1/parcels/mine/plots/abandon', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const p = await parcelWriter(req, reply);
+    if (!p) return;
+    const which = parcelArg((req.body as { parcel_id?: unknown } | undefined | null)?.parcel_id);
+    if (!which) return reply.code(400).send({ code: 'SCHEMA', server_time: now() });
+    const at = now();
+    let refund = { coins: 0, materials: {} as Record<string, number> };
+    const out = await deps.store.abandonPlot(p.id, which, plot => {
+      const settled = abandonPlotFarm(deps.rules, plot.farm, at);
+      refund = settled.refund;
+      return settled.state;
+    }, at);
+    if (out.kind === 'home_plot') return reply.code(403).send({ code: 'HOME_PLOT', server_time: at });
+    if (out.kind === 'no_parcel') return reply.code(404).send({ code: 'NO_PARCEL', server_time: at });
+    await deps.plotAbandoned?.(p.id, out.gone);
+    return reply.send({ abandoned: { community_id: out.gone.community_id, layer: out.gone.layer, parcel_id: out.gone.parcel_id },
+      refund: { coins: refund.coins, items: refund.materials }, parcel: parcelView(out.parcel), plots: plotsView(await deps.store.plots(p.id)), server_time: at });
   });
 
   /** 放弃并重选：只在测试配置开放；正式配置一律 403，地块不动。 */

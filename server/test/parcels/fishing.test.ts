@@ -15,7 +15,7 @@ const shipped = loadParcelRules(DEFAULT_CONTENT_DIR);
  * 下面的用例只看钓鱼本身，用的是 1 级农场：规则里把钓鱼改成农场 1 级就开（SEN-C-754 R6 的开放等级单独测，见“opens at farm Lv2”）。
  * SEN-C-775（R40）起规则表按钓鱼等级开鱼和竿饵、5 级起的鱼要碳素竿；这些 C-232 / C-310 的用例测的是投竿、抽档、收线本身，
  * 用 C-310 那张表（每条鱼 1 级就能钓、竿饵按农场等级卖、鱼的条件照 SEN-Q-468），按钓鱼等级的门槛在“R40”里用规则表原样测。
- * 共用用例（fishing_cases.json）按规则表原样跑。
+ * 共用用例（fishing_cases.json）按规则表原样跑。SEN-C-796 起这张表去掉 fishing.spots（独立钓点另测）。
  */
 const rules = (() => {
   const r = structuredClone(shipped);
@@ -24,6 +24,8 @@ const rules = (() => {
   r.fishing!.fish_needs = { fish_koi: { rod: 'rod_reed' }, fish_catfish: { bait: 'bait_worm' }, fish_sturgeon: { rod: 'rod_carbon' },
     fish_eel: { rod: 'rod_carbon', bait: 'bait_worm' }, fish_salmon: { rod: 'rod_carbon', bait: 'bait_lure' } };
   r.fishing!.goods = { rod_reed: { max_owned: 1 }, rod_carbon: { max_owned: 1, min_level: 4 }, bait_worm: { daily: 30 }, bait_lure: { daily: 10, min_level: 4 } };
+  // SEN-C-796 的独立钓点在它自己的 describe 里用规则表原样测；这里整个码头一个钓点（C-775 以前的样子）。
+  delete r.fishing!.spots;
   return r;
 })();
 const f = rules.fishing as FishingRules;
@@ -869,4 +871,164 @@ describe('C-297 fishing from the nearest edge', () => {
     expect(bad({})).not.toThrow();
   });
 
+});
+
+/**
+ * SEN-C-796（R40 / R50，C-748 最终版第 12 节的表）：码头沿边 10 个独立钓点，按钓鱼等级开（1、3……19），5 级起要碳素竿；
+ * 在钓点钓到的是它和比它低的钓点的鱼，经验按钓点（8～17），每竿另给 售价 × (倍率 − 1) 金币，零头攒着。用规则表原样。
+ */
+describe('SEN-C-796 fishing spots by Fishing level and their coins per cast', () => {
+  const g = shipped.fishing as FishingRules;
+  const spots = g.spots!;
+  const xpAt = (level: number): number => level <= 1 ? 0 : shipped.skills!.list.fishing.xp[level - 2];
+  /** 30 天前进的地块、过了新手必上钩、钓鱼 level 级、背包 bag 的 2 级农场（钓鱼开了）。 */
+  const angler = (level: number, bag: Record<string, number>, sure = false): ParcelFarmState => {
+    const s = welcome(shipped, emptyFarm(), T0 - 30 * DAY)!;
+    return { ...s, level: 2, bag: { ...bag }, energy: { value: 200, at: T0, rested_on: null }, skills: { xp: { fishing: xpAt(level) }, firsts: [] },
+      fishing: { cast: null, casts: 0, caught: {}, landed_at: null, gifted_at: T0 - DAY, bought: { day: null, counts: {} }, last: null, bites: sure ? 0 : 2 } };
+  };
+  const mid = (id: string): [number, number] => {
+    // 钓点里离它多边形中心最近的、能钓的那一点（0.1 m 一格找）。
+    const z = spots.find(sp => sp.id === id)!.zone;
+    const cx = z.reduce((a, p) => a + p[0], 0) / z.length, cz = z.reduce((a, p) => a + p[1], 0) / z.length;
+    let best: [number, number] | null = null, d = Infinity;
+    for (let x = cx - 4; x <= cx + 4; x += 0.1) for (let y = cz - 4; y <= cz + 4; y += 0.1)
+      if (insidePolygon(x, y, z) && fishableSpot(g.pier!, x, y) && Math.hypot(x - cx, y - cz) < d) { best = [x, y]; d = Math.hypot(x - cx, y - cz); }
+    return best!;
+  };
+  const castAt = (s: ParcelFarmState, id: string, bait: string | null = null, seed = 77) =>
+    applyFarmCommands(shipped, structuredClone(s), [{ type: 'cast_line', bait, spot: mid(id) }], T0, { parcel_id: PARCEL, cast_seed: () => seed });
+
+  it('ships the final table: ten spots at Fishing 1, 3 … 19, 8 … 17 experience, ×1 … ×1.45 coins, the Carbon Rod from Lv5', () => {
+    expect(spots.map(sp => [sp.id, sp.fishing, sp.coins, sp.rod ?? null])).toEqual([
+      ['dock', 1, 1, null], ['spinner_point', 3, 1.05, null], ['mackerel_run', 5, 1.1, 'rod_carbon'], ['deep_water', 7, 1.15, 'rod_carbon'],
+      ['night_rail', 9, 1.2, 'rod_carbon'], ['reed_corner', 11, 1.25, 'rod_carbon'], ['worm_bank', 13, 1.3, 'rod_carbon'],
+      ['deep_channel', 15, 1.35, 'rod_carbon'], ['eel_rocks', 17, 1.4, 'rod_carbon'], ['salmon_point', 19, 1.45, 'rod_carbon']]);
+    expect(spots.map(sp => shipped.skills!.fishing.xp_by_level![String(sp.fishing)])).toEqual([8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
+    // 各钓点的新鱼照最终版的表（码头：鲫鱼、鲤鱼、鲻鱼；亮片：鲈鱼、黑鲈……三文鱼 19 级）。
+    const newFish = (lv: number) => Object.entries(shipped.skills!.fishing.fish).filter(([, n]) => n === lv).map(([id]) => id);
+    expect(spots.map(sp => newFish(sp.fishing))).toEqual([['fish_crucian', 'fish_carp', 'fish_mullet'], ['fish_perch', 'fish_bass'],
+      ['fish_mackerel', 'fish_trout'], ['fish_arctic_char'], ['fish_seabass'], ['fish_koi'], ['fish_catfish'], ['fish_sturgeon'], ['fish_eel'], ['fish_salmon']]);
+  });
+
+  it('every point of the deck that fishes lies in one of the spots, and every spot has room along the edge', () => {
+    const tally: Record<string, number> = {};
+    let outside = 0;
+    for (let x = -3; x <= 18; x += 0.25) for (let z = -4; z <= 11; z += 0.25) {
+      if (!fishableSpot(g.pier!, x, z)) continue;
+      const hit = spots.find(sp => insidePolygon(x, z, sp.zone));
+      if (hit) tally[hit.id] = (tally[hit.id] ?? 0) + 1;
+      else outside += 1;
+    }
+    expect(outside).toBe(0);
+    for (const sp of spots) expect(tally[sp.id] ?? 0).toBeGreaterThan(20);
+  });
+
+  it('a spot opens at its Fishing level, from Lv5 with the Carbon Rod (a better rod would do); locked takes no Energy', () => {
+    for (const sp of spots) {
+      const bag: Record<string, number> = sp.rod ? { rod_starter: 1, rod_carbon: 1 } : { rod_starter: 1 };
+      if (sp.fishing > 1) expect(castAt(angler(sp.fishing - 1, bag), sp.id)).toMatchObject({ ok: false, code: 'SPOT_LOCKED', detail: { spot: sp.id, fishing: sp.fishing, need: sp.fishing } });
+      const open = castAt(angler(sp.fishing, bag), sp.id);
+      expect(open.ok && open.state.fishing!.cast!.site).toBe(sp.id);
+      if (sp.rod) expect(castAt(angler(sp.fishing, { rod_starter: 1, rod_reed: 1 }), sp.id))
+        .toMatchObject({ ok: false, code: 'SPOT_LOCKED', detail: { spot: sp.id, rod: 'rod_carbon' } });
+    }
+    const s = angler(6, { rod_starter: 1, rod_carbon: 1 });
+    const refused = castAt(s, 'deep_water');
+    expect(refused.ok).toBe(false);
+    expect(s.energy!.value).toBe(200);
+  });
+
+  it('a spot bites its own fish and the lower spots’ ones, never a higher spot’s; the four tiers still roll', () => {
+    const levels = shipped.skills!.fishing.fish;
+    for (const sp of spots) {
+      const seen = new Set<string>();
+      for (let seed = 0; seed < 400; seed++) {
+        for (const bait of [null, 'bait_worm', 'bait_lure']) {
+          const gate = { levels, top: sp.fishing };
+          const rarity = rollRarity(g, seed, bait, 'rod_carbon', gate);
+          const fish = pickFish(g, seed, rarity, 'rod_carbon', bait, gate);
+          expect(levels[fish]).toBeLessThanOrEqual(sp.fishing);
+          seen.add(fish);
+        }
+      }
+      for (const [fish, lv] of Object.entries(levels)) if (lv === sp.fishing) expect(seen.has(fish)).toBe(true);
+    }
+    // 码头只有 1 档鱼；三文鱼钓点挂亮片四档都有。
+    const tiers = (top: number, bait: string | null) => new Set(Array.from({ length: 400 }, (_, seed) => rollRarity(g, seed, bait, 'rod_carbon', { levels, top })));
+    expect([...tiers(1, null)]).toEqual([1]);
+    expect([...tiers(19, 'bait_lure')].sort()).toEqual([1, 2, 3, 4]);
+  });
+
+  it('a catch gives the spot’s experience and its coins per cast; the fraction is carried to the next catch', () => {
+    // 钓鱼 19 级在三文鱼钓点（新手必上钩那口）：差 0，经验 17；碳素竿、亮片。
+    const s = angler(19, { rod_starter: 1, rod_carbon: 1, bait_lure: 3 }, true);
+    let state = s, coins = 0, carry = 0;
+    for (let i = 0; i < 2; i++) {
+      const cast = castAt(state, 'salmon_point', 'bait_lure', 1000 + i);
+      if (!cast.ok) throw new Error(cast.code);
+      const c = cast.state.fishing!.cast!;
+      const landed = applyFarmCommands(shipped, cast.state, [{ type: 'reel_line', hook_ms: 0, inputs: '0' }], c.bite_at + 50, { parcel_id: PARCEL });
+      if (!landed.ok) throw new Error(landed.code);
+      const fish = landed.state.fishing!.last!.fish!;
+      const owed = shipped.economy.sell_prices[fish] * 0.45 + carry;
+      expect(landed.state.coins - state.coins).toBe(Math.floor(owed + 1e-9));
+      expect(landed.state.fishing!.last!.coins ?? 0).toBe(Math.floor(owed + 1e-9));
+      carry = Math.round((owed - Math.floor(owed + 1e-9)) * 1000) / 1000;
+      expect(landed.state.fishing!.carry ?? 0).toBeCloseTo(carry, 9);
+      expect((landed.state.skills!.xp.fishing ?? 0) - (state.skills!.xp.fishing ?? 0)).toBeCloseTo(17, 6);
+      coins += landed.state.coins - state.coins;
+      state = landed.state;
+    }
+    expect(coins).toBeGreaterThan(0);
+    // 码头 ×1：不另给金币、不留零头；钓鱼 1 级经验 8。
+    const d = angler(1, { rod_starter: 1 }, true);
+    const dc = castAt(d, 'dock');
+    if (!dc.ok) throw new Error(dc.code);
+    const dl = applyFarmCommands(shipped, dc.state, [{ type: 'reel_line', hook_ms: 0, inputs: '0' }], dc.state.fishing!.cast!.bite_at + 50, { parcel_id: PARCEL });
+    expect(dl.ok && dl.state.coins).toBe(d.coins);
+    expect(dl.ok && dl.state.fishing!.last).not.toHaveProperty('coins');
+    expect(dl.ok && dl.state.fishing).not.toHaveProperty('carry');
+    expect(dl.ok && dl.state.skills!.xp.fishing).toBe(8);
+  });
+
+  it('the decay counts from the highest spot one can go to now: without a Carbon Rod in reach that is Spinner Point', async () => {
+    const { decayGap } = await import('../../src/parcels/skills.js');
+    // 钓鱼 4 级：碳素竿还买不了，能去的最高是亮片钓点（3 级），在那里钓不打折；在码头差 2。
+    expect(decayGap(shipped, angler(4, { rod_starter: 1 }), 'fishing', 4, 3)).toBe(0);
+    expect(decayGap(shipped, angler(4, { rod_starter: 1 }), 'fishing', 4, 1)).toBe(2);
+    // 钓鱼 8 级（碳素竿能买）：最高是深水（7 级）；在深水差 0、在码头差 6。
+    expect(decayGap(shipped, angler(8, { rod_starter: 1 }), 'fishing', 8, 7)).toBe(0);
+    expect(decayGap(shipped, angler(8, { rod_starter: 1 }), 'fishing', 8, 1)).toBe(6);
+  });
+
+  it('refuses malformed spots at load time', () => {
+    const bad = (patch: (sp: Record<string, unknown>[]) => void) => () => {
+      const r = structuredClone(shipped) as unknown as { fishing: { spots: Record<string, unknown>[] } };
+      patch(r.fishing.spots);
+      return parseParcelRules(r);
+    };
+    expect(bad(() => {})).not.toThrow();
+    expect(bad(sp => { sp[0].fishing = 2; })).toThrow(/spots/);
+    expect(bad(sp => { sp[3].fishing = 5; })).toThrow(/spots/);   // not rising
+    expect(bad(sp => { sp[1].id = 'dock'; })).toThrow(/spots/);
+    expect(bad(sp => { sp[2].coins = 0.9; })).toThrow(/spots/);
+    expect(bad(sp => { sp[2].rod = 'rod_gold'; })).toThrow(/spots/);
+    expect(bad(sp => { sp[2].zone = [[0, 0], [1, 1]]; })).toThrow(/spots/);
+    expect(bad(sp => { sp[2].extra = 1; })).toThrow(/spots/);
+    expect(bad(sp => { sp.splice(4, 1); })).toThrow(/没有钓点/);   // the sea bass's Lv9 left without a spot
+    expect(bad(sp => { sp.push({ id: 'far', fishing: 20, coins: 1.5, zone: [[0, 0], [1, 0], [1, 1]] }); })).toThrow(/没有 20 级的鱼/);
+  });
+
+  it('a save from before SEN-C-796 reads: a cast without a site settles as the pier did (the fish’s level, no coins)', () => {
+    const s = angler(19, { rod_starter: 1, rod_carbon: 1 }, true);
+    const c = castAt(s, 'deep_water');
+    if (!c.ok) throw new Error(c.code);
+    const { site: _, ...old } = c.state.fishing!.cast!;
+    const before = { ...c.state, fishing: { ...c.state.fishing!, cast: old } };
+    const r = applyFarmCommands(shipped, before, [{ type: 'reel_line', hook_ms: 0, inputs: '0' }], old.bite_at + 50, { parcel_id: PARCEL });
+    if (!r.ok) throw new Error(r.code);
+    expect(r.state.coins).toBe(before.coins);
+    expect(r.state.fishing!.last).not.toHaveProperty('coins');
+  });
 });

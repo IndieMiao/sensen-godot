@@ -26,6 +26,9 @@ extends SceneTree
 ## floats over their head (the catch's "Got Pond Crucian ×1" with the fish, a missed bite's or a lost reel's failure line);
 ## a tap on the water right then casts nothing, one after RECAST_GUARD_MS casts again. A Stop closes without a line.
 ## C-382: a tap on the water before the spots are worked out is held, frames going on, and casts once they are in.
+## SEN-C-796: these cases are the whole edge as one spot (a Fishing 1 save fishes anywhere), so they and every file on these
+## helpers (_clean) run on the rules without `fishing.spots` (ONE_SPOT_RULES, as server/test/parcels/fishing.test.ts does);
+## the ten spots are test_parcel_pier_spots.gd's.
 ## C-604: a computer's keyboard: Space is the thumb button (pressed in the hook phase, let go it hooks the first sure
 ## bite), the arrow keys walk on the deck and stop when let go, Esc is Back to the map.
 ## The late, early-refused and lost answers (C-275, C-278, C-279) are in test_parcel_pier_retries.gd, on this file's helpers.
@@ -269,9 +272,12 @@ func _named(n: Node, wanted: String) -> Node:
 		if f != null: return f
 	return null
 
+## SEN-C-796: every file on these helpers starts on the one-spot rules (_one_spot_rules); test_parcel_pier_spots.gd goes back
+## to the shipped ten spots right after.
 func _clean() -> void:
 	DirAccess.make_dir_recursive_absolute(DIR)
 	for name in DirAccess.get_files_at(DIR): DirAccess.remove_absolute(DIR.path_join(name))
+	_one_spot_rules()
 
 ## The _flaky directories this run made (_finish removes them with DIR).
 var _dirs: Array[String] = []
@@ -299,6 +305,19 @@ func _slow_frames() -> void:
 		root.add_child(frames)
 		print("slow frames: +%d ms each" % slow)
 
+## SEN-C-796: the shipped rules less `fishing.spots`, written here for RulesSource to read as the bundled ones.
+const ONE_SPOT_RULES := "user://c796_one_spot_rules.json"
+
+func _one_spot_rules() -> void:
+	var raw = JSON.parse_string(FileAccess.get_file_as_string(ParcelFarm.RULES_PATH))
+	raw.fishing.erase("spots")
+	var file := FileAccess.open(ONE_SPOT_RULES, FileAccess.WRITE)
+	file.store_string(JSON.stringify(raw))
+	file.close()
+	ParcelFarm.RulesSource.reset()
+	ParcelFarm.RulesSource.bundled_path = ONE_SPOT_RULES
+	_check(ParcelFarm.rules().has("fishing") and not ParcelFarm.rules().fishing.has("spots"), "SEN-C-796: these cases run with the pier as one spot")
+
 func _run() -> void:
 	_clean()
 	ParcelCoins.forget()
@@ -310,8 +329,10 @@ func _run() -> void:
 	var real_router := RouterFixture.install(root, router)
 	var store := LocalStore.new(PARCEL, DIR)
 	store.now_ms = func() -> int: return T0 + Time.get_ticks_msec() - _start
+	# SEN-C-797: Fishing already Lv2, so the two catches below (8 each) stay short of Lv4 and its gift of Spinner Lures,
+	# which would join the catch's line and the bait chip.
 	store._save(ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {"bait_worm": 2},
-		"welcomed_at": T0 - 86400000, "coins": 40, "level": 2}), 3)   # SEN-C-754 (R6): Fishing opens at farm Lv2
+		"welcomed_at": T0 - 86400000, "coins": 40, "level": 2, "skills": {"xp": {"fishing": 16.0}, "firsts": []}}), 3)   # SEN-C-754 (R6): Fishing opens at farm Lv2
 	var device_locale := TranslationServer.get_locale()
 	TranslationServer.set_locale("zh_CN")
 	_check(TranslationServer.translate("Cast") != "Cast", "the device locale is zh_CN with its translations (Cast → %s)" % TranslationServer.translate("Cast"))
@@ -1058,6 +1079,8 @@ func _two_spots(pier: Node3D) -> Array:
 
 func _finish(router: Node, real_router: Node) -> void:
 	RouterFixture.restore(root, router, real_router)
+	ParcelFarm.RulesSource.reset()   # SEN-C-796: back to the shipped rules
+	DirAccess.remove_absolute(ONE_SPOT_RULES)
 	if not kit_visits.is_empty():
 		print("%s kit visits: %s" % [summary, ",".join(kit_visits)])
 		_check(kit_visits[0] == "cold", "C-381: the file's first pier is cold, on its own kit record, whatever ran before (%s)"

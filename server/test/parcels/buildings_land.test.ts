@@ -15,6 +15,7 @@ import { CORE, decodeFarmGeometry, flagsAt, PATH, type ParcelGeometry } from '..
 import { loadYardRecipe, planYard } from '../../src/parcels/yard.js';
 import { addPlot, farmFor, saveFor, type FarmSave } from '../../src/parcels/plots.js';
 import { loadParcelRules, parseParcelRules } from '../../src/parcels/rules.js';
+import { plotCells } from '../../src/parcels/new_plots.js';
 
 const rules = loadParcelRules(DEFAULT_CONTENT_DIR);
 const land = rules.land!;
@@ -408,6 +409,33 @@ describe('where the land lies on the parcel (SEN-C-793, R29)', () => {
     const fresh = cellOf((x, y) => free(x, y) && inLandZone([grown[1]], x, y));
     expect(apply(s, [{ type: 'till', cell: fresh }])).toMatchObject({ ok: false, code: 'OUTSIDE_LAND' });
     expect(apply(expanded.state, [{ type: 'till', cell: fresh }]).ok).toBe(true);
+  });
+
+  it('a bought second or third parcel is open whole (SEN-C-779): one base holding its cells, past the start\'s', () => {
+    const g = geometryOf('yard/p-0178001.json');
+    const yard = planYard(g, loadYardRecipe(DEFAULT_CONTENT_DIR));
+    const ctx = { parcel_id: g.parcel_id, claimed_at: T0, geometry: g, yard };
+    const props = new Set(yard.props.flatMap(([x, y, n]) => Array.from({ length: n * n }, (_, i) => `${x + (i % n)},${y + Math.floor(i / n)}`)));
+    const free = (x: number, y: number) => usable(g, x, y) && !props.has(`${x},${y}`);
+    const cells = plotCells(rules.new_plots!, g.core_count);
+    expect(cells).toBeGreaterThan(land.start);
+    const s: ParcelFarmState = { ...rich(6), energy: { value: 200, at: T0, rested_on: null },
+      bought: { nth: 1, at: T0, cells, paid: { coins: 0, items: {} }, line: 'crab_pots', line_at: T0, carry: 0 } };
+    delete s.land_steps;
+    const zone = landZoneOf(rules, s, g)!;
+    expect(zone).toHaveLength(1);
+    expect(usableIn(g, zone)).toBeGreaterThanOrEqual(cells);
+    expect(usableIn(g, zone) - cells).toBeLessThan(20);
+    // A cell the first parcel's start would leave out tills here; one past the whole parcel's base does not.
+    const start = landZoneOf(rules, { ...s, bought: undefined }, g)!;
+    const cellOf = (ok: (x: number, y: number) => boolean) => {
+      for (let y = 0; y < g.height; y++) for (let x = 0; x < g.width; x++) if (ok(x, y)) return `${x},${y}`;
+      throw new Error('no cell');
+    };
+    const wider = cellOf((x, y) => free(x, y) && inLandZone(zone, x, y) && !inLandZone(start, x, y));
+    const outside = cellOf((x, y) => free(x, y) && !inLandZone(zone, x, y));
+    expect(applyFarmCommands(rules, s, [{ type: 'till', cell: wider }], T0, ctx).ok).toBe(true);
+    expect(applyFarmCommands(rules, s, [{ type: 'till', cell: outside }], T0, ctx)).toMatchObject({ ok: false, code: 'OUTSIDE_LAND' });
   });
 
   it('the claim card\'s "up to N" is the cap the server keeps for the parcel (R31)', () => {

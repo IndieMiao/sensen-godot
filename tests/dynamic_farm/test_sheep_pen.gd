@@ -64,7 +64,7 @@ func _rules() -> void:
 	# 2 meals a sheep in the trough.
 	_check(l.animals == [] and l.buy.first == {"coins": 100, "feed": 0} and l.open == {"level": 6, "ranching": 6} and l.feed == "wild_herb" \
 		and l.feed_amount == 4 and l.product == "wool" and l.amount == 1 and l.produce_seconds == 14400 and l.trough_hours == 10 \
-		and l.max_ground == 16 and ParcelFarm.trough_cap(l, 8) == 16,
+		and l.max_ground == 32 and ParcelFarm.trough_cap(l, 8) == 16,
 		"pen: built empty, the first sheep bought (SEN-C-775), 4 Wild Herbs give a wool in 4 hours, 2 meals a sheep in the trough")
 	_check(rules.economy.blueprints.sheep_pen == {"start": false, "min_level": 5},
 		"Scott: the sheep pen blueprint free from farm Lv5, no requests asked (SEN-C-776, final plan's building table)")

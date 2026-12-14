@@ -25,6 +25,7 @@ extends P0Room
 ## The bag covers it as it covers the room's controls; the cabinet's sheet takes it away while open.
 
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
+const Skills = preload("res://modules/dynamic_farm/parcel_skills.gd")
 const ParcelCoins = preload("res://modules/dynamic_farm/parcel_coins.gd")
 const PhoneKey = preload("res://scenes/dynamic_farm/phone_key.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
@@ -265,6 +266,10 @@ func adopt(result: Dictionary) -> void:
 	if result.get("farm") is Dictionary:
 		var read := ParcelFarm.normalize(result.farm)
 		if not read.is_empty():
+			# SEN-C-797 (R2): a Cooking level that gives a gift says so once (`Cooking Lv18 · +5 Egg, +5 Milk`), as on the farm.
+			if not farm.is_empty() and _toast != null:
+				for up: Dictionary in Skills.level_ups(rules, farm, read, item_names):
+					_toast.show_toast(Skills.level_up_line(up, item_name), ToastLayer.Severity.SUCCESS)
 			farm = read
 			farm_version = int(result.get("farm_version", farm_version))
 	if result.has("server_time"): clock_offset = int(result.server_time) - int(Time.get_unix_time_from_system() * 1000.0)

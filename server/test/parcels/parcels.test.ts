@@ -63,8 +63,8 @@ const T0 = Date.UTC(2026, 10, 23, 4);
 const A = { parcel_id: 'p-3512001', center: [-122.4194, 37.7749] };
 const B = { parcel_id: 'p-3512002', center: [-122.4180, 37.7752] };
 const FAR = { parcel_id: 'p-0001001', center: [-122.5100, 37.7000] };
-/** C-297：码头上一处能钓的位置（dynamic_farm.json fishing.pier）。 */
-const SPOT: [number, number] = [14.23, 2.75];
+/** C-297：码头上一处能钓的位置（dynamic_farm.json fishing.pier）；SEN-C-796：在 1 级的码头钓点。 */
+const SPOT: [number, number] = [2.21, 6.3];
 
 let pool: pg.Pool | undefined;
 beforeAll(async () => { if (DSN) { pool = new pg.Pool({ connectionString: DSN, max: 20 }); await migrate(pool); } });
@@ -1039,6 +1039,7 @@ for (const [name, enabled, makeStores] of makers) {
       cheap.economy.blueprints.sheep_pen = { min_level: 1 };
       cheap.buildings.sheep_pen.coins = 2;
       cheap.buildings.sheep_pen.materials = { wood: 1 };
+      delete cheap.skills!.level_gifts;   // SEN-C-797: Foraging 2's Wild Herbs would join the four counted into the trough
       const penApp = await appFor(stores, { rules: cheap });
       try {
         const ada = await account(penApp, 'Ada');
@@ -1090,7 +1091,7 @@ for (const [name, enabled, makeStores] of makers) {
       const hidden = res.json().parcel.farm.fishing.cast;
       expect(res.json().parcel.farm.energy.value).toBe(195);
       // C-241: until the bite the client gets no tier and no seed, neither in the answer nor on a read, nor on a refusal.
-      expect(hidden).toEqual({ at: T0, bite_at: hidden.bite_at, hook_ms: 2200, rod: 'rod_starter', bait: null, spot: SPOT });
+      expect(hidden).toEqual({ at: T0, bite_at: hidden.bite_at, hook_ms: 2200, rod: 'rod_starter', bait: null, spot: SPOT, site: 'dock' });
       clock = hidden.bite_at - 1;
       expect((await mine(app, ada)).farm.fishing.cast).toEqual(hidden);
       const early = await command(app, ada, 3, [{ type: 'reel_line', hook_ms: 0, inputs: '1' }]);

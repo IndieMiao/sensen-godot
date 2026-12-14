@@ -30,8 +30,13 @@
       "livestock": {
         "animals": ["hen_white"],
         "open": { "level": 2, "ranching": 1 },
+        "capacity": 6,
+        "levels": [
+          { "farm_level": 9, "coins": 2400, "materials": { "wood": 30, "stone": 20 }, "capacity": 10, "bonus_percent": 15 },
+          { "farm_level": 13, "coins": 9000, "materials": { "wood": 60, "stone": 40 }, "capacity": 14, "bonus_percent": 30 }
+        ],
         "buy": {
-          "max": 6,
+          "max": 14,
           "animals": ["hen_brown", "hen_white"],
           "first": { "coins": 0, "feed": 0 },
           "prices": [
@@ -39,7 +44,15 @@
             { "coins": 80, "feed": 5, "ranching": 1 },
             { "coins": 100, "feed": 5, "ranching": 3 },
             { "coins": 120, "feed": 5, "ranching": 3 },
-            { "coins": 140, "feed": 5, "ranching": 3 }
+            { "coins": 140, "feed": 5, "ranching": 3 },
+            { "coins": 165, "feed": 5, "ranching": 10 },
+            { "coins": 175, "feed": 5, "ranching": 10 },
+            { "coins": 185, "feed": 5, "ranching": 10 },
+            { "coins": 195, "feed": 5, "ranching": 10 },
+            { "coins": 235, "feed": 5, "ranching": 15 },
+            { "coins": 245, "feed": 5, "ranching": 15 },
+            { "coins": 255, "feed": 5, "ranching": 15 },
+            { "coins": 265, "feed": 5, "ranching": 15 }
           ]
         },
         "feed": "crop_carrot",
@@ -48,7 +61,7 @@
         "produce_seconds": 1800,
         "newbie": { "hours": 48, "produce_seconds": 120 },
         "trough_hours": 10,
-        "max_ground": 120,
+        "max_ground": 280,
         "spots": [[0.7, 1.2], [1.6, 1.6], [2.8, 2.3], [1.4, 3.6], [3.6, 3.0], [4.6, 3.9], [5.8, 1.0], [6.2, 4.2], [3.4, 4.4], [5.6, 2.6]]
       }
     },
@@ -66,14 +79,23 @@
       "livestock": {
         "animals": [],
         "open": { "level": 4, "ranching": 3 },
+        "capacity": 4,
+        "levels": [
+          { "farm_level": 11, "coins": 5000, "materials": { "wood": 50, "stone": 40 }, "capacity": 6, "bonus_percent": 15 },
+          { "farm_level": 15, "coins": 12000, "materials": { "wood": 80, "stone": 60 }, "capacity": 8, "bonus_percent": 30 }
+        ],
         "buy": {
-          "max": 4,
+          "max": 8,
           "animals": ["cow"],
           "first": { "coins": 200, "feed": 0 },
           "prices": [
             { "coins": 200, "feed": 10, "ranching": 5 },
             { "coins": 300, "feed": 10, "ranching": 5 },
-            { "coins": 400, "feed": 10, "ranching": 5 }
+            { "coins": 400, "feed": 10, "ranching": 5 },
+            { "coins": 450, "feed": 10, "ranching": 12 },
+            { "coins": 550, "feed": 10, "ranching": 12 },
+            { "coins": 550, "feed": 10, "ranching": 15 },
+            { "coins": 650, "feed": 10, "ranching": 15 }
           ]
         },
         "feed": "crop_corn",
@@ -82,7 +104,7 @@
         "amount": 1,
         "produce_seconds": 7200,
         "trough_hours": 10,
-        "max_ground": 20,
+        "max_ground": 40,
         "spots": [[3.6, 3.2], [5.0, 1.6], [4.6, 4.0], [6.6, 3.6], [8.4, 3.4], [3.2, 2.0]]
       }
     },
@@ -99,8 +121,13 @@
       "livestock": {
         "animals": [],
         "open": { "level": 6, "ranching": 6 },
+        "capacity": 8,
+        "levels": [
+          { "farm_level": 13, "coins": 6000, "materials": { "wood": 50, "stone": 50 }, "capacity": 12, "bonus_percent": 15 },
+          { "farm_level": 15, "coins": 14000, "materials": { "wood": 80, "stone": 80 }, "capacity": 16, "bonus_percent": 30 }
+        ],
         "buy": {
-          "max": 8,
+          "max": 16,
           "animals": ["sheep"],
           "first": { "coins": 100, "feed": 0 },
           "prices": [
@@ -110,7 +137,15 @@
             { "coins": 190, "feed": 6, "ranching": 8 },
             { "coins": 220, "feed": 6, "ranching": 8 },
             { "coins": 250, "feed": 6, "ranching": 8 },
-            { "coins": 280, "feed": 6, "ranching": 8 }
+            { "coins": 280, "feed": 6, "ranching": 8 },
+            { "coins": 370, "feed": 6, "ranching": 14 },
+            { "coins": 390, "feed": 6, "ranching": 14 },
+            { "coins": 410, "feed": 6, "ranching": 14 },
+            { "coins": 430, "feed": 6, "ranching": 14 },
+            { "coins": 470, "feed": 6, "ranching": 15 },
+            { "coins": 490, "feed": 6, "ranching": 15 },
+            { "coins": 510, "feed": 6, "ranching": 15 },
+            { "coins": 530, "feed": 6, "ranching": 15 }
           ]
         },
         "feed": "wild_herb",
@@ -119,7 +154,7 @@
         "amount": 1,
         "produce_seconds": 14400,
         "trough_hours": 10,
-        "max_ground": 16,
+        "max_ground": 32,
         "spots": [[2.5, 3.9], [3.7, 3.3], [4.6, 4.4], [1.9, 1.2], [3.3, 4.9], [5.3, 3.5], [2.8, 2.4], [5.2, 4.9]]
       }
     },
@@ -545,7 +580,9 @@
       "fish_catfish": 14,
       "fish_sturgeon": 28,
       "fish_eel": 30,
-      "fish_salmon": 32
+      "fish_salmon": 32,
+      "crab": 20,
+      "raisins": 146
     },
     "buy_prices": {
       "seed_carrot": 9,
@@ -651,6 +688,29 @@
       { "level": 7, "cells": 20, "coins": 1500, "items": { "wood": 20, "stone": 16 } },
       { "level": 8, "cells": 20, "coins": 2200, "items": { "wood": 24, "stone": 20 } }
     ]
+  },
+  "new_plots": {
+    "levels": [6, 14],
+    "core_ratio": 0.28,
+    "round_to": 10,
+    "min": 160,
+    "max": 400,
+    "default_core": 717,
+    "min_core": 400,
+    "ref_cells": 200,
+    "prices": [
+      { "coins": 5000, "items": { "wood": 40, "stone": 40 } },
+      { "coins": 30000, "items": { "wood": 80, "stone": 80 } }
+    ],
+    "line_value": [400, 500],
+    "line_batches": 2,
+    "lines": {
+      "crab_pots": { "item": "crab" },
+      "grape_trellis": { "item": "raisins" },
+      "greenhouse": { "item": "crop_tomato" }
+    },
+    "refund": 0.2,
+    "resource_points": {}
   },
   "seed_aid": { "item": "seed_carrot", "amount": 3 },
   "coffee": { "item": "drink_coffee", "cooldown_seconds": 14400, "max_held": 1, "energy": 60 },
@@ -891,7 +951,53 @@
         [-7.14914, 1.05255], [-7.80703, 2.74457], [-8.06696, 3.59488], [-8.46757, 5.36554], [-8.59899, 6.24498], [-8.73351, 8.05541],
         [-8.75, 8.5], [-5.15495, 8.5]
       ]
-    }
+    },
+    "spots": [
+      { "id": "dock", "fishing": 1, "coins": 1, "zone": [
+        [3.0, 11.03], [3.26, 7.57], [3.46, 6.65], [3.8, 5.78], [4.26, 5.0], [2.0, 3.71], [1.46, 4.66], [0.98, 5.89],
+        [0.69, 7.18], [0.41, 10.83]
+      ] },
+      { "id": "spinner_point", "fishing": 3, "coins": 1.05, "zone": [
+        [-1.67, 2.55], [-1.95, 3.04], [-2.63, 4.79], [-3.05, 6.62], [-3.39, 10.85], [-0.79, 11.05], [-0.48, 7.01], [-0.15, 5.55],
+        [0.39, 4.16], [0.58, 3.84]
+      ] },
+      { "id": "mackerel_run", "fishing": 5, "coins": 1.1, "rod": "rod_carbon", "zone": [
+        [4.26, 5.0], [4.27, 4.97], [4.85, 4.24], [5.53, 3.59], [6.3, 3.06], [6.94, 2.75], [5.79, 0.42], [4.98, 0.82],
+        [3.89, 1.57], [2.93, 2.48], [2.11, 3.52], [2.0, 3.71]
+      ] },
+      { "id": "deep_water", "fishing": 7, "coins": 1.15, "rod": "rod_carbon", "zone": [
+        [2.33, -1.93], [1.51, -1.36], [0.14, -0.07], [-1.02, 1.41], [-1.67, 2.55], [0.58, 3.84], [1.14, 2.86], [2.06, 1.69],
+        [3.15, 0.66], [3.81, 0.21]
+      ] },
+      { "id": "night_rail", "fishing": 9, "coins": 1.2, "rod": "rod_carbon", "zone": [
+        [6.94, 2.75], [7.13, 2.65], [8.03, 2.36], [8.95, 2.21], [9.88, 2.2], [10.41, 2.27], [10.76, -0.3], [10.04, -0.4],
+        [8.72, -0.38], [7.42, -0.17], [6.16, 0.24], [5.79, 0.42]
+      ] },
+      { "id": "reed_corner", "fishing": 11, "coins": 1.25, "rod": "rod_carbon", "zone": [
+        [7.94, -4.07], [6.54, -3.84], [4.75, -3.26], [3.06, -2.43], [2.33, -1.93], [3.81, 0.21], [4.38, -0.19], [5.72, -0.85],
+        [7.14, -1.31], [8.36, -1.5]
+      ] },
+      { "id": "worm_bank", "fishing": 13, "coins": 1.3, "rod": "rod_carbon", "zone": [
+        [10.41, 2.27], [10.72, 2.22], [10.92, 2.64], [11.38, 3.07], [11.89, 3.43], [12.45, 3.72], [13.04, 3.92], [13.66, 4.03],
+        [14.29, 4.05], [14.44, 4.04], [14.14, 1.45], [14.18, 1.45], [13.93, 1.45], [13.69, 1.4], [13.45, 1.32], [13.23, 1.21],
+        [13.03, 1.07], [12.85, 0.9], [12.02, -0.03], [10.76, -0.3]
+      ] },
+      { "id": "deep_channel", "fishing": 15, "coins": 1.35, "rod": "rod_carbon", "zone": [
+        [13.24, -4.42], [12.95, -4.36], [12.36, -4.15], [11.97, -3.87], [10.27, -4.16], [8.39, -4.14], [7.94, -4.07], [8.36, -1.5],
+        [8.62, -1.55], [10.11, -1.57], [12.44, -1.31], [13.42, -1.77], [13.65, -1.86], [13.75, -1.88]
+      ] },
+      { "id": "eel_rocks", "fishing": 17, "coins": 1.4, "rod": "rod_carbon", "zone": [
+        [14.44, 4.04], [14.91, 3.98], [15.52, 3.82], [16.1, 3.57], [16.63, 3.24], [17.11, 2.83], [17.52, 2.36], [17.87, 1.83],
+        [18.13, 1.26], [18.3, 0.66], [18.39, 0.03], [15.79, -0.13], [15.76, 0.12], [15.69, 0.35], [15.59, 0.58], [15.45, 0.79],
+        [15.29, 0.97], [15.1, 1.13], [14.89, 1.26], [14.66, 1.36], [14.43, 1.42], [14.14, 1.45]
+      ] },
+      { "id": "salmon_point", "fishing": 19, "coins": 1.45, "rod": "rod_carbon", "zone": [
+        [18.39, 0.03], [18.38, -0.59], [18.28, -1.21], [18.09, -1.81], [17.82, -2.38], [17.47, -2.9], [17.04, -3.36], [16.55, -3.76],
+        [16.01, -4.07], [15.43, -4.31], [14.82, -4.46], [14.2, -4.52], [13.57, -4.49], [13.24, -4.42], [13.75, -1.88], [13.9, -1.91],
+        [14.14, -1.92], [14.39, -1.9], [14.63, -1.84], [14.86, -1.75], [15.07, -1.62], [15.26, -1.46], [15.43, -1.28], [15.57, -1.08],
+        [15.68, -0.86], [15.75, -0.62], [15.79, -0.37], [15.79, -0.13]
+      ] }
+    ]
   },
   "pizza": {
     "min_level": 1,
@@ -1145,6 +1251,26 @@
     "gather": { "tree": ["foraging", 1], "flower": ["foraging", 1], "rock": ["mining", 1] },
     "clear": { "weed": ["foraging", 1], "bush": ["foraging", 1], "tree": ["foraging", 1], "stone": ["mining", 1] },
     "fishing": { "xp": 8, "xp_by_level": { "1": 8, "3": 9, "5": 10, "7": 11, "9": 12, "11": 13, "13": 14, "15": 15, "17": 16, "19": 17 }, "fish": { "fish_crucian": 1, "fish_carp": 1, "fish_mullet": 1, "fish_perch": 3, "fish_bass": 3, "fish_mackerel": 5, "fish_trout": 5, "fish_arctic_char": 7, "fish_seabass": 9, "fish_koi": 11, "fish_catfish": 13, "fish_sturgeon": 15, "fish_eel": 17, "fish_salmon": 19 } },
-    "cooking": { "xp": 10, "daily": 12, "tiers": { "1": 1, "2": 3, "3": 10 } }
+    "cooking": { "xp": 10, "daily": 12, "tiers": { "1": 1, "2": 3, "3": 10 } },
+    "level_gifts": {
+      "farming:15": { "seed_sunflower": 5 }, "farming:17": { "seed_artichoke": 5 }, "farming:18": { "seed_sunflower": 10 },
+      "farming:19": { "seed_artichoke": 10 }, "farming:20": { "sapling_avocado": 1 },
+      "ranching:2": { "seed_carrot": 5 }, "ranching:4": { "seed_corn": 5 }, "ranching:7": { "wild_herb": 8 },
+      "ranching:16": { "crop_corn": 15 }, "ranching:17": { "wild_herb": 16 }, "ranching:18": { "crop_carrot": 20 },
+      "ranching:19": { "crop_corn": 25 }, "ranching:20": { "wild_herb": 24 },
+      "foraging:2": { "wild_herb": 3 }, "foraging:4": { "wood": 5 }, "foraging:6": { "wild_herb": 5 }, "foraging:7": { "wood": 8 },
+      "foraging:9": { "wild_herb": 8 }, "foraging:10": { "wood": 10 }, "foraging:12": { "wild_herb": 10 }, "foraging:13": { "wood": 12 },
+      "foraging:15": { "wild_herb": 12 }, "foraging:16": { "wood": 15 }, "foraging:17": { "wild_herb": 15 }, "foraging:18": { "wood": 20 },
+      "foraging:19": { "wild_herb": 20 }, "foraging:20": { "wood": 25 },
+      "fishing:2": { "bait_lure": 3 }, "fishing:4": { "bait_lure": 5 }, "fishing:6": { "bait_lure": 8 }, "fishing:8": { "bait_lure": 10 },
+      "fishing:10": { "bait_lure": 12 }, "fishing:12": { "bait_lure": 15 }, "fishing:14": { "bait_worm": 10, "bait_lure": 10 },
+      "fishing:16": { "bait_worm": 15, "bait_lure": 15 }, "fishing:18": { "bait_worm": 20, "bait_lure": 20 },
+      "fishing:20": { "bait_worm": 30, "bait_lure": 30 },
+      "cooking:18": { "egg": 5, "milk": 5 }, "cooking:19": { "crop_pumpkin": 5, "crop_corn": 5, "crop_potato": 5 },
+      "cooking:20": { "fish_seabass": 3, "milk": 3, "crop_cabbage": 3 },
+      "crafting:14": { "wood": 20, "stone": 20 }, "crafting:16": { "wood": 25, "stone": 25 }, "crafting:17": { "wood": 30, "stone": 30 },
+      "crafting:18": { "wood": 35, "stone": 35 }, "crafting:19": { "wood": 40, "stone": 40 }, "crafting:20": { "wood": 50, "stone": 50 },
+      "mining:2": { "stone": 5 }, "mining:4": { "stone": 10 }
+    }
   }
 }

@@ -102,6 +102,11 @@ func _model() -> void:
 	_check(m.houses.map(func(h): return h.id) == [1, 5, 4], "houses: coops (as built), then the barn; no well")
 	_check(m.houses[0].rows[0].look == "hen_brown" and m.houses[0].have == 2 and m.houses[0].cap == 6, "a house's last in shows, its places")
 	_check(m.houses[1].rows.is_empty() and m.houses[2].cap == 4, "an empty coop has no rows; the barn holds 4")
+	# SEN-C-795: a house's places are what its own level holds (a Lv1 coop 6, a Lv2 one 10).
+	var lv2 := _building(7, "coop", ["hen_white"])
+	lv2.level = 2
+	var levels: Dictionary = Page.model_of(ParcelFarm.rules(), {}, [_building(6, "coop", []), lv2], true)
+	_check(levels.houses.map(func(h): return h.cap) == [6, 10], "places by the house's level: Lv1 6, Lv2 10 (%s)" % [levels.houses.map(func(h): return h.cap)])
 	var away: Dictionary = Page.model_of(_rules(), {"coop": ["hen_white"]}, [_building(1, "coop", [])], false)
 	_check(away.away and away.houses.is_empty() and away.bag.size() == 1, "away: the bag, no houses")
 

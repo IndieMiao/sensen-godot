@@ -9,8 +9,8 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONTENT_DIR } from '../../src/domain/content.js';
 import { applyFarmCommands, bagAnimalsOf, emptyFarm, ownedAnimals, parseFarmCommands, rebaseFarm, withEconomy, type ParcelFarmState } from '../../src/parcels/farm.js';
-import { PLOT_FIELDS, farmFor, saveFor } from '../../src/parcels/plots.js';
-import { houseCap, loadParcelRules } from '../../src/parcels/rules.js';
+import { PLOT_FIELDS, addPlot, farmFor, saveFor, type FarmSave } from '../../src/parcels/plots.js';
+import { animalQuota, houseCapacity, loadParcelRules } from '../../src/parcels/rules.js';
 
 const rules = loadParcelRules(DEFAULT_CONTENT_DIR);
 const T0 = 1795406400000;
@@ -59,7 +59,8 @@ describe('SEN-C-816 bag_animals in the save', () => {
     const flat = { ...withEconomy(emptyFarm()), bag_animals: { coop: ['hen_brown'] } };
     const save = saveFor(null, 'p-1', flat);
     expect((save as unknown as Record<string, unknown>).bag_animals).toEqual({ coop: ['hen_brown'] });
-    expect(farmFor(save, 'p-2').bag_animals).toEqual({ coop: ['hen_brown'] });
+    const two = (addPlot(save, 'p-1', 'p-2') as { save: FarmSave }).save;
+    expect(farmFor(two, 'p-2').bag_animals).toEqual({ coop: ['hen_brown'] });
   });
 
   it('a dataset change takes the houses down, their animals into the bag', () => {
@@ -87,7 +88,15 @@ describe('SEN-C-816 bag_animals in the save', () => {
     }
   });
 
-  it('a house holds buy.max, the kind\'s quota', () => {
-    expect(['coop', 'barn', 'sheep_pen'].map(t => houseCap(rules.buildings[t].livestock!))).toEqual([6, 4, 8]);
+  it('the kind\'s quota is buy.max (what a Lv3 house holds); a Lv1 house holds livestock.capacity (SEN-C-795)', () => {
+    expect(['coop', 'barn', 'sheep_pen'].map(t => animalQuota(rules.buildings[t].livestock!))).toEqual([14, 8, 16]);
+    expect(['coop', 'barn', 'sheep_pen'].map(t => houseCapacity(rules.buildings[t].livestock!, 1))).toEqual([6, 4, 8]);
+  });
+
+  it('the quota counts the animals on the player\'s other parcels (other_animals, filled by plots.ts farmFor, never saved)', () => {
+    const s = withEconomy({ ...emptyFarm(), bag_animals: { coop: ['hen_brown'] }, other_animals: { coop: 5, barn: 0, sheep_pen: 1.5, Bad: 2 } } as unknown as ParcelFarmState);
+    expect(s.other_animals).toEqual({ coop: 5 });
+    expect(ownedAnimals(s, 'coop')).toBe(6);
+    expect(withEconomy({ ...emptyFarm(), other_animals: { barn: -1 } } as unknown as ParcelFarmState)).not.toHaveProperty('other_animals');
   });
 });

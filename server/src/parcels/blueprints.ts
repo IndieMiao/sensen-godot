@@ -9,7 +9,7 @@
  * - 拆掉（所有者 SEN-Q-1245 细则 8）：退“把它盖回来要的金币和材料”× economy.demolish.refund（1/5），四舍五入；拆掉以后这块地上少一座，
  *   所以就是这块地上同种第 n 座的价（n = 拆之前的座数）。拆哪座都退一样。“原价”的口径在 SEN-Q-1254 待批，这里按推荐 A。
  */
-import type { ParcelRules } from './rules.js';
+import { houseLevelOf, upgradesCost, type ParcelRules } from './rules.js';
 
 /** 一座建筑的价钱：金币和材料（物品编号 → 个数，没有的不写）。 */
 export interface BuildingPrice { coins: number; materials: Record<string, number> }
@@ -43,16 +43,44 @@ export function buildingPrice(rules: ParcelRules, type: string, standing: number
   return { coins: roundHalfUp((b.coins ?? 0) * k), materials };
 }
 
-/** 拆掉一座 type（拆之前这块地上有 standing 座）退多少：再盖回来的价 × refund，四舍五入。没有 demolish 规则时什么都不退。 */
-export function demolishRefund(rules: ParcelRules, type: string, standing: number): BuildingPrice {
+/**
+ * 拆掉一座 type（拆之前这块地上有 standing 座）退多少：再盖回来的价 × refund，四舍五入。没有 demolish 规则时什么都不退。
+ * SEN-C-795（SEN-Q-1254 A 拍板 3 ②）：养殖建筑升过级的（level，没有按 1），升级花的也退：按这座的等级照 R17 表合计 × refund，四舍五入，
+ * 加在建筑那份上（三级鸡舍：(2,400 + 9,000) / 5 = 2,280 金、木 18、石 12）。
+ */
+export function demolishRefund(rules: ParcelRules, type: string, standing: number, level = 1): BuildingPrice {
   const refund = rules.economy.demolish?.refund ?? 0;
   const back = buildingPrice(rules, type, Math.max(0, standing - 1));
-  const materials: Record<string, number> = {};
-  for (const [item, n] of Object.entries(back.materials)) {
+  const out: BuildingPrice = { coins: roundHalfUp(back.coins * refund), materials: {} };
+  const add = (p: BuildingPrice) => {
+    for (const [item, n] of Object.entries(p.materials)) {
+      const v = roundHalfUp(n * refund);
+      if (v > 0) out.materials[item] = (out.materials[item] ?? 0) + v;
+    }
+  };
+  add(back);
+  const up = upgradeRefund(rules, type, level);
+  out.coins += up.coins;
+  for (const [item, v] of Object.entries(up.materials)) out.materials[item] = (out.materials[item] ?? 0) + v;
+  return out;
+}
+
+/**
+ * SEN-C-795（SEN-Q-1254 A ②）：拆掉（或放弃新地时按拆掉算）一座 level 级的养殖建筑，升级部分退多少：R17 表里这座升过的各级合计
+ * × economy.demolish.refund，四舍五入；一级、不是养殖建筑或没有 demolish 规则时什么都不退。
+ */
+export function upgradeRefund(rules: ParcelRules, type: string, level: number): BuildingPrice {
+  const refund = rules.economy.demolish?.refund ?? 0;
+  const l = rules.buildings[type]?.livestock;
+  const out: BuildingPrice = { coins: 0, materials: {} };
+  if (!l || level <= 1) return out;
+  const up = upgradesCost(l, houseLevelOf(l, { level }));
+  out.coins = roundHalfUp(up.coins * refund);
+  for (const [item, n] of Object.entries(up.materials)) {
     const v = roundHalfUp(n * refund);
-    if (v > 0) materials[item] = v;
+    if (v > 0) out.materials[item] = v;
   }
-  return { coins: roundHalfUp(back.coins * refund), materials };
+  return out;
 }
 
 /** 这块地上 count 座 type 一共花了多少（第 1 到第 count 座的价钱合计）：换数据集时原样退回，重新盖正好够（farm.ts rebaseFarm）。 */

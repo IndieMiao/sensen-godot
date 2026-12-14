@@ -26,6 +26,8 @@ extends VBoxContainer
 ## The page shows `model` (model_of builds it from the rules and the save); it works out nothing of its own beyond the
 ## rings and reasons, which the server checks again (C-784 §8).
 
+const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
+
 signal place_requested(kind: String, building: int)
 signal stow_requested(building: int)
 
@@ -125,7 +127,7 @@ func _init(model_ := {}, pictures_ := Callable(), house_pictures_ := Callable())
 ## What the page shows for a save (pure; tests read it): {away, bag: [{kind, name, look, n, fresh}], houses: [{id, type,
 ## name, have, cap, rows: [{kind, name, look, n}]}]}. `bag_animals` is the save's (type -> looks, the first goes out
 ## first), `buildings` this parcel's, `own` whether the player stands on their own farm, `fresh` the kinds new since the
-## bag was last opened (kind -> true). A house's places are its rule's (livestock.buy.max, else what it was built with).
+## bag was last opened (kind -> true). A house's places are what its own level holds (SEN-C-795, ParcelFarm.house_capacity).
 static func model_of(rules: Dictionary, bag_animals: Dictionary, buildings: Array, own: bool, fresh := {}) -> Dictionary:
 	var bag := []
 	var houses := []
@@ -143,7 +145,7 @@ static func model_of(rules: Dictionary, bag_animals: Dictionary, buildings: Arra
 				var rows := []
 				if not herd.is_empty(): rows.append({"kind": k.type, "name": k.name, "look": str(herd.back()), "n": herd.size()})
 				houses.append({"id": int(b.get("id", 0)), "type": k.type, "name": k.house, "have": herd.size(),
-					"cap": house_cap(rule, herd.size()), "rows": rows})
+					"cap": ParcelFarm.house_capacity(rule, ParcelFarm.house_level(rule, b)), "rows": rows})
 	return {"away": not own, "bag": bag, "houses": houses}
 
 ## The bag's counts as the seen record keeps them (BagSeen): the items, and each animal kind as `animal:<type>`.
@@ -190,10 +192,6 @@ static func holder(page: Control, height: float) -> ScrollContainer:
 	page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(page)
 	return scroll
-
-## How many a house of `rule` holds (livestock.buy.max; a rule that sells none: the herd it has).
-static func house_cap(rule: Dictionary, have: int) -> int:
-	return int(rule.get("buy", {}).get("max", maxi(have, (rule.get("animals", []) as Array).size())))
 
 ## Why `house` cannot take an animal of `kind` (C-784 §4's order after the parcel checks): "" it can, "-" it is another
 ## kind's house (faded, nothing written), `Full`.

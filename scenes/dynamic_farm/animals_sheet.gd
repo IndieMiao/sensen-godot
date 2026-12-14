@@ -124,7 +124,7 @@ static func model(rules: Dictionary, farm_: Dictionary, translate := false) -> A
 				break
 		var looks: Array = rule.animals if not (rule.animals as Array).is_empty() else rule.get("buy", {}).get("animals", [type])
 		var entry := {"type": type, "name": say(str(row.name), translate), "en": str(row.name), "house": house, "building": int(b.get("id", 0)), "animal": str(looks[0]),
-			"built": not b.is_empty(), "count": 0, "max": int(rule.get("buy", {}).get("max", looks.size())), "tiles": [], "reason": ""}
+			"built": not b.is_empty(), "count": 0, "max": ParcelFarm.animal_quota(rule), "tiles": [], "reason": ""}
 		var refusal := ParcelFarm.buy_animal_refusal(rules, farm_, b)
 		if not b.is_empty():
 			var herd: Array = b.get("animals", [])

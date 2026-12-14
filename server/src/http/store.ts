@@ -111,6 +111,10 @@ export interface Store extends RealtimePersistence {
   /** 账号头像图（C-322）：每个账号只留一张，新的覆盖旧的；删号随账号一起删。账号不存在时抛 Error('NO_ACCOUNT')。 */
   putUserAvatar(userId: string, avatar: UserAvatar): Promise<void>;
   userAvatar(userId: string): Promise<UserAvatar | null>;
+  /** SEN-C-824：这些玩家所属账号的头像指纹（sha256）；游客、没有头像的不在结果里。给组队语音的队员头像用。 */
+  playerAvatarShas(playerIds: string[]): Promise<Map<string, string>>;
+  /** SEN-C-824：这个玩家所属账号的头像；游客或没有为 null。 */
+  playerAvatar(playerId: string): Promise<UserAvatar | null>;
 
   farmByOwner(ownerId: string): Promise<FarmRow | null>;
   createFarm(args: {

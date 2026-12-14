@@ -57,6 +57,9 @@ const DEMOLISH_FADE_MS := 220.0
 ## with changes not saved says so once it is back (LOCK-23 draft, PM finalises it on SEN-C-45).
 const SAVE_WAIT_MS := 10000
 const NOT_SAVED := "Changes not saved"
+## SEN-C-795: a building upgraded (`Coop is now Lv2`), and an upgrade that failed for another reason than the save; copy for PM (C-45).
+const UPGRADED := "%s is now Lv%d"
+const UPGRADE_FAILED := "Couldn't upgrade. Try again."
 ## The rolled blueprint on the placing chip (LOCK-06, unchanged by C-302).
 const BLUEPRINT_ICON := preload("res://assets/ui/v3/hero/hero_blueprints.png")
 ## The main farm's pop and dust (a Homestead look swapped in), reused for a building just built (C-114).
@@ -771,6 +774,48 @@ func book_entries() -> Array:
 	if _farming == null or _farming.farm.is_empty(): return []
 	return Book.entries_for(ParcelFarm.rules(), _farming.farm, _farming.item_name, _farming.item_icon, core_cells())
 
+## SEN-C-795: the Blueprints page's upgrade cards for the save the farm holds (Book.upgrade_entries_for).
+func upgrade_entries() -> Array:
+	if _farming == null or _farming.farm.is_empty(): return []
+	return Book.upgrade_entries_for(ParcelFarm.rules(), _farming.farm, _farming.item_name, _farming.item_icon)
+
+## SEN-C-795 (SEN-C-771 v2 §8 entry 甲): an upgrade card's Upgrade: the bag fades and the arrange mode opens to pick which `type`
+## building on this parcel goes to `level`, only those that can having markers (one alone: its card at once). Null when it cannot.
+func upgrade_from_book(type: String, level: int) -> Control:
+	if _farming == null: return null
+	var ids := Arrange.pickable(ParcelFarm.rules(), _farming.farm, type, level)
+	if ids.is_empty(): return null
+	var mode := begin_arrange()
+	if mode == null: return null
+	_arrange.pick(level, ids)
+	return mode
+
+## SEN-C-795: Upgrade on the picked building's card: upgrade_building through ParcelFarming's save. Done: `Coop is now Lv2`
+## and the mode ends. Refused because the save moved on: the card redraws from the save answered (its grey key and tiles say
+## it), no toast; anything else `Couldn't upgrade. Try again.`, the card stays.
+func _on_upgrade_requested(id: int) -> void:
+	if _arrange == null or _sending or _farming.busy: return
+	var b: Dictionary = {}
+	for x: Dictionary in buildings_state():
+		if int(x.id) == id: b = x
+	if b.is_empty(): return
+	var name_ := str(Building.kind(str(b.type)).get("name", b.type))
+	_sending = true
+	var reply: Dictionary = await _farming.send({"type": "upgrade_building", "building": id})
+	_sending = false
+	if not is_inside_tree(): return
+	if reply.get("ok", false):
+		var now := b.duplicate()
+		for x: Dictionary in buildings_state():
+			if int(x.id) == id: now = x
+		_farming._toast.show_toast(UPGRADED % [name_, int(now.get("level", 1))], ToastLayer.Severity.SUCCESS)
+		end_arrange()
+		return
+	if not str(reply.get("code", "")) in ["NO_BUILDING", "NOT_UPGRADABLE", "BUILDING_MAX_LEVEL", "CONDITION_NOT_MET", "NOT_ENOUGH", "NOT_ENOUGH_COINS"]:
+		_farming._toast.show_toast(UPGRADE_FAILED, ToastLayer.Severity.REFUSED)
+	if _arrange != null: _arrange.refresh()
+	if _arrange != null and _arrange.selected != 0: _arrange.select(_arrange.selected)
+
 ## SEN-C-776: the parcel's core cells (its land's cap, ParcelLand), -1 before the parcel is read.
 func core_cells() -> int:
 	return int(_data.counts.core) if _data is Dictionary and _data.get("counts") is Dictionary else -1
@@ -804,9 +849,10 @@ static func _build_inputs(farm: Dictionary) -> Array:
 ## today's cards, Place starts that type's placement, Arrange the arrange mode; back from a Cancel its list is scrolled
 ## where it was.
 func blueprint_page() -> Control:
-	var page := Book.new(book_entries(), _thumb, not buildings_state().is_empty())
+	var page := Book.new(book_entries(), _thumb, not buildings_state().is_empty(), upgrade_entries())
 	page.place_requested.connect(place_from_book)
 	page.arrange_requested.connect(begin_arrange)
+	page.upgrade_requested.connect(upgrade_from_book)
 	page.scroll_to(_book_scroll)   # D5: back from Cancel where it was (applied as the list gets its height)
 	_book_scroll = 0
 	return page
@@ -1006,6 +1052,7 @@ func begin_arrange() -> Control:
 	_arrange.move_requested.connect(begin_move)
 	_arrange.save_requested.connect(save_layout)
 	_arrange.changed.connect(_show_layout)
+	_arrange.upgrade_requested.connect(_on_upgrade_requested)
 	_canvas.add_child(_arrange)
 	# SEN-C-800 (README §4): the connection lost ends the mode (its changes not saved).
 	var room = visits.get("online") if visits != null else null

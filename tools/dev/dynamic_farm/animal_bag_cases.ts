@@ -1,7 +1,7 @@
 /**
  * SEN-C-816: writes tests/dynamic_farm/fixtures/animal_bag_cases.json, the shared cases of animals in and out of the bag
- * (design SEN-C-784 v5, owner SEN-Q-1283 A, SEN-Q-1254 A): buy_animal into the bag (the quota counts the houses and the
- * bag), place_animal, stow_animal, a demolished house's animals into the bag (even one), and SEN-C-600's stored_animals
+ * (design SEN-C-784 v5, owner SEN-Q-1283 A, SEN-Q-1254 A): buy_animal into the bag (the quota, buy.max, counts the houses on
+ * every parcel and the bag), place_animal (a house holds what its level allows, SEN-C-795), stow_animal, a demolished house's animals into the bag (even one), and SEN-C-600's stored_animals
  * read into the bag, and farm Lv2's gift hen into the bag (a house is built empty; design SEN-C-784 §3, SEN-C-771 rule 5).
  * Every `expect` is the server's (server/src/parcels/farm.ts on the shipped rules);
  * server/test/parcels/livestock_bag.test.ts and tests/dynamic_farm/test_bag_animals_page.gd (the client's
@@ -27,7 +27,7 @@ const barn = (id: number, animals: string[]) => ({ id, type: 'barn', model: 'cow
 const pen = (id: number, animals: string[]) => ({ id, type: 'sheep_pen', model: 'sheep_pen', x: 60, y: 20, width: 6, depth: 6, rotation: 0,
   built_at: T0 - MIN, animals });
 const well = (id: number) => ({ id, type: 'well', model: 'well', x: 5, y: 5, width: 2, depth: 2, rotation: 0, built_at: T0 - MIN });
-const hens = (n: number) => ['hen_white', 'hen_brown', 'hen_white', 'hen_brown', 'hen_white', 'hen_brown'].slice(0, n);
+const hens = (n: number) => Array.from({ length: n }, (_, i) => i % 2 ? 'hen_brown' : 'hen_white');
 const egg = (id: number, building: number, animal: number, readyIn: number): DropState =>
   ({ id, item: 'egg', amount: 1, building, animal, spot: id % 10, ready_at: T0 + readyIn });
 
@@ -51,10 +51,15 @@ const cases: { name: string; farm: ParcelFarmState; commands: FarmCommand[] }[] 
     farm: farm([coop(1, hens(1))], { bag: { crop_carrot: 5 }, coins: 60 }), commands: [buy(1)] },
   { name: 'the price counts the bag too: 2 in the coop and 1 in the bag buy the 4th (100 coins)',
     farm: farm([coop(1, hens(2))], { bag: { crop_carrot: 5 }, coins: 100, bag_animals: { coop: ['hen_brown'] } }), commands: [buy(1)] },
-  { name: 'the quota counts the bag: 3 in the coop and 3 in the bag, ANIMAL_LIMIT',
-    farm: farm([coop(1, hens(3))], { bag: { crop_carrot: 50 }, coins: 5000, bag_animals: { coop: hens(3) } }), commands: [buy(1)] },
+  { name: 'the quota (buy.max) counts the bag: 6 in the coop and 8 in the bag, ANIMAL_LIMIT',
+    farm: farm([coop(1, hens(6))], { bag: { crop_carrot: 50 }, coins: 5000, bag_animals: { coop: hens(8) } }), commands: [buy(1)] },
   { name: 'the quota counts every coop of the parcel',
-    farm: farm([coop(1, hens(4)), coop(2, hens(2))], { bag: { crop_carrot: 50 }, coins: 5000 }), commands: [buy(2)] },
+    farm: farm([coop(1, hens(6)), coop(2, hens(6))], { bag: { crop_carrot: 50 }, coins: 5000, bag_animals: { coop: hens(2) } }), commands: [buy(2)] },
+  { name: 'the quota counts the player\'s other parcels (other_animals, filled by the server)',
+    farm: farm([coop(1, hens(4))], { bag: { crop_carrot: 50 }, coins: 5000, bag_animals: { coop: hens(2) }, other_animals: { coop: 8 } }),
+    commands: [buy(1)] },
+  { name: 'one short of the quota with other parcels: the 14th hen at its price',
+    farm: farm([coop(1, hens(4))], { bag: { crop_carrot: 50 }, coins: 5000, other_animals: { coop: 9, barn: 2 } }), commands: [buy(1)] },
   { name: 'a barn\'s first cow, bought into the bag, then placed',
     farm: farm([barn(2, [])], { coins: 200 }), commands: [buy(2), place(2)] },
   { name: 'placed: the first in the bag goes in, after the coop\'s hens',

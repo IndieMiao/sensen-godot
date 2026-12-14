@@ -6,7 +6,7 @@ extends SceneTree
 ## SEN-C-793 (R29, R31): the land's rectangles (ParcelLand.zone, the server's landZone: the same cases as
 ## buildings_land.test.ts), tilling and building refused outside them (ParcelSpace OUTSIDE_LAND, FarmBuilding), and the
 ## parcel card's "up to N tiles" (DynamicFarmMap.land_line) as the server's cap. test_server_geometry.gd holds zone_of to the
-## server's rectangles on the real parcels.
+## server's rectangles on the real parcels. SEN-C-779: a bought parcel's land is one base of its cells.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_land.gd
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Land = preload("res://modules/dynamic_farm/parcel_land.gd")
@@ -144,6 +144,16 @@ func _zone() -> void:
 	for i in range(1, all.size()):
 		for j in i:
 			_check(not (all[i] as Rect2i).intersects(all[j]), "step rectangles do not overlap (%d, %d)" % [i, j])
+	# SEN-C-779: a bought second or third parcel is open whole: one base holding its cells (buildings_land.test.ts).
+	var data := {"ok": true, "cells": [], "grid_size": Vector2i(40, 40), "spawn": Vector2i(15, 15), "counts": {"core": 1600}}
+	for cell: Vector2i in _open(Vector2i(40, 40)): data.cells.append({"x": cell.x, "y": cell.y, "zone": "core"})
+	var bought := Land.zone_of(land, data, {}, {"bought": {"nth": 1, "cells": 260}})
+	var area := 0
+	for r: Rect2i in bought: area += r.get_area()
+	_check(bought.size() == 1 and area >= 260 and area < 280 and bought == Land.zone(Vector2i(40, 40), _open(Vector2i(40, 40)), Vector2i(15, 15), [260], 6),
+		"a bought parcel: one base of its cells, no steps (%s)" % [bought])
+	_check(Land.zone_of(land, data, {}, {}).size() == 1 and (Land.zone_of(land, data, {}, {})[0] as Rect2i).get_area() < 260,
+		"the first parcel with no steps: the start only")
 
 func _outside_land() -> void:
 	var data := {"ok": true, "by_cell": {}, "spawn": Vector2i(9, 9), "capabilities": {"core": {"till": true}, "extension": {"till": false}}}
@@ -156,6 +166,12 @@ func _outside_land() -> void:
 	_check(Building.reason(data, Vector2i(1, 1), Vector2i(2, 2), 0, {}, {}, {}) in ["", Building.PATH] \
 		and Building.reason(data, Vector2i(2, 2), Vector2i(2, 2), 0, {}, {}, {}) == Building.OUTSIDE_LAND,
 		"building: the footprint inside the land, not reaching out of it")
+	# The server's refusals' toasts: the first parcel points to Scott's; a bought one never grows (SEN-C-779, PM C-779#162).
+	var Farming: GDScript = load("res://scenes/dynamic_farm/parcel_farming.gd")
+	var bought := {"bought": {"nth": 1, "cells": 200}}
+	_check(Farming.land_toast("NO_LAND", {}) == "Land full · Expand at Scott's" and Farming.land_toast("OUTSIDE_LAND", {}) == "Outside land · Expand at Scott's"
+		and Farming.land_toast("NO_LAND", bought) == "Land full" and Farming.land_toast("OUTSIDE_LAND", bought) == "Outside land",
+		"land toasts: Scott's on the first parcel only")
 
 func _card_line() -> void:
 	var Map: GDScript = load("res://scenes/dynamic_farm/dynamic_farm_map.gd")

@@ -27,6 +27,8 @@ extends Node
 ##   (ParcelFriends.agree_to_chat), then once more; agreed later anywhere, the voice room is joined again (SEN-C-642).
 ## - An invitation shows as the invite card over the newest host still visible (push_host: the scenes at y 140, or 188
 ##   while in a team; the full-screen pages at 88), one at a time, gone at its end (2B, 2F).
+## - The faces show each player's own avatar picture (pictures, ParcelTeamPictures, SEN-C-824): the team's and an
+##   invitation's members carry its sha256; this player's own is this phone's photo (AvatarPhoto).
 ## Every text is a proposal for PM's final copy (SEN-C-45).
 
 signal changed
@@ -37,6 +39,7 @@ signal card_changed
 
 const NODE_NAME := "VoiceTeam"
 const Api := preload("res://modules/dynamic_farm/parcel_voice_team_api.gd")
+const Pictures := preload("res://modules/dynamic_farm/parcel_team_pictures.gd")
 const AgeGate := preload("res://modules/dynamic_farm/age_gate.gd")
 ## One account's Mutes (SEN-C-642): %s is the account's own key (sha256 of its user id, 16 hex).
 const MUTES := "user://dynamic_farm_voice_mutes_%s.json"
@@ -77,7 +80,7 @@ var mutes_path := MUTES
 
 ## The server has the voice team (its DF_VOICE): null until a read came back, then true / false.
 var available: Variant = null
-## The team as last told ({} none): {id, leader, members: [{handle, name}], max}.
+## The team as last told ({} none): {id, leader, members: [{handle, name, avatar}], max} (avatar: the picture's sha256).
 var team := {}
 ## Invitations to this player still open: [{team, from, name, members, expires}] (expires: the server's unix ms).
 var invites: Array = []
@@ -89,6 +92,10 @@ var server_age: Variant = null
 var paused := false
 ## This phone's own Mute: handle → true.
 var mutes := {}
+## SEN-C-824: the members' avatar pictures (texture(handle, sha), of(member); `arrived` when one comes).
+var pictures: RefCounted = _make_pictures()
+## Tests: this phone's own photo (func() -> Texture2D); AvatarPhoto's otherwise.
+var own_picture := Callable()
 
 var _pending := {}          # handle (or "" for the team's own keys) → the action on its way
 var _invited := {}          # handle → clock ms the invitation's icon waits till
@@ -117,8 +124,23 @@ static func service() -> Node:
 	host.add_child(s)
 	return s
 
+func _make_pictures() -> RefCounted:
+	var p: RefCounted = Pictures.new()
+	p.fetch = func(handle: String) -> Dictionary:
+		var a := _api()
+		return await a.picture(handle) if a != null else {"ok": false, "code": "NETWORK"}
+	p.self_handle = self_handle
+	p.clock = func() -> int: return int(clock.call())
+	p.own = func() -> Texture2D:
+		if own_picture.is_valid(): return own_picture.call()
+		var photo := AvatarPhoto.service()
+		return photo.texture if photo != null else null
+	return p
+
 func _ready() -> void:
 	if net == null: net = get_node_or_null("/root/Net")
+	var photo := AvatarPhoto.service() if not own_picture.is_valid() else null
+	if photo != null: photo.changed.connect(func(_t): pictures.arrived.emit(self_handle()))
 	if friends == null: friends = load("res://modules/dynamic_farm/parcel_friends.gd").service()
 	if voice == null: voice = get_node_or_null("/root/Voice")
 	if friends != null:
@@ -203,6 +225,7 @@ func _reset() -> void:
 	_invited.clear()
 	_actions += 1
 	_net_api = null
+	pictures.clear()
 	close_card()
 	changed.emit()
 	if _seen != "": refresh()

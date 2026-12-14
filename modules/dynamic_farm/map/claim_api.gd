@@ -19,7 +19,11 @@ func mine() -> Dictionary:
 	var parcel = r.json.get("parcel")
 	# C-751: the map hands this save to the spaces; a wiped one (a new generation) clears the parcel's guide marks first.
 	if parcel is Dictionary and parcel.get("parcel_id") is String: ParcelGeneration.seen(parcel.get("farm"), parcel.parcel_id)
-	return {"ok": true, "status": r.status, "code": "", "parcel": parcel if parcel is Dictionary else {}}
+	# SEN-C-779: every parcel of the player (the first, then the bought ones), each {parcel_id, center, nth, cells?, line?}.
+	var plots: Array = []
+	for row in r.json.get("plots", []) if r.json.get("plots") is Array else []:
+		if row is Dictionary and Contract.valid_id(row.get("parcel_id")) and (row.get("nth") is int or row.get("nth") is float): plots.append(row)
+	return {"ok": true, "status": r.status, "code": "", "parcel": parcel if parcel is Dictionary else {}, "plots": plots}
 
 ## ids → {parcel_id: {owner: "mine"|"other"|"none", nickname}}; ids outside the contract are dropped.
 func owners(ids: Array) -> Dictionary:
@@ -75,6 +79,21 @@ static func parse_zone(raw: Variant) -> Dictionary:
 		set[id] = true
 	return {"id": str(raw.get("id", "")), "name": str(raw.get("name", "")), "boundary": ring, "center": raw.center,
 		"zoom": float(zoom), "parcel_ids": set}
+
+## SEN-C-779: what buying this parcel as the next one would take ({offer: {nth, min_level, cells, coins, items, lines}, level})
+## or why it cannot be bought (code: PLOT_LIMIT, PARCEL_TAKEN, IN_STARTER_ZONE, PARCEL_TOO_SMALL, …).
+func plot_offer(parcel_id: String) -> Dictionary:
+	var r := await _call("GET", "/parcels/mine/plots/offer?dataset_version=%s&parcel_id=%s" % [dataset.uri_encode(), parcel_id.uri_encode()])
+	if r.ok and not r.json.get("offer") is Dictionary: return {"ok": false, "status": r.status, "code": "SCHEMA", "json": {}}
+	return r
+
+## SEN-C-779: buys the parcel as the next one with the line the player picked; {ok, parcel, plots} or the refusal's code.
+func buy_plot(parcel_id: String, center: Array, line: String) -> Dictionary:
+	return await _call("POST", "/parcels/mine/plots", {"dataset_version": dataset, "parcel_id": parcel_id, "center": center, "line": line})
+
+## SEN-C-779: gives up a bought parcel ({ok, refund, plots}); the first parcel answers 403 HOME_PLOT.
+func abandon_plot(parcel_id: String) -> Dictionary:
+	return await _call("POST", "/parcels/mine/plots/abandon", {"parcel_id": parcel_id})
 
 ## Internal test builds only; the release server answers 403 RESELECT_DISABLED.
 func abandon() -> Dictionary:

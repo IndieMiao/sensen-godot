@@ -237,12 +237,13 @@ describe('parcel economy (C-58)', () => {
     // C-231: the five new crops at P0's prices, wheat newly set (SEN-C-223 §2, SEN-Q-342); C-232: the seven Aquatic Park fish
     // at their P0 prices (SEN-C-223 §6.1, SEN-Q-342); C-310: seven more at P0's (SEN-C-306 §5.1, SEN-Q-468).
     // C-309: the four 0.4.8 crops at P0's prices (SEN-C-306 §4.1, SEN-Q-468).
-    // SEN-C-775: the batch-2 crops and the fruit are in farm2.test.ts.
+    // SEN-C-775: the batch-2 crops and the fruit are in farm2.test.ts. SEN-C-779: the lines' crab (20) and raisins (146) in new_plots.test.ts.
     expect(rules.economy.sell_prices).toMatchObject({ crop_carrot: 12, crop_wheat: 3, crop_potato: 6, crop_cabbage: 13, crop_corn: 5, crop_pumpkin: 22,
       crop_pineapple: 25, crop_sweet_potato: 10, crop_strawberry: 8, crop_melon: 27,
       wood: 2, wild_herb: 1, stone: 2, egg: 20, milk: 45, wool: 30,
       fish_crucian: 3, fish_carp: 4, fish_mullet: 4, fish_perch: 7, fish_bass: 7, fish_mackerel: 8, fish_seabass: 14,
-      fish_trout: 8, fish_arctic_char: 9, fish_koi: 13, fish_catfish: 14, fish_sturgeon: 28, fish_eel: 30, fish_salmon: 32 });
+      fish_trout: 8, fish_arctic_char: 9, fish_koi: 13, fish_catfish: 14, fish_sturgeon: 28, fish_eel: 30, fish_salmon: 32,
+      crab: 20, raisins: 146 });
     expect(rules.economy.gather.respawn_seconds).toBe(24 * 3600);
     expect(Object.fromEntries(Object.entries(rules.economy.gather.sources).map(([k, v]) => [k, [v.item, v.amount]])))
       .toEqual({ tree: ['wood', 2], flower: ['wild_herb', 1], rock: ['stone', 1] });
@@ -384,7 +385,8 @@ describe('parcel economy (C-58)', () => {
   it('gather: within one respawn window no more objects of a kind than the recipe can place (made-up ids gain nothing more)', () => {
     const cap = rules.economy.gather.sources.rock.max_objects;
     const rocks = Array.from({ length: cap }, (_, i) => ({ type: 'gather', object: obj('wild_pz_rock_08', `${i},40`) }) as FarmCommand);
-    let s = welcomed();
+    // Mining already at its cap, so no level gift (SEN-C-797) adds Stone to what is counted here.
+    let s: ParcelFarmState = { ...welcomed(), skills: { xp: { mining: 1_000_000 }, firsts: [] } };
     for (let i = 0; i < rocks.length; i += MAX_BATCH) s = runAt(s, rocks.slice(i, i + MAX_BATCH));
     expect(s.bag.stone).toBe(cap);
     expect(tryAt(s, [{ type: 'gather', object: obj('wild_pz_rock_13', '200,40') }])).toEqual({ ok: false, index: 0, code: 'TOO_MANY_OBJECTS', detail: { max: cap } });
@@ -888,8 +890,8 @@ describe('coop, feeding and drops (C-154)', () => {
     // SEN-C-600（SEN-C-592#3）：新建的只带 1 只，最多买到 6 只。SEN-C-775（R15、R16，C-748 最终版第 7 节）：30 分钟一个蛋，
     // 新手前 48 小时 2 分钟；饲料槽 10 小时（每只 20 份，6 只 120 份）；鸡农场 2 级、养殖 1 级开。
     expect(livestock).toMatchObject({ animals: ['hen_white'], open: { level: 2, ranching: 1 }, feed: 'crop_carrot', product: 'egg', amount: 1,
-      produce_seconds: 1800, newbie: { hours: 48, produce_seconds: 120 }, trough_hours: 10, max_ground: 120,
-      buy: { max: 6, animals: ['hen_brown', 'hen_white'] } });
+      produce_seconds: 1800, newbie: { hours: 48, produce_seconds: 120 }, trough_hours: 10, max_ground: 280, capacity: 6,
+      buy: { max: 14, animals: ['hen_brown', 'hen_white'] } }); // SEN-C-795: 6 a Lv1 coop, 14 a Lv3 one
     expect(livestock!.spots.length).toBeGreaterThanOrEqual(1);
     expect(rules.energy.costs.feed).toBe(1);
     expect(rules.economy.sell_prices.egg).toBe(20);
@@ -1112,8 +1114,8 @@ describe('barn, milk and its blueprint (C-181, SEN-C-776)', () => {
     expect(barn).toEqual({ model: 'cow_barn', blueprint: 'blueprint_barn', width: 11, depth: 6, cutouts: [[0, 0, 2, 2]], coins: 600, materials: { wood: 20, stone: 10 } });
     // SEN-C-775（R15、R16，C-748 最终版第 7 节）：建筑 3 级开、奶牛 4 级加养殖 3 级；2 小时一份奶；饲料槽 10 小时（每头 5 份）。
     expect(livestock).toMatchObject({ animals: [], open: { level: 4, ranching: 3 }, feed: 'crop_corn', feed_amount: 5, product: 'milk', amount: 1,
-      produce_seconds: 7200, trough_hours: 10, max_ground: 20, buy: { max: 4, animals: ['cow'], first: { coins: 200, feed: 0 } } });
-    expect(livestock!.buy!.prices.map(p => p.ranching)).toEqual([5, 5, 5]);
+      produce_seconds: 7200, trough_hours: 10, max_ground: 40, capacity: 4, buy: { max: 8, animals: ['cow'], first: { coins: 200, feed: 0 } } });
+    expect(livestock!.buy!.prices.map(p => p.ranching)).toEqual([5, 5, 5, 12, 12, 15, 15]); // SEN-C-795: cows 5–8 for a Lv2–3 barn
     expect(rules.economy.blueprints.barn).toEqual({ min_level: 3 });
     expect(rules.economy.sell_prices.milk).toBe(45);
     // The coop's blueprint comes from the start (R25); its hens still eat one carrot.
@@ -1332,9 +1334,9 @@ describe('sheep pen, wool and its unlock (C-182, SEN-C-776)', () => {
     // SEN-C-180's 6×6 fold (owner SEN-C-180#99), no cutout; SEN-C-776: no limit, 1,200 coins the first.
     expect(pen).toEqual({ model: 'sheep_pen', blueprint: 'blueprint_sheep_pen', width: 6, depth: 6, coins: 1200, materials: { wood: 15, stone: 15 } });
     // SEN-C-775（R15、R16，C-748 最终版第 7 节）：绵羊 6 级加养殖 6 级；野草药 4 份；4 小时一份毛；饲料槽 10 小时（每只 2 份）。
-    expect(livestock).toMatchObject({ animals: [], open: { level: 6, ranching: 6 }, buy: { max: 8, animals: ['sheep'], first: { coins: 100, feed: 0 } },
-      feed: 'wild_herb', feed_amount: 4, product: 'wool', amount: 1, produce_seconds: 14_400, trough_hours: 10, max_ground: 16 });
-    expect(livestock!.buy!.prices.every(p => p.ranching === 8)).toBe(true);
+    expect(livestock).toMatchObject({ animals: [], open: { level: 6, ranching: 6 }, buy: { max: 16, animals: ['sheep'], first: { coins: 100, feed: 0 } }, capacity: 8,
+      feed: 'wild_herb', feed_amount: 4, product: 'wool', amount: 1, produce_seconds: 14_400, trough_hours: 10, max_ground: 32 });
+    expect(livestock!.buy!.prices.slice(0, 7).every(p => p.ranching === 8)).toBe(true); // SEN-C-795: sheep 9–16 for a Lv2–3 pen at 14, 15
     expect(rules.economy.blueprints.sheep_pen).toEqual({ min_level: 5 });
     expect(rules.economy.sell_prices.wool).toBe(30);
     expect(rules.energy.costs.feed).toBe(1);

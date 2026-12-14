@@ -395,6 +395,21 @@ export class PgStore implements Store {
     const row = r.rows[0];
     return { png: row.png as Buffer, sha256: row.sha256 as string, updated_at: Number(row.updated_at) };
   }
+  async playerAvatarShas(playerIds: string[]) {
+    const out = new Map<string, string>();
+    if (!playerIds.length) return out;
+    const r = await this.d.pool.query(
+      'SELECT p.id, a.sha256 FROM players p JOIN user_avatars a ON a.user_id = p.user_id WHERE p.id = ANY($1::uuid[])', [playerIds]);
+    for (const row of r.rows) out.set(row.id as string, row.sha256 as string);
+    return out;
+  }
+  async playerAvatar(playerId: string) {
+    const r = await this.d.pool.query(
+      'SELECT a.png, a.sha256, a.updated_at FROM players p JOIN user_avatars a ON a.user_id = p.user_id WHERE p.id = $1', [playerId]);
+    if (!r.rowCount) return null;
+    const row = r.rows[0];
+    return { png: row.png as Buffer, sha256: row.sha256 as string, updated_at: Number(row.updated_at) };
+  }
 
   async revokeToken(hash: string) {
     await this.d.pool.query(deleteTokensSql('token_hash = $1'), [hash]);

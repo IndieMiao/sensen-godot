@@ -200,7 +200,7 @@
    }
   },
   {
-   "name": "the quota counts the bag: 3 in the coop and 3 in the bag, ANIMAL_LIMIT",
+   "name": "the quota (buy.max) counts the bag: 6 in the coop and 8 in the bag, ANIMAL_LIMIT",
    "farm": {
     "v": 1,
     "buildings": [
@@ -217,7 +217,10 @@
       "animals": [
        "hen_white",
        "hen_brown",
-       "hen_white"
+       "hen_white",
+       "hen_brown",
+       "hen_white",
+       "hen_brown"
       ]
      }
     ],
@@ -257,7 +260,12 @@
      "coop": [
       "hen_white",
       "hen_brown",
-      "hen_white"
+      "hen_white",
+      "hen_brown",
+      "hen_white",
+      "hen_brown",
+      "hen_white",
+      "hen_brown"
      ]
     }
    },
@@ -274,7 +282,7 @@
     "code": "ANIMAL_LIMIT",
     "detail": {
      "building": 1,
-     "max": 6
+     "max": 14
     }
    }
   },
@@ -297,6 +305,8 @@
        "hen_white",
        "hen_brown",
        "hen_white",
+       "hen_brown",
+       "hen_white",
        "hen_brown"
       ]
      },
@@ -311,6 +321,10 @@
       "rotation": 1,
       "built_at": 1795406340000,
       "animals": [
+       "hen_white",
+       "hen_brown",
+       "hen_white",
+       "hen_brown",
        "hen_white",
        "hen_brown"
       ]
@@ -347,6 +361,12 @@
       "ranching": 4500
      },
      "firsts": []
+    },
+    "bag_animals": {
+     "coop": [
+      "hen_white",
+      "hen_brown"
+     ]
     }
    },
    "commands": [
@@ -362,7 +382,196 @@
     "code": "ANIMAL_LIMIT",
     "detail": {
      "building": 2,
-     "max": 6
+     "max": 14
+    }
+   }
+  },
+  {
+   "name": "the quota counts the player's other parcels (other_animals, filled by the server)",
+   "farm": {
+    "v": 1,
+    "buildings": [
+     {
+      "id": 1,
+      "type": "coop",
+      "model": "chicken_yard",
+      "x": 20,
+      "y": 30,
+      "width": 7,
+      "depth": 5,
+      "rotation": 1,
+      "built_at": 1795406340000,
+      "animals": [
+       "hen_white",
+       "hen_brown",
+       "hen_white",
+       "hen_brown"
+      ]
+     }
+    ],
+    "house": null,
+    "cleared": [],
+    "tilled": [],
+    "crops": {},
+    "bag": {
+     "crop_carrot": 50
+    },
+    "welcomed_at": 1794801600000,
+    "coins": 5000,
+    "sales": 3,
+    "gathered": {},
+    "blueprints_claimed": {
+     "coop": 1795402800000,
+     "barn": 1795402800000
+    },
+    "energy": {
+     "value": 200,
+     "at": 1795406400000,
+     "rested_on": null
+    },
+    "drops": [],
+    "drop_seq": 0,
+    "pail_water": 0,
+    "grants": {},
+    "level": 15,
+    "requests_done": 15,
+    "skills": {
+     "xp": {
+      "ranching": 4500
+     },
+     "firsts": []
+    },
+    "bag_animals": {
+     "coop": [
+      "hen_white",
+      "hen_brown"
+     ]
+    },
+    "other_animals": {
+     "coop": 8
+    }
+   },
+   "commands": [
+    {
+     "type": "buy_animal",
+     "building": 1
+    }
+   ],
+   "now": 1795406400000,
+   "expect": {
+    "ok": false,
+    "index": 0,
+    "code": "ANIMAL_LIMIT",
+    "detail": {
+     "building": 1,
+     "max": 14
+    }
+   }
+  },
+  {
+   "name": "one short of the quota with other parcels: the 14th hen at its price",
+   "farm": {
+    "v": 1,
+    "buildings": [
+     {
+      "id": 1,
+      "type": "coop",
+      "model": "chicken_yard",
+      "x": 20,
+      "y": 30,
+      "width": 7,
+      "depth": 5,
+      "rotation": 1,
+      "built_at": 1795406340000,
+      "animals": [
+       "hen_white",
+       "hen_brown",
+       "hen_white",
+       "hen_brown"
+      ]
+     }
+    ],
+    "house": null,
+    "cleared": [],
+    "tilled": [],
+    "crops": {},
+    "bag": {
+     "crop_carrot": 50
+    },
+    "welcomed_at": 1794801600000,
+    "coins": 5000,
+    "sales": 3,
+    "gathered": {},
+    "blueprints_claimed": {
+     "coop": 1795402800000,
+     "barn": 1795402800000
+    },
+    "energy": {
+     "value": 200,
+     "at": 1795406400000,
+     "rested_on": null
+    },
+    "drops": [],
+    "drop_seq": 0,
+    "pail_water": 0,
+    "grants": {},
+    "level": 15,
+    "requests_done": 15,
+    "skills": {
+     "xp": {
+      "ranching": 4500
+     },
+     "firsts": []
+    },
+    "other_animals": {
+     "coop": 9,
+     "barn": 2
+    }
+   },
+   "commands": [
+    {
+     "type": "buy_animal",
+     "building": 1
+    }
+   ],
+   "now": 1795406400000,
+   "expect": {
+    "ok": true,
+    "buildings": [
+     {
+      "id": 1,
+      "type": "coop",
+      "model": "chicken_yard",
+      "x": 20,
+      "y": 30,
+      "width": 7,
+      "depth": 5,
+      "rotation": 1,
+      "built_at": 1795406340000,
+      "animals": [
+       "hen_white",
+       "hen_brown",
+       "hen_white",
+       "hen_brown"
+      ]
+     }
+    ],
+    "drops": [],
+    "drop_seq": 0,
+    "bag": {
+     "crop_carrot": 45
+    },
+    "bag_animals": {
+     "coop": [
+      "hen_brown"
+     ]
+    },
+    "coins": 4735,
+    "skills": {
+     "xp": {
+      "ranching": 4500
+     },
+     "firsts": []
     }
    }
   },

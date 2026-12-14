@@ -129,16 +129,20 @@ func _rules() -> void:
 	# SEN-C-775 (R15): the coop brings its hen, the barn and the pen go down empty, their first animal bought (200, 100 coins).
 	_check(coop.animals == ["hen_white"] and barn.animals == [] and pen.animals == [] and barn.buy.first == {"coins": 200, "feed": 0}
 		and pen.buy.first == {"coins": 100, "feed": 0}, "a new coop brings one hen (SEN-C-600), a barn and a pen none (SEN-C-775)")
-	_check(coop.buy.max == 6 and barn.buy.max == 4 and pen.buy.max == 8, "most animals: 6 hens, 4 cows, 8 sheep (SEN-Q-957)")
-	_check(coop.buy.prices.map(func(p): return p.coins) == [60, 80, 100, 120, 140] and coop.buy.prices.all(func(p): return p.feed == 5)
-		and coop.buy.prices.map(func(p): return p.ranching) == [1, 1, 3, 3, 3], "hens 60–140 coins and 5 carrots each, from Ranching 1 / 3 (SEN-C-775)")
-	_check(barn.buy.prices.map(func(p): return p.coins) == [200, 300, 400] and barn.buy.prices.all(func(p): return p.feed == 10),
-		"cows 200–400 coins and 10 corn each")
-	_check(pen.buy.prices.map(func(p): return p.coins) == [100, 130, 160, 190, 220, 250, 280] and pen.buy.prices.all(func(p): return p.feed == 6),
-		"sheep 100–280 coins and 6 Wild Herb each")
+	# SEN-C-795: a Lv1 building holds the Q-957 numbers (`capacity`), a Lv3 one buy.max.
+	_check(coop.capacity == 6 and barn.capacity == 4 and pen.capacity == 8, "a Lv1 building holds 6 hens, 4 cows, 8 sheep (SEN-Q-957)")
+	_check(coop.buy.max == 14 and barn.buy.max == 8 and pen.buy.max == 16, "most animals (a Lv3 building): 14 hens, 8 cows, 16 sheep (SEN-C-795)")
+	_check(coop.buy.prices.map(func(p): return p.coins).slice(0, 5) == [60, 80, 100, 120, 140] and coop.buy.prices.all(func(p): return p.feed == 5)
+		and coop.buy.prices.map(func(p): return p.ranching).slice(0, 5) == [1, 1, 3, 3, 3], "hens 60–140 coins and 5 carrots each, from Ranching 1 / 3 (SEN-C-775)")
+	_check(coop.buy.prices.map(func(p): return p.coins).slice(5) == [165, 175, 185, 195, 235, 245, 255, 265]
+		and coop.buy.prices.map(func(p): return p.ranching).slice(5) == [10, 10, 10, 10, 15, 15, 15, 15], "hens 7–14 for a Lv2–3 coop (SEN-C-795)")
+	_check(barn.buy.prices.map(func(p): return p.coins) == [200, 300, 400, 450, 550, 550, 650] and barn.buy.prices.all(func(p): return p.feed == 10),
+		"cows 200–400 coins and 10 corn each; 5–8 for a Lv2–3 barn (SEN-C-795)")
+	_check(pen.buy.prices.map(func(p): return p.coins) == [100, 130, 160, 190, 220, 250, 280, 370, 390, 410, 430, 470, 490, 510, 530]
+		and pen.buy.prices.all(func(p): return p.feed == 6), "sheep 100–280 coins and 6 Wild Herb each; 9–16 for a Lv2–3 pen (SEN-C-795)")
 	_check(coop.buy.animals == ["hen_brown", "hen_white"] and barn.buy.animals == ["cow"], "the bought hens' looks; cows' (SEN-C-775: the barn brings none)")
 	_check(ParcelFarm.next_animal(coop, 1) == {"coins": 60, "feed": 5, "animal": "hen_brown", "ranching": 1}
-		and ParcelFarm.next_animal(coop, 2) == {"coins": 80, "feed": 5, "animal": "hen_white", "ranching": 1} and ParcelFarm.next_animal(coop, 6).is_empty()
+		and ParcelFarm.next_animal(coop, 2) == {"coins": 80, "feed": 5, "animal": "hen_white", "ranching": 1} and ParcelFarm.next_animal(coop, 14).is_empty()
 		and ParcelFarm.next_animal(barn, 3) == {"coins": 400, "feed": 10, "animal": "cow", "ranching": 5}
 		and ParcelFarm.next_animal(barn, 0) == {"coins": 200, "feed": 0, "animal": "cow", "ranching": 3}, "the next animal's price, look and Ranching level, none when full")
 	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(ParcelFarm.RULES_PATH))
@@ -185,7 +189,7 @@ func _model() -> void:
 		"no house: `Coop needed` / `Barn needed` / `Sheep Pen needed`, no price")
 	var rows: Array = Sheet.model(rules, _farm([_coop(["hen_white"]), _barn(["cow"]), _pen(["sheep", "sheep"])],
 		{"crop_carrot": 12, "crop_corn": 9, "wild_herb": 20}, 640))
-	_check(rows.map(func(e): return [e.count, e.max]) == [[1, 6], [1, 4], [2, 8]], "counts and most: 1/6, 1/4, 2/8")
+	_check(rows.map(func(e): return [e.count, e.max]) == [[1, 14], [1, 8], [2, 16]], "counts over the quota (buy.max, SEN-C-795's numbers): 1/14, 1/8, 2/16")
 	_check(rows[0].tiles == [{"id": "crop_carrot", "name": "Carrot", "have": 12, "need": 5}, {"id": "coins", "name": "Coins", "have": 640, "need": 60}],
 		"the hen's price: Carrot 12/5, Coins 640/60")
 	_check(rows[1].tiles[0].name == "Corn" and rows[1].tiles[0].need == 10 and rows[1].tiles[1].need == 200, "the cow's: Corn …/10, Coins …/200")
@@ -196,20 +200,25 @@ func _model() -> void:
 		{"crop_carrot": 2, "crop_corn": 10, "wild_herb": 3}, 180))
 	_check(short.map(func(e): return e.reason) == ["Buy", "Buy", "Buy"] and short[1].tiles[1].have < short[1].tiles[1].need,
 		"feed or coins short: a grey `Buy` each, the tiles show what is short")
-	var full: Array = Sheet.model(rules, _farm([_coop(["hen_white", "hen_brown", "hen_white", "hen_brown", "hen_white", "hen_brown"])], {}, 0))
-	_check(full[0].reason == "Max reached" and full[0].tiles.is_empty() and full[0].count == 6, "six hens: `Max reached`, no price, 6/6")
+	var six := ["hen_white", "hen_brown", "hen_white", "hen_brown", "hen_white", "hen_brown"]
+	var full: Array = Sheet.model(rules, _farm([_coop(six)], {}, 0).merged({"bag_animals": {"coop": six + ["hen_white", "hen_brown"]}}, true))
+	_check(full[0].reason == "Max reached" and full[0].tiles.is_empty() and full[0].count == 14, "six hens in the coop, eight in the bag: `Max reached`, no price, 14/14")
+	var lv1_full: Array = Sheet.model(rules, _farm([_coop(six)], {"crop_carrot": 5}, 500))
+	_check(lv1_full[0].reason == "" and lv1_full[0].count == 6 and lv1_full[0].tiles[1].need == 165, "a full Lv1 coop under the quota still sells the 7th (into the bag), 6/14")
 	# SEN-C-816: the bag's animals count too, and the price follows; a full coop is no gate while the quota has room.
 	var bagged: Array = Sheet.model(rules, _farm([_coop(["hen_white", "hen_brown"])], {"crop_carrot": 5}, 500).merged({"bag_animals": {"coop": ["hen_white", "hen_brown"]}}, true))
-	_check(bagged[0].count == 4 and bagged[0].reason == "" and bagged[0].tiles[1].need == 120, "two in the coop, two in the bag: 4/6, the 5th's price")
-	var quota: Array = Sheet.model(rules, _farm([_coop(["hen_white"])], {"crop_carrot": 50}, 5000).merged({"bag_animals": {"coop": ["hen_white", "hen_brown", "hen_white", "hen_brown", "hen_white"]}}, true))
-	_check(quota[0].count == 6 and quota[0].reason == "Max reached", "one in the coop, five in the bag: the quota")
+	_check(bagged[0].count == 4 and bagged[0].reason == "" and bagged[0].tiles[1].need == 120, "two in the coop, two in the bag: 4/14, the 5th's price")
+	var quota: Array = Sheet.model(rules, _farm([_coop(["hen_white"])], {"crop_carrot": 50}, 5000).merged({"bag_animals": {"coop": six + six + ["hen_white"]}, "other_animals": {}}, true))
+	_check(quota[0].count == 14 and quota[0].reason == "Max reached", "one in the coop, 13 in the bag: the quota")
+	var elsewhere: Array = Sheet.model(rules, _farm([_coop(["hen_white"])], {"crop_carrot": 50}, 5000).merged({"other_animals": {"coop": 13}}, true))
+	_check(elsewhere[0].count == 14 and elsewhere[0].reason == "Max reached", "one here, 13 on the player's other parcels: the quota (other_animals)")
 	_check(full[1].reason == "Barn needed" and full[2].reason == "Sheep Pen needed", "only the coop built: the others' grey keys")
 	# SEN-C-775 (R15): an empty barn and pen sell their first animal (buy.first: 200, 100 coins, no feed); an animal not open yet
 	# says its gate, the farm level before Ranching (the server's order).
 	var empty: Array = Sheet.model(rules, _farm([_coop(["hen_white"]), _barn([]), _pen([])], {}, 640))
 	_check(empty[1].count == 0 and empty[1].animal == "cow" and empty[1].tiles.map(func(t): return [t.id, t.need]) == [["coins", 200]]
 		and empty[1].reason == "" and empty[2].tiles.map(func(t): return [t.id, t.need]) == [["coins", 100]] and empty[2].reason == "",
-		"empty barn and pen: 0/4 and 0/8, the first cow 200 coins, the first sheep 100, no feed tile")
+		"empty barn and pen: 0/8 and 0/16, the first cow 200 coins, the first sheep 100, no feed tile")
 	var gated: Array = Sheet.model(rules, _farm([_coop(["hen_white", "hen_brown", "hen_white"]), _barn([]), _pen([])], {"crop_carrot": 5}, 640, 4, 2))
 	_check(gated.map(func(e): return e.reason) == ["Ranching Lv3 needed", "Ranching Lv3 needed", "Farm Lv6 needed"],
 		"farm Lv4, Ranching 2: the 4th hen and the first cow wait for Ranching 3, the first sheep for farm Lv6 (%s)" % [gated.map(func(e): return e.reason)])
