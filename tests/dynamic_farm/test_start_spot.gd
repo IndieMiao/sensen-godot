@@ -28,6 +28,10 @@ const BLOCK := "p-0178001"
 const DATASET := "sf-dynamic-farm-20261125-r8"
 ## Where the C-190 recording built the cottage (C-190 report, observation 1).
 const COTTAGE := Vector2i(19, 73)
+## SEN-C-793: the land (R29) now holds the cottage and everything built after it; the recording's spot lies just outside
+## this parcel's starting land (17–27, 60–70), so the scene's cottage stands at the land's lower-left instead, near the
+## recording's, with the yard's rocks and weeds still round it.
+const SCENE_COTTAGE := Vector2i(18, 67)
 ## Where the old search put the coop and the sheep pen on this yard (C-190#94).
 const FAR := Vector2i(79, 56)
 const TYPES := ["coop", "sheep_pen"]
@@ -202,7 +206,7 @@ func _preview(type: String) -> Dictionary:
 	var p = scene._placement
 	if p == null or p.type != type: return {}
 	var camera: Camera3D = scene._camera
-	var cottage: Vector3 = Building.center(scene._walk, COTTAGE, Vector2i(3, 3))
+	var cottage: Vector3 = Building.center(scene._walk, SCENE_COTTAGE, Vector2i(3, 3))
 	var actor: Vector3 = scene._actor.position
 	var middle: Vector3 = Building.center(scene._walk, p.at, p.base, p.rotation_steps)
 	var shown := func(point: Vector3) -> bool:
@@ -218,7 +222,7 @@ func _scene(raw: Dictionary) -> void:
 	DirAccess.make_dir_recursive_absolute(dir)
 	var store := LocalStore.new(raw.block_id, dir)
 	var now := int(Time.get_unix_time_from_system() * 1000.0)
-	var cottage := {"model": "cottage", "x": COTTAGE.x, "y": COTTAGE.y, "width": 3, "depth": 3, "rotation": 0, "built_at": 0}
+	var cottage := {"model": "cottage", "x": SCENE_COTTAGE.x, "y": SCENE_COTTAGE.y, "width": 3, "depth": 3, "rotation": 0, "built_at": 0}
 	var seeded := ParcelFarm.empty_state()
 	seeded.buildings = [cottage.merged({"id": 1, "type": "cottage"})]
 	seeded.house = cottage

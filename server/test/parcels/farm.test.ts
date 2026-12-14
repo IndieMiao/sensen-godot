@@ -5,10 +5,10 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONTENT_DIR } from '../../src/domain/content.js';
 import { applyFarmCommands, emptyFarm, grant, MAX_BATCH, MAX_BUY_COUNT, MAX_COINS, MAX_SELL_COUNT, NEVER, parseCell, parseFarmCommands, rebaseFarm,
   retireDraftBuildings, welcome, withEconomy, type FarmCommand, type ParcelFarmState } from '../../src/parcels/farm.js';
-import { maxEnergy } from '../../src/parcels/energy.js';
+import { dayKey, maxEnergy } from '../../src/parcels/energy.js';
 import { emptyBoard } from '../../src/parcels/requests.js';
 import { emptyKitchen } from '../../src/parcels/kitchen.js';
-import { buildingMax, communityOf, isNewerDataset, loadParcelRules, nextFarmLevel, parseParcelRules, type Cutout } from '../../src/parcels/rules.js';
+import { buildingMax, communityOf, isNewerDataset, loadParcelRules, MARKET_SHOP, nextFarmLevel, parseParcelRules, seedSkill, shopDaily, shopOf, type Cutout } from '../../src/parcels/rules.js';
 import type { SkillId } from '../../src/parcels/skills.js';
 
 const rules = loadParcelRules(DEFAULT_CONTENT_DIR);
@@ -485,7 +485,7 @@ describe('parcel buy (C-149)', () => {
     // SEN-C-775: the batch-2 seeds are in farm2.test.ts.
     expect(rules.economy.buy_prices).toMatchObject({ seed_carrot: 9, seed_wheat: 4, seed_potato: 9, seed_cabbage: 10, seed_corn: 11, seed_pumpkin: 17,
       seed_pineapple: 20, seed_sweet_potato: 15, seed_strawberry: 17, seed_melon: 20,
-      rod_reed: 80, rod_carbon: 600, bait_worm: 2, bait_lure: 6 });
+      rod_reed: 80, rod_carbon: 600, bait_worm: 2, bait_lure: 6, wood: 10, stone: 20 });
     const p0 = JSON.parse(readFileSync(path.resolve(DEFAULT_CONTENT_DIR, '..', '..', 'p0', 'p0_content.json'), 'utf8'));
     const carrot = p0.crops.find((c: { id: string }) => c.id === 'crop_carrot');
     expect(carrot.seed).toBe('seed_carrot');
@@ -502,7 +502,8 @@ describe('parcel buy (C-149)', () => {
     expect(bad({ ...eco, buy_prices: { seed_carrot: 100_001 } })).toThrow();
     expect(bad({ ...eco, buy_prices: { 'Seed Carrot': 9 } })).toThrow();
     expect(bad({ ...eco, buy_prices: [9] })).toThrow();
-    const { buy_prices: _, ...without } = eco;
+    // SEN-C-778: the stalls sell from buy_prices, so they go with it.
+    const { buy_prices: _, shops: _shops, ...without } = eco;
     // C-197：种子兜底用 Jasmine 的种子价判断“没钱”，什么都不卖时也不送。
     const none = parseParcelRules(structuredClone({ ...rules, economy: without, seed_aid: undefined }));
     expect(none.economy.buy_prices).toEqual({});
@@ -548,6 +549,118 @@ describe('parcel buy (C-149)', () => {
       expect(parseFarmCommands([{ type: 'buy', item: 'seed_carrot', count }])).toBeNull();
     expect(parseFarmCommands([{ type: 'buy', item: 'x'.repeat(65), count: 1 }])).toBeNull();
     expect(parseFarmCommands([{ type: 'buy', count: 1 }])).toBeNull();
+  });
+});
+
+describe('stalls off the farm (SEN-C-778, final plan §14 R47 / R48)', () => {
+  const day = 86_400_000;
+  /** 有钱的农场，种植、钓鱼都到 20 级（SEN-C-775 起种子按种植等级、渔具按钓鱼等级卖）。 */
+  const rich = (): ParcelFarmState => ({ ...spentStarter(), coins: 5000, level: 4,
+    skills: { xp: { farming: rules.skills!.list.farming.xp.at(-1)!, fishing: rules.skills!.list.fishing.xp.at(-1)! }, firsts: [] } });
+
+  it('the rules table: the home stall sells only the three starter seeds and a little Timber and Stone, at the final plan\'s prices', () => {
+    expect(rules.economy.shops).toEqual({
+      home_stall: { goods: ['seed_carrot', 'seed_wheat', 'seed_potato', 'wood', 'stone'], daily: { wood: 20, stone: 20 } },
+      tackle_stall: { goods: ['rod_reed', 'rod_carbon', 'bait_worm', 'bait_lure'] },
+    });
+    const price = (ids: string[]) => Object.fromEntries(ids.map(id => [id, rules.economy.buy_prices[id]]));
+    expect(price(rules.economy.shops!.home_stall.goods)).toEqual({ seed_carrot: 9, seed_wheat: 4, seed_potato: 9, wood: 10, stone: 20 });
+    // R48: Jasmine keeps the seeds from Farming 2 on (and, until the farmers market, the ones past 8); the tackle is the pier's.
+    const market = Object.keys(rules.economy.buy_prices).filter(id => shopOf(rules, id) === MARKET_SHOP);
+    expect(market).toEqual(['seed_cabbage', 'seed_corn', 'seed_pumpkin', 'seed_pineapple', 'seed_sweet_potato', 'seed_strawberry', 'seed_melon',
+      'seed_pea', 'seed_lettuce', 'seed_beet', 'seed_tomato', 'seed_soybean', 'seed_onion', 'seed_cotton', 'seed_grape', 'seed_chili', 'seed_tea',
+      'seed_sunflower', 'seed_artichoke']);
+    for (const id of market) expect(seedSkill(rules, id)).toBeGreaterThanOrEqual(2);
+    for (const id of rules.economy.shops!.home_stall.goods.filter(g => g.startsWith('seed_'))) expect(seedSkill(rules, id)).toBe(1);
+    expect(shopOf(rules, 'rod_carbon')).toBe('tackle_stall');
+    expect(shopDaily(rules, 'wood')).toBe(20);
+    expect(shopDaily(rules, 'seed_carrot')).toBeUndefined();
+    expect(shopDaily(rules, 'bait_worm')).toBeUndefined();   // the bait's own day limit stays fishing.goods'
+  });
+
+  it('saplings stay Jasmine\'s: a sapling bought at a stall is not for sale', () => {
+    const s = { ...rich(), level: 20 };
+    expect(applyFarmCommands(rules, s, [{ type: 'buy', item: 'sapling_lemon', count: 1, shop: 'home_stall' }], T0))
+      .toEqual({ ok: false, index: 0, code: 'NOT_FOR_SALE', detail: { item: 'sapling_lemon', shop: 'home_stall' } });
+    expect(applyFarmCommands(rules, s, [{ type: 'buy', item: 'sapling_lemon', count: 1, shop: 'market' }], T0).ok).toBe(true);
+  });
+
+  it('a buy that names its stall must be sold there; one without a stall (an older client) is judged by price alone', () => {
+    const s = rich();
+    for (const [item, shop] of [['seed_carrot', 'home_stall'], ['wood', 'home_stall'], ['rod_reed', 'tackle_stall'], ['seed_corn', 'market']])
+      expect(applyFarmCommands(rules, s, [{ type: 'buy', item, count: 1, shop }], T0).ok).toBe(true);
+    for (const [item, shop] of [['seed_carrot', 'market'], ['seed_corn', 'home_stall'], ['bait_worm', 'home_stall'], ['wood', 'tackle_stall'],
+      ['rod_reed', 'market'], ['seed_carrot', 'nowhere']])
+      expect(applyFarmCommands(rules, s, [{ type: 'buy', item, count: 1, shop }], T0)).toEqual({ ok: false, index: 0, code: 'NOT_FOR_SALE', detail: { item, shop } });
+    expect(run(s, [{ type: 'buy', item: 'seed_carrot', count: 2 }])).toMatchObject({ coins: 4982, bag: { seed_carrot: (s.bag.seed_carrot ?? 0) + 2 } });
+  });
+
+  it('Timber and Stone: 20 of each a player day at the home stall, the day\'s count kept with the player; the next day starts again', () => {
+    const s = rich();
+    const bought = run(s, [{ type: 'buy', item: 'wood', count: 15, shop: 'home_stall' }, { type: 'buy', item: 'wood', count: 5, shop: 'home_stall' },
+      { type: 'buy', item: 'stone', count: 3, shop: 'home_stall' }]);
+    expect(bought).toMatchObject({ coins: 5000 - 200 - 60, bag: { wood: 20, stone: 3 } });
+    expect(bought.shop_bought).toEqual({ day: dayKey(rules, T0), counts: { wood: 20, stone: 3 } });
+    expect(applyFarmCommands(rules, bought, [{ type: 'buy', item: 'wood', count: 1, shop: 'home_stall' }], T0 + 60_000))
+      .toEqual({ ok: false, index: 0, code: 'DAILY_LIMIT', detail: { item: 'wood', limit: 20, bought: 20 } });
+    expect(applyFarmCommands(rules, bought, [{ type: 'buy', item: 'stone', count: 18, shop: 'home_stall' }], T0))
+      .toEqual({ ok: false, index: 0, code: 'DAILY_LIMIT', detail: { item: 'stone', limit: 20, bought: 3 } });
+    // Without a stall named the limit holds all the same; the seeds have none.
+    expect(applyFarmCommands(rules, bought, [{ type: 'buy', item: 'wood', count: 1 }], T0)).toMatchObject({ ok: false, code: 'DAILY_LIMIT' });
+    expect(run(bought, [{ type: 'buy', item: 'seed_wheat', count: 99, shop: 'home_stall' }]).bag.seed_wheat).toBe(99);
+    const next = run(bought, [{ type: 'buy', item: 'wood', count: 20, shop: 'home_stall' }], T0 + day);
+    expect(next.shop_bought).toEqual({ day: dayKey(rules, T0 + day), counts: { wood: 20 } });
+    expect(next.bag.wood).toBe(40);
+  });
+
+  it('a refused batch leaves the day\'s count as it was; too few coins after the limit is NOT_ENOUGH_COINS', () => {
+    const s = { ...rich(), coins: 15 };
+    const frozen = structuredClone(s);
+    expect(applyFarmCommands(rules, s, [{ type: 'buy', item: 'wood', count: 1, shop: 'home_stall' }, { type: 'buy', item: 'stone', count: 1, shop: 'home_stall' }], T0))
+      .toEqual({ ok: false, index: 1, code: 'NOT_ENOUGH_COINS', detail: { coins: 5, need: 20 } });
+    expect(s).toEqual(frozen);
+  });
+
+  it('the tackle stall keeps the tackle\'s own limits (one rod each, the bait\'s day, the Fishing level)', () => {
+    const low = { ...rich(), skills: { xp: { fishing: 0 }, firsts: [] } };
+    expect(applyFarmCommands(rules, low, [{ type: 'buy', item: 'rod_carbon', count: 1, shop: 'tackle_stall' }], T0))
+      .toMatchObject({ ok: false, index: 0, code: 'SKILL_LOW' });
+    const s = run(rich(), [{ type: 'buy', item: 'rod_reed', count: 1, shop: 'tackle_stall' }, { type: 'buy', item: 'bait_worm', count: 30, shop: 'tackle_stall' }]);
+    expect(applyFarmCommands(rules, s, [{ type: 'buy', item: 'rod_reed', count: 1, shop: 'tackle_stall' }], T0)).toMatchObject({ ok: false, code: 'ALREADY_OWNED' });
+    expect(applyFarmCommands(rules, s, [{ type: 'buy', item: 'bait_worm', count: 1, shop: 'tackle_stall' }], T0)).toMatchObject({ ok: false, code: 'DAILY_LIMIT' });
+    expect(s.shop_bought).toBeUndefined();
+  });
+
+  it('the save\'s day count is read leniently: a malformed one is dropped, bad entries go', () => {
+    const odd = { ...rich(), shop_bought: { day: 'yesterday', counts: { wood: 3 } } } as unknown as ParcelFarmState;
+    expect(run(odd, [{ type: 'buy', item: 'seed_carrot', count: 1 }]).shop_bought).toBeUndefined();
+    const mixed = { ...rich(), shop_bought: { day: dayKey(rules, T0), counts: { wood: 19, stone: -2, x: 1.5 } } } as unknown as ParcelFarmState;
+    const out = run(mixed, [{ type: 'buy', item: 'stone', count: 20, shop: 'home_stall' }]);
+    expect(out.shop_bought).toEqual({ day: dayKey(rules, T0), counts: { wood: 19, stone: 20 } });
+    expect(applyFarmCommands(rules, out, [{ type: 'buy', item: 'wood', count: 2, shop: 'home_stall' }], T0)).toMatchObject({ ok: false, code: 'DAILY_LIMIT' });
+  });
+
+  it('parses the stall: a short lower-case id or none; anything else refuses the batch', () => {
+    expect(parseFarmCommands([{ type: 'buy', item: 'wood', count: 2, shop: 'home_stall' }])).toEqual([{ type: 'buy', item: 'wood', count: 2, shop: 'home_stall' }]);
+    for (const shop of [1, '', 'Home Stall', 'x'.repeat(65), null, {}])
+      expect(parseFarmCommands([{ type: 'buy', item: 'wood', count: 2, shop }])).toBeNull();
+  });
+
+  it('refuses a malformed shops table at load time', () => {
+    const eco = rules.economy;
+    const bad = (shops: unknown) => () => parseParcelRules(structuredClone({ ...rules, economy: { ...eco, shops } }));
+    expect(bad([])).toThrow();
+    expect(bad({ market: { goods: ['seed_carrot'] } })).toThrow();   // Jasmine's is not a stall
+    expect(bad({ home_stall: { goods: [] } })).toThrow();
+    expect(bad({ home_stall: { goods: ['crop_carrot'] } })).toThrow();   // not for sale
+    expect(bad({ a: { goods: ['wood'] }, b: { goods: ['wood'] } })).toThrow();   // one stall each
+    expect(bad({ home_stall: { goods: ['wood'], daily: { stone: 20 } } })).toThrow();   // not this stall's
+    expect(bad({ home_stall: { goods: ['wood'], daily: { wood: 0 } } })).toThrow();
+    expect(bad({ home_stall: { goods: ['wood'], daily: { wood: 1000 } } })).toThrow();
+    const { shops: _, ...without } = eco;
+    const none = parseParcelRules(structuredClone({ ...rules, economy: without }));
+    expect(shopOf(none, 'seed_carrot')).toBe(MARKET_SHOP);
+    expect(applyFarmCommands(none, rich(), [{ type: 'buy', item: 'wood', count: 30, shop: 'market' }], T0).ok).toBe(true);
   });
 });
 

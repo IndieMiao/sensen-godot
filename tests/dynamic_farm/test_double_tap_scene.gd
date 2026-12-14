@@ -119,7 +119,8 @@ func _until(cond: Callable, limit_ms := 15000) -> bool:
 	while not cond.call() and Time.get_ticks_msec() < deadline: await process_frame
 	return cond.call()
 
-## A free core cell `lo`..`hi` m from the player, more than two cells from each of `except`, with a way to stand beside it.
+## A free core cell `lo`..`hi` m from the player, more than two cells from each of `except`, with a way to stand beside it;
+## SEN-C-793: inside the land the farm drew.
 func _far_cell(farming: Node, lo: float, hi: float, except: Array = []) -> Vector2i:
 	var house := ParcelFarm.building_cells(farming.farm)
 	var obstacles: Dictionary = farming.obstacle_cells()
@@ -128,7 +129,7 @@ func _far_cell(farming: Node, lo: float, hi: float, except: Array = []) -> Vecto
 	for cell: Dictionary in data.cells:
 		var at := Vector2i(cell.x, cell.y)
 		if cell.zone != "core" or farming._path.has(at) or obstacles.has(at) or house.has(at) or Space.door_row(farming.farm).has(at) \
-				or ParcelFarm.key(at) in farming.farm.tilled or farming.livestock.covers(at):
+				or ParcelFarm.key(at) in farming.farm.tilled or farming.livestock.covers(at) or not Space.in_land(farming._data, at):
 			continue
 		var d: float = scene._walk.point(at).distance_to(here)
 		if d < lo or d > hi: continue
@@ -215,7 +216,9 @@ func _cells() -> void:
 	# Nothing to do on the path: a second tap there does nothing.
 	var path_cell := Vector2i(-1, -1)
 	for at: Vector2i in farming._path:
-		if data.by_cell.has(at) and scene._walk.point(at).distance_to(scene._walk.position) > 3.0: path_cell = at
+		# A yard weed may stand on the path (its cell offers Clear): only a bare path cell.
+		if data.by_cell.has(at) and not farming.obstacle_cells().has(at) and scene._walk.point(at).distance_to(scene._walk.position) > 3.0:
+			path_cell = at
 	_check(path_cell.x >= 0, "a path cell a walk away")
 	if path_cell.x >= 0:
 		await _tap(farming, path_cell)
