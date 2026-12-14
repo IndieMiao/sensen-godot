@@ -23,4 +23,5 @@ func rebuild(rig: AvatarRig, parts: Dictionary) -> void:
 		mi.skeleton = mi.get_path_to(skeleton)
 		mi.mesh = def.mesh
 		mi.skin = def.skin
+		Finish.dress(mi, slot, Finish.finish(rig))
 		mi.set_meta("part_id", def.id)

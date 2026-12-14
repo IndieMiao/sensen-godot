@@ -5,7 +5,7 @@ const Edges = preload("res://modules/dynamic_farm/farm_edges.gd")
 const Spill = preload("res://modules/dynamic_farm/core_grass_edge.gd")
 const Bank = preload("res://modules/dynamic_farm/farm_bank.gd")
 const GROUND_SHADER = preload("res://modules/dynamic_farm/parcel_ground.gdshader")
-const PIGMENTS = preload("res://assets/dynamic_farm/fieldkit/field_pigments.png")
+const Kit = preload("res://modules/dynamic_farm/parcel_fieldkit.gd")
 const EARTH := Color("a8845c") # inner hole walls, warm like the island cliff
 
 static func build(data: Dictionary, walk: RefCounted, recipe: Dictionary, soften := true, widen := false, slope_gain := 0.65) -> Node3D:
@@ -173,12 +173,7 @@ static func _add(parent: Node3D, st: SurfaceTool, node_name: String, shadows: bo
 	mesh.name = node_name
 	mesh.mesh = st.commit()
 	if material == null:
-		var vertex_colour := StandardMaterial3D.new()
-		vertex_colour.vertex_color_use_as_albedo = true
-		vertex_colour.vertex_color_is_srgb = true
-		vertex_colour.roughness = 1.0
-		vertex_colour.metallic_specular = 0.12
-		material = vertex_colour
+		material = Kit.paint(Kit.Finish.CLIFF, mesh.mesh)
 	mesh.material_override = material
 	if not shadows:
 		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -189,7 +184,6 @@ static func _add(parent: Node3D, st: SurfaceTool, node_name: String, shadows: bo
 static func _ground_material(surface: int, data: Dictionary, recipe: Dictionary) -> ShaderMaterial:
 	var material := ShaderMaterial.new()
 	material.shader = GROUND_SHADER
-	material.set_shader_parameter("pigments", PIGMENTS)
 	material.set_shader_parameter("parcel_metres", Vector2(data.grid_size) * data.cell_m)
 	material.set_shader_parameter("grid_overlay", surface == 3)
 	material.set_shader_parameter("clearing_color", Color(recipe.surface.core_grid_srgb) if surface == 3 else Color.WHITE)

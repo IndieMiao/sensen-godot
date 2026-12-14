@@ -11,9 +11,9 @@ uniform float crest_width = 0.018;
 uniform float froth = 0.0;
 uniform float opacity = 0.6;
 uniform bool looping = true;
-uniform vec4 trough : source_color = vec4(0.19, 0.54, 0.62, 1.0);
-uniform vec4 shallows : source_color = vec4(0.55, 0.84, 0.82, 1.0);
-uniform vec4 salt : source_color = vec4(0.88, 0.96, 0.90, 1.0);
+uniform vec4 trough : source_color = vec4(0.01, 0.48, 0.52, 1.0);
+uniform vec4 shallows : source_color = vec4(0.28, 0.87, 0.86, 1.0);
+uniform vec4 salt : source_color = vec4(0.98, 1.0, 0.94, 1.0);
 varying vec2 water_xz;
 
 void vertex() {
@@ -61,6 +61,6 @@ void fragment() {
 		foam = sheet * smoothstep(-0.57, 0.48, tide - 0.7*cross_wave) * pulse * froth * smoothstep(0.0, 0.08, age);
 	}
 	float lip = max(waves.x, foam);
-	ALBEDO = mix(trough.rgb, mix(shallows.rgb, salt.rgb, clamp(0.40 + 0.50*lip, 0.0, 1.0)), lip / max(lip + waves.y*0.46, 0.001));
+	ALBEDO = mix(trough.rgb, mix(shallows.rgb, salt.rgb, smoothstep(0.18, 0.24, lip)), smoothstep(-0.025, 0.025, lip - waves.y*0.46));
 	ALPHA = clamp(max(lip, waves.y*0.66)*opacity*mix(0.70, 1.0, power), 0.0, 0.94);
 }
