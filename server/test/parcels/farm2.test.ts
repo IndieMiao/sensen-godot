@@ -74,7 +74,8 @@ describe('dynamic_farm.json batch 2 (SEN-C-775)', () => {
     expect([l('coop').feed_amount ?? 1, l('barn').feed_amount, l('sheep_pen').feed_amount]).toEqual([1, 5, 4]);
     // 10 hours: 20 meals a hen, 5 a cow, 2 a sheep (whole meals); the ground holds a full pen's trough.
     expect([troughCap(l('coop'), 6), troughCap(l('barn'), 4), troughCap(l('sheep_pen'), 8)]).toEqual([120, 20, 16]);
-    expect([l('coop').max_ground, l('barn').max_ground, l('sheep_pen').max_ground]).toEqual([120, 20, 16]);
+    // SEN-C-777 (R37): room for the auto feeder's 16 hours (6 hens × 32, 4 cows × 8, 8 sheep × 4); the 10-hour trough itself is unchanged.
+    expect([l('coop').max_ground, l('barn').max_ground, l('sheep_pen').max_ground]).toEqual([192, 32, 32]);
     expect(troughCap(l('coop'), 1)).toBe(20);
   });
 

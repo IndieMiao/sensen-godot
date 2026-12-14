@@ -22,6 +22,8 @@
  * 动态农场第 2 批（SEN-C-775，C-748 最终版第 6、7、12 节，所有者 SEN-Q-1201 选 A）：作物按种植等级卖种子（skills.farming，不再看
  * crops.<作物>.min_level）、新作物 12 种、施肥（fertilizer）、果树（buildings 里带 fruit、sapling 的 2×2 建筑）、养殖动物按农场等级和
  * 养殖等级开放（livestock.open、buy.prices[].ranching、buy.first）、鸡 30 分钟一个蛋加新手期、饲料槽（trough_hours），见 farm.ts。
+ * 动态农场第 4 批（SEN-C-777，C-748 最终版第 8、11 节）：7 种加工建筑和工作台（buildings，蓝图 3–12 级）、37 个配方和工作台的工具、
+ * 鱼笼、鱼饵、加工排队上限和自动喂料器（processing，见 processing.ts）；加工品的售价、铜锭和铁锭（Jasmine 卖）在 economy。
  * 默认值按所有者拍板 Q-39（C-34#14）与 Q-40（C-33#14），经济按 C-30#29 第 3–5 题（C-30#30 写入的推荐）。
  * 来源是 assets/farm/data/dynamic_farm.json；它不在 content_version 的指纹里，改它不影响旧农场存档。
  */
@@ -40,6 +42,7 @@ import { parsePizzaRules, type PizzaRules } from './pizza.js';
 import { parseWardrobeRules, type WardrobeRules } from './wardrobe.js';
 import { parseSkillRules, SKILLS, type SkillId, type SkillRules } from './skills.js';
 import { parseLandRules, type LandRules } from './land.js';
+import { parseProcessingRules, type ProcessingRules } from './processing.js';
 
 /**
  * energy：播一格这种作物花的体力（C-148，照 P0 作物表：胡萝卜 3）。
@@ -275,6 +278,8 @@ export interface ParcelRules {
   fertilizer?: FertilizerRule;
   /** SEN-C-776 开垦区和扩地（R29–R31，见 land.ts）；没有这一项等于不限能用的地。 */
   land?: LandRules;
+  /** SEN-C-777 加工建筑、配方、工作台、排队上限和自动喂料器（R18–R22、R37，见 processing.ts）；没有这一项等于不能加工。 */
+  processing?: ProcessingRules;
 }
 
 export const RULES_FILE = 'dynamic_farm.json';
@@ -368,6 +373,7 @@ export function parseParcelRules(raw: unknown): ParcelRules {
   parseWardrobeRules(r, fail);
   parseSkillRules(r, fail);
   parseLandRules(r, fail);
+  parseProcessingRules(r, fail);
   return r;
 }
 
@@ -404,10 +410,13 @@ export function saplingTree(rules: ParcelRules, item: string): string | null {
   return null;
 }
 
-/** SEN-C-775（R16）：养殖建筑这栋最多几份产物（喂了没下的加下了没捡的）：只数 × 每只份数；没写饲料槽的（老规则）按 max_ground。 */
-export function troughCap(l: LivestockRule, animals: number): number {
-  if (l.trough_hours === undefined) return l.max_ground;
-  return Math.min(l.max_ground, animals * Math.floor(l.trough_hours * 3600 / l.produce_seconds));
+/**
+ * SEN-C-775（R16）：养殖建筑这栋最多几份产物（喂了没下的加下了没捡的）：只数 × 每只份数；没写饲料槽的（老规则）按 max_ground。
+ * SEN-C-777（R37）：hours 是饲料槽装几小时（买了自动喂料器是 16，processing.ts troughHours），不写按规则的 trough_hours。
+ */
+export function troughCap(l: LivestockRule, animals: number, hours = l.trough_hours): number {
+  if (hours === undefined) return l.max_ground;
+  return Math.min(l.max_ground, animals * Math.floor(hours * 3600 / l.produce_seconds));
 }
 
 /**

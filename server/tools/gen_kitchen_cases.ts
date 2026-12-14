@@ -27,11 +27,13 @@ const FIXTURES = path.join(DEFAULT_CONTENT_DIR, '..', '..', '..', 'tests', 'dyna
 const saved = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 /**
  * 进过农场、盖了小屋的农场；bag 里加 extra，kitchen 可以覆盖。SEN-C-754（R6）：烹饪农场 3 级开，所以是 3 级的农场，
- * 体力默认满（3 级 230）。
+ * 体力默认满（3 级 230）。SEN-C-777：菜谱按档次开（烹饪 1 / 3 / 10），默认烹饪 10 级，三档都能做。
  */
 const HOME_LEVEL = 3;
 const FULL = rules.energy.max_base + rules.energy.per_level * (HOME_LEVEL - 1);
-function home(bag: Record<string, number> = {}, kitchen: Partial<ParcelFarmState['kitchen']> = {}, energy = FULL): ParcelFarmState {
+/** 烹饪到 level 级要的累计经验。 */
+const cookingXp = (level: number): number => level <= 1 ? 0 : rules.skills!.list.cooking.xp[level - 2];
+function home(bag: Record<string, number> = {}, kitchen: Partial<ParcelFarmState['kitchen']> = {}, energy = FULL, cooking = 10): ParcelFarmState {
   const s = welcome(rules, emptyFarm(), T0 - 3_600_000)!;
   const placed = applyFarmCommands(rules, s, [{ type: 'place_building', building: 'cottage', x: 10, y: 10, rotation: 0 }], T0 - 3_600_000);
   if (!placed.ok) throw new Error(placed.code);
@@ -40,6 +42,7 @@ function home(bag: Record<string, number> = {}, kitchen: Partial<ParcelFarmState
   out.bag = { hoe_starter: 1, ...bag };
   out.energy = { value: energy, at: T0, rested_on: null };
   out.kitchen = { ...out.kitchen, ...kitchen };
+  out.skills = { xp: { cooking: cookingXp(cooking) }, firsts: [] };
   return saved(out);
 }
 const run = (s: ParcelFarmState, commands: FarmCommand[], now: number): ParcelFarmState => {
@@ -77,6 +80,15 @@ add('Fresh Fish Soup: the fish and the vegetable become steps of the order game'
 add('an unknown recipe is refused', home({ crop_carrot: 2 }), [cook('mystery_stew')], T0);
 add('cooking costs no Energy, even with none left', home({ wild_herb: 3 }, {}, 0), [cook('herbal_tea')], T0);
 add('SEN-C-754: below farm Lv3 there is no cooking yet', (() => { const s = home({ crop_carrot: 3 }); s.level = 2; return s; })(), [cook('carrot_cake')], T0);
+// SEN-C-777（最终版第 8 节）：菜谱按档次开，二档烹饪 3 级、三档 10 级；新菜生菜沙拉、豌豆汤、甜菜汤是一档。
+add('SEN-C-777: Cooking 2 cooks a tier-1 dish', home({ crop_carrot: 2 }, {}, FULL, 2), [cook('carrot_cake')], T0);
+add('SEN-C-777: Cooking 2: a tier-2 dish is refused (SKILL_LOW, Cooking 3)', home({ egg: 2, milk: 1 }, {}, FULL, 2), [cook('custard_roll')], T0);
+add('SEN-C-777: Cooking 3 cooks a tier-2 dish', home({ egg: 2, milk: 1 }, {}, FULL, 3), [cook('custard_roll')], T0);
+add('SEN-C-777: Cooking 9: a tier-3 dish is refused even with the extension (SKILL_LOW, Cooking 10)',
+  home({ crop_pumpkin: 1, egg: 1, crop_wheat: 1 }, { upgrades: UP('extension') }, FULL, 9), [cook('pumpkin_pie')], T0);
+add('SEN-C-777: Lettuce Salad, one lettuce, a chop game', home({ crop_lettuce: 1 }, {}, FULL, 1), [cook('lettuce_salad')], T0);
+add('SEN-C-777: Pea Soup, two peas, an order game', home({ crop_pea: 2 }, {}, FULL, 1), [cook('pea_soup')], T0);
+add('SEN-C-777: Beet Soup, two beets, an order game', home({ crop_beet: 2 }, {}, FULL, 1), [cook('beet_soup')], T0);
 
 // ------------------------------------------------------------------ 玩、出锅
 /** 开好一锅后的农场，和那一锅三档自动玩家的输入。 */
@@ -112,6 +124,9 @@ for (const [recipe, bag] of [['carrot_cake', { crop_carrot: 2 }], ['herbal_tea',
 // ------------------------------------------------------------------ 吃菜
 const eat = (item: string): FarmCommand => ({ type: 'eat', item }) as FarmCommand;
 add('a Normal tier-1 dish gives 20 Energy', home({ dish_carrot_cake: 1 }, {}, 100), [eat('dish_carrot_cake')], T0);
+add('SEN-C-777: Lettuce Salad and Pea Soup give 20, Beet Soup 30 (its own Energy)', home({ dish_lettuce_salad: 1, dish_pea_soup: 1, dish_beet_soup: 1 }, {}, 0),
+  [eat('dish_lettuce_salad'), eat('dish_pea_soup'), eat('dish_beet_soup')], T0);
+add('SEN-C-777: a Perfect Beet Soup gives 40', home({ 'dish_beet_soup@perfect': 1 }, {}, 100), [eat('dish_beet_soup@perfect')], T0);
 add('a Perfect tier-3 dish gives 90 Energy, counted 90 of the 100 a day', home({ 'dish_harvest_bake@perfect': 1 }, {}, 100), [eat('dish_harvest_bake@perfect')], T0);
 add('the same dish again the same day gives half (rounded up), a third gives nothing but is eaten',
   home({ 'dish_custard_roll@good': 3 }, {}, 0), [eat('dish_custard_roll@good'), eat('dish_custard_roll@good'), eat('dish_custard_roll@good')], T0);
@@ -139,9 +154,9 @@ add('dishes sell at Jasmine’s for the recipe price of their quality', home({ d
 
 // ------------------------------------------------------------------ SEN-C-225 厨房升级（在 Scott 处买）
 const buy = (upgrade: string): FarmCommand => ({ type: 'buy_kitchen_upgrade', upgrade }) as FarmCommand;
-/** 农场 level 级、手里 coins 金币，bag 里另加的东西（木材、石头）。 */
-function ready(level: number, coins: number, bag: Record<string, number> = {}, kitchen: Partial<ParcelFarmState['kitchen']> = {}): ParcelFarmState {
-  const s = home(bag, kitchen);
+/** 农场 level 级、手里 coins 金币，bag 里另加的东西（木材、石头），烹饪 cooking 级。 */
+function ready(level: number, coins: number, bag: Record<string, number> = {}, kitchen: Partial<ParcelFarmState['kitchen']> = {}, cooking = 10): ParcelFarmState {
+  const s = home(bag, kitchen, FULL, cooking);
   s.level = level;
   s.coins = coins;
   return s;
@@ -156,11 +171,15 @@ add('bought twice in one batch: the second is refused and the batch with it', re
 add('no cottage, no kitchen to upgrade', (() => { const s = ready(3, 900, { wood: 10, stone: 10 }); s.buildings = []; s.house = null; return s; })(),
   [buy('spice_rack')], T0);
 add('an unknown upgrade is refused', ready(5, 9000, { wood: 99, stone: 99 }), [buy('pantry')], T0);
-add('the warming cabinet needs Lv4', ready(3, 5000, { wood: 99, stone: 99 }), [buy('warming_cabinet')], T0);
-add('the kitchen wing needs Lv5', ready(4, 5000, { wood: 99, stone: 99 }), [buy('extension')], T0);
-add('at Lv5 all three in any order: 5,300 coins, 70 Timber, 55 Stone', ready(5, 5300, { wood: 70, stone: 55 }),
+// SEN-C-777（最终版第 8 节）：厨房升级按烹饪等级开：调料架 3、保温柜 6、扩建 10（还要农场 8 级）。
+add('SEN-C-777: the spice rack at Cooking 2 is refused naming Cooking 3', ready(3, 900, { wood: 12, stone: 10 }, {}, 2), [buy('spice_rack')], T0);
+add('SEN-C-777: the warming cabinet needs Cooking 6', ready(3, 5000, { wood: 99, stone: 99 }, {}, 5), [buy('warming_cabinet')], T0);
+add('SEN-C-777: the warming cabinet at farm Lv3 and Cooking 6', ready(3, 5000, { wood: 99, stone: 99 }, {}, 6), [buy('warming_cabinet')], T0);
+add('SEN-C-777: the kitchen wing needs farm Lv8', ready(7, 5000, { wood: 99, stone: 99 }), [buy('extension')], T0);
+add('SEN-C-777: the kitchen wing needs Cooking 10 too', ready(8, 5000, { wood: 99, stone: 99 }, {}, 9), [buy('extension')], T0);
+add('at Lv8 and Cooking 10 all three in any order: 5,300 coins, 70 Timber, 55 Stone', ready(8, 5300, { wood: 70, stone: 55 }),
   [buy('extension'), buy('spice_rack'), buy('warming_cabinet')], T0);
-add('the kitchen wing just bought: the second stove cooks in the same batch', ready(5, 3000, { wood: 40, stone: 30, crop_carrot: 4 }),
+add('the kitchen wing just bought: the second stove cooks in the same batch', ready(8, 3000, { wood: 40, stone: 30, crop_carrot: 4 }),
   [buy('extension'), cook('carrot_cake', 1), cook('carrot_cake', 2)], T0);
 
 // ------------------------------------------------------------------ SEN-C-225 保温柜存菜
@@ -193,7 +212,7 @@ for (const c of cases) {
     : { ok: false, index: r.index, code: r.code, detail: r.detail ?? {} };
 }
 writeFileSync(path.join(FIXTURES, 'kitchen_cases.json'), `${JSON.stringify({
-  _note: 'C-224 kitchen: cooking on the cottage stoves, reporting a minigame’s inputs, collecting (the server replays the inputs on the pot’s saved plan), eating (the day’s cap, the same dish halving, 50 over Max), selling dishes; SEN-C-225 buying the kitchen upgrades at Scott’s and the warming cabinet keeping dishes. Each case runs through server/src/parcels/farm.ts (server/test/parcels/kitchen.test.ts) and modules/dynamic_farm/parcel_farm.gd (tests/dynamic_farm/test_kitchen.gd); both must give `expect`. Generated by server/tools/gen_kitchen_cases.ts with the owner’s numbers (SEN-Q-342).',
+  _note: 'C-224 kitchen: cooking on the cottage stoves, reporting a minigame’s inputs, collecting (the server replays the inputs on the pot’s saved plan), eating (the day’s cap, the same dish halving, 50 over Max), selling dishes; SEN-C-225 buying the kitchen upgrades at Scott’s and the warming cabinet keeping dishes. SEN-C-777: dishes open by tier at Cooking 1 / 3 / 10, the upgrades at Cooking 3 / 6 / 10 (the wing at farm Lv8), Lettuce Salad, Pea Soup and Beet Soup (30 Energy). Each case runs through server/src/parcels/farm.ts (server/test/parcels/kitchen.test.ts) and modules/dynamic_farm/parcel_farm.gd (tests/dynamic_farm/test_kitchen.gd); both must give `expect`. Generated by server/tools/gen_kitchen_cases.ts with the owner’s numbers (SEN-Q-342).',
   cases,
 }, null, 1)}\n`);
 

@@ -41,6 +41,26 @@ const KINDS := {
 		"profile": {"solid": true, "shape": "box", "center_xz_m": [0.0, 0.0], "size_xz_m": [0.35, 0.35], "height_m": 1.2}},
 	"avocado_tree": {"asset": "tree_2", "name": "Avocado Tree",
 		"profile": {"solid": true, "shape": "box", "center_xz_m": [0.0, 0.0], "size_xz_m": [0.35, 0.35], "height_m": 1.2}},
+	# SEN-C-777 (C-748 final §8): the processing buildings stand as the farm's other house styles (P0's, 1.9–2.4 m across, within the
+	# 3×3) and the workbench as the storage chest at twice its size (2×2) until their own art (another card); the walls a hair inside
+	# each model's bounds (FarmArt meshes: windmill 2.26 × 2.39, dome 1.92 × 2.04, thatch 2.29 × 2.32, barn 2.41 × 2.2, east-asian
+	# 2.4 × 2.39, mushroom 2.12 × 2.12, storage 0.64 × 0.58).
+	"mill": {"asset": "house_windmill", "name": "Mill",
+		"profile": {"solid": true, "shape": "box", "center_xz_m": [0.0, 0.1], "size_xz_m": [2.2, 2.3], "height_m": 1.1}},
+	"workbench": {"asset": "storage", "scale": 2.0, "name": "Workbench",
+		"profile": {"solid": true, "shape": "box", "center_xz_m": [0.0, 0.0], "size_xz_m": [1.2, 1.1], "height_m": 0.9}},
+	"oven": {"asset": "house_dome", "name": "Oven",
+		"profile": {"solid": true, "shape": "box", "center_xz_m": [0.04, 0.15], "size_xz_m": [1.85, 1.95], "height_m": 1.1}},
+	"jam_pot": {"asset": "house_thatch", "name": "Jam Pot",
+		"profile": {"solid": true, "shape": "box", "center_xz_m": [0.0, 0.05], "size_xz_m": [2.2, 2.25], "height_m": 1.1}},
+	"dairy": {"asset": "house_barn", "name": "Dairy",
+		"profile": {"solid": true, "shape": "box", "center_xz_m": [0.0, 0.0], "size_xz_m": [2.3, 2.1], "height_m": 1.1}},
+	"loom": {"asset": "house_east_asian", "name": "Loom",
+		"profile": {"solid": true, "shape": "box", "center_xz_m": [0.0, 0.04], "size_xz_m": [2.3, 2.3], "height_m": 1.1}},
+	"tea_house": {"asset": "house_mushroom", "name": "Tea House",
+		"profile": {"solid": true, "shape": "box", "center_xz_m": [0.0, 0.0], "size_xz_m": [2.05, 2.05], "height_m": 1.1}},
+	"press": {"asset": "house_barn", "name": "Press",
+		"profile": {"solid": true, "shape": "box", "center_xz_m": [0.0, 0.0], "size_xz_m": [2.3, 2.1], "height_m": 1.1}},
 }
 const HOME := ParcelFarm.HOME_BUILDING
 const OUTSIDE := "Outside your yard"
@@ -64,7 +84,8 @@ static func kind(type: String) -> Dictionary:
 static func model(type: String, base: Vector2i, cell_m: float) -> Node3D:
 	var k := kind(type)
 	if k.get("asset") is String:
-		var standing := Art.instance(k.asset)
+		# SEN-C-777: a stand-in may be drawn at a `scale` (the workbench's chest).
+		var standing := Art.instance(k.asset, Vector3.ZERO, float(k.get("scale", 1.0)))
 		# Keep the exact authored doors, shutters, winch and stone courses. Only
 		# the loose dressing is joined into a single additional opaque surface.
 		if type in ["well", "cottage"]:

@@ -27,10 +27,25 @@ const NAMES := {"hoe_starter": "Starter Spade", "blueprint_cottage": "Cottage Bl
 	"crop_sweet_potato": "Sweet Potato", "seed_sweet_potato": "Sweet Potato Seeds", "crop_strawberry": "Strawberry",
 	"seed_strawberry": "Strawberry Seeds", "crop_melon": "Melon", "seed_melon": "Melon Seeds", "drink_coffee": "Coffee",
 	# SEN-C-754: goods the farm levels ask for that later batches make (C-748 §4); names until PM finalises them (C-45).
-	"beet_sugar": "Beet Sugar", "lettuce_salad": "Lettuce Salad", "bread": "Bread", "lemon_jam": "Lemon Jam", "ketchup": "Ketchup",
+	"beet_sugar": "Beet Sugar", "dish_lettuce_salad": "Lettuce Salad", "bread": "Bread", "lemon_jam": "Lemon Jam", "ketchup": "Ketchup",
 	"honey": "Honey", "cheese": "Cheese", "cotton_cloth": "Cotton Cloth", "duck_egg": "Duck Egg", "tea_cake": "Tea Cake",
 	"raisins": "Raisins", "goat_milk": "Goat Milk", "apple_juice": "Apple Juice", "guacamole": "Guacamole", "honey_cake": "Honey Cake",
-	"alpaca_wool": "Alpaca Wool", "juice": "Juice",
+	"alpaca_wool": "Alpaca Wool", "juice": "Fruit Juice",
+	# SEN-C-777 (batch 4, C-748 §8): the other processed goods, the workbench's tools, bait and traps, the ingots, the rare inputs later
+	# batches bring, and the processing buildings' blueprints; names until PM finalises them (C-45).
+	"wheat_flour": "Wheat Flour", "corn_flour": "Corn Flour", "potato_starch": "Potato Starch", "flour_sack": "Flour Sack", "tofu": "Tofu",
+	"sweet_potato_flour": "Sweet Potato Flour", "beeswax_candle": "Beeswax Candle", "hash_browns": "Hash Browns", "corn_tortilla": "Corn Tortilla",
+	"pumpkin_pie": "Pumpkin Pie", "sweet_potato_pie": "Sweet Potato Pie", "apple_pie": "Apple Pie", "golden_pumpkin_pie": "Golden Pumpkin Pie",
+	"strawberry_jam": "Strawberry Jam", "kimchi": "Kimchi", "salted_duck_egg": "Salted Duck Egg", "pickled_artichoke": "Pickled Artichoke",
+	"butter": "Butter", "goat_cheese": "Goat Cheese", "yarn": "Yarn", "sweater": "Sweater", "cotton_thread": "Cotton Thread",
+	"alpaca_blanket": "Alpaca Blanket", "lemon_tea": "Lemon Tea", "sunflower_oil": "Sunflower Oil",
+	"sickle": "Wide Sickle", "sickle_2": "Wide Sickle II", "copper_sickle": "Copper Sickle", "gold_sickle": "Gold Sickle", "seed_bag": "Seed Bag",
+	"big_can": "Big Watering Can", "feed_bucket": "Feed Bucket", "sprinkler": "Sprinkler", "water_pump": "Water Pump", "fish_trap": "Fish Trap",
+	"gold_bell_collar": "Gold Bell Collar", "rod_pearl": "Pearl Rod", "bait_pea": "Pea Bait", "copper_ingot": "Copper Ingot",
+	"iron_ingot": "Iron Ingot", "golden_pumpkin": "Golden Pumpkin", "lucky_bell": "Lucky Bell", "pearl": "Pearl", "gold_seed": "Gold Seed",
+	"blueprint_mill": "Mill Blueprint", "blueprint_workbench": "Workbench Blueprint", "blueprint_oven": "Oven Blueprint",
+	"blueprint_jam_pot": "Jam Pot Blueprint", "blueprint_dairy": "Dairy Blueprint", "blueprint_loom": "Loom Blueprint",
+	"blueprint_tea_house": "Tea House Blueprint", "blueprint_press": "Press Blueprint",
 	"crop_pea": "Pea", "seed_pea": "Pea Seeds", "crop_lettuce": "Lettuce", "seed_lettuce": "Lettuce Seeds", "crop_beet": "Beet",
 	"seed_beet": "Beet Seeds", "crop_tomato": "Tomato", "seed_tomato": "Tomato Seeds", "crop_soybean": "Soybean", "seed_soybean": "Soybean Seeds",
 	"crop_onion": "Onion", "seed_onion": "Onion Seeds", "crop_cotton": "Cotton", "seed_cotton": "Cotton Seeds", "crop_grape": "Grape",
@@ -43,7 +58,23 @@ const ICONS := {"blueprint_cottage": "recipe_card", "blueprint_coop": "recipe_ca
 	"crop_pea": "crop_pea_shoots", "seed_pea": "seed_pea_shoots", "crop_onion": "crop_scallion", "seed_onion": "seed_scallion",
 	"seed_grape": "crop_grape", "crop_tea": "crop_herb", "seed_tea": "seed_herb", "crop_artichoke": "crop_bok_choy",
 	"seed_artichoke": "seed_bok_choy", "fruit_lemon": "crop_citrus", "fruit_apple": "crop_apple", "sapling_lemon": "crop_citrus",
-	"sapling_apple": "crop_apple"}
+	"sapling_apple": "crop_apple",
+	# SEN-C-777: P0's nearest art until the goods' and tools' own item art (another card): food the mystery dish unless a closer one is
+	# there, cloth P0's fiber, the tools their nearest P0 tool or facility.
+	"wheat_flour": "dish_mystery", "corn_flour": "dish_mystery", "beet_sugar": "dish_mystery", "potato_starch": "dish_mystery",
+	"flour_sack": "dish_mystery", "tofu": "dish_mystery", "sweet_potato_flour": "dish_mystery", "beeswax_candle": "torch",
+	"hash_browns": "dish_salted_potatoes", "bread": "dish_mystery", "corn_tortilla": "dish_mystery", "pumpkin_pie": "crop_pumpkin",
+	"sweet_potato_pie": "crop_sweet_potato", "apple_pie": "crop_apple", "golden_pumpkin_pie": "crop_pumpkin", "honey_cake": "dish_mystery",
+	"ketchup": "crop_tomato", "strawberry_jam": "dish_fruit_platter", "lemon_jam": "crop_citrus", "raisins": "crop_grape",
+	"kimchi": "crop_chili", "salted_duck_egg": "dish_mystery", "guacamole": "dish_mystery", "pickled_artichoke": "crop_bok_choy",
+	"butter": "dish_mystery", "cheese": "dish_mystery", "goat_cheese": "dish_mystery", "yarn": "fiber", "cotton_cloth": "fiber",
+	"sweater": "fiber", "cotton_thread": "fiber", "alpaca_blanket": "fiber", "lemon_tea": "dish_fruit_tea", "tea_cake": "dish_mystery",
+	"juice": "dish_fruit_tea", "apple_juice": "dish_fruit_tea", "sunflower_oil": "dish_mystery", "sickle": "hoe", "sickle_2": "hoe",
+	"copper_sickle": "hoe", "gold_sickle": "hoe", "seed_bag": "sow", "big_can": "water", "feed_bucket": "pot", "sprinkler": "facility_sprinkler",
+	"water_pump": "water", "fish_trap": "trap_fish", "gold_bell_collar": "bell", "rod_pearl": "rod", "bait_pea": "worm",
+	"copper_ingot": "copper_ore", "iron_ingot": "iron_ore", "dish_lettuce_salad": "dish_radish_salad",
+	"blueprint_mill": "recipe_card", "blueprint_workbench": "recipe_card", "blueprint_oven": "recipe_card", "blueprint_jam_pot": "recipe_card",
+	"blueprint_dairy": "recipe_card", "blueprint_loom": "recipe_card", "blueprint_tea_house": "recipe_card", "blueprint_press": "recipe_card"}
 ## Parcel item → UiArt item art. The till tool is the spade (C-649: icon_item_spade, rendered from Spade.glb by
 ## tools/ui/render_item_icon.gd); the wild herb (picked from the flowers) is the chamomile.
 const ART := {"crop_carrot": "carrot", "seed_carrot": "seed_carrot", "wood": "wood", "stone": "stone",

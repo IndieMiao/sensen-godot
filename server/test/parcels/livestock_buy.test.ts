@@ -66,10 +66,11 @@ describe('SEN-C-600 rules: one animal per new pen, the buy rule from the config'
     expect(rules.buildings.sheep_pen.livestock!.buy!.first).toEqual({ coins: 100, feed: 0 });
     // Q-957 (C-600#26): from the 2nd animal on, coins each plus the animal's own feed (SEN-C-592#2 question 3).
     const table = {
-      // SEN-C-775: each with the Ranching level it opens at (C-748 final §7); the ground holds the 10-hour trough of a full pen.
-      coop: { max: 6, coins: [60, 80, 100, 120, 140], feed: 5, item: 'crop_carrot', ground: 120, ranching: [1, 1, 3, 3, 3] },
-      barn: { max: 4, coins: [200, 300, 400], feed: 10, item: 'crop_corn', ground: 20, ranching: [5, 5, 5] },
-      sheep_pen: { max: 8, coins: [100, 130, 160, 190, 220, 250, 280], feed: 6, item: 'wild_herb', ground: 16, ranching: [8, 8, 8, 8, 8, 8, 8] },
+      // SEN-C-775: each with the Ranching level it opens at (C-748 final §7); the ground holds the trough of a full pen, SEN-C-777 the auto
+      // feeder's 16 hours of it.
+      coop: { max: 6, coins: [60, 80, 100, 120, 140], feed: 5, item: 'crop_carrot', ground: 192, ranching: [1, 1, 3, 3, 3] },
+      barn: { max: 4, coins: [200, 300, 400], feed: 10, item: 'crop_corn', ground: 32, ranching: [5, 5, 5] },
+      sheep_pen: { max: 8, coins: [100, 130, 160, 190, 220, 250, 280], feed: 6, item: 'wild_herb', ground: 32, ranching: [8, 8, 8, 8, 8, 8, 8] },
     } as const;
     for (const [type, want] of Object.entries(table)) {
       const l = rules.buildings[type].livestock!;

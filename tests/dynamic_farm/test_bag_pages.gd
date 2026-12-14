@@ -102,8 +102,9 @@ func _sorting() -> void:
 		and BagPages.page_ids(cats, ids, BagPages.MATERIALS) == ["wood"], "each category page only its own")
 	_check(BagPages.slot_count(0, 3, 9) == 9 and BagPages.slot_count(10, 3, 9) == 12 and BagPages.slot_count(19, 3, 9) == 21,
 		"slots: at least 9, All's items in whole rows")
-	_check(BagPages.PAGES == ["All", "Seeds", "Materials", "Fish"] and BagPages.EMPTY == {"Seeds": "No seeds", "Materials": "No materials", "Fish": "No fish"},
-		"the words (SEN-C-45, C-641#2)")
+	_check(BagPages.PAGES == ["All", "Seeds", "Materials", "Fish", "Goods"]
+		and BagPages.EMPTY == {"Seeds": "No seeds", "Materials": "No materials", "Fish": "No fish", "Goods": "No goods"},
+		"the words (SEN-C-45, C-641#2; SEN-C-777 Goods)")
 
 func _farm() -> void:
 	var raw := Fixture.farm()
@@ -153,8 +154,9 @@ func _farm() -> void:
 	var bag: UiModalPanel = farming._bag
 	_check(bag != null and farming.bag_tab == farming.TAB_ITEMS and farming.bag_page == "All", "the Bag end opens Items on All (%s / %s)" % [farming.bag_tab, farming.bag_page])
 	var row: UiSubTabs = farming._sub_tabs
-	_check(row != null and row.is_visible_in_tree() and row.count() == 4 and row.selected == 0
-		and [0, 1, 2, 3].map(func(i): return row.tab(i).text) == ["All", "Seeds", "Materials", "Fish"], "the second row: All · Seeds · Materials · Fish, All selected")
+	_check(row != null and row.is_visible_in_tree() and row.count() == 5 and row.selected == 0
+		and [0, 1, 2, 3, 4].map(func(i): return row.tab(i).text) == ["All", "Seeds", "Materials", "Fish", "Goods"],
+		"the second row: All · Seeds · Materials · Fish · Goods (SEN-C-777), All selected")
 	_check(row.get_parent() == bag.body and not bag.scroll_part().is_ancestor_of(row) and bag.body.get_children().find(row) < bag.body.get_children().find(bag.scroll_box()),
 		"the row sits on top of the Items page, outside the scrolling slots")
 	var all_ids := _ids(farming)
