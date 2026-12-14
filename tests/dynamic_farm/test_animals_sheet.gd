@@ -360,7 +360,7 @@ func _buy() -> void:
 	var tiles: Array = sheet.cards.coop.find_child("Needs", true, false).get_children().map(func(t): return [t.have, t.need])
 	_check(tiles == [[2, 15], [500, 360]], "the next batch's price (4th–6th) and the balances follow the save (%s)" % [tiles])
 	_check(sheet.cards.sheep_pen.find_child("Needs", true, false).get_children()[1].have == 500, "every row's coins follow it")
-	_check(town.toast.current_text() == "2 Chicken added to Bag", "the purchase is announced: 2 Chicken added to Bag (%s)" % town.toast.current_text())
+	_check(town.toast.current_text() == "2 Chickens added to Bag", "the purchase is announced: 2 Chickens added to Bag (%s)" % town.toast.current_text())
 	_toast_under(town, sheet)
 	town.close()
 	await process_frame
@@ -401,7 +401,7 @@ func _short_screen_toasts() -> void:
 	await create_timer(0.5).timeout   # M-04, its top kept
 	sheet.keys.coop.activated.emit()
 	for i in 3: await process_frame
-	_check(town.toast.current_text() == "2 Chicken added to Bag", "bought: 2 Chicken added to Bag")
+	_check(town.toast.current_text() == "2 Chickens added to Bag", "bought: 2 Chickens added to Bag")
 	var places := []
 	for h in [800, 640]:
 		root.size = Vector2i(360, h)
@@ -525,8 +525,8 @@ func _chinese() -> void:
 	_check(["Chicken", "Cow", "Sheep"].map(func(n): return Sheet.added(n, true)) == ["买到一只鸡，已放进背包", "买到一头奶牛，已放进背包", "买到一只羊，已放进背包"], "bought toasts")
 	# SEN-C-825: a batch's toast counts it (the table's line keeps the count's `%d`).
 	_check(["Chicken", "Cow", "Sheep"].map(func(n): return Sheet.added(n, true, 3)) == ["买到 3 只鸡，已放进背包", "买到 3 头奶牛，已放进背包", "买到 3 只羊，已放进背包"]
-		and ["Chicken", "Cow", "Sheep"].map(func(n): return Sheet.added(n, false, 4)) == ["4 Chicken added to Bag", "4 Cow added to Bag", "4 Sheep added to Bag"],
-		"batch toasts: 买到 3 只鸡… / 4 Chicken added to Bag …")
+		and ["Chicken", "Cow", "Sheep"].map(func(n): return Sheet.added(n, false, 4)) == ["4 Chickens added to Bag", "4 Cows added to Bag", "4 Sheep added to Bag"],
+		"batch toasts (PM, C-825#13): 买到 3 只鸡… / 4 Chickens added to Bag …")
 	# A UI that translates: the greeting, the sheet and a purchase in PM's Chinese.
 	_clean()
 	var store := _store(_farm([_coop(["hen_white"])], {"crop_carrot": 12}, 640))
@@ -575,7 +575,7 @@ func _chinese() -> void:
 	_check(not sheet.tag().can_auto_translate() and sheet.tag().text == "Animals", "its name tag is not translated either (English like the page)")
 	r = await town.buy_animal(1)
 	for i in 3: await process_frame
-	_check(r.ok and town.toast.current_text() == "2 Chicken added to Bag", "bought: 2 Chicken added to Bag (%s)" % town.toast.current_text())
+	_check(r.ok and town.toast.current_text() == "2 Chickens added to Bag", "bought: 2 Chickens added to Bag (%s)" % town.toast.current_text())
 	town.close()
 	await process_frame
 	_clean()

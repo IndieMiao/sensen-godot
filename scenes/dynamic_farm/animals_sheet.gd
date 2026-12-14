@@ -33,7 +33,7 @@ extends "res://scenes/dynamic_farm/shop_panel.gd"
 ## (`Max reached`). `Coop needed` stays: some house of the kind must stand.
 ## SEN-C-825 (design SEN-C-784 v5 §3, SEN-C-771 rule 4; R15's batches, owner SEN-Q-1201 A / SEN-Q-1283 A): Buy gets the whole
 ## next batch (the 2nd–3rd hens …), its tiles the batch's feed and coins; the quota must leave room for all of it: the
-## batch's Ranching level (`Ranching Lv10 needed`), then `Max reached`. The toast counts it: `2 Chicken added to Bag`.
+## batch's Ranching level (`Ranching Lv10 needed`), then `Max reached`. The toast counts it: `2 Chickens added to Bag`.
 
 signal buy_requested(building: int)
 ## SEN-C-777 (R37; LOCK-16 reused): the auto feeder's card after the animals' (FarmUpgradeCard); the town sends `buy_farm_upgrade`.
@@ -47,6 +47,8 @@ const FarmUpgradeCard = preload("res://scenes/dynamic_farm/farm_upgrade_card.gd"
 const FARM_UPGRADE := "feeder"
 ## The rows, in the sheet's order: the livestock building type and its animal's name.
 const ROWS := [{"type": "coop", "name": "Chicken"}, {"type": "barn", "name": "Cow"}, {"type": "sheep_pen", "name": "Sheep"}]
+## SEN-C-825 (PM, C-825#13): each row's English plural, for a batch's toast (`2 Chickens added to Bag`; sheep the same).
+const PLURALS := {"Chicken": "Chickens", "Cow": "Cows", "Sheep": "Sheep"}
 ## Player-visible words, as PM finalised them on SEN-C-599#19 (C-45), in English; say() gives the game's language.
 const COPY := {"title": "Animals", "key": "Animals", "buy": "Buy", "count": "%d/%d", "needed": "%s needed", "full": "Max reached",
 	"farm_level": "Farm Lv%d needed", "ranching": "Ranching Lv%d needed",
@@ -173,11 +175,11 @@ static func reason_of(refusal: Dictionary, house: String, translate := false) ->
 static func say(source: String, translate: bool) -> String:
 	return L10n.scoped(source, CONTEXT) if translate else source
 
-## `Chicken added to Bag` for row name `english` (ROWS); with `translate` in the game's language. SEN-C-825 (design
-## SEN-C-784 §3, T2): a batch of `count` more than one is `2 Chicken added to Bag` (the table's line keeps `%d` for the count).
+## `Chicken added to Bag` for row name `english` (ROWS); with `translate` in the game's language. SEN-C-825 (PM's final copy,
+## C-825#13): a batch of `count` more than one names the plural, `2 Chickens added to Bag` (the table's line keeps `%d`).
 static func added(english: String, translate := false, count := 1) -> String:
 	if count <= 1: return say(COPY.added % english, translate)
-	return say(COPY.added_batch % english, translate) % count
+	return say(COPY.added_batch % str(PLURALS.get(english, english)), translate) % count
 
 ## SEN-C-816 (design SEN-C-784 §3, G1): `Gift: Chicken added to Bag`, the farm level's animal, for row name `english`.
 static func gifted(english: String, translate := false) -> String:

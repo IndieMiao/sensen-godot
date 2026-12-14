@@ -1856,8 +1856,8 @@
   "Chicken added to Bag@animals": "买到一只鸡，已放进背包",
   "Cow added to Bag@animals": "买到一头奶牛，已放进背包",
   "Sheep added to Bag@animals": "买到一只羊，已放进背包",
-  "%d Chicken added to Bag@animals": "买到 %d 只鸡，已放进背包",
-  "%d Cow added to Bag@animals": "买到 %d 头奶牛，已放进背包",
+  "%d Chickens added to Bag@animals": "买到 %d 只鸡，已放进背包",
+  "%d Cows added to Bag@animals": "买到 %d 头奶牛，已放进背包",
   "%d Sheep added to Bag@animals": "买到 %d 只羊，已放进背包",
   "Gift: Chicken added to Bag@animals": "升级送你一只鸡，已放进背包",
   "Couldn't buy. Try again.@animals": "购买失败，请重试。"

@@ -636,7 +636,7 @@ func animal_picture(kind: String) -> Texture2D:
 
 ## SEN-C-601: `buy_animal` for house `building` at the rules' price (the server's own; none is sent). Every Buy is still
 ## until the answer (SEN-C-599#45 ①), which redraws the sheet. Bought: `Chicken added to Bag` (SEN-C-825: a batch of two
-## `2 Chicken added to Bag`) with its picture. Refused because
+## `2 Chickens added to Bag`) with its picture. Refused because
 ## the save changed (the server's refusal, or a version conflict whose save now refuses the row): no toast, the save read
 ## back so the row's grey key says why (②). Else `Couldn't buy. Try again.`.
 func buy_animal(building: int) -> Dictionary:
@@ -665,7 +665,7 @@ func buy_animal(building: int) -> Dictionary:
 			if int(b.id) == building:
 				var waiting: Array = farm.get("bag_animals", {}).get(str(b.type), [])
 				if not waiting.is_empty(): kind = str(waiting[-1])
-		# SEN-C-825: the whole batch went in (`2 Chicken added to Bag`), as many as the model's next Buy had.
+		# SEN-C-825: the whole batch went in (`2 Chickens added to Bag`), as many as the model's next Buy had.
 		toast.show_toast(AnimalsSheet.added(str(entry.get("en", "")), can_auto_translate(), int(entry.get("batch", 1))),
 			ToastLayer.Severity.SUCCESS, "", 0.0, animal_picture(kind) if kind != "" else null)
 	elif not str(result.get("code", "")) in AnimalsSheet.CONDITION_CODES and _animal_refusal(building) == "":
