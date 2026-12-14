@@ -1015,11 +1015,10 @@
         "workshop_goods": [1, 2]
       }
     },
-    "weekly": {
-      "template": "weekly_order",
+    "daily_order": {
+      "template": "daily_order",
       "min_level": 6,
-      "weekday": 1,
-      "bonus": 100,
+      "bonus": 200,
       "sizes": [
         {"buildings": 1, "goods": [1, 1], "goods_qty": [1, 1], "raw": [2, 3]},
         {"buildings": 3, "goods": [3, 5], "goods_qty": [1, 2], "raw": [0, 0]}

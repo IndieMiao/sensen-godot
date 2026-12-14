@@ -31,23 +31,23 @@
  *   从这个农场现在做得出的加工品里（processing.ts makeableGoods：加工建筑盖着、技能到配方等级、原料有来源）按 hash32(…:g) 挑一样，
  *   单子的 item 就是那样加工品；一样都做不出时这个模板不出。组合单里的这一样按 hash32(…:g:<模板>) 挑。件数、完成奖照模板的分档。
  *
- * - 每周订单（SEN-C-844，最终版 SEN-C-748 第 8 节 R18“每周订单（农场 6 级开）按你已有的设施出单：1–2 座时要 1 件加工品加原料，3 座以上再要
- *   3–5 种”；最终版没写的数按 SEN-Q-1363）：requests.weekly。不占日常格，存在 board.weekly = { week, req }：week 是这一周第一天的玩家日
- *   （weekday，1 = 周一，按玩家日的换日时刻换周），req 是这周的单，交掉后为 null（这周不再出）。农场 min_level 级起、现在做得出加工品时，
- *   哪次补板就在那次抽这周的单（抽单时刻记这周开始的时刻）；换周时没交的单消失，够条件就抽新一周的。设施数 = 做得出的加工品所在的
- *   加工建筑种数，取 sizes 里 buildings 不超过它的最后一档：goods 种加工品（每样 goods_qty 件），再加 raw 种原料（raw_qty 里的模板，
- *   要符合模板的建筑等条件，每样照 raw_qty 的件数）；种数不超过能挑的。加工品按 hash32(…:g:<物品>)、原料按 hash32(…:r:<模板>) 排先后
- *   取前几样，列出时加工品在前（按配方先后）、原料在后（按配置先后）；件数按 hash32(…:q:<物品或模板>)。种子只有首次进入时间和这一周
- *   （${welcomed_at}:w:<week>），不看 board.seq：读档后日常格补位、换单都不改它。编号是 WEEKLY_ID_BASE + 这周第一天的玩家日序号，
- *   不取 board.seq，日常单的编号（从 1 起递增）碰不到它，接单、交单不会落到日常单上。单子的 template 是
- *   weekly.template，加工品那几样的 template 也是它；不到 2 样时是一张普通单（没有 parts）。交单同组合单一次交清，报酬 = 每件售价
- *   + weekly.bonus；不看、也不计入每天的单数和完成奖额度，不算进 requests_done；不能放弃（CANNOT_DROP）。
+ * - 每日订单（SEN-C-844，最终版 SEN-C-748 第 8 节 R18“每周订单（农场 6 级开）按你已有的设施出单：1–2 座时要 1 件加工品加原料，3 座以上再要
+ *   3–5 种”；所有者 SEN-Q-1363“每周委托周期太长了, 改为每日委托,奖励资金提高到200G”：每个玩家日一张、完成奖 200，其余数按 Q-1363 方案 A）：
+ *   requests.daily_order。不占日常格，存在 board.daily_order = { day, req }：day 是哪个玩家日（同体力，换日时刻换），req 是这一天的单，
+ *   交掉后为 null（这一天不再出）。农场 min_level 级起、现在做得出加工品时，哪次补板就在那次抽这一天的单（抽单时刻记这一天开始的时刻）；
+ *   换日时没交的单消失，够条件就抽新一天的。设施数 = 做得出的加工品所在的加工建筑种数，取 sizes 里 buildings 不超过它的最后一档：goods 种加工品
+ *   （每样 goods_qty 件），再加 raw 种原料（raw_qty 里的模板，要符合模板的建筑等条件，每样照 raw_qty 的件数）；种数不超过能挑的。加工品按
+ *   hash32(…:g:<物品>)、原料按 hash32(…:r:<模板>) 排先后取前几样，列出时加工品在前（按配方先后）、原料在后（按配置先后）；件数按
+ *   hash32(…:q:<物品或模板>)。种子只有首次进入时间和这一天（${welcomed_at}:o:<day>），不看 board.seq：读档后日常格补位、换单都不改它。
+ *   编号是 DAILY_ORDER_ID_BASE + 这一天的玩家日序号，不取 board.seq，日常单的编号（从 1 起递增）碰不到它，接单、交单不会落到日常单上。
+ *   单子的 template 是 daily_order.template，加工品那几样的 template 也是它；不到 2 样时是一张普通单（没有 parts）。交单同组合单一次交清，
+ *   报酬 = 每件售价 + daily_order.bonus；不看、也不计入每天的单数和完成奖额度，不算进 requests_done；不能放弃（CANNOT_DROP）。
  *
  * 抽单不用随机数：每次抽单由（首次进入时间、格子、抽单时刻、单号）的 32 位哈希决定，抽单时刻是这一格的补位时刻
  * 或换单时刻，不是读档的时刻，所以读档（在副本上补位）看到的单子和下一条命令补位抽到的是同一张、同一个编号。
  * 客户端 modules/dynamic_farm/parcel_farm.gd 照同一套规则和哈希再算一遍，两边按 tests/dynamic_farm/fixtures/request_cases.json 对账。
  *
- * 存档 farm.board = { slots: [{ req, refill_at }], seq, day, done_today, bonus_today, weekly? }：req 为 null 是空格，refill_at 之后补；
+ * 存档 farm.board = { slots: [{ req, refill_at }], seq, day, done_today, bonus_today, daily_order? }：req 为 null 是空格，refill_at 之后补；
  * seq 是上一张单子的编号（新单取 +1，不复用）；day 是 done_today / bonus_today 记的那个玩家日。都是在 v1 上追加的字段，
  * 旧存档没有时按空板、0 单读，首次进入过的农场下次读档时两格从 welcomed_at 起补上。
  */
@@ -82,15 +82,15 @@ export interface ComboRules {
   qty?: Record<string, [number, number]>;
 }
 /**
- * SEN-C-844 每周订单的一档：做得出加工品的加工建筑有 buildings 种起，要 goods 种加工品（每样 goods_qty 件）加 raw 种原料。
+ * SEN-C-844 每日订单的一档：做得出加工品的加工建筑有 buildings 种起，要 goods 种加工品（每样 goods_qty 件）加 raw 种原料。
  */
-export interface WeeklySize { buildings: number; goods: [number, number]; goods_qty: [number, number]; raw: [number, number] }
+export interface DailyOrderSize { buildings: number; goods: [number, number]; goods_qty: [number, number]; raw: [number, number] }
 /**
- * SEN-C-844 每周订单：template 是单子上记的模板编号（不能和 templates、combo.template 重名）；min_level 级起出；weekday 是每周哪天换周
- * （1 = 周一 … 7 = 周日，按玩家日）；bonus 完成奖；sizes 按设施种数分档；raw_qty 是能当原料的模板（templates 里写 item 的）和每样件数。
+ * SEN-C-844 每日订单（每个玩家日一张，SEN-Q-1363）：template 是单子上记的模板编号（不能和 templates、combo.template 重名）；min_level 级起出；
+ * bonus 完成奖；sizes 按设施种数分档；raw_qty 是能当原料的模板（templates 里写 item 的）和每样件数。
  */
-export interface WeeklyRules {
-  template: string; min_level: number; weekday: number; bonus: number; sizes: WeeklySize[]; raw_qty: Record<string, [number, number]>;
+export interface DailyOrderRules {
+  template: string; min_level: number; bonus: number; sizes: DailyOrderSize[]; raw_qty: Record<string, [number, number]>;
 }
 export interface RequestRules {
   slots: number;
@@ -108,7 +108,7 @@ export interface RequestRules {
   item_tiers?: Record<string, RequestTier[]>;
   templates: Record<string, RequestTemplate>;
   combo?: ComboRules;
-  weekly?: WeeklyRules;
+  daily_order?: DailyOrderRules;
 }
 
 /** 组合单的一样：哪个模板、要的 item（同普通单）、件数。 */
@@ -128,10 +128,10 @@ export interface BoardState {
   slots: BoardSlot[]; seq: number; day: string | null; done_today: number; bonus_today: number;
   /** C-696：combo_today 是 combo_day 那个玩家日抽到的组合单张数；抽到过组合单才有。 */
   combo_day?: string; combo_today?: number;
-  /** SEN-C-844：这一周（week 是这周第一天的玩家日）的每周订单，交掉后 req 为 null；这周还没出过时没有。 */
-  weekly?: WeeklyState;
+  /** SEN-C-844：day 那个玩家日的每日订单，交掉后 req 为 null；这一天还没出过时没有。 */
+  daily_order?: DailyOrderState;
 }
-export interface WeeklyState { week: string; req: BoardRequest | null }
+export interface DailyOrderState { day: string; req: BoardRequest | null }
 
 export const MAX_SLOTS = 8;
 /** C-696：组合单最多几样；单子上记的 item。 */
@@ -139,10 +139,10 @@ export const MAX_KINDS = 8;
 export const COMBO_ITEM = '@combo';
 const MAX_ID = 2 ** 31 - 1;
 /**
- * SEN-C-844：每周订单的编号 = 它加上这周第一天的玩家日序号（1970 年起第几天，现在约 2 万），不占 board.seq。日常单编号从 1 起每张 +1，
+ * SEN-C-844：每日订单的编号 = 它加上那个玩家日的序号（1970 年起第几天，现在约 2 万），不占 board.seq。日常单编号从 1 起每张 +1，
  * 要抽二十亿张才会到这里。
  */
-export const WEEKLY_ID_BASE = 2_000_000_000;
+export const DAILY_ORDER_ID_BASE = 2_000_000_000;
 const ID_RE = /^[a-z0-9_-]{1,64}$/;
 const isId = (v: unknown): v is string => typeof v === 'string' && ID_RE.test(v);
 /** 单子上记的 item：物品编号，或 @组名、@dish_tier_<档>（C-237）。 */
@@ -189,30 +189,30 @@ export function parseRequestRules(r: ParcelRules, fail: (what: string) => never)
     if (t.group !== undefined && `@${t.group}` === COMBO_ITEM) fail(`requests.templates.${id}.group 不对`);
   }
   if (q.combo !== undefined) parseCombo(q, fail);
-  if (q.weekly !== undefined) parseWeekly(q, fail);
+  if (q.daily_order !== undefined) parseDailyOrder(q, fail);
 }
 
 const isRange = (r: unknown, min: number, max: number): r is [number, number] =>
   Array.isArray(r) && r.length === 2 && count(r[0], min, max) && count(r[1], r[0], max);
 
 /**
- * SEN-C-844 requests.weekly 的边界：template 是编号，不和 templates、combo.template 重名；min_level 1–999；weekday 1–7；bonus 0–10000；
+ * SEN-C-844 requests.daily_order 的边界：template 是编号，不和 templates、combo.template 重名；min_level 1–999；bonus 0–10000；
  * sizes 至少一档，buildings 从 1 起递增（不超过 16），goods 1–8 种、goods_qty 1–999 件、raw 0–8 种（下限不大于上限），goods + raw 上限不超过 8；
  * raw_qty 的键是 templates 里写 item 的模板，件数 1–999 且下限不大于上限。
  */
-function parseWeekly(q: RequestRules, fail: (what: string) => never): void {
-  const w = q.weekly as unknown;
+function parseDailyOrder(q: RequestRules, fail: (what: string) => never): void {
+  const w = q.daily_order as unknown;
   if (!isMap(w) || !isId(w.template) || Object.hasOwn(q.templates, w.template) || w.template === q.combo?.template
-    || !count(w.min_level, 1, 999) || !count(w.weekday, 1, 7) || !count(w.bonus, 0, 10_000) || !Array.isArray(w.sizes) || !w.sizes.length
-    || !isMap(w.raw_qty)) fail('requests.weekly 不对');
+    || !count(w.min_level, 1, 999) || !count(w.bonus, 0, 10_000) || !Array.isArray(w.sizes) || !w.sizes.length
+    || !isMap(w.raw_qty)) fail('requests.daily_order 不对');
   const sizes = w.sizes as unknown[];
   sizes.forEach((z, i) => {
-    if (!isMap(z) || !count(z.buildings, i === 0 ? 1 : (sizes[i - 1] as WeeklySize).buildings + 1, 16) || (i === 0 && z.buildings !== 1)
+    if (!isMap(z) || !count(z.buildings, i === 0 ? 1 : (sizes[i - 1] as DailyOrderSize).buildings + 1, 16) || (i === 0 && z.buildings !== 1)
       || !isRange(z.goods, 1, MAX_KINDS) || !isRange(z.goods_qty, 1, 999) || !isRange(z.raw, 0, MAX_KINDS) || z.goods[1] + z.raw[1] > MAX_KINDS)
-      fail(`requests.weekly.sizes[${i}] 不对`);
+      fail(`requests.daily_order.sizes[${i}] 不对`);
   });
   for (const [id, r] of Object.entries(w.raw_qty as Record<string, unknown>)) {
-    if (!Object.hasOwn(q.templates, id) || q.templates[id].item === undefined || !isRange(r, 1, 999)) fail(`requests.weekly.raw_qty.${id} 不对`);
+    if (!Object.hasOwn(q.templates, id) || q.templates[id].item === undefined || !isRange(r, 1, 999)) fail(`requests.daily_order.raw_qty.${id} 不对`);
   }
 }
 
@@ -304,10 +304,10 @@ export function boardOf(raw: unknown): BoardState {
     out.combo_day = raw.combo_day;
     out.combo_today = raw.combo_today;
   }
-  // SEN-C-844：这一周的每周订单；不成形的整条丢掉。它的编号不在 seq 里（WEEKLY_ID_BASE 起）。
-  if (isMap(raw.weekly) && typeof raw.weekly.week === 'string' && isDay(raw.weekly.week)
-    && (raw.weekly.req === null || isRequest(raw.weekly.req))) {
-    out.weekly = { week: raw.weekly.week, req: raw.weekly.req === null ? null : structuredClone(raw.weekly.req) };
+  // SEN-C-844：那个玩家日的每日订单；不成形的整条丢掉。它的编号不在 seq 里（DAILY_ORDER_ID_BASE 起）。
+  const o = raw.daily_order;
+  if (isMap(o) && typeof o.day === 'string' && isDay(o.day) && (o.req === null || isRequest(o.req))) {
+    out.daily_order = { day: o.day, req: o.req === null ? null : structuredClone(o.req) };
   }
   return out;
 }
@@ -464,31 +464,24 @@ export function settleBoard(rules: ParcelRules, s: ParcelFarmState, now: number)
   }
   // 配置减了格数：多出来的空格去掉，挂着单子的留到交掉或放弃。
   b.slots = b.slots.filter((sl, i) => i < q.slots || sl.req);
-  settleWeekly(rules, s, now);
+  settleDailyOrder(rules, s, now);
 }
 
-/** SEN-C-844：now 所在的这一周：week 是这周第一天的玩家日（weekday，1 = 周一），start、end 是这周开始、下周开始的服务端时间。 */
-export function weekOf(rules: ParcelRules, weekday: number, now: number): { week: string; start: number; end: number; first: number } {
-  const d = dayIndex(rules, now);
-  // 1970-01-01 那个玩家日是周四（第 0 天），周一是第 4 天。
-  const first = d - ((((d + 4 - weekday) % 7) + 7) % 7);
-  const shift = (rules.energy.day.utc_offset_hours - rules.energy.day.rollover_hour) * 3_600_000;
-  const start = first * 86_400_000 - shift;
-  return { week: new Date(first * 86_400_000).toISOString().slice(0, 10), start, end: start + 7 * 86_400_000, first };
-}
-
-/** SEN-C-844：每周订单补到 now（就地改 s.board.weekly）：换周时上一周的（没交的）去掉；这周还没出过、够条件就抽。 */
-function settleWeekly(rules: ParcelRules, s: ParcelFarmState, now: number): void {
-  const w = rules.requests!.weekly, b = s.board;
+/**
+ * SEN-C-844：每日订单补到 now（就地改 s.board.daily_order）：换日时前一天的（没交的）去掉；这一天还没出过、够条件就抽，抽单时刻是这一天
+ * 开始的时刻（换日时刻），编号 DAILY_ORDER_ID_BASE + 这一天的序号。
+ */
+function settleDailyOrder(rules: ParcelRules, s: ParcelFarmState, now: number): void {
+  const w = rules.requests!.daily_order, b = s.board;
   if (!w) {
-    delete b.weekly;
+    delete b.daily_order;
     return;
   }
-  const { week, start, first } = weekOf(rules, w.weekday, now);
-  if (b.weekly && b.weekly.week !== week) delete b.weekly;
-  if (b.weekly || s.level < w.min_level) return;
-  const req = drawWeekly(rules, s, week, start, WEEKLY_ID_BASE + first);
-  if (req) b.weekly = { week, req };
+  const day = dayKey(rules, now);
+  if (b.daily_order && b.daily_order.day !== day) delete b.daily_order;
+  if (b.daily_order || s.level < w.min_level) return;
+  const req = drawDailyOrder(rules, s, day, nextRollover(rules, now) - 86_400_000, DAILY_ORDER_ID_BASE + dayIndex(rules, now));
+  if (req) b.daily_order = { day, req };
 }
 
 /** SEN-C-844：现在做得出加工品的加工建筑有几种（同一种只算一次）。 */
@@ -498,16 +491,16 @@ export function goodsBuildings(rules: ParcelRules, s: ParcelFarmState): number {
 }
 
 /**
- * SEN-C-844：抽这一周（week，start 是这周开始）的每周订单，编号 id，见文件头；做不出加工品或凑不到一样时返回 null。不动 board.seq。
+ * SEN-C-844：抽 day 那一天（start 是这一天开始）的每日订单，编号 id，见文件头；做不出加工品或凑不到一样时返回 null。不动 board.seq。
  */
-function drawWeekly(rules: ParcelRules, s: ParcelFarmState, week: string, start: number, id: number): BoardRequest | null {
-  const q = rules.requests!, w = q.weekly!;
+function drawDailyOrder(rules: ParcelRules, s: ParcelFarmState, day: string, start: number, id: number): BoardRequest | null {
+  const q = rules.requests!, w = q.daily_order!;
   const goods = makeableGoods(rules, s);
   const kinds = goodsBuildings(rules, s);
   if (!kinds) return null;
   let size = w.sizes[0];
   for (const z of w.sizes) if (kinds >= z.buildings) size = z;
-  const seed = `${s.welcomed_at}:w:${week}`;
+  const seed = `${s.welcomed_at}:o:${day}`;
   const pick = <T extends string>(pool: T[], [lo, hi]: [number, number], tag: string): Set<T> => {
     const n = Math.min(pool.length, lo + (hash32(`${seed}:${tag}`) % (hi - lo + 1)));
     const rank = (id: string) => hash32(`${seed}:${tag}:${id}`);
@@ -553,10 +546,10 @@ export function requestCommand(rules: ParcelRules, s: ParcelFarmState, c: Reques
   ReturnType<Fail> | null {
   const q = rules.requests;
   const slot = q ? s.board.slots.find(sl => sl.req?.id === c.request) : undefined;
-  // SEN-C-844：每周订单不在格子里，在 board.weekly。
-  const weekly = q && !slot && s.board.weekly?.req?.id === c.request ? s.board.weekly : undefined;
-  if (!q || (!slot && !weekly)) return fail('NO_REQUEST', { request: c.request });
-  const r = slot ? slot.req! : weekly!.req!;
+  // SEN-C-844：每日订单不在格子里，在 board.daily_order。
+  const order = q && !slot && s.board.daily_order?.req?.id === c.request ? s.board.daily_order : undefined;
+  if (!q || (!slot && !order)) return fail('NO_REQUEST', { request: c.request });
+  const r = slot ? slot.req! : order!.req!;
   if (c.type === 'accept_request') {
     if (r.status === 'accepted') return fail('ALREADY_ACCEPTED', { request: r.id });
     r.status = 'accepted';
@@ -578,7 +571,7 @@ export function requestCommand(rules: ParcelRules, s: ParcelFarmState, c: Reques
     for (const [x, k] of t) left[x] -= k;
     take.push(...t);
   }
-  // 每周订单的完成奖不看、也不占每天的额度（SEN-C-844）。
+  // 每日订单的完成奖不看、也不占每天的额度（SEN-C-844）。
   const bonus = slot ? Math.max(0, Math.min(r.bonus, q.daily_bonus_max - done.bonus)) : r.bonus;
   const coins = take.reduce((n, [x, k]) => n + floorPrice(rules, x) * k, 0) + bonus;
   if (s.coins + coins > maxCoins) return fail('COINS_CAP', { coins: s.coins, max: maxCoins });
@@ -588,7 +581,7 @@ export function requestCommand(rules: ParcelRules, s: ParcelFarmState, c: Reques
   }
   s.coins += coins;
   if (!slot) {
-    weekly!.req = null;
+    order!.req = null;
     return null;
   }
   s.board.day = dayKey(rules, now);

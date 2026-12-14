@@ -169,7 +169,7 @@ export function addCensus(into: Census, raw: unknown): Census {
   into.kitchen_upgrades += Object.keys(s.kitchen.upgrades ?? {}).length;
   into.kitchen_pots += list(s.kitchen.pots).length;
   into.kitchen_dishes += sum(s.kitchen.cabinet);
-  into.board_requests += list(s.board.slots).filter(slot => (slot as { req?: unknown })?.req).length + (s.board.weekly?.req ? 1 : 0);   // SEN-C-844 每周订单
+  into.board_requests += list(s.board.slots).filter(slot => (slot as { req?: unknown })?.req).length + (s.board.daily_order?.req ? 1 : 0);   // SEN-C-844 每日订单
   into.requests_done += s.requests_done;
   if (s.fishing !== undefined) into.fishing += 1;
   if (s.pizza !== undefined) { into.pizza += 1; into.pizza_served += Number.isInteger(s.pizza.served) ? s.pizza.served : 0; }

@@ -1,18 +1,18 @@
 extends SceneTree
-## SEN-C-844 review captures: the dynamic farm's Request Board with the week's weekly order (`Weekly Order`, the third row under
+## SEN-C-844 review captures: the dynamic farm's Request Board with the day's daily order (`Daily Order`, owner SEN-Q-1363; the third row under
 ## the two slots' rows), drawn by the product code (parcel_town.gd → parcel_board.gd → UiBoardCard compact + UiNeedGrid) against a
-## local stand-in of the server's save (a scratch store; nothing goes to a server). The weekly orders are the ones the rules draw
+## local stand-in of the server's save (a scratch store; nothing goes to a server). The daily orders are the ones the rules draw
 ## (ParcelFarm.view), not hand-written:
 ##   xvfb-run -s "-screen 0 1200x2500x24" godot --path . --rendering-driver opengl3 --resolution 1080x2400 \
 ##     --script res://tools/dev/c844_shots.gd -- <out_dir>
-## Each frame prints `ROW <frame> <request id> <height>` and `WEEKLY <frame> <title> <reward> <key> <tiles>`.
+## Each frame prints `ROW <frame> <request id> <height>` and `ORDER <frame> <title> <reward> <key> <tiles>`.
 
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
 const T0 := 1795406400000
 const H := 3600000
-## Thursday afternoon of the 11-16 week (3 days 4 hours before Monday 11-23's rollover), so the row reads `Ends in 3d`.
-const NOW := T0 + 8 * H - (3 * 24 + 4) * H
+## Late morning of the 11-22 player day (it rolls over at T0 + 8 h), so the row reads `Ends in 13h`.
+const NOW := T0 + 8 * H - 13 * H
 const PARCEL := "p-3512001"
 
 var out := ""
@@ -39,7 +39,7 @@ static func building(id: int, type: String) -> Dictionary:
 	return {"id": id, "type": type, "model": type, "x": 4 + id * 4, "y": 30, "width": 3, "depth": 3, "rotation": 0, "built_at": NOW - 24 * H}
 
 ## A farm at `level` with `types` built (and a coop), the skills at `skill`, its board two plain requests; read as the server reads
-## it at NOW, so the week's order is the rules' own draw.
+## it at NOW, so the day's order is the rules' own draw.
 static func farm(level: int, types: Array, skill: int) -> Dictionary:
 	var rules := ParcelFarm.rules()
 	var s := ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {}, "welcomed_at": NOW - 24 * H})
@@ -58,9 +58,9 @@ static func farm(level: int, types: Array, skill: int) -> Dictionary:
 	], "seq": 2, "day": null, "done_today": 0, "bonus_today": 0}
 	return ParcelFarm.view(rules, s, NOW)
 
-## `have` of each of the weekly order's kinds: the first `full` complete, the rest at half.
+## `have` of each of the daily order's kinds: the first `full` complete, the rest at half.
 static func stock(s: Dictionary, full: int) -> Dictionary:
-	var parts: Array = ParcelFarm.parts_of(s.board.weekly.req)
+	var parts: Array = ParcelFarm.parts_of(s.board.daily_order.req)
 	for i in parts.size():
 		var p: Dictionary = parts[i]
 		s.bag[p.item] = int(p.qty) if i < full else int(p.qty) / 2
@@ -76,12 +76,12 @@ func _run() -> void:
 	big.bag["crop_carrot"] = 6
 	big.board.merge({"day": day, "done_today": 6, "bonus_today": 100}, true)
 	var tracked := stock(farm(6, ["mill"], 1), 99)
-	tracked.board.weekly.req.status = "accepted"
+	tracked.board.daily_order.req.status = "accepted"
 	var frames := [
 		["c844_list_1kind", small, "", false],
 		["c844_list_1kind_scrolled", small, "", true],
 		["c844_list_3kinds_capped", big, "", true],
-		["c844_sheet_weekly", tracked, str(int(tracked.board.weekly.req.id)), false],
+		["c844_sheet_daily_order", tracked, str(int(tracked.board.daily_order.req.id)), false],
 	]
 	for f in frames: await _frame(f[0], f[1], f[2], f[3])
 	for name in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(name))
@@ -116,10 +116,10 @@ func _frame(name: String, state: Dictionary, sheet: String, scrolled: bool) -> v
 	for id in board.cards:
 		var c: UiBoardCard = board.cards[id]
 		print("ROW %s %s %d" % [name, id, int(round(c.get_parent().size.y))])
-	var w = board.farm.board.get("weekly")
+	var w = board.farm.board.get("daily_order")
 	if w is Dictionary and w.req != null and board.cards.has(int(w.req.id)):
 		var d: Dictionary = board._shown[int(w.req.id)]
-		print("WEEKLY %s %s | %s | %s grey=%s | %s" % [name, d.title, d.reward, d.command, d.reason != "",
+		print("ORDER %s %s | %s | %s grey=%s | %s" % [name, d.title, d.reward, d.command, d.reason != "",
 			d.needs.map(func(n): return "%s %d/%d" % [n.name, n.have, n.need])])
 	await _shot(name)
 	town.close()
