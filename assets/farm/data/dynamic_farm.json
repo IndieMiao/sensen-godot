@@ -1006,6 +1006,24 @@
         "wool_bundle": [2, 2],
         "workshop_goods": [1, 2]
       }
+    },
+    "weekly": {
+      "template": "weekly_order",
+      "min_level": 6,
+      "weekday": 1,
+      "bonus": 100,
+      "sizes": [
+        {"buildings": 1, "goods": [1, 1], "goods_qty": [1, 1], "raw": [2, 3]},
+        {"buildings": 3, "goods": [3, 5], "goods_qty": [1, 2], "raw": [0, 0]}
+      ],
+      "raw_qty": {
+        "fresh_greens": [5, 6],
+        "timber_run": [6, 8],
+        "stone_order": [6, 8],
+        "egg_basket": [3, 4],
+        "fresh_milk": [2, 2],
+        "wool_bundle": [2, 2]
+      }
     }
   },
   "fishing": {

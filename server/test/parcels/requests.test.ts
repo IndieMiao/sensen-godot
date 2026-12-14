@@ -10,7 +10,7 @@ import { DEFAULT_CONTENT_DIR } from '../../src/domain/content.js';
 import { dayKey, nextRollover } from '../../src/parcels/energy.js';
 import { applyFarmCommands, emptyFarm, parseFarmCommands, rebaseFarm, welcome, withEconomy, type FarmCommand, type ParcelFarmState } from '../../src/parcels/farm.js';
 import { emptyFishing } from '../../src/parcels/fishing.js';
-import { boardOf, floorPrice, habitMet, hash32, membersOf, settleBoard, templateItem, tierFor, type BoardRequest } from '../../src/parcels/requests.js';
+import { boardOf, floorPrice, goodsBuildings, habitMet, hash32, membersOf, partsOf, settleBoard, templateItem, tierFor, weekOf, type BoardRequest } from '../../src/parcels/requests.js';
 import { makeableGoods } from '../../src/parcels/processing.js';
 import { loadParcelRules, parseParcelRules, type ParcelRules } from '../../src/parcels/rules.js';
 import type { SkillId } from '../../src/parcels/skills.js';
@@ -18,6 +18,8 @@ import type { SkillId } from '../../src/parcels/skills.js';
 const rules = loadParcelRules(DEFAULT_CONTENT_DIR);
 /** C-696 之前的规则（没有组合单）：只看普通单的抽法时用它，4 级起不会有 20% 抽成组合单。 */
 const noCombo = parseParcelRules({ ...structuredClone(rules), requests: { ...structuredClone(rules.requests!), combo: undefined } });
+/** SEN-C-844 之前的规则（没有每周订单）。 */
+const noWeekly = parseParcelRules({ ...structuredClone(rules), requests: { ...structuredClone(rules.requests!), weekly: undefined } });
 const H = 3_600_000;
 /** 太平洋时间 11-23 早上 8 点（玩家日 4 点换，离换日还远）。 */
 const T0 = Date.UTC(2026, 10, 23, 16);
@@ -91,6 +93,11 @@ describe('dynamic_farm.json requests (C-191)', () => {
       combo: { template: 'combo_order', min_level: 4, chance_percent: 20, daily_max: 1, min_kinds: 2, max_kinds: 8, bonus: 40,
         qty: { fresh_greens: [5, 6], timber_run: [6, 8], stone_order: [6, 8], egg_basket: [3, 4], fresh_milk: [2, 2], wool_bundle: [2, 2],
           workshop_goods: [1, 2] } },
+      // SEN-C-844（最终版 R18：农场 6 级开，1–2 座设施 1 件加工品加原料，3 座以上 3–5 种；其余数照 SEN-Q-1363 推荐 A）：每周一换，
+      // 原料 2–3 样、件数照组合单，3 种设施起加工品每样 1–2 件，完成奖 100。
+      weekly: { template: 'weekly_order', min_level: 6, weekday: 1, bonus: 100,
+        sizes: [{ buildings: 1, goods: [1, 1], goods_qty: [1, 1], raw: [2, 3] }, { buildings: 3, goods: [3, 5], goods_qty: [1, 2], raw: [0, 0] }],
+        raw_qty: { fresh_greens: [5, 6], timber_run: [6, 8], stone_order: [6, 8], egg_basket: [3, 4], fresh_milk: [2, 2], wool_bundle: [2, 2] } },
     });
     // 不再打折：一件的价就是 Jasmine 的售价（胡萝卜 12、木材 2、石头 2、鸡蛋 20、牛奶 45，C-192；羊毛 30，C-182）。
     expect(['crop_carrot', 'wood', 'stone', 'egg', 'milk', 'wool'].map(i => floorPrice(rules, i))).toEqual([12, 2, 2, 20, 45, 30]);
@@ -218,6 +225,7 @@ describe('drawing requests (C-191)', () => {
     raw.economy.sell_prices.milk = 45;
     raw.requests!.templates = { fresh_milk: { item: 'milk' } };
     delete raw.requests!.combo;
+    delete raw.requests!.weekly;
     const milk = parseParcelRules(raw);
     expect(tierFor(milk.requests!, 3, 'fresh_milk')).toEqual({ level: 1, qty: [1, 2], bonus: 20 });
     expect(tierFor(milk.requests!, 4, 'fresh_milk')).toEqual({ level: 4, qty: [2, 3], bonus: 20 });
@@ -653,7 +661,8 @@ describe('combo orders (C-696, owner SEN-Q-1096 / Q-1104 / Q-1107)', () => {
 
   it('fewer than 2 kinds to pick: no combo, the slot draws as before', () => {
     const one = parseParcelRules({ ...structuredClone(rules), requests: { ...structuredClone(rules.requests!),
-      templates: { fresh_greens: { item: 'crop_carrot' } }, combo: { ...structuredClone(always.requests!.combo!), qty: { fresh_greens: [5, 6] } } } });
+      templates: { fresh_greens: { item: 'crop_carrot' } }, combo: { ...structuredClone(always.requests!.combo!), qty: { fresh_greens: [5, 6] } },
+      weekly: undefined } });
     const x = view({ ...welcomed(), level: 6 }, T0, one);
     expect(reqs(x).map(r => [r!.template, r!.parts])).toEqual([['fresh_greens', undefined], ['fresh_greens', undefined]]);
   });
@@ -847,6 +856,197 @@ describe('workshop goods on the board (SEN-C-831, final plan R18; counts and bon
     const out = run(stocked(s, 0), [deliver(9)], T0 + H);
     expect(out.coins - s.coins).toBe(2 * 12 + 20);
     expect(out.bag.wheat_flour ?? 0).toBe(0);
+  });
+});
+
+/**
+ * SEN-C-844 每周订单（最终版 SEN-C-748 第 8 节 R18：农场 6 级开，按做得出加工品的设施种数出单，1–2 座 1 件加工品加原料，3 座以上 3–5 种；
+ * 最终版没写的数照 SEN-Q-1363 推荐 A）。T0 是玩家日 11-23（周一）早上 8 点：这周从 11-23 的 4 点起，到 11-30 的 4 点。
+ */
+describe('weekly orders (SEN-C-844, final plan R18)', () => {
+  const W = weekOf(rules, 1, T0);
+  const lv = (level: number, s: ParcelFarmState = welcomed()) => ({ ...structuredClone(s), level });
+  /** 磨坊、烤炉、织布机（加羊圈）：烹饪、制造、种植 4 级时三种设施都做得出东西。 */
+  const three = (level = 8): ParcelFarmState => skilled({ ...withPen(withOven(withMill(welcomed()))), level,
+    buildings: [...withPen(withOven(withMill(welcomed()))).buildings, { id: 7, type: 'loom', model: 'loom', x: 40, y: 20, width: 3, depth: 3, rotation: 0, built_at: T0 }] },
+  { cooking: 4, crafting: 4, farming: 4 });
+  const weekly = (s: ParcelFarmState) => s.board.weekly?.req ?? null;
+  const parts = (r: BoardRequest) => partsOf(r);
+  /** 背包里放够这张每周订单的每一样。 */
+  const stockWeekly = (s: ParcelFarmState): ParcelFarmState => {
+    const out = structuredClone(s);
+    for (const p of parts(weekly(out)!)) out.bag[p.item] = (out.bag[p.item] ?? 0) + p.qty;
+    return out;
+  };
+
+  it('a week runs from a Monday\'s player-day rollover to the next', () => {
+    expect(dayKey(rules, W.start)).toBe(W.week);
+    expect(new Date(`${W.week}T12:00:00Z`).getUTCDay()).toBe(1);
+    expect(W.end - W.start).toBe(7 * 24 * H);
+    expect(W.start).toBeLessThanOrEqual(T0);
+    expect(W.end).toBeGreaterThan(T0);
+    expect(weekOf(rules, 1, W.end - 1).week).toBe(W.week);
+    expect(weekOf(rules, 1, W.end).start).toBe(W.end);
+    // weekday 换成周三，周三的换日时刻起算。
+    expect(new Date(`${weekOf(rules, 3, T0).week}T12:00:00Z`).getUTCDay()).toBe(3);
+  });
+
+  it('none before Lv6, none without a processing building that can make something; the two daily slots are unchanged', () => {
+    expect(view(lv(5, withMill(welcomed())), T0).board.weekly).toBeUndefined();
+    expect(view(lv(6), T0).board.weekly).toBeUndefined();
+    // 有织布机但没有羊圈（毛线没有原料）：做不出，不出。
+    const loomOnly = lv(8, skilled({ ...welcomed(), buildings: [{ id: 7, type: 'loom', model: 'loom', x: 40, y: 20, width: 3, depth: 3, rotation: 0, built_at: T0 }] },
+      { crafting: 4 }));
+    expect(goodsBuildings(rules, loomOnly)).toBe(0);
+    expect(view(loomOnly, T0).board.weekly).toBeUndefined();
+    const withWeekly = view(lv(6, withMill(welcomed())), T0), without = view(lv(6, withMill(welcomed())), T0, noWeekly);
+    expect(withWeekly.board.slots.map(sl => sl.req && { ...sl.req, id: 0 })).toEqual(without.board.slots.map(sl => sl.req && { ...sl.req, id: 0 }));
+    expect(withWeekly.board.slots.length).toBe(2);
+  });
+
+  it('1–2 kinds of facility: 1 processed good the farm can make plus 2–3 raw kinds at the combo counts, +100, drawn at the week\'s start', () => {
+    for (const farm of [lv(6, withMill(welcomed())), lv(8, skilled(withOven(withMill(welcomed())), { cooking: 4, farming: 4 }))]) {
+      expect(goodsBuildings(rules, farm)).toBeLessThanOrEqual(2);
+      const can = makeableGoods(rules, farm);
+      for (let n = 0; n < 12; n++) {
+        const at = W.start + n * 7 * 24 * H + H;
+        const r = weekly(view(farm, at))!;
+        expect(r).toMatchObject({ template: 'weekly_order', item: '@combo', bonus: 100, drawn_at: weekOf(rules, 1, at).start, status: 'open' });
+        const goods = parts(r).filter(p => p.template === 'weekly_order'), raw = parts(r).filter(p => p.template !== 'weekly_order');
+        expect(goods.length).toBe(1);
+        expect(can).toContain(goods[0].item);
+        expect(goods[0].qty).toBe(1);
+        expect([2, 3]).toContain(raw.length);
+        for (const p of raw) {
+          expect(['fresh_greens', 'timber_run', 'stone_order']).toContain(p.template);   // 没有鸡场、牛棚、羊圈
+          const [lo, hi] = rules.requests!.weekly!.raw_qty[p.template];
+          expect(p.qty).toBeGreaterThanOrEqual(lo);
+          expect(p.qty).toBeLessThanOrEqual(hi);
+          expect(p.item).toBe(rules.requests!.templates[p.template].item);
+        }
+        expect(r.qty).toBe(parts(r).reduce((a, p) => a + p.qty, 0));
+      }
+    }
+  });
+
+  it('with a coop eggs may be one of the raw kinds', () => {
+    const items = new Set<string>();
+    for (let n = 0; n < 30; n++) for (const p of parts(weekly(view(lv(6, withCoop(withMill(welcomed()))), W.start + n * 7 * 24 * H + H))!)) items.add(p.item);
+    expect(items).toContain('egg');
+    expect(items).not.toContain('milk');
+  });
+
+  it('3 kinds of facility or more: 3–5 different processed goods it can make, 1–2 each, no raw', () => {
+    const farm = three();
+    expect(goodsBuildings(rules, farm)).toBe(3);
+    const can = makeableGoods(rules, farm);
+    const sizes = new Set<number>();
+    for (let n = 0; n < 20; n++) {
+      const r = weekly(view(farm, W.start + n * 7 * 24 * H + H))!;
+      const ps = parts(r);
+      sizes.add(ps.length);
+      expect(ps.length).toBeGreaterThanOrEqual(3);
+      expect(ps.length).toBeLessThanOrEqual(5);
+      expect(new Set(ps.map(p => p.item)).size).toBe(ps.length);
+      for (const p of ps) {
+        expect(p.template).toBe('weekly_order');
+        expect(can).toContain(p.item);
+        expect([1, 2]).toContain(p.qty);
+      }
+      // 按配方先后列出。
+      expect(ps.map(p => can.indexOf(p.item))).toEqual([...ps.map(p => can.indexOf(p.item))].sort((a, b) => a - b));
+    }
+    expect(sizes.size).toBeGreaterThan(1);
+  });
+
+  it('delivering it pays each piece at Jasmine\'s price + 100, outside the day\'s 6 requests and 100 bonus, and no more that week', () => {
+    const s = view(lv(6, withMill(welcomed())), T0);
+    const r = weekly(s)!;
+    // 当天已交满 6 单、完成奖 100 也发完了：日常单交不了，每周订单照交、照发 100。
+    const capped = stockWeekly({ ...s, board: { ...s.board, day: dayKey(rules, T0), done_today: 6, bonus_today: 100 } });
+    const out = run(capped, [deliver(r.id)], T0 + H);
+    const base = parts(r).reduce((a, p) => a + floorPrice(rules, p.item) * p.qty, 0);
+    expect(out.coins - capped.coins).toBe(base + 100);
+    expect(out.board).toMatchObject({ done_today: 6, bonus_today: 100, weekly: { week: W.week, req: null } });
+    expect(out.requests_done).toBe(capped.requests_done);
+    for (const p of parts(r)) expect(out.bag[p.item] ?? 0).toBe(capped.bag[p.item] - p.qty);
+    expect(out.board.slots.map(sl => sl.req?.id)).toEqual(capped.board.slots.map(sl => sl.req?.id));
+    // 这周再读档也不再出；下周一换周后出新的一张。
+    expect(view(out, W.end - 1).board.weekly).toEqual({ week: W.week, req: null });
+    const next = view(out, W.end + 1).board.weekly!;
+    expect(next.week).toBe(weekOf(rules, 1, W.end).week);
+    expect(next.req!.id).toBeGreaterThan(r.id);
+    expect(next.req!.drawn_at).toBe(W.end);
+  });
+
+  it('short of any kind it is refused whole; it can be tracked but never dropped', () => {
+    const s = stockWeekly(view(lv(6, withMill(welcomed())), T0));
+    const r = weekly(s)!;
+    const short = structuredClone(s);
+    short.bag[parts(r)[0].item] -= 1;
+    const refused = applyFarmCommands(rules, short, [deliver(r.id)], T0 + H);
+    expect(refused).toMatchObject({ ok: false, code: 'NOT_ENOUGH', detail: { item: parts(r)[0].item, need: parts(r)[0].qty } });
+    expect(applyFarmCommands(rules, s, [{ type: 'drop_request', request: r.id }], T0 + H)).toMatchObject({ ok: false, code: 'CANNOT_DROP' });
+    const tracked = run(s, [{ type: 'accept_request', request: r.id }], T0 + H);
+    expect(weekly(tracked)!.status).toBe('accepted');
+  });
+
+  it('not delivered by the next Monday it is gone (tracked or not); a new one is drawn for the new week', () => {
+    const s = run(view(lv(6, withMill(welcomed())), T0), [], T0);
+    const r = weekly(s)!;
+    const tracked = run(s, [{ type: 'accept_request', request: r.id }], T0 + H);
+    expect(weekly(view(tracked, W.end - 1))!.id).toBe(r.id);
+    const later = view(tracked, W.end);
+    expect(weekly(later)!.id).not.toBe(r.id);
+    expect(weekly(later)!.status).toBe('open');
+    expect(applyFarmCommands(rules, stockWeekly(tracked), [deliver(r.id)], W.end)).toMatchObject({ ok: false, code: 'NO_REQUEST' });
+    // 两周没来：只看到这一周的。
+    expect(view(tracked, W.end + 8 * 24 * H).board.weekly!.week).toBe(weekOf(rules, 1, W.end + 8 * 24 * H).week);
+    // 新一周不够条件了（规则改到 9 级起）：旧的去掉，不出新的。
+    const raised = parseParcelRules({ ...structuredClone(rules), requests: { ...structuredClone(rules.requests!),
+      weekly: { ...structuredClone(rules.requests!.weekly!), min_level: 9 } } });
+    expect(view(tracked, W.end, raised).board.weekly).toBeUndefined();
+  });
+
+  it('reaching Lv6 (or building a mill) mid-week draws that week\'s order at once, dated the week\'s start', () => {
+    const s = view(lv(5, withMill(welcomed())), T0);
+    expect(s.board.weekly).toBeUndefined();
+    const up = view({ ...structuredClone(s), level: 6 }, T0 + 2 * 24 * H);
+    expect(weekly(up)).toMatchObject({ drawn_at: W.start, template: 'weekly_order' });
+    // 读档（副本）和下一条命令补到的是同一张、同一个编号。
+    const ran = run({ ...structuredClone(s), level: 6 }, [], T0 + 2 * 24 * H);
+    expect(ran.board.weekly).toEqual(up.board.weekly);
+  });
+
+  it('an old save without it reads as before; a malformed one is dropped and its id kept out of reuse', () => {
+    expect(boardOf({ slots: [], seq: 3, day: null, done_today: 0, bonus_today: 0 }).weekly).toBeUndefined();
+    const good = { week: '2026-11-23', req: { id: 7, template: 'weekly_order', item: 'wheat_flour', qty: 1, bonus: 100, drawn_at: 1, status: 'open' } };
+    expect(boardOf({ slots: [], seq: 3, weekly: good })).toMatchObject({ seq: 7, weekly: good });
+    expect(boardOf({ slots: [], seq: 3, weekly: { week: 'monday', req: null } }).weekly).toBeUndefined();
+    expect(boardOf({ slots: [], seq: 3, weekly: { week: '2026-11-23', req: { id: 0 } } }).weekly).toBeUndefined();
+    expect(boardOf({ slots: [], seq: 3, weekly: { week: '2026-11-23', req: null } }).weekly).toEqual({ week: '2026-11-23', req: null });
+  });
+
+  it('refuses malformed weekly rules at load time; rules without it have no weekly order', () => {
+    const w = rules.requests!.weekly!;
+    const bad = (change: Record<string, unknown>) => () => parseParcelRules({ ...structuredClone(rules),
+      requests: { ...structuredClone(rules.requests!), weekly: { ...structuredClone(w), ...change } } });
+    expect(bad({})).not.toThrow();
+    expect(bad({ template: 'fresh_greens' })).toThrow();
+    expect(bad({ template: 'combo_order' })).toThrow();
+    expect(bad({ min_level: 0 })).toThrow();
+    expect(bad({ weekday: 0 })).toThrow();
+    expect(bad({ weekday: 8 })).toThrow();
+    expect(bad({ bonus: -1 })).toThrow();
+    expect(bad({ sizes: [] })).toThrow();
+    expect(bad({ sizes: [{ ...w.sizes[1] }] })).toThrow();   // 要从 1 种起
+    expect(bad({ sizes: [w.sizes[0], { ...w.sizes[1], buildings: 1 }] })).toThrow();
+    expect(bad({ sizes: [{ ...w.sizes[0], goods: [2, 1] }] })).toThrow();
+    expect(bad({ sizes: [{ ...w.sizes[0], goods: [1, 6], raw: [0, 3] }] })).toThrow();   // 合计超过 8 样
+    expect(bad({ raw_qty: { workshop_goods: [1, 2] } })).toThrow();
+    expect(bad({ raw_qty: { nope: [1, 2] } })).toThrow();
+    expect(bad({ raw_qty: { fresh_greens: [3, 2] } })).toThrow();
+    expect(view(lv(8, withMill(welcomed())), T0, noWeekly).board.weekly).toBeUndefined();
   });
 });
 

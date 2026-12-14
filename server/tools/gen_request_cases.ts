@@ -176,6 +176,35 @@ add('Lv4 with a mill: the first 72 h swap drawing a combo order with goods in it
   goodsCombo(firstSwap(goodsCombo, r => Boolean(r.parts?.some(p => p.template === 'workshop_goods')))),
   firstSwap(goodsCombo, r => Boolean(r.parts?.some(p => p.template === 'workshop_goods'))));
 
+// SEN-C-844（最终版 R18：农场 6 级开，1–2 座设施 1 件加工品加原料，3 座以上 3–5 种；其余数 SEN-Q-1363 A）：每周订单。T0 是玩家日 11-22（周日），
+// 这周从 11-16（周一）起，T0 + 8 h 换到 11-23 那一周。
+const WEEK_END = T0 + 8 * H;
+const millLv6 = () => welcomed({ buildings: [mill], level: 6 });
+add('Lv6 with a mill: the read draws this week\'s order (1 wheat flour + 2–3 raw kinds, +100), dated the week\'s start', millLv6(), T0 + 5000);
+add('the same at Lv5: no weekly order', welcomed({ buildings: [mill], level: 5 }), T0 + 5000);
+add('Lv6 with no processing building: no weekly order', welcomed({ level: 6 }), T0 + 5000);
+const loom = { id: 7, type: 'loom', model: 'loom', x: 40, y: 20, width: 3, depth: 3, rotation: 0, built_at: T0 };
+const threeKinds = welcomed({ buildings: [mill, oven, loom, pen], level: 8,
+  skills: { xp: { cooking: xpAt('cooking', 4), crafting: rules.skills!.list.crafting.xp[2], farming: xpAt('farming', 4) }, firsts: [] } });
+add('Lv8 with a mill, an oven and a loom (3 kinds): 3–5 processed goods, no raw', threeKinds, T0 + 5000);
+const weeklyBoard = view(millLv6(), T0);
+const wk = weeklyBoard.board.weekly!.req!;
+const weeklyStocked = (s: ParcelFarmState, short = 0): ParcelFarmState => {
+  const out = saved(s);
+  (out.board.weekly!.req!.parts ?? []).forEach((p, i) => { out.bag[p.item] = (out.bag[p.item] ?? 0) + p.qty - (i === 0 ? short : 0); });
+  return out;
+};
+add('delivering the weekly order at the day\'s cap: every piece at its price + 100, the day\'s counts unchanged',
+  { ...weeklyStocked(weeklyBoard), board: { ...weeklyBoard.board, day: '2026-11-22', done_today: 6, bonus_today: 100 } }, T0 + H,
+  [{ type: 'deliver_request', request: wk.id }]);
+add('the weekly order one piece short is refused whole', weeklyStocked(weeklyBoard, 1), T0 + H, [{ type: 'deliver_request', request: wk.id }]);
+add('the weekly order cannot be dropped', weeklyBoard, T0 + H, [{ type: 'accept_request', request: wk.id }, { type: 'drop_request', request: wk.id }]);
+const weeklyDone = run(weeklyStocked(weeklyBoard), [{ type: 'deliver_request', request: wk.id }], T0 + H);
+add('delivered: none more before the Monday rollover', weeklyDone, WEEK_END - 1);
+add('delivered: after the Monday rollover a new one for the new week', weeklyDone, WEEK_END + 1000);
+add('not delivered by the Monday rollover (tracked): gone, a new one for the new week',
+  run(weeklyBoard, [{ type: 'accept_request', request: wk.id }], T0 + H), WEEK_END);
+
 const expect = (c: Case) => {
   if (!c.commands) {
     const v = view(structuredClone(c.farm), c.now);
@@ -192,7 +221,8 @@ writeFileSync(OUT, `${JSON.stringify({
     + 'rules: Jasmine\'s price × count + bonus, count and bonus by item and farm level (owner SEN-Q-281, C-197); fish and dish requests '
     + '(C-237, SEN-C-223 §7, owner SEN-Q-342) take any of their group, each paid at its own price; combo orders (C-696, owner '
     + 'SEN-Q-1096 / Q-1104 / Q-1107) ask for 2–8 kinds at once, paid at their prices plus 40; a goods request (SEN-C-831, final plan R18, '
-    + 'SEN-Q-1349) names one processed good the farm can make now.',
+    + 'SEN-Q-1349) names one processed good the farm can make now; the weekly order (SEN-C-844, final plan R18, SEN-Q-1363) sits in '
+    + '`board.weekly` from Lv6, by the kinds of processing building that can make something, outside the day\'s counts, and cannot be dropped.',
   cases: cases.map(c => ({ ...c, expect: expect(c) })),
 }, null, 1)}\n`);
 console.log(`${cases.length} cases → ${OUT}`);

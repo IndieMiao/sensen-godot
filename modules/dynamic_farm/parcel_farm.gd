@@ -88,6 +88,11 @@ extends RefCounted
 ## SEN-C-831 (final plan R18, counts and bonus SEN-Q-1349): a template with `goods: true` asks for one processed good the farm can
 ## make now (ParcelProcessing.makeable_goods), picked as it is drawn by hash32(…:g) (in a combo order …:g:<template>); with none
 ## the template is not drawn.
+## SEN-C-844 (final plan R18, numbers SEN-Q-1363) mirrors the server's weekly order (requests.ts settleWeekly / drawWeekly): `requests.weekly`
+## puts one order a week in the board's `weekly` {week, req} (not a slot), from `min_level`, by how many kinds of processing building can
+## make something now (`sizes`): goods kinds (each `goods_qty`) plus raw kinds (`raw_qty`'s templates the farm may draw). The week starts
+## at the player-day rollover of `weekday` (1 Monday); an order not delivered by then is gone. It is delivered outside the day's counts
+## and bonus cap, does not count in `requests_done` and cannot be dropped (CANNOT_DROP).
 ## SEN-C-776 (final plan §9–10, R23–R31) mirrors server blueprints.ts and land.ts: a blueprint is kept for good, not a bag
 ## item. `economy.blueprints.<type>` is `start` (the cottage, well and coop, R23, R25) or claimed free at Scott's from its
 ## `min_level` (`claim_blueprint` writes `blueprints_claimed`); placing takes none. Only the cottage keeps a `max`; wells are
@@ -448,6 +453,44 @@ static func _parse_requests(raw: Variant, parsed: Dictionary) -> Dictionary:
 		var combo := _parse_combo(raw.combo, out.templates)
 		if combo.is_empty(): return {}
 		out.combo = combo
+	# SEN-C-844: the weekly order's rules (server parseWeekly).
+	if raw.has("weekly"):
+		var weekly := _parse_weekly(raw.weekly, out)
+		if weekly.is_empty(): return {}
+		out.weekly = weekly
+	return out
+
+## A [low, high] range of whole numbers in [low_min, high], low not above high, or [] (server isRange).
+static func _range(raw: Variant, low_min: int, high: int) -> Array:
+	if not raw is Array or raw.size() != 2 or not whole_in(raw[0], low_min, high) or not whole_in(raw[1], int(raw[0]) if _number(raw[0]) else low_min, high):
+		return []
+	return [int(raw[0]), int(raw[1])]
+
+## SEN-C-844 `requests.weekly` with the server's bounds (requests.ts parseWeekly): its template an id neither a template nor the combo
+## order has, min_level 1–999, weekday 1–7, bonus 0–10000; `sizes` from 1 kind of building, rising (to 16), goods 1–8 kinds, goods_qty
+## 1–999, raw 0–8 kinds, goods + raw at most 8; `raw_qty` by item templates, 1–999 low to high; {} when out of them.
+static func _parse_weekly(raw: Variant, q: Dictionary) -> Dictionary:
+	if not raw is Dictionary or not _is_id(raw.get("template")) or q.templates.has(raw.template) \
+			or raw.template == q.get("combo", {}).get("template") or not whole_in(raw.get("min_level"), 1, 999) \
+			or not whole_in(raw.get("weekday"), 1, 7) or not whole_in(raw.get("bonus"), 0, 10000) or not raw.get("sizes") is Array \
+			or raw.sizes.is_empty() or not raw.get("raw_qty") is Dictionary:
+		return {}
+	var out := {"template": raw.template, "min_level": int(raw.min_level), "weekday": int(raw.weekday), "bonus": int(raw.bonus), "sizes": [],
+		"raw_qty": {}}
+	for z in raw.sizes:
+		if not z is Dictionary: return {}
+		var low := 1 if out.sizes.is_empty() else int(out.sizes[-1].buildings) + 1
+		var goods := _range(z.get("goods"), 1, MAX_KINDS)
+		var goods_qty := _range(z.get("goods_qty"), 1, 999)
+		var raws := _range(z.get("raw"), 0, MAX_KINDS)
+		if not whole_in(z.get("buildings"), low, 16) or (out.sizes.is_empty() and int(z.buildings) != 1) or goods.is_empty() \
+				or goods_qty.is_empty() or raws.is_empty() or int(goods[1]) + int(raws[1]) > MAX_KINDS:
+			return {}
+		out.sizes.append({"buildings": int(z.buildings), "goods": goods, "goods_qty": goods_qty, "raw": raws})
+	for id in raw.raw_qty:
+		var r := _range(raw.raw_qty[id], 1, 999)
+		if not q.templates.has(id) or not q.templates[id].has("item") or r.is_empty(): return {}
+		out.raw_qty[id] = r
 	return out
 
 ## C-696 `requests.combo` with the server's bounds (requests.ts parseCombo): its template an id no template has, min_level
@@ -1011,6 +1054,13 @@ static func _board(raw: Variant) -> Dictionary:
 	if _is_day(raw.get("combo_day")) and whole_in(raw.get("combo_today"), 1, 10000):
 		out.combo_day = raw.combo_day
 		out.combo_today = int(raw.combo_today)
+	# SEN-C-844: the week's weekly order; malformed, it is left out whole.
+	var w = raw.get("weekly")
+	if w is Dictionary and _is_day(w.get("week")) and w.has("req"):
+		var wr = null if w.req == null else _request(w.req)
+		if wr == null or not (wr as Dictionary).is_empty():
+			out.weekly = {"week": w.week, "req": wr}
+			if wr != null: out.seq = maxi(int(out.seq), int(wr.id))
 	return out
 
 ## One request with whole numbers, or {} when malformed (server requests.ts isRequest).
@@ -1620,6 +1670,84 @@ static func settle_board(rule_set: Dictionary, state: Dictionary, now: int) -> v
 	for i in b.slots.size():
 		if i < int(q.slots) or b.slots[i].req != null: kept.append(b.slots[i])
 	b.slots = kept
+	_settle_weekly(rule_set, state, now)
+
+## SEN-C-844 (server requests.ts weekOf): the week `now` is in — {week: its first player day, start, end: server ms of its start and the
+## next week's}; a week starts at the player-day rollover of `weekday` (1 Monday … 7 Sunday).
+static func week_of(rule_set: Dictionary, weekday: int, now: int) -> Dictionary:
+	var d := day_index(rule_set, now)
+	# The 1970-01-01 player day (day 0) was a Thursday; Monday is day 4.
+	var first := d - posmod(d + 4 - weekday, 7)
+	var start := first * DAY_MS - _day_shift(rule_set)
+	return {"week": Time.get_date_string_from_unix_time(first * 86400), "start": start, "end": start + 7 * DAY_MS}
+
+## SEN-C-844 (server settleWeekly): the board's weekly order brought to `now` in place: last week's (undelivered) gone at the new week;
+## this week's drawn once the farm qualifies.
+static func _settle_weekly(rule_set: Dictionary, state: Dictionary, now: int) -> void:
+	var w: Dictionary = rule_set.requests.get("weekly", {})
+	var b: Dictionary = state.board
+	if w.is_empty():
+		b.erase("weekly")
+		return
+	var wk := week_of(rule_set, int(w.weekday), now)
+	if b.has("weekly") and b.weekly.week != wk.week: b.erase("weekly")
+	if b.has("weekly") or farm_level(state) < int(w.min_level): return
+	var r = _draw_weekly(rule_set, state, str(wk.week), int(wk.start))
+	if r != null: b.weekly = {"week": wk.week, "req": r}
+
+## SEN-C-844 (server goodsBuildings): how many kinds of processing building can make something now.
+static func goods_buildings(rule_set: Dictionary, state: Dictionary) -> int:
+	var kinds := {}
+	for id: String in Processing.makeable_goods(rule_set, state): kinds[str(rule_set.processing.recipes[id].building)] = true
+	return kinds.size()
+
+## SEN-C-844 (server drawWeekly): `pool`'s first n (n = low + hash32(…:<tag>) % span, at most the pool), ranked by hash32(…:<tag>:<id>)
+## (ties in the pool's order), as a set.
+static func _weekly_pick(pool: Array, span: Array, seed: String, tag: String) -> Dictionary:
+	var n := mini(pool.size(), int(span[0]) + hash32(seed + ":" + tag) % (int(span[1]) - int(span[0]) + 1))
+	var rank := {}
+	for id: String in pool: rank[id] = hash32(seed + ":" + tag + ":" + id)
+	var order := pool.duplicate()
+	order.sort_custom(func(x: String, y: String) -> bool:
+		if int(rank[x]) != int(rank[y]): return int(rank[x]) < int(rank[y])
+		return pool.find(x) < pool.find(y))
+	var out := {}
+	for id in order.slice(0, n): out[id] = true
+	return out
+
+## SEN-C-844 (server drawWeekly): the week's order (`week`, starting at `start`): by the sizes' last tier the farm's kinds of building
+## reach, goods (in the recipes' order) then raw kinds (in `raw_qty`'s); a combo-shaped order from 2 kinds; null when none can be made.
+static func _draw_weekly(rule_set: Dictionary, state: Dictionary, week: String, start: int) -> Variant:
+	var q: Dictionary = rule_set.requests
+	var w: Dictionary = q.weekly
+	var b: Dictionary = state.board
+	var goods := Processing.makeable_goods(rule_set, state)
+	var kinds := goods_buildings(rule_set, state)
+	if kinds == 0: return null
+	var size: Dictionary = w.sizes[0]
+	for z: Dictionary in w.sizes:
+		if kinds >= int(z.buildings): size = z
+	var seed := "%d:w:%s:%d" % [int(state.welcomed_at), week, int(b.seq) + 1]
+	var qty_of := func(r: Array, id: String) -> int: return int(r[0]) + hash32(seed + ":q:" + id) % (int(r[1]) - int(r[0]) + 1)
+	var chosen_goods := _weekly_pick(goods, size.goods, seed, "g")
+	var open := eligible_templates(rule_set, state, start)
+	var raws := (w.raw_qty.keys() as Array).filter(func(id): return open.has(id))
+	var chosen_raw := _weekly_pick(raws, size.raw, seed, "r")
+	var parts := []
+	for id: String in goods:
+		if chosen_goods.has(id): parts.append({"template": w.template, "item": id, "qty": qty_of.call(size.goods_qty, id)})
+	for id: String in raws:
+		if chosen_raw.has(id): parts.append({"template": id, "item": str(q.templates[id].item), "qty": qty_of.call(w.raw_qty[id], id)})
+	if parts.is_empty(): return null
+	b.seq = int(b.seq) + 1
+	var total := 0
+	for p: Dictionary in parts: total += int(p.qty)
+	var r := {"id": int(b.seq), "template": w.template, "item": str(parts[0].item), "qty": total, "bonus": int(w.bonus), "drawn_at": start,
+		"status": "open"}
+	if parts.size() >= 2:
+		r.item = COMBO_ITEM
+		r.parts = parts
+	return r
 
 ## The farm as the server reads it out (routes farmView): a copy with the board settled to `now` and a building from
 ## before its type's cutouts taken down (C-209).
@@ -1641,23 +1769,44 @@ static func request_slot(state: Dictionary, id: int) -> Dictionary:
 		if sl.req != null and int(sl.req.id) == id: return sl
 	return {}
 
+## SEN-C-844: the board's weekly order {week, req} when `id` is its order, else {}.
+static func weekly_holding(state: Dictionary, id: int) -> Dictionary:
+	var w = state.get("board", {}).get("weekly")
+	if w is Dictionary and w.get("req") != null and int(w.req.id) == id: return w
+	return {}
+
+## Request `id` on the state's board, in a slot or the weekly order (SEN-C-844), or {}.
+static func find_request(state: Dictionary, id: int) -> Dictionary:
+	var sl := request_slot(state, id)
+	if not sl.is_empty(): return sl.req
+	var w := weekly_holding(state, id)
+	return {} if w.is_empty() else w.req
+
+## Whether request `id` is the board's weekly order (SEN-C-844).
+static func is_weekly(state: Dictionary, id: int) -> bool:
+	return not weekly_holding(state, id).is_empty()
+
 ## accept / deliver / drop on `next` (server requests.ts requestCommand), changed only on success: {code, detail}.
 static func _request_command(rule_set: Dictionary, next: Dictionary, command: Dictionary, now: int) -> Dictionary:
 	var q: Dictionary = rule_set.get("requests", {})
 	var id := int(command.request)
 	var sl := request_slot(next, id) if not q.is_empty() else {}
-	if sl.is_empty(): return {"code": "NO_REQUEST", "detail": {"request": id}}
-	var r: Dictionary = sl.req
+	# SEN-C-844: the weekly order is not in a slot.
+	var wk := weekly_holding(next, id) if sl.is_empty() and not q.is_empty() else {}
+	if sl.is_empty() and wk.is_empty(): return {"code": "NO_REQUEST", "detail": {"request": id}}
+	var weekly := sl.is_empty()
+	var r: Dictionary = wk.req if weekly else sl.req
 	match str(command.type):
 		"accept_request":
 			if r.status == "accepted": return {"code": "ALREADY_ACCEPTED", "detail": {"request": int(r.id)}}
 			r.status = "accepted"
 		"drop_request":
+			if weekly: return {"code": "CANNOT_DROP", "detail": {"request": int(r.id)}}
 			sl.req = null
 			sl.refill_at = now + int(q.drop_refill_seconds) * 1000
 		"deliver_request":
 			var done := board_today(rule_set, next, now)
-			if int(done.done) >= int(q.daily_max):
+			if not weekly and int(done.done) >= int(q.daily_max):
 				return {"code": "DAILY_LIMIT", "detail": {"max": int(q.daily_max), "resets_at": next_rollover(rule_set, now)}}
 			# C-696: every kind at once (a combo order is delivered whole); the first kind short is refused.
 			var left: Dictionary = next.bag.duplicate()
@@ -1668,12 +1817,16 @@ static func _request_command(rule_set: Dictionary, next: Dictionary, command: Di
 					return {"code": "NOT_ENOUGH", "detail": {"item": p.item, "have": have_for(rule_set, left, str(p.item)), "need": int(p.qty)}}
 				for pair: Array in t: left[pair[0]] = int(left[pair[0]]) - int(pair[1])
 				take.append_array(t)
-			var bonus := maxi(0, mini(int(r.bonus), int(q.daily_bonus_max) - int(done.bonus)))
+			# The weekly order's bonus is outside the day's cap (SEN-C-844).
+			var bonus := int(r.bonus) if weekly else maxi(0, mini(int(r.bonus), int(q.daily_bonus_max) - int(done.bonus)))
 			var coins := bonus
 			for pair: Array in take: coins += floor_price(rule_set, pair[0]) * int(pair[1])
 			if int(next.coins) + coins > MAX_COINS: return {"code": "COINS_CAP", "detail": {"coins": int(next.coins), "max": MAX_COINS}}
 			for pair: Array in take: _take(next.bag, pair[0], int(pair[1]))
 			next.coins = int(next.coins) + coins
+			if weekly:
+				wk.req = null
+				return {"code": "", "detail": {}}
 			next.board.day = day_key(rule_set, now)
 			next.board.done_today = int(done.done) + 1
 			next.board.bonus_today = int(done.bonus) + bonus
