@@ -21,7 +21,7 @@
  * 装扮部件（SEN-C-507，规则 SEN-C-497#4）：在售部件和单价（wardrobe.prices，见 wardrobe.ts）。
  * 动态农场第 2 批（SEN-C-775，C-748 最终版第 6、7、12 节，所有者 SEN-Q-1201 选 A）：作物按种植等级卖种子（skills.farming，不再看
  * crops.<作物>.min_level）、新作物 12 种、施肥（fertilizer）、果树（buildings 里带 fruit、sapling 的 2×2 建筑）、养殖动物按农场等级和
- * 养殖等级开放（livestock.open、buy.prices[].ranching、buy.first）、鸡 30 分钟一个蛋加新手期、饲料槽（trough_hours），见 farm.ts。
+ * 养殖等级开放（livestock.open、buy.batches[].ranching、buy.first）、鸡 30 分钟一个蛋加新手期、饲料槽（trough_hours），见 farm.ts。
  * 动态农场第 4 批（SEN-C-777，C-748 最终版第 8、11 节）：7 种加工建筑和工作台（buildings，蓝图 3–12 级）、37 个配方和工作台的工具、
  * 鱼笼、鱼饵、加工排队上限和自动喂料器（processing，见 processing.ts）；加工品的售价、铜锭和铁锭（Jasmine 卖）在 economy。
  * 动态农场第 7 批（SEN-C-780，C-748 最终版第 12 节 R41）：稀有材料的掉率和保底（rare，见 rare.ts）、金南瓜（crops，金种子当种子）、
@@ -163,21 +163,25 @@ export interface LivestockRule {
  */
 export interface HouseLevelRule { farm_level: number; coins: number; materials: Record<string, number>; capacity: number; bonus_percent: number }
 /**
- * 买动物（SEN-C-600，所有者 SEN-C-592#3 按推荐：金币 + 这种动物的饲料，每多一只比上一只贵一点，上限约是原来默认数的 2 倍）：
- * max 是这栋最多几只（不超过 MAX_ANIMALS，不少于放下时带的只数）；prices[i] 是棚里已有 i + 1 只时买下一只的价，
- * coins 金币加 feed 个 livestock.feed，个数正好 max − 1 项（从 1 只买到 max 只）。animals 是买来的动物的样子，
+ * 买动物（SEN-C-600，所有者 SEN-C-592#3 按推荐：金币 + 这种动物的饲料，上限约是原来默认数的 2 倍）：
+ * max 是这一种的名额（按人算，SEN-C-816；不超过 MAX_ANIMALS，不少于放下时带的只数）。animals 是买来的动物的样子，
  * 第 n 只（从第 2 只起）取 animals[(n − 2) % 长度]，不写按 livestock.animals 轮；样子只管外观。
- * 数值按所有者批的 Q-957 表（C-600#26）：鸡 6 只、牛 4 头、羊 8 只，第 2 只起鸡 60–140 金币加 5 根胡萝卜、牛 200–400 金币加 10 根玉米、
- * 羊 100–280 金币加 6 株野草药；同表把牛棚、羊圈的地上产物上限 max_ground 提到 4、8（和上限一样，多买的动物不会因地上满了喂不进去）。
+ * SEN-C-825（设计 SEN-C-784 v5 §3，所有者 SEN-Q-1283 A；SEN-C-771 细则 4）：第 2 只起按批买，batches 照方案最终版 SEN-C-748 R15 的表
+ * （所有者 SEN-Q-1201 A）：每一批是“第 上一批的 to + 1 到 to 只”（第一批从第 2 只起），一次买下整批，花 coins 金币加 feed 个
+ * livestock.feed（R15 只写金币；饲料是 SEN-Q-957 每只的数乘这一批的只数），要养殖到 ranching 级；最后一批的 to 是 max。
+ * 鸡：第 2–3 只 140、第 4–6 只 360、第 7–10 只 720、第 11–14 只 1,000；牛：第 2–4 头 900、第 5–6 头 1,000、第 7–8 头 1,200；
+ * 羊：第 2–8 只 1,330、第 9–12 只 1,600、第 13–16 只 2,000（SEN-C-795 拆成的每只价合计正好是这些数，已去掉）。
  */
 export interface AnimalBuyRule {
   max: number;
-  /** SEN-C-775：prices[i].ranching 是买这一只要的养殖等级（不写不看）。 */
-  prices: { coins: number; feed: number; ranching?: number }[];
+  /** SEN-C-825：第 2 只起的各批，见上。 */
+  batches: AnimalBatchRule[];
   /** SEN-C-775：棚是空的（animals 为空、或开放前盖的）时买第一只的价；要的等级是 livestock.open。没有这一项空棚买不了。 */
   first?: { coins: number; feed: number };
   animals?: string[];
 }
+/** SEN-C-825：一批动物：买到第 to 只为止，整批 coins 金币、feed 个饲料，要养殖 ranching 级（不写不看）。 */
+export interface AnimalBatchRule { to: number; coins: number; feed: number; ranching?: number }
 /**
  * 浇水（C-151，所有者 SEN-C-137#6、#15）：在 well 类建筑旁打水，水桶（背包里的 pail）装满 pail_uses 次，每浇一格用一次。
  * 打一桶水的体力在 energy.costs.draw_water，浇水不花体力。
@@ -503,8 +507,12 @@ function parseLivestock(l: LivestockRule, b: BuildingRule, fail: (what: string) 
       return Boolean(x) && typeof x === 'object' && count(x.coins, 0, 100_000) && count(x.feed, 0, 999)
         && (x.ranching === undefined || count(x.ranching, 1, 99));
     };
+    // SEN-C-825：各批的 to 从 2 起一批比一批大，最后一批到 max（max 是 1 时没有批）。
+    const batches = (bs: unknown, max: number) => Array.isArray(bs) && bs.every((x, i) => price(x)
+      && count((x as AnimalBatchRule).to, i ? (bs[i - 1] as AnimalBatchRule).to + 1 : 2, max))
+      && (bs.length ? (bs[bs.length - 1] as AnimalBatchRule).to === max : max === 1);
     if (!buy || typeof buy !== 'object' || Array.isArray(buy) || !count(buy.max, Math.max(1, l.animals.length), MAX_ANIMALS)
-      || !Array.isArray(buy.prices) || buy.prices.length !== buy.max - 1 || !buy.prices.every(price)
+      || !batches(buy.batches, buy.max)
       || (buy.first !== undefined && (!price(buy.first) || (buy.first as { ranching?: unknown }).ranching !== undefined))
       || (buy.animals !== undefined && (!Array.isArray(buy.animals) || !buy.animals.length || buy.animals.length > MAX_ANIMALS
         || !buy.animals.every(isId)))) fail(`${at}.buy 不对`);
@@ -654,17 +662,26 @@ function parseEconomy(e: EconomyRules | undefined, fail: (what: string) => never
 }
 
 /**
- * 一栋养殖建筑现在有 have 只时买下一只（SEN-C-600）：价格和新动物的样子；规则不让买（没有 buy）、已到上限时为 null。
- * SEN-C-775：空棚（have 为 0）买第一只按 buy.first，样子取 buy.animals 第一个（没写取 animals 第一个）；没有 first 为 null。
- * ranching 是这一只要的养殖等级（没有为 0；第一只看 livestock.open）。
+ * SEN-C-825（R15 按批买）：这一种动物你现在有 have 只时下一次买的那一批：几只（count）、整批的金币和饲料、买来的样子（animals，
+ * 第 n 只取 buy.animals[(n − 2) % 长度]，没写按 livestock.animals 轮）、要的养殖等级（ranching，没有为 0）。规则不让买（没有 buy）、
+ * 已到名额时为 null。
+ * - have 为 0：第一只（buy.first，一只一批），样子取 buy.animals 第一个（没写取 animals 第一个），等级看 livestock.open；没有 first 为 null。
+ * - 否则是第 have + 1 只所在的那一批。只有不按批买过的老存档（SEN-C-825 之前一只一只买的）会停在一批中间：这时买下这一批剩下的几只，
+ *   金币和饲料按剩下的只数占这一批的比例取（四舍五入），整批合计不变。
  */
-export function nextAnimal(l: LivestockRule, have: number): { coins: number; feed: number; animal: string; ranching: number } | null {
+export function nextAnimals(l: LivestockRule, have: number): { count: number; coins: number; feed: number; animals: string[]; ranching: number } | null {
   const buy = l.buy;
   if (!buy || have >= buy.max) return null;
   const looks = buy.animals ?? l.animals;
-  if (have < 1) return buy.first ? { coins: buy.first.coins, feed: buy.first.feed, animal: looks[0], ranching: l.open?.ranching ?? 0 } : null;
-  const p = buy.prices[have - 1];
-  return { coins: p.coins, feed: p.feed, animal: looks[(have - 1) % looks.length], ranching: p.ranching ?? 0 };
+  if (have < 1) return buy.first ? { count: 1, coins: buy.first.coins, feed: buy.first.feed, animals: [looks[0]], ranching: l.open?.ranching ?? 0 } : null;
+  const at = buy.batches.findIndex(b => b.to > have);
+  if (at < 0) return null;
+  const batch = buy.batches[at];
+  const size = batch.to - (at ? buy.batches[at - 1].to : 1);
+  const count = batch.to - have;
+  const share = (n: number) => count === size ? n : Math.floor(n * count / size + 0.5 + 1e-9);
+  const animals = Array.from({ length: count }, (_, i) => looks[(have + i - 1) % looks.length]);
+  return { count, coins: share(batch.coins), feed: share(batch.feed), animals, ranching: batch.ranching ?? 0 };
 }
 
 /**
