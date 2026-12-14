@@ -18,6 +18,8 @@ extends UiDrawer
 ## skills' products; `@fish` one tile `Fish`, all fish counted), Timber and Stone, then a tile per skill level it asks
 ## (`Farming` have Lv / need Lv, the skill's icon), then Coins; the key stays C-704's grey `Upgrade` while any is short.
 ## What changes adds a row per skill the level opens (R6: `Cooking`, `Opens`); Max Energy +15 a level (R39).
+## SEN-C-776 (R23, R29): wells are no level reward any more (no Wells row); a level that opens a land step has `Land +30`,
+## `at Scott's` (the step this parcel's cap gives; copy for PM, C-45).
 
 signal upgrade_requested
 
@@ -36,7 +38,7 @@ const SKILL_TILE := "skill:"
 ## Player-visible copy after P0's HOME-1, as PM finalised it on SEN-C-152#29 (C-45): no footer line under the key.
 ## SEN-C-754's `Fish` and `Opens` until PM finalises them.
 const COPY := {"title": "Farm Lv%d → Lv%d", "top": "Farm Lv%d", "top_line": "Highest level for now", "needs": "Needs",
-	"fish": "Fish", "opens": "Opens",
+	"fish": "Fish", "opens": "Opens", "land": "Land +%d", "land_note": "at Scott's", "land_label": "Land",
 	"changes": "What changes", "energy": "Max Energy %d", "wells": "Wells %d", "now": "now %d", "upgrade": "Upgrade",
 	"short": "Need %d more %s", "coins": "Need %d more coins", "close": "Close",
 	# C-186 level-up card rows (C-185 fig-06: `Max Energy  200 → 210`, `Wells  1 → 2`), the gift row `+1 Well Blueprint`.
@@ -128,6 +130,13 @@ static func model(rules: Dictionary, farm_: Dictionary) -> Dictionary:
 		if wells_next > wells_now:
 			out_changes.append({"icon": "water", "text": COPY.wells % wells_next, "note": COPY.now % wells_now,
 				"label": COPY.wells_label, "from": wells_now, "to": wells_next})
+	# SEN-C-776 (R29): the land step this level opens, bought at Scott's.
+	var land: Dictionary = rules.get("land", {})
+	if not land.is_empty():
+		for offer: Dictionary in ParcelFarm.Land.offers(land, ParcelFarm.land_cap(rules, farm_)):
+			if int(offer.level) == int(next.level) and int(offer.cells) > 0:
+				out_changes.append({"icon": "field", "text": COPY.land % int(offer.cells), "note": COPY.land_note,
+					"label": COPY.land_label, "value": "+%d" % int(offer.cells)})
 	# SEN-C-754 (R6): the skills this level opens.
 	for skill: String in ParcelSkills.SKILLS:
 		if ParcelSkills.open_level(rules, skill) == int(next.level) and not rules.get("skills", {}).is_empty():
@@ -177,7 +186,7 @@ static func icon_of(id: String) -> Texture2D:
 		var skill := id.substr(SKILL_TILE.length())
 		return ParcelItems.icon_of(str(ParcelSkills.ICONS.get(skill, skill)))
 	if id == ParcelFarm.FISH_ANY: return P0Logic.icon("fish")
-	if id in ["energy", "water"]: return P0Logic.icon(id)
+	if id in ["energy", "water", "field"]: return P0Logic.icon(id)
 	return ParcelItems.icon_of(id)
 
 ## MS-17: the needs go in left to right, `motion/stagger/reward` (60) apart, each ring and icon shrinking to 0.6 and fading

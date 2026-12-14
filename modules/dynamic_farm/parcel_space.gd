@@ -26,6 +26,8 @@ const NOT_RIPE := "not_ripe"
 const NO_PAIL := "no_pail"
 const PAIL_EMPTY := "pail_empty"
 const PAIL_FULL := "pail_full"
+## SEN-C-776 (R29): the parcel's land is used up (tilled cells and buildings); Scott sells more.
+const LAND_FULL := "land_full"
 
 ## Core cells of the protected path, as {Vector2i: true}.
 static func protected_path(data: Dictionary) -> Dictionary:
@@ -111,8 +113,14 @@ static func action(rules: Dictionary, data: Dictionary, path: Dictionary, obstac
 		return {"verb": "sow", "refusal": NO_SEED, "command": {}}
 	var refusal := till_refusal(data, path, state, cell)
 	if refusal.is_empty() and int(state.bag.get(rules.till_tool, 0)) <= 0: refusal = NO_TOOL
+	# SEN-C-776: the server refuses past the land too (NO_LAND); the parcel's core cells size it.
+	if refusal.is_empty() and not ParcelFarm.land_refusal(rules, state, 1, core_cells(data)).is_empty(): refusal = LAND_FULL
 	return {"verb": "till", "refusal": refusal,
 		"command": {"type": "till", "cell": key} if refusal.is_empty() else {}}
+
+## SEN-C-776: the parcel's core cells (its land's cap), -1 when the data has no counts.
+static func core_cells(data: Dictionary) -> int:
+	return int(data.counts.core) if data.get("counts") is Dictionary and data.counts.has("core") else -1
 
 ## C-231: the crop whose seed is `seed`, when the bag holds that seed; else "".
 static func sow_crop(rules: Dictionary, state: Dictionary, seed: String) -> String:

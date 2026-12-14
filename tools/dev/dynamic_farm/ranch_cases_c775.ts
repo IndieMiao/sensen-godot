@@ -5,7 +5,10 @@
  * animals × meals, laid drops counting), animals opening by farm and Ranching level (the coop's hen at farm Lv2; the barn empty,
  * its first cow bought), the barn's blueprint from farm Lv3, a cow 2 hours a milk. It rewrites the files in place: inputs that a
  * case's name depends on are moved to the new levels, names that no longer say what the case shows are renamed, and new cases
- * are added at the end. Running it twice changes nothing. Review the diff after running it.
+ * are added at the end. Running it twice changes nothing. Review the diff after running it. The sheep pen the same way (its
+ * first sheep bought at farm Lv6 and Ranching 6, 4 Wild Herbs a meal, a wool every 4 hours, 2 meals a sheep). SEN-C-776's cases
+ * (blueprints kept, built for coins and materials, ×1.25 a second one) are the input; server/tools/regen_building_cases.ts gives the
+ * same `expect`s.
  *
  *   cd server && npx tsx ../tools/dev/dynamic_farm/ranch_cases_c775.ts
  */
@@ -34,7 +37,7 @@ function refit(file: string, names: Record<string, string>, change: (c: Case) =>
     const r = applyFarmCommands(rules, structuredClone(c.farm), c.commands, c.now);
     c.expect = r.ok ? { ok: true, ...project(r.state) as object } : { ok: false, index: r.index, code: r.code, detail: r.detail ?? {} };
   }
-  if (!doc._note.includes(note[1])) doc._note = doc._note.replace(note[0], `${note[0]} ${note[1]}`);
+  if (!doc._note.includes(note[1])) doc._note = doc._note.includes(note[0]) ? doc._note.replace(note[0], `${note[0]} ${note[1]}`) : `${doc._note} ${note[1]}`;
   writeFileSync(path.join(DIR, file), `${JSON.stringify(doc, null, 1)}\n`);
   console.log(`${file}: ${doc.cases.length} cases`);
   for (const c of doc.cases) console.log('  ', (c.expect as { ok: boolean; code?: string }).ok ? 'ok              ' : String((c.expect as { code: string }).code).padEnd(16), c.name);
@@ -71,8 +74,6 @@ refit('coop_cases.json', {
       commands: fed.commands, now: fed.now, expect: null },
     { name: 'SEN-C-775: one more than fits in one press: refused whole', farm: { ...structuredClone(late), bag: { ...late.bag, crop_carrot: 80 } },
       commands: [{ type: 'feed', building: three.id, count: 61 }], now: fed.now, expect: null },
-    { name: 'SEN-C-775: at farm Lv1 the coop goes down empty', farm: { ...structuredClone(doc.cases[0].farm), level: 1 }, commands: doc.cases[0].commands,
-      now: doc.cases[0].now, expect: null },
     { name: 'SEN-C-775: an empty coop is not fed (NO_ANIMALS)', farm: { ...structuredClone(fed.farm), buildings: [{ ...three, animals: [] }] },
       commands: fed.commands, now: fed.now, expect: null },
   ];
@@ -81,25 +82,16 @@ refit('coop_cases.json', {
   'SEN-C-775 (C-748 final §7): 30 minutes an egg, 2 in the first 48 hours; the trough holds 10 hours (meals queue, laid eggs count); the hens open at farm Lv2. Moved by tools/dev/dynamic_farm/ranch_cases_c775.ts.']);
 
 // The barn: the blueprint from farm Lv3; built empty, the first cow bought; a milk every 2 hours; the trough 5 meals a cow.
-const BUY_LEVEL: Record<string, number> = {
-  'Scott sells the barn blueprint for 600 coins from farm level 3 (SEN-C-775), before any sale too': 3, 'exactly 600 coins is enough': 3,
-  '599 coins: refused, nothing changes': 3, 'farm level 2: refused even with the coins, nothing changes': 2, 'farm level 4 buys it too': 4,
-};
-const placed = (r: number) => `the barn goes down turned ${r}° with its one cow (SEN-C-600) for the blueprint, 20 Timber and 10 Stone`;
+const placed = (r: number) => `the barn goes down turned ${r}° with its one cow (SEN-C-600) for 600 coins, 20 Timber and 10 Stone (SEN-C-776)`;
 refit('barn_cases.json', {
-  'Scott sells the barn blueprint for 600 coins from farm level 2, before any sale too': 'Scott sells the barn blueprint for 600 coins from farm level 3 (SEN-C-775), before any sale too',
-  'farm level 1: refused even with the coins, nothing changes': 'farm level 2: refused even with the coins, nothing changes',
-  'farm level 3 buys it too': 'farm level 4 buys it too',
   ...Object.fromEntries([0, 90, 180, 270].map(r => [placed(r),
-    `the barn goes down turned ${r}° empty (SEN-C-775: the first cow is bought at Scott's) for the blueprint, 20 Timber and 10 Stone`])),
+    `the barn goes down turned ${r}° empty (SEN-C-775: the first cow is bought at Scott's) for 600 coins, 20 Timber and 10 Stone (SEN-C-776)`])),
   'feeding takes five corn and 1 Energy; the milk is due in 15 minutes': 'feeding takes five corn and 1 Energy; the milk is due in 2 hours (SEN-C-775)',
   'both cows fed: each waits for its milk, no third feeding (SEN-C-600: the ground holds 4)': 'both cows fed: a third meal queues behind the first cow\'s milk (SEN-C-775)',
   'four given on the ground: pick them up first (SEN-C-600: four cows, the ground holds 4)': 'four given on the ground: four cows still have room for 16 more meals (SEN-C-775)',
-  'C-209: a C-192 8×6 barn (no cutouts) is taken down: its blueprint, 20 Timber and 10 Stone back; the 11×6 goes down where it stood, its cows fed':
-    'C-209: a C-192 8×6 barn (no cutouts) is taken down: its blueprint, 20 Timber and 10 Stone back; the 11×6 goes down where it stood with its cows (SEN-C-775), fed',
-}, c => {
-  if (Object.hasOwn(BUY_LEVEL, c.name)) c.farm.level = BUY_LEVEL[c.name];
-}, doc => {
+  'C-209: a C-192 8×6 barn (no cutouts) is taken down: its first price back (600 coins, 20 Timber, 10 Stone; SEN-C-776); the 11×6 goes down where it stood for the same, its cows fed':
+    'C-209: a C-192 8×6 barn (no cutouts) is taken down: its first price back (600 coins, 20 Timber, 10 Stone; SEN-C-776); the 11×6 goes down where it stood for the same with its cows (SEN-C-775), fed',
+}, () => {}, doc => {
   const fed = doc.cases.find(c => c.name.startsWith('feeding takes five corn'))!;
   const barn = fed.farm.buildings.find(b => b.type === 'barn')!;
   return [
@@ -116,3 +108,46 @@ refit('barn_cases.json', {
 }, s => ({ buildings: s.buildings, drops: s.drops, drop_seq: s.drop_seq, bag: s.bag, energy: s.energy, coins: s.coins, blueprints_claimed: s.blueprints_claimed }),
 ['moved by tools/dev/dynamic_farm/barn_cases_corn.ts.',
   'SEN-C-775 (C-748 final §7): the blueprint from farm Lv3; built empty, the first cow bought at Scott\'s (farm Lv4, Ranching 3); a milk every 2 hours; the trough holds 10 hours (5 meals a cow, queued); a retired C-192 barn\'s cows come back with the new one. Moved by tools/dev/dynamic_farm/ranch_cases_c775.ts.']);
+
+// The sheep pen: built empty (its first sheep bought at farm Lv6 and Ranching 6); 4 Wild Herbs a meal, a wool every 4 hours; the
+// trough 2 meals a sheep. The feeding cases' bags hold 4 herbs a meal where they held 3.
+const penPlaced = (r: number) => `the pen goes down turned ${r}° with its one sheep (SEN-C-600) for 1,200 coins, 15 Timber and 15 Stone (SEN-C-776)`;
+const HERBS: Record<string, number> = { 'four sheep, four wools on four spots': 16 };
+refit('sheep_pen_cases.json', {
+  ...Object.fromEntries([0, 90, 180, 270].map(r => [penPlaced(r),
+    `the pen goes down turned ${r}° empty (SEN-C-775: the first sheep is bought at Scott's) for 1,200 coins, 15 Timber and 15 Stone (SEN-C-776)`])),
+  'two Wild Herbs are not enough: nothing changes': 'three Wild Herbs are not enough (SEN-C-775: four a meal): nothing changes',
+  'feeding takes three Wild Herbs and 1 Energy; the wool is due in 30 minutes': 'feeding takes four Wild Herbs and 1 Energy; the wool is due in 4 hours (SEN-C-775)',
+  'all four fed: each waits for its wool, no fifth feeding (SEN-C-600: the ground holds 8)':
+    'all four fed: a fifth meal queues behind the first sheep\'s wool (SEN-C-775), 20 herbs for five',
+  'given and one picked up: a sheep eats again': 'given and one picked up: a meal fits again',
+  'eight given on the ground: pick them up first (SEN-C-600: eight sheep, the ground holds 8)':
+    'eight given on the ground: eight sheep still have room for eight more meals (SEN-C-775)',
+}, c => {
+  if (c.name.startsWith('three Wild Herbs are not enough')) c.farm.bag.wild_herb = 3;
+  if (Object.hasOwn(HERBS, c.name)) c.farm.bag.wild_herb = HERBS[c.name];
+  if (c.name.startsWith('all four fed: a fifth meal')) c.farm.bag.wild_herb = 20;
+}, doc => {
+  const fed = doc.cases.find(c => c.name.startsWith('feeding takes four Wild Herbs'))!;
+  const pen = fed.farm.buildings.find(b => b.type === 'sheep_pen')!;
+  const placedCase = doc.cases.find(c => c.name.startsWith('the pen goes down turned 0°'))!;
+  return [
+    { name: 'SEN-C-775: four sheep hold 8 meals; one press fills them, 1 Energy a meal', farm: { ...structuredClone(fed.farm),
+      bag: { ...fed.farm.bag, wild_herb: 32 } }, commands: [{ type: 'feed', building: pen.id, count: 8 }], now: fed.now, expect: null },
+    { name: 'SEN-C-775: a ninth meal for four sheep: TROUGH_FULL', farm: { ...structuredClone(fed.farm), bag: { ...fed.farm.bag, wild_herb: 36 } },
+      commands: [{ type: 'feed', building: pen.id, count: 9 }], now: fed.now, expect: null },
+    { name: 'SEN-C-775: an empty pen is not fed (NO_ANIMALS)', farm: { ...structuredClone(fed.farm),
+      buildings: fed.farm.buildings.map(b => b.id === pen.id ? { ...b, animals: [] } : b) }, commands: fed.commands, now: fed.now, expect: null },
+    { name: 'SEN-C-775: an empty pen\'s first sheep at farm Lv6 and Ranching 6, fed at once', farm: { ...structuredClone(fed.farm), level: 6, coins: 100,
+      skills: { xp: { ranching: ranchingAt(6) }, firsts: [] }, buildings: fed.farm.buildings.map(b => b.id === pen.id ? { ...b, animals: [] } : b) } as ParcelFarmState,
+      commands: [{ type: 'buy_animal', building: pen.id }, fed.commands[0]], now: fed.now, expect: null },
+    { name: 'SEN-C-775: at farm Lv5 the first sheep waits for Lv6 (CONDITION_NOT_MET)', farm: { ...structuredClone(fed.farm), level: 5, coins: 100,
+      skills: { xp: { ranching: ranchingAt(6) }, firsts: [] }, buildings: fed.farm.buildings.map(b => b.id === pen.id ? { ...b, animals: [] } : b) } as ParcelFarmState,
+      commands: [{ type: 'buy_animal', building: pen.id }], now: fed.now, expect: null },
+    { name: 'SEN-C-775: the pen built at farm Lv6 and Ranching 6 is still empty: its first sheep is bought', farm: { ...structuredClone(placedCase.farm), level: 6,
+      skills: { xp: { ranching: ranchingAt(6) }, firsts: [] } } as ParcelFarmState, commands: placedCase.commands, now: placedCase.now, expect: null },
+  ];
+}, s => ({ buildings: s.buildings, drops: s.drops, drop_seq: s.drop_seq, bag: s.bag, energy: s.energy, coins: s.coins, blueprints_claimed: s.blueprints_claimed,
+  requests_done: s.requests_done }),
+['Expect recomputed by server/tools/regen_building_cases.ts.',
+  'SEN-C-775 (C-748 final §7): built empty, the first sheep bought at Scott\'s (farm Lv6, Ranching 6); 4 Wild Herbs a meal, a wool every 4 hours; the trough holds 10 hours (2 meals a sheep, queued). Moved by tools/dev/dynamic_farm/ranch_cases_c775.ts.']);

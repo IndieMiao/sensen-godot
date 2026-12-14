@@ -488,8 +488,8 @@ func _yard_tree(farming: Node) -> void:
 ## and Energy for), then the player stops.
 func _feeding() -> void:
 	var own := dir + "_feed"
-	var bag := {"hoe_starter": 1, "blueprint_coop": 1, "crop_carrot": 25}
-	# R15: hens open at farm Lv2.
+	# SEN-C-776: the coop's blueprint is there from the start; it takes 8 Timber and 4 Stone, and its hen comes at farm Lv2 (R25).
+	var bag := {"hoe_starter": 1, "wood": 8, "stone": 4, "crop_carrot": 25}
 	var farming := await _open(_save(own, bag, [], 3, 2))
 	# The yard's obstacles cleared, so the coop finds room.
 	var cleared := {}

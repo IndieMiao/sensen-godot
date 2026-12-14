@@ -1913,7 +1913,8 @@
     "code": "CONDITION_NOT_MET",
     "detail": {
      "level": 3,
-     "min_level": 4
+     "min_level": 4,
+     "skill": "ranching"
     }
    }
   },

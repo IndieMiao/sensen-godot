@@ -259,6 +259,7 @@ func _run() -> void:
 		and Talk.receipt(r, twisted, true, true) == [Talk.order_line(r, twisted), Talk.repeat_line(r, twisted), Talk.twist_line(r, twisted)],
 		"the ticket: the words said, What?'s and the change of mind once said")
 	_recipes(r)
+	_second_batch(r)
 	print("PIZZA_TALK checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -311,6 +312,45 @@ func _recipes(r: Dictionary) -> void:
 				if l.length() > longest.length(): longest = l
 	_check(longest.length() <= Talk.MAX_CHARS, "every recipe's lines at most %d characters (the longest: %s)" % [Talk.MAX_CHARS, longest])
 
+## SEN-C-781 (C-748 final §13): the pesto by name, the cheese crust said plainly with the base, what goes on after the oven
+## in its own line ("after the oven"; on a half and half, each said so in its half), the same in What?; a guess's clues
+## for an after-the-oven ingredient ("After the oven, something fresh.") and the crust ("Cheese in the crust.").
+func _second_batch(r: Dictionary) -> void:
+	var h := half("pesto", true, {"bacon": "normal"})
+	h.crust = true
+	h.after = {"basil": "normal", "parmesan": "lots"}
+	var whole := order(81, h)
+	var said := " ".join(Talk.order_lines(r, whole)).to_lower()
+	_check(said.contains("pesto and cheese") and said.contains("cheese in the crust") and said.contains("bacon")
+		and said.contains("after the oven") and said.contains("basil and lots of parmesan"),
+		"a whole pizza: the pesto, the crust plainly, bacon on top, basil and lots of parmesan after the oven")
+	var again := " ".join(Talk.repeat_lines(r, whole))
+	_check(again.contains("Pesto, cheese and cheese in the crust.") and again.contains("After the oven: basil and lots of parmesan."),
+		"What?: the base with the crust, then what goes on after the oven")
+	var plainer := half("tomato", true, {"mushroom": "normal"})
+	plainer.after = {"basil": "normal"}
+	var split := order(82, plainer, half("tomato", true, {"shrimp": "few"}))
+	var halves := " ".join(Talk.order_lines(r, split))
+	_check(halves.contains("mushrooms and basil after the oven") and halves.contains("a few shrimp"), "a half and half: the basil said after the oven on its half")
+	_check(Talk.half_tag(r, order(83, plainer, half("tomato", true, {"mushroom": "normal"})), "L") == "the half with basil",
+		"a half told apart by what goes on it after the oven")
+	var base := {"id": 84, "look_seed": 3, "personality": "regular", "critic": false, "vague": false, "asked": false, "split": false,
+		"halves": {"L": half("tomato", true), "R": half("tomato", true)}, "slices": 6}
+	var edge := base.duplicate(true)
+	edge.merge({"kind": "guess", "recipe": "cheesy_edge"})
+	var clues := Talk.order_lines(r, edge)
+	_check(clues.has("Cheese in the crust.") and clues.has("Tomato base.") and " ".join(clues).contains("something round"),
+		"a guess with the crust: said plainly, the rest by a trait")
+	var royal := base.duplicate(true)
+	royal.merge({"kind": "guess", "recipe": "royal_margherita"})
+	_check(Talk.order_lines(r, royal).has("After the oven, something fresh."), "a guess with basil: after the oven, by its trait")
+	var goddess := base.duplicate(true)
+	goddess.merge({"kind": "guess", "recipe": "green_goddess"})
+	_check(Talk.order_lines(r, goddess).has("Pesto base."), "the pesto said by name in a clue")
+	var vague := order(85, h, null, 6, {"vague": true})
+	_check(" ".join(Talk.order_lines(r, vague)).contains("Once it's out: fresh green leaves and heaps of salty shavings."),
+		"a vague order: what goes on after the oven the roundabout way")
+
 ## Every line said for a broad spread of orders (SEN-C-637): every base, up to three of the longest-worded toppings in
 ## every amount with every seasoning, whole and (a fixed sample of) half and half, plain and vague, every personality,
 ## the changes of mind and the verdicts. A dictionary's keys, so each line once.
@@ -347,6 +387,24 @@ static func every_line(r: Dictionary) -> Array:
 		var o := order(5000 + i, a, b, [4, 6, 8][i % 3], {"vague": i % 4 == 0, "personality": personalities[i % 5],
 			"twist": {"after": "sauce", "half": "L" if i % 2 else "R", "topping": ["tomato_slice", "olive", "corn"][i % 3], "amount": "few"}})
 		for l in Talk.order_lines(r, o) + Talk.repeat_lines(r, o) + Talk.twist_lines(r, o): out[l] = true
+	# SEN-C-781: the pesto, the cheese crust, the second batch's toppings and what goes on after the oven.
+	var afters: Array = [{}, {"basil": "normal"}, {"parmesan": "lots", "truffle": "few"}, {"arugula": "normal", "balsamic": "normal"},
+		{"burrata": "normal", "basil": "normal"}]
+	for b: Array in [["pesto", true], ["pesto", false], ["cream", true], [null, true]]:
+		for tops: Dictionary in [{}, {"bacon": "normal"}, {"shrimp": "few", "tomato_slice": "lots"}, {"bacon": "normal", "pineapple": "few", "mushroom": "lots"}]:
+			for after: Dictionary in afters:
+				for crust in [false, true]:
+					n += 1
+					var x := half(b[0], b[1], tops, ["chili"] if n % 3 == 0 else [])
+					x.after = after
+					x.crust = crust
+					for vague in [false, true]:
+						var o := order(n, x, null, [4, 6, 8][n % 3], {"vague": vague, "personality": personalities[n % 5]})
+						for l in Talk.order_lines(r, o) + Talk.repeat_lines(r, o): out[l] = true
+					var other := half(b[0], b[1], {"olive": "lots"})
+					other.after = {"parmesan": "lots"} if after.is_empty() else {}
+					var s := order(n + 9000, x if not crust else half(b[0], b[1], tops), other, 8, {"personality": personalities[n % 5]})
+					for l in Talk.order_lines(r, s) + Talk.repeat_lines(r, s): out[l] = true
 	for p in personalities + ["critic"]:
 		for l in Talk.OPENERS[p]: out[l] = true
 	for t in ["perfect", "great", "okay", "bad"]:

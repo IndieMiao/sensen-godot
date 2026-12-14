@@ -344,7 +344,10 @@ Receipt), What? has it said again plainly (sauce, cheese, toppings, halves; a va
 go. 02 the bench: every tray the player's pizza level has opened (Shop.bench; SEN-C-753), nothing marked, dimmed or counted (GEN-007/008/009);
 sauce and cheese brushed on (the art's whole-pizza layers shown through the paint's mask, `pizza_dough.gd`), toppings
 tapped or dragged on, dragged off to remove, the halves' divider for a half and half order, undo and hold-to-clear; a
-customer who changes their mind (`twist`) says so once the sauce is on, or at Bake. 03 the oven: one bake is the rules' `bake_ms` (the server judges the count: one is right since
+customer who changes their mind (`twist`) says so once the sauce is on, or at Bake. SEN-C-781 (docs/plans/C-781.md): from
+pizza level 11 a step after the oven (`dress`, the after-the-oven trays only), drawn ingredients (bacon, the cheese crust,
+balsamic: one stroke a piece) and scattered ones (parmesan, truffle), the trays before the oven in two tabs past 13, a
+finger showing each ingredient's gesture the first time it is taken up. 03 the oven: one bake is the rules' `bake_ms` (the server judges the count: one is right since
 SEN-C-478, an order from before says its own), the gauge and the stamps say how the bakes stand against the order. 06 the hand-over: the whole pizza goes once as `pizza_serve` (the 36
 cells and points of `pizza_work.gd`, docs/plans/C-437.md), sent only past the server's shortest time; the customer
 reacts and says what they think (by the tier and the part the server marked lowest), then the result card shows

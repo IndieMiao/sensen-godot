@@ -11,6 +11,8 @@
 #    tiers and GODOT_CACHE_WRITE values may write the Godot import cache.
 # 3. Behaviour: runs the real Godot import cache key block, extracted from "Verify candidate",
 #    in a throwaway git repository: which file changes move the key and which do not.
+# 4. Behaviour (C-794): runs the real crash_tools script on fake tools: gdb that apt cannot
+#    install is a warning, not a failed step.
 #
 # Needs bash, git and python3 with PyYAML. Does not touch the repository or the network.
 set -euo pipefail
@@ -55,7 +57,8 @@ if not job.get('services'):
 steps = job['steps']
 label = lambda s: s.get('name') or s['uses'].split('@')[0]
 contract = ['actions/checkout', 'Verify candidate', 'actions/setup-node', 'pnpm/action-setup', 'install',
-            'godot_cache_restore', 'build', 'godot_cache_save', 'test', 'lint', 'dynamic_farm', 'deps', 'e2e', 'ondemand_suites']
+            'godot_cache_restore', 'build', 'godot_cache_save', 'test', 'lint', 'crash_tools', 'dynamic_farm',
+            'dynamic_farm_crash_upload', 'deps', 'e2e', 'ondemand_suites']
 got = [label(s) for s in steps]
 if got != contract:
     fail.append(f'step contract changed:\n  want {contract}\n  got  {got}')
@@ -80,7 +83,9 @@ for s in steps:
 want_if = {
     'test': "${{ steps.verify.outputs.skip_test != 'true' }}",
     'lint': "${{ !cancelled() && steps.build.outcome == 'success' }}",
+    'crash_tools': "${{ !cancelled() && steps.build.outcome == 'success' }}",
     'dynamic_farm': "${{ !cancelled() && steps.build.outcome == 'success' }}",
+    'dynamic_farm_crash_upload': "${{ !cancelled() && steps.dynamic_farm.outcome == 'failure' }}",
     'deps': "${{ !cancelled() && steps.install.outcome == 'success' }}",
     'e2e': "${{ !cancelled() && steps.deps.outcome == 'success' && steps.verify.outputs.skip_e2e != 'true' }}",
     'ondemand_suites': "${{ !cancelled() && steps.build.outcome == 'success' }}",
@@ -103,8 +108,20 @@ for name, phase in (('deps', 'typecheck'), ('e2e', 'server-tests')):
     if cmd != f'tools/ci/server_checks.sh wait {phase}':
         fail.append(f'step {name}: run must be "tools/ci/server_checks.sh wait {phase}", got {cmd!r}')
 df = by['dynamic_farm']
-if df.get('timeout-minutes') != 20 or (df.get('env') or {}) != {'DYNAMIC_FARM_TOTAL_TIMEOUT': '1080', 'DYNAMIC_FARM_JOBS': '4'}:
-    fail.append(f'dynamic_farm: want timeout-minutes 20, total 1080s, 4 jobs; got {df.get("timeout-minutes")} {df.get("env")}')
+if df.get('timeout-minutes') != 20 or (df.get('env') or {}) != {'DYNAMIC_FARM_TOTAL_TIMEOUT': '1080', 'DYNAMIC_FARM_JOBS': '4',
+                                                               'DYNAMIC_FARM_CORE_DIR': '${{ runner.temp }}/dynamic_farm_crash'}:
+    fail.append(f'dynamic_farm: want timeout-minutes 20, total 1080s, 4 jobs, the C-792 core dir; got {df.get("timeout-minutes")} {df.get("env")}')
+# C-792: crash stacks. crash_tools has its own time limit (dynamic_farm's 20 minutes stay), and the
+# upload, pinned to a commit, runs only after a dynamic_farm failure and never fails the check.
+if df.get('id') != 'dynamic_farm':
+    fail.append('dynamic_farm: needs id: dynamic_farm (the crash upload reads its outcome)')
+if by['crash_tools'].get('timeout-minutes') != 5:
+    fail.append('crash_tools: want timeout-minutes 5')
+up = by['dynamic_farm_crash_upload']
+if up.get('uses') != 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9' or up.get('continue-on-error') is not True:
+    fail.append(f'dynamic_farm_crash_upload: want pinned actions/upload-artifact v7.0.2 and continue-on-error; got {up}')
+if (up.get('with') or {}).get('path') != '${{ runner.temp }}/dynamic_farm_crash':
+    fail.append('dynamic_farm_crash_upload: must upload the dynamic_farm core dir')
 
 # C-471: Godot import cache. Both steps are optional in the host contract, pinned to a commit,
 # cache only .godot/imported under the exact content key (no restore-keys), never fail the
@@ -154,6 +171,9 @@ if fail:
     sys.exit(1)
 (root / 'godot_key.sh').write_text(block.group(1) + 'echo "$godot_import_key"\n')
 (root / 'verify.sh').write_text(verify['run'])
+(root / 'crash_tools.sh').write_text(by['crash_tools']['run'])
+# The options GitHub runs it with: bash -e without a shell key, -eo pipefail with shell: bash.
+(root / 'crash_tools_opts').write_text({None: '-e', 'bash': '-eo pipefail'}[by['crash_tools'].get('shell')])
 (root / 'lc_all').write_text(verify['env'].get('LC_ALL', ''))
 (root / 'godot_sha256').write_text(job['env']['GODOT_SHA256'])
 (root / 'cache_write').write_text(verify['env']['GODOT_CACHE_WRITE'])
@@ -448,3 +468,52 @@ for bad in '' cadd3204e728a35d "${godot_sha256}0" "$(printf '%s\nx' "$godot_sha2
   pass=$((pass + 1))
 done
 echo "godot import key: $pass cases passed"
+
+# ---- 4. behaviour of the extracted crash_tools script (C-794) ----
+# On a PATH of fakes only: sudo runs its command, sysctl and timeout pass through, and
+# apt-get either fails or "installs" a fake gdb (one that runs, or one that does not). The
+# script runs with the step's own shell options. gdb that cannot be installed is a warning.
+ct=$root/ct
+mkdir -p "$ct/bin"
+printf '#!/bin/sh\nexec "$@"\n' >"$ct/bin/sudo"
+printf '#!/bin/sh\nexit 0\n' >"$ct/bin/sysctl"
+printf '#!/bin/sh\nshift 3\nexec "$@"\n' >"$ct/bin/timeout" # timeout -k 10 80 COMMAND...
+printf '#!/bin/sh\n[ "$1" = /proc/sys/kernel/core_pattern ] && { echo fake-pattern; exit 0; }\nexec /bin/cat "$@"\n' >"$ct/bin/cat"
+cat >"$ct/bin/apt-get" <<'EOF'
+#!/bin/sh
+for arg; do last=$arg; done
+echo "$last" >>"$CT_LOG"
+case $CT_APT in
+  ok) [ "$last" = gdb ] && printf '#!/bin/sh\necho "GNU gdb (fake) 1"\necho "second line"\n' >"$CT_BIN/gdb" ;;
+  half) [ "$last" = gdb ] && printf '#!/bin/sh\necho "gdb: missing libraries" >&2\nexit 127\n' >"$CT_BIN/gdb" ;;
+  *) exit 100 ;;
+esac
+[ -f "$CT_BIN/gdb" ] && chmod +x "$CT_BIN/gdb"
+exit 0
+EOF
+# Only the fakes: chmod through a link would change the system's own tool (EPERM, V-2823).
+chmod +x "$ct/bin"/*
+for tool in bash mkdir head chmod; do ln -s "$(command -v "$tool")" "$ct/bin/$tool"; done
+pass=0
+#   ctcase <apt ok|half|down> <expected apt-get calls> <expected line>
+ctcase() {
+  local rc=0
+  rm -f "$ct/bin/gdb" "$ct/log"
+  env -i PATH="$ct/bin" RUNNER_TEMP="$ct/tmp" CT_LOG="$ct/log" CT_BIN="$ct/bin" CT_APT="$1" \
+    "$ct/bin/bash" $(cat "$root/crash_tools_opts") "$root/crash_tools.sh" >"$ct/out" 2>&1 || rc=$?
+  local calls
+  calls=$(tr '\n' ' ' <"$ct/log" 2>/dev/null || true)
+  if [[ $rc != 0 || $calls != "$2" ]] || ! grep -Fxq -- "$3" "$ct/out"; then
+    cat "$ct/out" >&2
+    echo "FAIL: crash_tools with apt $1: exit $rc, apt-get calls '$calls' (want 0, '$2', line '$3')" >&2
+    exit 1
+  fi
+  pass=$((pass + 1))
+}
+ctcase ok 'gdb ' 'GNU gdb (fake) 1'
+! grep -Fq 'second line' "$ct/out" || { echo "FAIL: crash_tools printed more than gdb's first line" >&2; exit 1; }
+# A gdb left half installed (an apt cut off by its time limit) does not run: also a warning.
+ctcase half 'gdb ' '::warning title=crash_tools::gdb could not be installed; a dynamic_farm crash keeps its core without a stack (没有 gdb，未打栈)'
+ctcase down 'gdb update ' '::warning title=crash_tools::gdb could not be installed; a dynamic_farm crash keeps its core without a stack (没有 gdb，未打栈)'
+[[ -d $ct/tmp/cores ]] || { echo "FAIL: crash_tools made no core directory" >&2; exit 1; }
+echo "crash_tools: $pass cases passed"

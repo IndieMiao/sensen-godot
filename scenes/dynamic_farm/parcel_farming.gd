@@ -139,7 +139,11 @@ const WORK_SOUNDS := {"till": Sfx.DIG, "flatten": Sfx.DIG, "sow": Sfx.SOW, "wate
 ## C-151: the pail's refusals in the till tool's form (`Need a spade`, C-649; was `Need a hoe`): Need a pail / Pail empty / Pail full.
 const REFUSALS := {Space.OUTSIDE: "Not farmland", Space.PATH: "On the path", Space.HOUSE: "House here",
 	Space.NO_TOOL: "Need a spade", Space.NO_SEED: "No seeds",
-	Space.NO_PAIL: "Need a pail", Space.PAIL_EMPTY: "Pail empty", Space.PAIL_FULL: "Pail full"}
+	Space.NO_PAIL: "Need a pail", Space.PAIL_EMPTY: "Pail empty", Space.PAIL_FULL: "Pail full",
+	# SEN-C-776 (R29): the land used up; copy for PM (C-45).
+	Space.LAND_FULL: "Land full"}
+## SEN-C-776: the server's NO_LAND (a till or a building past the parcel's land) says where more comes from; copy for PM.
+const LAND_FULL_TOAST := "Land full · Expand at Scott's"
 ## The server's pail refusals (C-151), when its state disagreed with the key's: shown as the key would have said.
 const POUR_REFUSALS := {"PAIL_EMPTY": Space.PAIL_EMPTY, "PAIL_FULL": Space.PAIL_FULL, "NO_PAIL": Space.NO_PAIL}
 ## Crop stages follow server time; redraw them this often.
@@ -483,6 +487,7 @@ func _store_enter() -> Dictionary:
 	# C-307: the yard map goes with the entry: the server keeps it and settles the yard's refresh by it (C-37: it has no
 	# parcel geometry of its own).
 	if "yard" in store: store.yard = Regrow.map_of(_data, _path, _core_plan.layout)
+	if "core" in store: store.core = Space.core_cells(_data)   # SEN-C-776: the land's cap
 	return await store.enter()
 
 ## Opens the owner's farm: the first entry grants the welcome gift once (Q-39).
@@ -1441,6 +1446,8 @@ func send(command: Dictionary, hold_s := 0.0, announce := true) -> Dictionary:
 		if result.get("code") != "NO_COFFEE": _toast.show_toast(Coffee.DRINK_FAILED, ToastLayer.Severity.REFUSED)
 	elif result.get("code") in POUR_REFUSALS:
 		_toast.show_toast(REFUSALS[POUR_REFUSALS[result.code]], ToastLayer.Severity.REFUSED)
+	elif result.get("code") == "NO_LAND":
+		_toast.show_toast(LAND_FULL_TOAST, ToastLayer.Severity.REFUSED)
 	else:
 		_toast.show_toast("That didn't work.", ToastLayer.Severity.REFUSED)
 	return result
@@ -2993,17 +3000,26 @@ func set_blueprints_ready(n: int) -> void:
 	_refresh_tab_dot()
 	_lower_blueprints_seen()
 
-## V-1178: a blueprint used (built) lowers its seen count to what the bag holds, so the next one bought counts as new (D1).
+## V-1178: a blueprint no longer kept leaves the seen record, so getting it again counts as new (D1). SEN-C-776: blueprints
+## are kept for good (not used up by building), so this only follows a save that lost one (another device, a reset).
 func _lower_blueprints_seen() -> void:
 	if farm.is_empty() or _data.is_empty() or not FileAccess.file_exists(blueprints_seen_path): return
 	var seen := _blueprints_seen()
-	var bag: Dictionary = farm.get("bag", {})
+	var kept := kept_blueprints()
 	var lowered := false
 	for id: String in seen.keys():
-		if int(bag.get(id, 0)) < int(seen[id]):
-			seen[id] = int(bag.get(id, 0))
+		if not kept.has(id):
+			seen.erase(id)
 			lowered = true
 	if lowered: _write_blueprints_seen(seen)
+
+## SEN-C-776: the blueprints the farm keeps (from the start or claimed), as their items -> 1.
+func kept_blueprints() -> Dictionary:
+	var out := {}
+	if farm.is_empty(): return out
+	for type: String in rules.get("buildings", {}):
+		if ParcelFarm.blueprint_owned(rules, farm, type): out[str(rules.buildings[type].blueprint)] = 1
+	return out
 
 func _refresh_tab_dot() -> void:
 	if _tabs != null: _tabs.set_dot(1, blueprints_ready > 0)
@@ -3012,14 +3028,14 @@ func _refresh_tab_dot() -> void:
 const BLUEPRINTS_SEEN_PATH := "user://dynamic_farm_local/blueprints_seen.json"
 var blueprints_seen_path := BLUEPRINTS_SEEN_PATH
 
-## C-302 (D1 with V-991 S2): the Bag end opens on Blueprints while blueprints can be placed and the bag holds more of some
-## blueprint than the Blueprints page last showed here; once seen, the same blueprints no longer make it the first page.
+## C-302 (D1 with V-991 S2): the Bag end opens on Blueprints while blueprints can be placed and the farm keeps a blueprint
+## the Blueprints page has not shown here yet (SEN-C-776: kept for good, not bag items); once seen, the same blueprints no
+## longer make it the first page.
 func blueprints_fresh() -> bool:
 	if blueprints_ready <= 0: return false
 	var seen := _blueprints_seen()
-	var bag: Dictionary = farm.get("bag", {})
-	for id: String in blueprint_items():
-		if int(bag.get(id, 0)) > int(seen.get(id, 0)): return true
+	for id: String in kept_blueprints():
+		if int(seen.get(id, 0)) <= 0: return true
 	return false
 
 func _blueprints_seen() -> Dictionary:
@@ -3027,12 +3043,9 @@ func _blueprints_seen() -> Dictionary:
 	var seen = raw.get(str(_data.get("block_id", ""))) if raw is Dictionary else null
 	return seen if seen is Dictionary else {}
 
-## Records the blueprints in the bag now as seen on the Blueprints page.
+## Records the blueprints the farm keeps now as seen on the Blueprints page.
 func _mark_blueprints_seen() -> void:
-	var counts := {}
-	var bag: Dictionary = farm.get("bag", {})
-	for id: String in blueprint_items(): if int(bag.get(id, 0)) > 0: counts[id] = int(bag[id])
-	_write_blueprints_seen(counts)
+	_write_blueprints_seen(kept_blueprints())
 
 func _write_blueprints_seen(counts: Dictionary) -> void:
 	var raw = JSON.parse_string(FileAccess.get_file_as_string(blueprints_seen_path)) if FileAccess.file_exists(blueprints_seen_path) else null

@@ -24,6 +24,7 @@ import { loadParcelRules, parseParcelRules } from '../../src/parcels/rules.js';
 import { MemoryParcelStore } from '../../src/parcels/store.js';
 import { buildCases } from '../../tools/gen_geometry_cases.js';
 import { loadYardRecipe, planYard } from '../../src/parcels/yard.js';
+import { landCap } from '../../src/parcels/land.js';
 
 const rules = loadParcelRules(DEFAULT_CONTENT_DIR);
 const yardRecipe = loadYardRecipe(DEFAULT_CONTENT_DIR);
@@ -459,6 +460,9 @@ describe('routes with the parcel geometry (C-37)', () => {
     expect((await claim(app, t, { dataset_version: R8, parcel_id: NARROW_ID })).statusCode).toBe(201);
     const enter = await app.inject({ method: 'POST', url: '/v1/parcels/mine/enter', headers: bearer(t), payload: {} });
     const version = enter.json().parcel.farm_version;
+    // SEN-C-776 (R30): entering with the parcel's geometry notes its land cap (42% of its core cells, 240–600) for the client.
+    expect(enter.json().parcel.farm.land_cap).toBe(landCap(rules.land!, narrowGeo.core_count));
+    expect(enter.json().parcel.farm.land_cap).toBeGreaterThanOrEqual(240);
     // Cached now: a cached parcel keeps working while the host is down.
     h.setDown(true);
     const legal = firstCell(narrowGeo, freeCore(narrowGeo));

@@ -120,6 +120,14 @@ func _process(_delta: float) -> void:
 			for w in entry.waiters:
 				_fail(w.rid, w.part_id, ERR_CANT_ACQUIRE_RESOURCE)
 
+## SEN-C-781: the loader goes (AvatarService with the tree, at the engine's exit) with loads still on their threads: they
+## are waited for and let go here, not left running into the engine's shutdown (the dynamic_farm checks' exit 134 after
+## every check had passed came with an NPC's parts still loading).
+func _notification(what: int) -> void:
+	if what != NOTIFICATION_PREDELETE: return
+	for path in _by_path.keys(): ResourceLoader.load_threaded_get(path)
+	_by_path.clear()
+
 func _deliver(rid: int, part_id: String, res: Resource) -> void:
 	if _cancelled.erase(rid):
 		return

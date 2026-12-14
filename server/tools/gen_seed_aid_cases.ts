@@ -18,7 +18,7 @@ const OUT = path.join(DEFAULT_CONTENT_DIR, '..', '..', '..', 'tests', 'dynamic_f
 const CLAIM: FarmCommand[] = [{ type: 'claim_seed_aid' }];
 
 const saved = (s: ParcelFarmState): ParcelFarmState => JSON.parse(JSON.stringify(s));
-/** 进过农场、种子用完、钱花光、没作物：赠品里只剩锄头和小屋蓝图。 */
+/** 进过农场、种子用完、钱花光、没作物：赠品里只剩锄头和开局的木石（SEN-C-776 R25）。 */
 const broke = (extra: Partial<ParcelFarmState> = {}): ParcelFarmState => {
   const s = welcome(rules, emptyFarm(), T0)!;
   delete s.bag.seed_carrot;

@@ -41,6 +41,13 @@ extends Control
 ##      lowest), then the result card shows the grade, the pizza's name, the coins and the tip (no item: SEN-Q-762).
 ## Which steps there are follows the rules' `pizza.steps` (what the server scores): without slicing and boxing the oven
 ## leads straight to the hand-over, as before SEN-C-440.
+## SEN-C-781 (the second batch, C-748 final §13): from pizza level 11 a step after the oven (`dress`, on the cutting board
+## before the cutter): only the trays of what goes on after the oven (basil, parmesan, arugula, burrata, balsamic,
+## truffle), for every order alike, whether it wants any or not; Slice goes on from it. Some ingredients are drawn (bacon
+## strips, the cheese crust round the rim before the sauce, balsamic zigzags: a press and drag draws one stroke, a piece)
+## and some scattered (parmesan and truffle: a drag drops a shaving every SPREAD_STEP); the rest are put down a tap a
+## piece as before. More trays before the oven than TAB_AT take two tabs (the base and the sprinkles, the toppings). The
+## first time an ingredient is taken up (never on a pizza handed over yet) a finger shows its gesture once over the pizza.
 ## Leaving (C-435 §7–§8, numbers SEN-Q-697; SEN-Q-763): the pause layer (the pause key or Back) brings a baking pizza
 ## out (the fire does not stop, SEN-C-483); Start over clears the pizza (no Energy); Leave shop with a shift open asks
 ## first, saying the Energy is not given back, and closes the shop (`pizza_close`: this customer and the rest of the
@@ -86,7 +93,11 @@ const HEAD := Vector2(0, 64 - 200)
 const CHIN := Vector2(0, 64 - 122)
 const SNAPSHOT_DIR := "user://pizza_shift"
 ## The steps a pizza is made in (kept on the device, C-435 §8.2); step_list() is all the dots show (P-H4).
-const MAKING := ["top", "bake", "cut", "box", "serve"]
+const MAKING := ["top", "bake", "dress", "cut", "box", "serve"]
+## SEN-C-781: more trays before the oven than this take two tabs; a drag with a scattered ingredient drops a piece every
+## this far (dough radii).
+const TAB_AT := 13
+const SPREAD_STEP := 0.16
 ## The dough on the bench (C-435: Ø260 on the round board); on the cutting board's larger board it is Ø280 (§5).
 const DOUGH_R := 130.0
 const CUT_SCALE := 280.0 / 260.0
@@ -155,6 +166,8 @@ const LINES := {
 	"slice": "Slice", "box_it": "Box it up", "slice_first": "Slice it first.",
 	"close_ask": "Close the shop?", "close_detail": "Energy won't be refunded.",
 	"close_yes": "Close shop",
+	# SEN-C-781 (the author's draft for PM's C-45 final): the two tabs of the trays before the oven.
+	"tab_base": "Base", "tab_toppings": "Toppings",
 }
 
 var store: RefCounted
@@ -282,6 +295,14 @@ var box_card: Control
 var _drag_arrow: Control
 var _trail: Control
 var _cutter: TextureRect
+## SEN-C-781: the trays' tabs (null with one row of them) and the one shown; a stroke being drawn (an ingredient drawn, a
+## piece) or a scattered ingredient's last piece (dough point; INF none); the ingredients whose gesture was shown here.
+var _tabs: Control
+var _tab := 0
+var _drawing := false
+var _scatter_at := Vector2.INF
+var _demoed := {}
+var demo: Control
 ## Input on the bench: the stroke, the lifted piece, the tray drag, the swipe.
 var _press := Vector2.INF
 var _press_at := 0
@@ -809,6 +830,9 @@ func _lay_trays(view: Vector2) -> void:
 		top += h + TRAY_ROWS_GAP
 	_trays.position = Vector2(0, y)
 	_trays.size = Vector2(view.x, top - TRAY_ROWS_GAP - y)
+	if is_instance_valid(_tabs):
+		_tabs.size = _tabs.get_combined_minimum_size()
+		_tabs.position = Vector2((view.x - _tabs.size.x) * 0.5, y - _tabs.size.y - 4.0)
 
 ## A point of the station (its 360 × 810 art) on the screen.
 func _station_point(p: Vector2) -> Vector2:
@@ -948,6 +972,7 @@ func _refresh_patience() -> void:
 ## The steps this shift has, in order (P-H4): the cutting board and the box only when the rules score them.
 func step_list() -> Array:
 	var out := ["order", "top", "bake"]
+	if Shop.after_step(Shop.raw_rules(), Shop.level_of(farm)): out.append("dress")
 	if Shop.slicing(rules): out.append("cut")
 	if Shop.boxing(rules): out.append("box")
 	out.append("serve")
@@ -1042,8 +1067,10 @@ func _fresh_finish() -> void:
 
 ## The cutting goal, the box's card, the drag arrow, the trail and the held cutter go (they belong to one step).
 func _clear_extras() -> void:
-	for c in [goal, box_card, _drag_arrow, _cutter]:
+	for c in [goal, box_card, _drag_arrow, _cutter, _tabs, demo]:
 		if is_instance_valid(c): c.queue_free()
+	_tabs = null
+	demo = null
 	goal = null
 	box_card = null
 	_drag_arrow = null
@@ -1369,8 +1396,25 @@ func _build_trays() -> void:
 		_trays.remove_child(c)
 		c.queue_free()
 	# SEN-C-753: the trays are what the pizza level has opened (the shift's level: a level up joins the next shift).
-	_tray_list = Shop.bench(rules, order, Shop.raw_rules(), Shop.level_of(farm))
-	for t: Dictionary in _tray_list:
+	# SEN-C-781: after the oven only what goes on then; before it, more than TAB_AT in two tabs (the base, the cheese crust
+	# and the sprinkles; the toppings), the tab shown kept from pizza to pizza.
+	_tray_list = Shop.bench(rules, order, Shop.raw_rules(), Shop.level_of(farm), step == "dress")
+	var shown := _tray_list
+	var tabbed := step == "top" and _tray_list.size() > TAB_AT
+	if tabbed:
+		shown = _tray_list.filter(func(t): return (t.kind == "topping") == (_tab == 1))
+		if not is_instance_valid(_tabs):
+			_tabs = Parts.TrayTabs.new([LINES.tab_base, LINES.tab_toppings])
+			_tabs.changed.connect(func(at: int):
+				_tab = at
+				_build_trays()
+				_refresh_top())
+			_hud.add_child(_tabs)
+		_tabs.at = _tab
+	elif is_instance_valid(_tabs):
+		_tabs.queue_free()
+		_tabs = null
+	for t: Dictionary in shown:
 		var tray := Parts.Tray.new(t.kind, t.id)
 		var picked := t
 		tray.picked.connect(func(): _tray_tapped(picked))
@@ -1381,16 +1425,20 @@ func _build_trays() -> void:
 	_trays.visible = true
 	_layout()
 
-## Takes an ingredient up into the hand (what a tap on its tray or a drag out of it does).
+## Takes an ingredient up into the hand (what a tap on its tray or a drag out of it does). SEN-C-781: the first time (never
+## on a pizza handed over yet, once a visit) its gesture is shown over the pizza.
 func pick_tool(kind: String, id: String, talk := true) -> void:
 	tool = {"kind": kind, "id": id}
 	_refresh_top()
+	if Shop.uses_of(farm, "cheese" if id == "mozzarella" else id) == 0 and not _demoed.has(id) and work != null and work.is_flat():
+		_demoed[id] = true
+		show_demo(kind, id)
 	# On from the sauce: a customer who changes their mind says so now (a drag out of a tray hears it once let go).
 	if talk and kind != "sauce": _twist_if_due()
 
 ## A tap on a tray: its ingredient up into the hand; tapped again, back into the tray.
 func _tray_tapped(t: Dictionary) -> void:
-	if step != "top" or paused: return
+	if not step in ["top", "dress"] or paused: return
 	if tool.get("kind") == t.kind and tool.get("id") == t.id:
 		tool = {}
 		_refresh_top()
@@ -1399,11 +1447,15 @@ func _tray_tapped(t: Dictionary) -> void:
 ## The tray in hand lifted, the dough's bowl, and the Bake peel: open once the dough is rolled out and has anything on it.
 ## Nothing about the order (SEN-C-481: no count, tick, progress or dimmed half; GEN-007, GEN-008, GEN-009).
 func _refresh_top() -> void:
-	if step != "top" or work == null: return
+	if not step in ["top", "dress"] or work == null: return
 	for tray: Parts.Tray in _trays.get_children():
 		tray.picked_now = tray.kind == tool.get("kind") and tray.id == tool.get("id")
-	bowl.full = work.dough == Shop.Work.BALL
 	_dough.set_hint(hint_for(tool))
+	# SEN-C-781: after the oven, Slice (or what follows) goes on: nothing has to go on there.
+	if step == "dress":
+		set_tools([_next_tool("dress", true)])
+		return
+	bowl.full = work.dough == Shop.Work.BALL
 	set_tools([{"id": "bake", "art": Art.art("peel_button"), "text": LINES.bake, "disabled": not work.is_flat() or work.is_empty()}])
 
 ## SEN-C-753 (SEN-C-745 call 19): the dashed hint for the ingredient in hand while it has been on fewer than three served
@@ -1420,10 +1472,43 @@ func hint_for(t: Dictionary) -> Dictionary:
 	for h in Shop.HALVES:
 		var w := Shop.want(order, h)
 		if w.toppings.has(id): amount = str(w.toppings[id])
+		if w.after.has(id): amount = str(w.after[id])
 	var range_: Array = rules.get("amounts", {}).get(amount, [4, 6])
 	var n := ceili((float(range_[0]) + float(range_[1])) * 0.5)
 	if str(pl.get("where", "even")) == "even": n = maxi(n, 3)
+	# SEN-C-781: a fixed amount (two bacon strips a half, one basil leaf a slice of this order) whatever the order wants.
+	var fixed = pl.get("count")
+	if fixed is Array and not fixed.is_empty(): n = int(fixed[0])
+	elif str(fixed) == "slices": n = Shop.slices_wanted(order) / 2
 	return {"id": id, "where": str(pl.get("where", "even")), "n": n}
+
+## SEN-C-781: the finger showing an ingredient's gesture over the pizza (Parts.Demo): a tap at a few of its hint's spots,
+## rubbing over the face (a sauce, the cheese, a scattered one) or drawing its line (a bacon strip, the crust round the
+## rim, a zigzag through the middle).
+func show_demo(kind: String, id: String) -> void:
+	if _dough == null or not _dough.is_inside_tree(): return
+	if is_instance_valid(demo): demo.queue_free()
+	var gesture := "spread" if kind in ["sauce", "cheese"] else Shop.gesture_of(rules, id)
+	var h := hint_for({"kind": kind, "id": id})
+	var where := str(Shop.placement(rules, id).get("where", "even"))
+	var path: Array = []
+	match gesture:
+		"line":
+			if where == "ring":
+				for k in 13: path.append(Vector2.from_angle(deg_to_rad(90.0 + k * 25.0)) * 0.95)
+			else:
+				var lines: Array = Dough.hint_lines(where, int(h.get("n", 2)))
+				if not lines.is_empty(): path = [lines[0][0], lines[0][1]]
+		"spread":
+			for k in 7: path.append(Vector2(-0.6 + k * 0.2, 0.3 if k % 2 == 0 else -0.3))
+		_:
+			path = Dough.hint_spots(where, maxi(1, mini(2, int(h.get("n", 2))))).slice(0, 3)
+	if path.is_empty(): return
+	var xf := _dough.get_global_transform_with_canvas()
+	demo = Parts.Demo.new()
+	demo.kind = gesture
+	demo.points = PackedVector2Array(path.map(func(p: Vector2): return xf * _dough.from_dough(p)))
+	_hud.add_child(demo)
 
 ## The change of mind (the server's `twist`, C-434 §2.3: after the sauce) is due: not said yet, and the sauce is on (or the
 ## order wants none); at the Bake peel always (V-1735: it counts whether or not the sauce went on).
@@ -1492,7 +1577,7 @@ func bench_press(at: Vector2) -> void:
 	if step in ["box", "serve"]:
 		_carry_press(at)
 		return
-	if step != "top" or paused or work == null: return
+	if not step in ["top", "dress"] or paused or work == null: return
 	_press = at
 	_press_at = int(clock.call())
 	_press_far = 0.0
@@ -1501,10 +1586,24 @@ func bench_press(at: Vector2) -> void:
 	_lifted = -1
 	_under = -1
 	_rolling = false
+	_drawing = false
+	_scatter_at = Vector2.INF
 	if work.dough == Shop.Work.BOARD:
 		_rolling = on_board(at)
 		return
 	if not work.is_flat(): return
+	# SEN-C-781: with a drawn ingredient in hand a press on the pizza starts its stroke; with a scattered one it drops the
+	# first piece (a drag drops more).
+	var gesture := Shop.gesture_of(rules, str(tool.get("id", ""))) if tool.get("kind") in ["topping", "after", "crust"] else "dot"
+	if gesture == "line" and on_dough(at):
+		var q := dough_point(at)
+		_drawing = work.begin_line(str(tool.id), q.x, q.y) >= 0
+		if _drawing: _changed()
+		return
+	if gesture == "spread" and on_dough(at):
+		_put(str(tool.kind), str(tool.id), at)
+		_scatter_at = dough_point(at)
+		return
 	if tool.get("kind") in ["sauce", "cheese"]:
 		_stroke = true
 		_stroke_paused = false
@@ -1520,6 +1619,9 @@ func bench_press(at: Vector2) -> void:
 	if on_dough(at):
 		var p := dough_point(at)
 		_under = work.piece_at(p.x, p.y)
+		# After the oven only what went on after it moves (SEN-C-781): the baked toppings stay.
+		if step == "dress" and not work.pieces.any(func(x): return int(x.i) == _under and (x.k == "after" or rules.after.has(str(x.id)))):
+			_under = -1
 
 func bench_drag(at: Vector2) -> void:
 	if step == "bake":
@@ -1531,12 +1633,23 @@ func bench_drag(at: Vector2) -> void:
 	if _carry != "":
 		_carry_drag(at)
 		return
-	if step != "top" or work == null or _press == Vector2.INF: return
+	if not step in ["top", "dress"] or work == null or _press == Vector2.INF: return
 	_press_far = maxf(_press_far, at.distance_to(_press))
 	var from := _last_at
 	_last_at = at
 	if _rolling:
 		roll(from, at)
+		return
+	if _drawing:
+		if on_dough(at):
+			var q := dough_point(at)
+			work.add_line_point(q.x, q.y)
+			_dough.get_node("Pieces").queue_redraw()
+		return
+	if _scatter_at != Vector2.INF:
+		if on_dough(at) and dough_point(at).distance_to(_scatter_at) >= SPREAD_STEP:
+			_put(str(tool.kind), str(tool.id), at)
+			_scatter_at = dough_point(at)
 		return
 	if _lifted >= 0:
 		_ghost_move(at)
@@ -1558,16 +1671,26 @@ func bench_release(at: Vector2) -> void:
 	if _carry != "":
 		_carry_release(at)
 		return
-	if step != "top" or work == null or _press == Vector2.INF: return
+	if not step in ["top", "dress"] or work == null or _press == Vector2.INF: return
 	var tap := _press_far < TAP and at.distance_to(_press) < TAP
-	if _rolling:
+	if _drawing:
+		_drawing = false
+		work.end_line()
+		Sfx.play("sfx_pizza_topping")
+		_buzz(15)
+		_after_change()
+	elif _scatter_at != Vector2.INF:
+		_scatter_at = Vector2.INF
+	elif _rolling:
 		save_snapshot()
 	elif _lifted >= 0:
 		_dough.get_node("Pieces").lifted = -1
 		if on_dough(at):
 			var p := dough_point(at)
-			work.move(_lifted, p.x, p.y)
-			_buzz(15)
+			# A stroke moved so far some of it would be off the pizza stays where it was (SEN-C-781).
+			if work.move_fits(_lifted, p.x, p.y):
+				work.move(_lifted, p.x, p.y)
+				_buzz(15)
 		else:
 			work.remove(_lifted)
 		_ghost_end()
@@ -1578,7 +1701,7 @@ func bench_release(at: Vector2) -> void:
 		work.end_stroke()
 		_stroke = false
 		_after_change()
-	elif tap and on_dough(at) and work.is_flat() and tool.get("kind") in ["topping", "season"]:
+	elif tap and on_dough(at) and work.is_flat() and tool.get("kind") in ["topping", "season", "after"]:
 		# A tap puts one down, even on top of another (T-01: a tap by a piece used to pick that piece up instead, and the
 		# piece meant was never put down).
 		_put(str(tool.kind), str(tool.id), at)
@@ -1616,9 +1739,9 @@ func _lift_piece(i: int, at: Vector2) -> void:
 
 ## One topping (or pinch) at a screen point on the dough, at the most the server takes (max_toppings / max_season).
 func _put(kind: String, id: String, at: Vector2) -> void:
-	var piece_kind := "top" if kind == "topping" else "season"
+	var piece_kind := "top" if kind == "topping" else "after" if kind == "after" else "season"
 	var have := work.pieces.filter(func(p): return p.k == piece_kind).size()
-	if have >= int(rules.get("max_toppings" if piece_kind == "top" else "max_season", 60)): return
+	if have >= int(rules.get("max_season" if piece_kind == "season" else "max_toppings", 60)): return
 	var p := dough_point(at)
 	work.place(id, p.x, p.y, randf_range(-20.0, 20.0), piece_kind)
 	Sfx.play("sfx_pizza_topping")   # C-692 Z6
@@ -1688,7 +1811,7 @@ func _bump_dough() -> void:
 ## A drag out of a tray takes the ingredient up into the hand and straight to the pizza: a topping or a pinch under the
 ## finger, put down where it is let go; sauce or cheese spread along the way the finger goes over the dough.
 func _drag_from_tray(t: Dictionary, at: Vector2) -> void:
-	if step != "top" or paused: return
+	if not step in ["top", "dress"] or paused: return
 	if tool.get("kind") != t.kind or tool.get("id") != t.id: pick_tool(str(t.kind), str(t.id), false)
 	if t.kind in ["sauce", "cheese"]:
 		if _ghost == null: _ghost_start(Art.tool_art(str(t.kind), str(t.id)), at)
@@ -1713,7 +1836,9 @@ func _drop_from_tray(t: Dictionary, at: Vector2) -> void:
 		_after_change()
 		return
 	_ghost_end()
-	if step == "top" and t.kind in ["topping", "season"] and work != null and work.is_flat() and on_dough(at):
+	# A drawn ingredient is not put down by a drop (SEN-C-781): it is in hand, the next press on the pizza draws it.
+	if step in ["top", "dress"] and t.kind in ["topping", "season", "after"] and work != null and work.is_flat() and on_dough(at) \
+			and Shop.gesture_of(rules, str(t.id)) != "line":
 		_put(str(t.kind), str(t.id), at)
 	if step == "top" and t.kind != "sauce": _twist_if_due()
 
@@ -1926,6 +2051,7 @@ func _next_tool(from: String, recommended: bool, disabled := false) -> Dictionar
 func _after_bake() -> void:
 	_leave_oven()
 	match next_step("bake"):
+		"dress": _show_dress()
 		"cut": _show_cut()
 		"box": _show_box()
 		_: _show_serve(false)
@@ -2062,16 +2188,43 @@ func _fx_on(on: bool) -> void:
 			holder.add_child(b)
 			k += 1
 
+# ---------------------------------------------------------------- 03b after the oven (SEN-C-781)
+## The baked pizza on the cutting board, before the cutter: the trays of what goes on after the oven over the rail
+## (every order the same), Slice on (or the box, or the hand-over) whenever the player likes.
+func _show_dress() -> void:
+	step = "dress"
+	_set_step_dot()
+	_clear_extras()
+	heat.visible = false
+	hint.visible = false
+	bubble.visible = false
+	bowl.visible = false
+	_show_station("cut")
+	_ensure_dough()
+	_seat()
+	_dough.position = Vector2.ZERO
+	_dough.scale = Vector2.ONE * CUT_SCALE
+	_dough.set_divider(Shop.split(order))
+	_dough.set_cuts([], [])
+	_dough.show_work(work)
+	_show_baked()
+	if not tool.is_empty() and tool.get("kind") != "after": tool = {}
+	_build_trays()
+	_refresh_top()
+	save_snapshot()
+	_layout()
+
 # ---------------------------------------------------------------- 04 the cutting board (SEN-C-440)
-## Slice (the cutter at the oven): the baked pizza onto the cutting board.
+## Slice (the cutter at the oven, or after it): the baked pizza onto the cutting board.
 func _to_cut() -> void:
-	if step != "bake" or not baked(): return
+	if not step in ["bake", "dress"] or not baked(): return
 	_show_cut()
 
 func _show_cut() -> void:
 	step = "cut"
 	_set_step_dot()
 	_clear_extras()
+	if _dough != null: _dough.set_hint({})
 	heat.visible = false
 	hint.visible = false
 	bubble.visible = false
@@ -2202,13 +2355,14 @@ func _to_box() -> void:
 			_toast_line(LINES.slice_first)
 			return
 		sliced = now_rel()
-	elif step != "bake" or not baked(): return
+	elif not step in ["bake", "dress"] or not baked(): return
 	_show_box()
 
 func _show_box() -> void:
 	step = "box"
 	_set_step_dot()
 	_clear_extras()
+	if _dough != null: _dough.set_hint({})
 	heat.visible = false
 	hint.visible = false
 	_trays.visible = false
@@ -2408,6 +2562,7 @@ func _show_serve(submitting: bool) -> void:
 	step = "serve"
 	_set_step_dot()
 	_clear_extras()
+	if _dough != null: _dough.set_hint({})
 	heat.visible = false
 	hint.visible = false
 	_trays.visible = false
@@ -2617,7 +2772,7 @@ func show_summary(sum: Dictionary, quiet := false) -> void:
 	step = "summary"
 	set_tools([])
 	if not quiet: Sfx.play("sfx_pizza_close")   # C-692 Z20: the day's done (not again on the way back from the book)
-	var card := Cards.ShiftCard.new(size.x - 24.0, sum, rules, Shop.raw_rules())
+	var card := Cards.ShiftCard.new(size.x - 24.0, sum, rules, Shop.raw_rules(), farm)
 	var done := func():
 		close_modal()
 		_show_counter_empty()
@@ -2685,7 +2840,12 @@ func open_pause() -> void:
 ## A press on the bench cut short (the pause layer over it): a stroke ends where it got to, a piece taken up goes back,
 ## the dough stays as rolled.
 func _let_go_of_bench() -> void:
-	if step != "top" or _press == Vector2.INF and not _tray_stroke and _ghost == null: return
+	if not step in ["top", "dress"] or _press == Vector2.INF and not _tray_stroke and _ghost == null: return
+	if _drawing and work != null:
+		work.end_line()
+		_changed()
+	_drawing = false
+	_scatter_at = Vector2.INF
 	if _lifted >= 0 and _dough != null:
 		_dough.get_node("Pieces").lifted = -1
 		_dough.get_node("Pieces").queue_redraw()
@@ -2699,7 +2859,7 @@ func _let_go_of_bench() -> void:
 	_rolling = false
 	_press = Vector2.INF
 	_ghost_end()
-	if step == "top": save_snapshot()
+	if step in ["top", "dress"]: save_snapshot()
 
 func resume_play() -> void:
 	if not paused: return
@@ -2871,6 +3031,7 @@ func _continue(snap: Dictionary) -> void:
 	match at:
 		"top": _show_top()
 		"bake": _show_bake()
+		"dress": _show_dress() if baked() else _show_bake()
 		"cut": _show_cut()
 		"box": _show_box()
 		"serve": _show_serve(false)
@@ -2990,6 +3151,7 @@ func _exit_tree() -> void:
 	# The dough and the customer wait outside the tree between stations; they go with the page.
 	if is_instance_valid(_dough) and _dough.get_parent() == null: _dough.free()
 	if is_instance_valid(customer) and customer.get_parent() == null: customer.free()
+	Art.release()   # SEN-C-781: the placeholder pictures are not kept past the page
 
 # ---------------------------------------------------------------- the router's protocol
 func suspend() -> void:

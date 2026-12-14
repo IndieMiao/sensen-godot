@@ -26,8 +26,16 @@ const LINES := {
 	"book": "Recipes", "close": "Close", "recipes": "Recipes", "ingredients": "Ingredients", "to_find": "%d more to find",
 	"tried": "Tried %s: %d right", "lv": "Lv %d",
 	"wrong": {"where": "placement", "layer": "cheese side", "count": "amount"},
-	"where": {"even": "Every slice", "inner": "Inner ring", "outer": "Outer ring", "cover": "Whole face"},
-	"layer": {"under": "under the cheese", "over": "on the cheese"},
+	"where": {"even": "Every slice", "inner": "Inner ring", "outer": "Outer ring", "cover": "Whole face",
+		# SEN-C-781 (the author's draft for PM's C-45 final)
+		"center": "Right in the middle", "pile": "A pile in the middle", "slices": "One per slice", "stripes": "Straight strips",
+		"zigzag": "Zigzags through the middle", "ring": "All round the crust"},
+	"layer": {"under": "under the cheese", "over": "on the cheese", "after": "after the oven"},
+	"gesture": {"spread": "rub it on", "line": "drag to draw"},
+	"hidden": "Hidden", "hidden_to_find": "%d hidden to find", "looks": "Shop looks", "look_at": "%d recipes",
+	"look_hidden": "%d hidden recipes", "new_look": "New for the shop: %s", "found": "%d / %d found",
+	"looks_names": {"neon_sign": "Neon sign", "patio": "Patio seats", "stone_oven": "Stone oven", "menu_board": "Menu board",
+		"critic_award": "Critic's award"},
 }
 const TIER_COLORS := {"perfect": Color("F0C33C"), "great": Color("94C242"), "okay": Color("E3B341"), "bad": Color("D98A78")}
 
@@ -397,7 +405,7 @@ class _Medal extends Control:
 class ShiftCard extends Sheet:
 	signal ok_pressed
 	signal book_pressed
-	func _init(width: float, sum: Dictionary, r := {}, raw := {}) -> void:
+	func _init(width: float, sum: Dictionary, r := {}, raw := {}, farm := {}) -> void:
 		super(width)
 		name = "ShiftCard"
 		var title := UiKit.label(LINES.shift_done, UiTokens.STYLE_TYPE_TITLE)
@@ -444,12 +452,28 @@ class ShiftCard extends Sheet:
 			head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			up.add_child(head)
 			for id in Shop.opened_between(raw, from, to): up.add_child(IngredientRow.new(str(id), r, width - 46.0, true))
-			var n := Shop.recipes_between(r, from, to).size()
+			var n := Shop.recipes_between(r, from, to).filter(func(id): return r.recipes[id].get("hidden") != true).size()
 			if n > 0:
 				var more := UiKit.label(LINES.new_recipe_one if n == 1 else LINES.new_recipes % n, UiTokens.STYLE_TYPE_BODY_BOLD,
 					UiTokens.COLOR_TEXT_SECONDARY)
 				more.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 				up.add_child(more)
+		# SEN-C-781: a shop look the recipes found out this shift earned (the codex at 10, 20, 30, 42 and the hidden three).
+		if not farm.is_empty():
+			var learned: Array = Array(sum.get("learned", [])).filter(func(id): return r.get("recipes", {}).has(str(id)))
+			var less := {"regular": learned.filter(func(id): return r.recipes[str(id)].get("hidden") != true).size(),
+				"hidden": learned.filter(func(id): return r.recipes[str(id)].get("hidden") == true).size()}
+			var before := Shop.looks_earned(r, farm, less)
+			for id in Shop.looks_earned(r, farm):
+				if before.has(id): continue
+				var look := HBoxContainer.new()
+				look.name = "NewLook_" + str(id)
+				look.alignment = BoxContainer.ALIGNMENT_CENTER
+				look.add_theme_constant_override(&"separation", 6)
+				look.add_child(UiKit.icon(Art.art("look_" + str(id)), 32))
+				look.add_child(UiKit.label(LINES.new_look % str(LINES.looks_names.get(str(id), str(id).capitalize())),
+					UiTokens.STYLE_TYPE_BODY_BOLD, UiTokens.COLOR_GOLD_INK))
+				body.add_child(look)
 		var keys := HBoxContainer.new()
 		keys.add_theme_constant_override(&"separation", 8)
 		body.add_child(keys)
@@ -512,6 +536,8 @@ class IngredientRow extends PanelContainer:
 		add_child(h)
 		var tex := Art.art(id)
 		if tex != null: h.add_child(UiKit.icon(tex, 32))
+		# The words' width: the row less its margins, the icon and the gap.
+		var text_w := width - 20.0 - (40.0 if tex != null else 0.0)
 		var v := VBoxContainer.new()
 		v.add_theme_constant_override(&"separation", 0)
 		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -522,14 +548,44 @@ class IngredientRow extends PanelContainer:
 			var words := UiKit.label(", ".join(traits), UiTokens.STYLE_TYPE_CAPTION, UiTokens.COLOR_TEXT_SECONDARY)
 			words.name = "Traits"
 			words.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			words.custom_minimum_size.x = text_w
 			v.add_child(words)
 		var pl := Shop.placement(r, id)
 		if placing and not pl.is_empty():
 			var where: String = LINES.where.get(str(pl.get("where", "")), "")
 			var layer: String = LINES.layer.get(str(pl.get("layer", "")), "")
-			var how := UiKit.label(where + (", " + layer if layer != "" else ""), UiTokens.STYLE_TYPE_CAPTION, UiTokens.COLOR_TEXT_SECONDARY)
+			var gesture: String = LINES.gesture.get(str(pl.get("gesture", "")), "")
+			var how := UiKit.label(", ".join([where, layer, gesture].filter(func(x): return x != "")), UiTokens.STYLE_TYPE_CAPTION,
+				UiTokens.COLOR_TEXT_SECONDARY)
 			how.name = "Placement"
+			# Wrapped in the row (SEN-C-781 review: the longer placements stretched the card past a 360 wide screen).
+			how.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			how.custom_minimum_size.x = text_w
 			v.add_child(how)
+
+## A shop look of the codex (SEN-C-781): its placeholder picture, its name and what earns it (so many recipes known, or the
+## hidden ones); faded until earned.
+class LookTile extends VBoxContainer:
+	func _init(look: Dictionary, earned: bool) -> void:
+		var id := str(look.get("id", ""))
+		name = "Look_" + id
+		custom_minimum_size.x = 88
+		add_theme_constant_override(&"separation", 2)
+		modulate = Color.WHITE if earned else Color(1, 1, 1, 0.45)
+		var pic := UiKit.icon(Art.art("look_" + id), 56)
+		pic.name = "Picture"
+		pic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		add_child(pic)
+		var what := UiKit.label(str(LINES.looks_names.get(id, id.capitalize())), UiTokens.STYLE_TYPE_CAPTION, UiTokens.COLOR_TEXT)
+		what.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		what.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		what.custom_minimum_size.x = 88
+		add_child(what)
+		var need: String = LINES.look_hidden % int(look.hidden) if look.has("hidden") else LINES.look_at % int(look.get("regular", 0))
+		var at := UiKit.label(need, UiTokens.STYLE_TYPE_CAPTION, UiTokens.COLOR_TEXT_SECONDARY)
+		at.name = "Need"
+		at.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		add_child(at)
 
 ## The recipe book (SEN-C-753; SEN-C-745 §4): the recipes up to the pizza level, known ones with what is in them, one
 ## heard of with the clues the customer gave and the tries kept (no answer), how many are still to find; then the
@@ -560,22 +616,44 @@ class RecipeBook extends Sheet:
 		scroll.add_child(list)
 		var logs := Shop.recipe_logs(farm)
 		var hidden := 0
+		var secret := 0
+		var regular := 0
 		for id: String in r.get("recipes", {}):
 			var rec: Dictionary = r.recipes[id]
+			if rec.get("hidden") != true: regular += 1
 			if int(rec.get("level", 99)) > level: continue
 			var log: Dictionary = logs.get(id, {}) if logs.get(id) is Dictionary else {}
 			if Shop.knows(r, logs, id): list.add_child(_recipe_row(id, rec, r, width - 46.0, true, log))
 			elif int(log.get("asked", 0)) > 0: list.add_child(_recipe_row(id, rec, r, width - 46.0, false, log))
+			# SEN-C-781: a hidden recipe (only the critic orders one) counts apart until heard of.
+			elif rec.get("hidden") == true: secret += 1
 			else: hidden += 1
-		if hidden > 0:
-			var rest := UiKit.label(LINES.to_find % hidden, UiTokens.STYLE_TYPE_BODY_BOLD, UiTokens.COLOR_TEXT_SECONDARY)
-			rest.name = "ToFind"
+		for n: Array in [[hidden, LINES.to_find, "ToFind"], [secret, LINES.hidden_to_find, "HiddenToFind"]]:
+			if int(n[0]) <= 0: continue
+			var rest := UiKit.label(str(n[1]) % int(n[0]), UiTokens.STYLE_TYPE_BODY_BOLD, UiTokens.COLOR_TEXT_SECONDARY)
+			rest.name = str(n[2])
 			rest.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			list.add_child(rest)
+		# SEN-C-781 (C-748 final §13): the codex's shop looks, those earned lit (placeholders until the art card).
+		if not Array(r.get("looks", [])).is_empty():
+			var looks_head := UiKit.label(LINES.looks, UiTokens.STYLE_TYPE_HEADLINE)
+			looks_head.name = "LooksTitle"
+			list.add_child(looks_head)
+			var counts := Shop.known_counts(r, farm)
+			var found := UiKit.label(LINES.found % [int(counts.regular), regular], UiTokens.STYLE_TYPE_CAPTION, UiTokens.COLOR_TEXT_SECONDARY)
+			found.name = "Found"
+			list.add_child(found)
+			var earned := Shop.looks_earned(r, farm)
+			var shelf := HFlowContainer.new()
+			shelf.name = "Looks"
+			shelf.add_theme_constant_override(&"h_separation", 8)
+			shelf.add_theme_constant_override(&"v_separation", 8)
+			list.add_child(shelf)
+			for l: Dictionary in Array(r.looks): shelf.add_child(LookTile.new(l, earned.has(str(l.id))))
 		var head := UiKit.label(LINES.ingredients, UiTokens.STYLE_TYPE_HEADLINE)
 		head.name = "IngredientsTitle"
 		list.add_child(head)
-		for group in ["sauces", "toppings", "seasonings"]:
+		for group in Shop.GROUPS:
 			for id in Shop.open_of(raw, group, level): list.add_child(IngredientRow.new(str(id), r, width - 46.0, placing))
 		var close := UiCommandButton.new(LINES.close, UiCommandButton.Kind.PRIMARY)
 		close.name = "Close"
@@ -595,6 +673,10 @@ class RecipeBook extends Sheet:
 		var n := UiKit.label(str(rec.get("name", id)), UiTokens.STYLE_TYPE_BODY_BOLD, UiTokens.COLOR_TEXT if known else UiTokens.COLOR_TEXT_SECONDARY)
 		n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		top.add_child(n)
+		if rec.get("hidden") == true:
+			var tag := Art.pill(LINES.hidden, UiTokens.COLOR_WARM, UiTokens.COLOR_GOLD_INK)
+			tag.name = "Hidden"
+			top.add_child(tag)
 		top.add_child(UiKit.label(LINES.lv % int(rec.get("level", 1)), UiTokens.STYLE_TYPE_CAPTION, UiTokens.COLOR_TEXT_SECONDARY))
 		var line := ""
 		if known:

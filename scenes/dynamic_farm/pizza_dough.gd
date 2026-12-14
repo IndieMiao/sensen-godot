@@ -16,6 +16,7 @@ extends Node2D
 ## under the toppings, and a scorch over the top where it is past right. The whole node turns with the peel (`rotation`).
 
 const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
+const Art = preload("res://scenes/dynamic_farm/pizza_art.gd")
 const PIECES := "res://assets/pizzeria/service/pieces/%s.tres"
 ## The sauce and cheese layers' visible disc spans this much of their art square; the layer is sized so that disc covers
 ## the dough inside its rim (RIM of its radius). The dough's own disc fills DOUGH_DISC of its art square.
@@ -37,7 +38,14 @@ const CUT_REACH := 0.98
 const SAUCE_LOOKS := {
 	"tomato": [Color("D9583A"), Color("B92D1A"), Color("7E1B10")],
 	"cream": [Color("FBF4E3"), Color("F1E5C8"), Color("D8C6A0")],
+	"pesto": [Color("9CBF5E"), Color("6B9734"), Color("466B1F")],
 }
+## The sauces' looks by their code (the rules' order: tomato, cream, SEN-C-781's pesto).
+const SAUCE_ORDER := ["tomato", "cream", "pesto"]
+## SEN-C-781: a drawn stroke's look by ingredient: [colour, its edge, width in dough radii] (bacon a strip, the balsamic a
+## thin drizzle, the crust a golden band round the rim); placeholders until the art card.
+const LINE_LOOKS := {"bacon": [Color("C9524A"), Color("F3D9C4"), 0.09], "balsamic": [Color("3E2119"), Color("6B3A2E"), 0.03],
+	"cheese_crust": [Color("F7E7A6"), Color("C98F2E"), 0.12]}
 ## How far the drawn edge wobbles either side of the painted line, in sample value (0.5 is the line): the sauce's
 ## smeared, the cheese's scattered more (SEN-C-473#20).
 const SAUCE_RAGGED := 0.3
@@ -152,7 +160,7 @@ func _init(sauce_kinds := 1) -> void:
 	_crust.dough = self
 	add_child(_crust)
 	for code in sauce_kinds:
-		var look: Array = SAUCE_LOOKS["tomato" if code == 0 else "cream"]
+		var look: Array = SAUCE_LOOKS[SAUCE_ORDER[mini(code, SAUCE_ORDER.size() - 1)]]
 		var s := _layer(["tomato_layer", "cream_layer"][mini(code, 1)], 0, SAUCE_RAGGED, code * 0.37)
 		s.name = "Sauce%d" % (code + 1)
 		var m := s.material as ShaderMaterial
@@ -209,7 +217,7 @@ static func noise_texture() -> Texture2D:
 
 func piece(id: String) -> Texture2D:
 	if not _textures.has(id):
-		_textures[id] = load(PIECES % id) if ResourceLoader.exists(PIECES % id) else null
+		_textures[id] = load(PIECES % id) if ResourceLoader.exists(PIECES % id) else Art.placeholder(id)
 	return _textures[id]
 
 ## A paint layer: `mode` 0 the sauce (coloured by the shader; the art only sizes it), 1 the art's texture (the cheese);
@@ -273,13 +281,35 @@ func set_hint(h: Dictionary) -> void:
 
 ## Where the hint's circles go (dough coordinates): n a half, spread round each half (the inner ring's inside it, the outer
 ## ring's out by the rim), at two radii in turn so neighbours never overlap; the same spots the server takes as right.
+## SEN-C-781: one a slice (n a half, in the middle of each slice of the order), one right in the middle (the burrata, a
+## pile of arugula); the drawn ones have no circles (hint_lines).
 static func hint_spots(where: String, n: int) -> Array:
 	var out: Array = []
-	var radii: Array = [0.28, 0.46] if where == "inner" else [0.66, 0.8] if where == "outer" else [0.42, 0.66]
+	if where in ["center", "pile"]: return [Vector2.ZERO]
+	if where in ["stripes", "zigzag", "ring"]: return out
+	var radii: Array = [0.28, 0.46] if where == "inner" else [0.66, 0.8] if where == "outer" else [0.6, 0.6] if where == "slices" \
+		else [0.42, 0.66]
 	for h in 2:
 		for k in n:
 			var a := deg_to_rad((90.0 if h == 0 else 270.0) + (k + 0.5) * 180.0 / n)
 			out.append(Vector2(cos(a), sin(a)) * float(radii[k % 2]))
+	return out
+
+## SEN-C-781: the dashed lines the hint draws for a drawn ingredient (dough coordinates, [[from, to], …]): n parallel strips
+## a half across it (bacon), three zigzags through the middle (the balsamic); the crust's ring is the rim's dashed circle.
+static func hint_lines(where: String, n: int) -> Array:
+	var out: Array = []
+	match where:
+		"stripes":
+			for h in 2:
+				for k in n:
+					var y := -0.5 + (k + 0.5) * 1.0 / n
+					var x0 := -0.85 if h == 0 else 0.15
+					out.append([Vector2(x0, y), Vector2(x0 + 0.7, y)])
+		"zigzag":
+			for k in 3:
+				var a := deg_to_rad(60.0 + 30.0 * k)
+				out.append([Vector2(cos(a), sin(a)) * -0.7, Vector2(cos(a), sin(a)) * 0.7])
 	return out
 
 ## Only the dough's rolling changed.
@@ -426,6 +456,9 @@ class Pieces extends Node2D:
 		var side: float = dough.radius * PIECE
 		for p: Dictionary in dough.work.pieces:
 			if int(p.i) == lifted: continue
+			if p.k == "line":
+				_line(p)
+				continue
 			var at: Vector2 = dough.from_dough(Vector2(p.x, p.y))
 			var tex: Texture2D = dough.piece(str(p.id))
 			if tex == null: continue
@@ -435,6 +468,16 @@ class Pieces extends Node2D:
 			# SEN-C-753 (SEN-C-745 call 16): a piece under the cheese shows through it, faded.
 			draw_texture_rect(tex, Rect2(-side * 0.5, -side * 0.5, side, side), false, Color(1, 1, 1, 0.55) if p.get("u") == true else Color.WHITE)
 		draw_set_transform(Vector2.ZERO)
+	## SEN-C-781: a drawn stroke along its points, its edge under it (faded under the cheese).
+	func _line(p: Dictionary) -> void:
+		var pts := PackedVector2Array()
+		for j in range(0, p.pts.size() - 1, 2): pts.append(dough.from_dough(Vector2(p.pts[j], p.pts[j + 1])))
+		if pts.size() < 2: return
+		var look: Array = LINE_LOOKS.get(str(p.id), [Color("C9524A"), Color("8A3530"), 0.06])
+		var a := 0.55 if p.get("u") == true else 1.0
+		var w: float = dough.radius * float(look[2])
+		draw_polyline(pts, Color(look[1], a), w + 3.0, true)
+		draw_polyline(pts, Color(look[0], a), w, true)
 
 ## The cuts across the pizza and the dashed guide lines not cut yet (C-435 §5).
 class Cuts extends Node2D:
@@ -475,7 +518,12 @@ class Hint extends Node2D:
 			"cover": _dashed(Vector2.ZERO, r * 0.93, 3.0)
 			"inner": _dashed(Vector2.ZERO, r * 0.55, 2.5)
 			"outer": _dashed(Vector2.ZERO, r * 0.45, 2.5)
-		if where == "cover": return
+			"center": _dashed(Vector2.ZERO, r * 0.25, 2.5)
+			"pile": _dashed(Vector2.ZERO, r * 0.45, 2.5)
+			"ring": _dashed(Vector2.ZERO, r * 0.96, 3.0)
+		if where in ["cover", "ring"]: return
+		for l: Array in dough.hint_lines(where, int(h.get("n", 2))):
+			_dashed_line(dough.from_dough(l[0]), dough.from_dough(l[1]), 2.5)
 		var id := str(h.get("id", ""))
 		var mine: Array = dough.work.pieces.filter(func(p): return str(p.id) == id)
 		var side: float = PIECE * 0.5
@@ -487,6 +535,10 @@ class Hint extends Node2D:
 		for i in steps:
 			if i % 2 == 1: continue
 			draw_arc(c, rad, TAU * i / steps, TAU * (i + 1) / steps, 4, INK, w, true)
+	func _dashed_line(a: Vector2, b: Vector2, w: float) -> void:
+		var n := maxi(2, int(a.distance_to(b) / 10.0))
+		for i in n:
+			if i % 2 == 0: draw_line(a.lerp(b, float(i) / n), a.lerp(b, float(i + 1) / n), INK, w, true)
 
 ## The half-and-half divider: a dashed line down the rolled-out dough's middle, both halves as bright as each other.
 class Guide extends Node2D:

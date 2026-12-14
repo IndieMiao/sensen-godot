@@ -66,7 +66,8 @@ describe('dynamic_farm.json batch 2 (SEN-C-775)', () => {
 
   it('R15–R17: the buildings open a level before their animals; hens 30 min (2 in the first 48 hours), cows 2 h, sheep 4 h; a 10-hour trough', () => {
     const l = (type: string) => rules.buildings[type].livestock!;
-    expect([rules.economy.blueprints.coop.min_level, rules.economy.blueprints.barn.min_level, rules.economy.blueprints.sheep_pen.min_level]).toEqual([2, 3, 5]);
+    // SEN-C-776: the coop's blueprint from the start (its hens at Lv2), the barn's from Lv3, the pen's from Lv5.
+    expect([rules.economy.blueprints.coop.start, rules.economy.blueprints.barn.min_level, rules.economy.blueprints.sheep_pen.min_level]).toEqual([true, 3, 5]);
     expect([l('coop').open, l('barn').open, l('sheep_pen').open]).toEqual([{ level: 2, ranching: 1 }, { level: 4, ranching: 3 }, { level: 6, ranching: 6 }]);
     expect([l('coop').produce_seconds, l('barn').produce_seconds, l('sheep_pen').produce_seconds]).toEqual([1800, 7200, 14_400]);
     expect(l('coop').newbie).toEqual({ hours: 48, produce_seconds: 120 });

@@ -59,8 +59,10 @@ func _run() -> void:
 func _rules() -> void:
 	var rules := ParcelFarm.rules()
 	var barn: Dictionary = rules.buildings.barn
-	_check(barn.width == 11 and barn.depth == 6 and barn.cutouts == CUT and barn.max == 1 and barn.blueprint == "blueprint_barn"
-		and barn.materials == {"wood": 20, "stone": 10}, "barn: 11×6 less the rear-left 2×2, one per parcel, its blueprint and 20 Timber + 10 Stone")
+	# SEN-C-776 (R24, R27): no limit; the first one 600 coins, 20 Timber, 10 Stone (×1.25 a barn more on the parcel).
+	_check(barn.width == 11 and barn.depth == 6 and barn.cutouts == CUT and barn.max == ParcelFarm.MAX_BUILDINGS and barn.blueprint == "blueprint_barn"
+		and barn.coins == 600 and barn.materials == {"wood": 20, "stone": 10},
+		"barn: 11×6 less the rear-left 2×2, no limit, its first one 600 coins + 20 Timber + 10 Stone")
 	var l: Dictionary = barn.livestock
 	# SEN-C-775 (R15, R16): built empty, the first cow bought (200 coins at farm Lv4 and Ranching 3), a milk in 2 hours, 5 meals a cow.
 	_check(l.animals == [] and l.buy.first == {"coins": 200, "feed": 0} and l.open == {"level": 4, "ranching": 3} and l.feed == "crop_corn" \
@@ -68,9 +70,8 @@ func _rules() -> void:
 		and l.max_ground == 20 and not l.spots.is_empty() and ParcelFarm.trough_cap(l, 4) == 20,
 		"barn: built empty, the first cow bought (SEN-C-775), 5 corn (C-231, SEN-Q-342) give a milk in 2 hours, 5 meals a cow in the trough")
 	_check(rules.buildings.coop.livestock.feed_amount == 1, "coop: a hen still eats one carrot (feed_amount defaults to 1)")
-	_check(rules.economy.blueprints.barn == {"item": "blueprint_barn", "amount": 1, "min_sales": 0, "min_level": 3, "min_requests": 0, "coins": 600}
-		and rules.economy.blueprints.coop.coins == 0 and rules.economy.blueprints.coop.min_level == 2,
-		"Scott: the barn blueprint 600 coins from farm level 3 (SEN-Q-282, SEN-C-775), the coop's still free, from farm level 2 (SEN-C-754 R6)")
+	_check(rules.economy.blueprints.barn == {"start": false, "min_level": 3} and rules.economy.blueprints.coop.start,
+		"Scott: the barn blueprint free from farm Lv3 (SEN-C-776), the coop's from the start")
 	_check(rules.economy.sell_prices.milk == 45 and rules.energy.costs.feed == 1, "milk sells for 45; feeding 1 Energy")
 	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(ParcelFarm.RULES_PATH))
 	var bad := func(change: Callable) -> bool:
@@ -92,19 +93,13 @@ func _rules() -> void:
 	many.buildings.barn.cutouts.resize(9)
 	many.buildings.barn.cutouts.fill([0, 0, 1, 1])
 	_check(ParcelFarm.parse_rules(many).is_empty(), "rules: at most 8 cutouts")
-	var priced := func(coins) -> Dictionary:
-		var copy: Dictionary = raw.duplicate(true)
-		copy.economy.blueprints.barn.coins = coins
-		return ParcelFarm.parse_rules(copy).economy.blueprints
-	_check(not priced.call(-1).has("barn") and not priced.call(100001).has("barn") and priced.call(0).barn.coins == 0,
-		"rules: a blueprint priced out of 0–100000 is left out, as the server refuses it")
-	var leveled := func(level) -> Dictionary:
-		var copy: Dictionary = raw.duplicate(true)
-		copy.economy.blueprints.barn.min_level = level
-		return ParcelFarm.parse_rules(copy).economy.blueprints
-	_check(not leveled.call(0).has("barn") and not leveled.call(100).has("barn") and not leveled.call(1.5).has("barn")
-		and leveled.call(1).barn.min_level == 1 and leveled.call(99).barn.min_level == 99,
-		"rules: a blueprint level out of 1–99 is left out, as the server refuses it (C-192)")
+	# SEN-C-776: the first building's coins 0–1,000,000 and a blueprint level 1–99, else the rules are refused (as the server).
+	_check(bad.call(func(c): c.buildings.barn.coins = -1) and bad.call(func(c): c.buildings.barn.coins = 1000001)
+		and not bad.call(func(c): c.buildings.barn.coins = 0), "rules: a first price out of 0–1,000,000 refused")
+	for level in [0, 100, 1.5]:
+		_check(bad.call(func(c): c.economy.blueprints.barn.min_level = level), "rules: a blueprint level %s refused" % [level])
+	_check(not bad.call(func(c): c.economy.blueprints.barn.min_level = 99) and bad.call(func(c): c.economy.blueprints.mill = {"min_level": 2}),
+		"rules: level 99 parses; a blueprint for no building is refused")
 
 func _cases() -> void:
 	var rules := ParcelFarm.rules()
@@ -141,12 +136,12 @@ func _saves() -> void:
 	_check(fed_hen.ok and fed_hen.state.bag.crop_carrot == 2, "saves: a hen still eats one carrot")
 	var low := ParcelFarm.apply(rules, read, [{"type": "claim_blueprint", "blueprint": "barn"}], T0)
 	_check(not low.ok and low.code == "CONDITION_NOT_MET" and low.get("detail", {}) == {"level": 1, "min_level": 3},
-		"saves: read as level 1, the barn blueprint waits for level 3 (SEN-C-775)")
+		"saves: read as level 1, the barn blueprint waits for Lv3 (SEN-C-776)")
 	var richer := read.duplicate(true)
 	richer.level = 3
-	richer.coins = 610
-	var bought := ParcelFarm.apply(rules, richer, [{"type": "claim_blueprint", "blueprint": "barn"}], T0)
-	_check(bought.ok and bought.state.coins == 10 and bought.state.bag.blueprint_barn == 1, "saves: at level 3 Scott sells it the barn blueprint")
+	var claimed := ParcelFarm.apply(rules, richer, [{"type": "claim_blueprint", "blueprint": "barn"}], T0)
+	_check(claimed.ok and claimed.state.coins == 160 and not claimed.state.bag.has("blueprint_barn") and claimed.state.blueprints_claimed.has("barn"),
+		"saves: at Lv3 Scott gives it the barn blueprint, free and kept")
 
 ## C-209: a C-192 8×6 barn (no cutouts) reads as taken down, as the server reads it (routes farmView): its blueprint,
 ## 20 Timber and 10 Stone and both milks (laid or not) in the bag, the coop and its egg left; the local store's entry
@@ -168,8 +163,9 @@ func _draft_barn() -> void:
 	var seen := ParcelFarm.view(rules, read, T0)
 	_check(seen.buildings.map(func(b): return b.type) == ["cottage", "coop"] and seen.house == read.house,
 		"draft barn: read with the old 8×6 barn taken down, the cottage and the coop standing")
-	_check(seen.bag == {"crop_carrot": 2, "wood": 24, "stone": 12, "blueprint_barn": 1, "milk": 2},
-		"draft barn: its blueprint, 20 Timber, 10 Stone and both milks (laid or on its way) in the bag")
+	# SEN-C-776: its first price back (600 coins, 20 Timber, 10 Stone); its blueprint stays kept, not an item.
+	_check(seen.bag == {"crop_carrot": 2, "wood": 24, "stone": 12, "milk": 2} and seen.coins == 640 and seen.blueprints_claimed.has("barn"),
+		"draft barn: 600 coins, 20 Timber, 10 Stone and both milks (laid or on its way) back")
 	_check(seen.drops.map(func(d): return d.id) == [6] and seen.drop_seq == 6, "draft barn: the coop's egg stays, drop ids go on")
 	_check(JSON.stringify(read, "", true) == frozen, "draft barn: reading does not change the save")
 	# C-231: the new barn's cows eat corn (5 a feeding); the carrots stay.
@@ -179,9 +175,10 @@ func _draft_barn() -> void:
 		{"type": "feed", "building": 4}], T0)
 	_check(placed.ok and placed.state.buildings[2].width == 11 and placed.state.buildings[2].cutouts == CUT
 		and placed.state.buildings[2].animals == ["cow", "cow"] and placed.state.bag.get("wood") == 4 and placed.state.bag.get("stone") == 2
+		and placed.state.coins == 40
 		and placed.state.bag.get("milk") == 2 and placed.state.bag.get("crop_carrot") == 2 and not placed.state.bag.has("crop_corn")
 		and placed.state.drops.size() == 2 and placed.state.drops[1].building == 4,
-		"draft barn: the 11×6 goes down where it stood with the Timber and Stone given back and its two cows (kept, SEN-C-775); one eats")
+		"draft barn: the 11×6 goes down where it stood with the coins, Timber and Stone given back and its two cows (kept, SEN-C-775); one eats")
 	var gone := ParcelFarm.apply(rules, read, [{"type": "pick_up", "drop": 4}], T0)
 	_check(not gone.ok and gone.code == "NO_DROP", "draft barn: its milk is in the bag, not on the ground")
 	var cut := read.duplicate(true)
@@ -495,7 +492,9 @@ func _keys() -> void:
 	farming.farm = {"bag": {"wood": 20, "stone": 3}}
 	_check(dyn.build_gap("barn") == "Need 7 more %s" % farming.item_name("stone"), "build key: %s" % dyn.build_gap("barn"))
 	farming.farm = {"bag": {"wood": 20, "stone": 10}}
-	_check(dyn.build_gap("barn") == "" and dyn.build_gap("coop") == "", "build key: with the materials (and for the coop) no gap")
+	_check(dyn.build_gap("barn") == "Need 600 more coins", "build key (SEN-C-776): then its coins: %s" % dyn.build_gap("barn"))
+	farming.farm = {"bag": {"wood": 20, "stone": 10}, "coins": 600}
+	_check(dyn.build_gap("barn") == "" and dyn.build_gap("coop") == "", "build key: with the materials and coins (and for the coop) no gap")
 	dyn.free()
 	farming.free()
 

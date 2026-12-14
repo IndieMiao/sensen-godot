@@ -130,11 +130,10 @@ func _farm() -> void:
 	_check(farming.loaded(), "the farm loads")
 	farming.bag_seen_path = DIR.path_join("bag_seen.json")
 	farming.blueprints_seen_path = DIR.path_join("blueprints_seen.json")
-	# The blueprints (the barn's, the first visit's well) already seen: the Bag end opens Items (SEN-Q-462 D1 unchanged).
+	# The blueprints (the barn's, the first visit's well; SEN-C-776: read as kept, with the start ones) already seen: the Bag
+	# end opens Items (SEN-Q-462 D1 unchanged).
 	var seen := FileAccess.open(farming.blueprints_seen_path, FileAccess.WRITE)
-	var blueprints := {}
-	for id: String in farming.blueprint_items(): if farming.farm.bag.has(id): blueprints[id] = farming.farm.bag[id]
-	seen.store_string(JSON.stringify({str(raw.block_id): blueprints}))
+	seen.store_string(JSON.stringify({str(raw.block_id): farming.kept_blueprints()}))
 	seen.close()
 	var bag_before: Dictionary = farming.farm.bag.duplicate()
 
@@ -261,7 +260,8 @@ func _farm() -> void:
 	farming.close_bag()
 	await _frames(10)
 	farming.farm.bag = bag_before
-	_check(farming.farm.bag == bag_before and int(farming.farm.bag.get("blueprint_barn", 0)) == 1, "the bag itself is unchanged")
+	_check(farming.farm.bag == bag_before and not farming.farm.bag.has("blueprint_barn") and farming.farm.blueprints_claimed.has("barn"),
+		"the bag itself is unchanged (its barn blueprint read as kept, SEN-C-776)")
 	await _place_built(scene, farming)
 	scene.queue_free()
 	await _frames(4)

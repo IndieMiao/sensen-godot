@@ -30,6 +30,7 @@
  */
 import { dayKey } from './energy.js';
 import type { ParcelFarmState } from './farm.js';
+import { blueprintLevel } from './blueprints.js';
 import type { ParcelRules } from './rules.js';
 
 export const SKILLS = ['farming', 'ranching', 'foraging', 'fishing', 'cooking', 'pizza', 'crafting', 'mining', 'smelting'] as const;
@@ -183,10 +184,14 @@ function obtainable(rules: ParcelRules, s: ParcelFarmState, item: string, minLev
   return farmLevelOf(s) >= Math.max(minLevel, goods?.min_level ?? 1);
 }
 
-/** 产出 item 的养殖建筑这个农场有没有、能不能领它的蓝图（蓝图的 min_level 到了）。 */
+/**
+ * 产出 item 的养殖建筑这个农场有没有、能不能领它的蓝图（蓝图的 min_level 到了）。SEN-C-776：鸡舍蓝图开局就有（R25），
+ * 养殖仍是农场 2 级开（R6），所以还要到养殖开放的等级。
+ */
 function producerOpen(rules: ParcelRules, s: ParcelFarmState, item: string): boolean {
   return Object.entries(rules.buildings).some(([type, b]) => b.livestock?.product === item
-    && ((s.buildings ?? []).some(x => x.type === type) || farmLevelOf(s) >= (rules.economy.blueprints[type]?.min_level ?? 1)));
+    && ((s.buildings ?? []).some(x => x.type === type)
+      || farmLevelOf(s) >= Math.max(blueprintLevel(rules, type) ?? 1, rules.skills ? openLevel(rules, 'ranching') : 1)));
 }
 
 /**

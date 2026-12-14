@@ -134,7 +134,9 @@ func _clear_wild() -> void:
 	_check(ParcelFarm.energy_cost(rules, {"type": "clear_wild", "cell": "3,3", "kind": "grass"}) == 2, "clear_wild: grass costs 2")
 	var r := ParcelFarm.apply(rules, state, [{"type": "clear_wild", "cell": "2,2", "kind": "tree_big"}, {"type": "clear_wild", "cell": "3,3", "kind": "grass"}], t)
 	_check(r.ok and r.state.wild.is_empty() and int(r.state.energy.value) == 195, "clear_wild: both cleared for 5 Energy")
-	_check(r.ok and int(r.state.bag.get("wood", 0)) == 2 and int(r.state.bag.get("wild_herb", 0)) == 1, "clear_wild: 2 Timber and a herb")
+	# SEN-C-776 (R25): the welcome gift's 10 Timber are already in the bag.
+	_check(r.ok and int(r.state.bag.get("wood", 0)) == int(state.bag.get("wood", 0)) + 2 and int(r.state.bag.get("wild_herb", 0)) == 1,
+		"clear_wild: 2 Timber and a herb")
 	_check(r.ok and not r.state.has("cleared_drops") and r.state.cleared.is_empty(), "clear_wild: not the yard's one-off clearing")
 	_check(ParcelFarm.apply(rules, state, [{"type": "clear_wild", "cell": "4,4", "kind": "weed"}], t).get("code") == "NO_WILD", "clear_wild: nothing there")
 	var grown := ParcelFarm.apply(rules, state, [{"type": "clear_wild", "cell": "2,2", "kind": "sapling"}], t)

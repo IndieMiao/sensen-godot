@@ -35,9 +35,13 @@ const GUIDE_SNAP_DEG := 8.0
 
 ## Player-visible words (PM's C-45 final, C-439#15 / #16; slices C-440#10).
 const TOPPING_NAMES := {"pepperoni": "Pepperoni", "mushroom": "Mushroom", "corn": "Corn", "pepper": "Pepper", "onion": "Onion",
-	"pineapple": "Pineapple", "olive": "Olive", "tomato_slice": "Tomato slice"}
+	"pineapple": "Pineapple", "olive": "Olive", "tomato_slice": "Tomato slice", "bacon": "Bacon", "shrimp": "Shrimp"}
 const SEASONING_NAMES := {"chili": "Chili", "herbs": "Herbs"}
-const SAUCE_NAMES := {"tomato": "Sauce", "cream": "Cream sauce"}
+const SAUCE_NAMES := {"tomato": "Sauce", "cream": "Cream sauce", "pesto": "Pesto"}
+## SEN-C-781 (the author's draft for PM's C-45 final): what goes on after the oven, and the cheese crust.
+const AFTER_NAMES := {"basil": "Basil", "parmesan": "Parmesan", "arugula": "Arugula", "burrata": "Burrata", "balsamic": "Balsamic",
+	"truffle": "Truffle"}
+const CRUST_NAMES := {"cheese_crust": "Cheese crust"}
 const TIER_NAMES := {"perfect": "Perfect!", "great": "Great!", "okay": "Okay", "bad": "Not quite"}
 ## SEN-Q-768: the customer's mood at the hand-over (the server's MOODS), by the share of their patience used.
 const MOODS := ["happy", "calm", "impatient", "angry"]
@@ -75,6 +79,9 @@ static func parse_rules(raw: Variant) -> Dictionary:
 	out.sauces = Array(ing.sauces.keys())
 	out.toppings = Array(ing.toppings.keys())
 	out.seasonings = Array(ing.get("seasonings", {}).keys()) if ing.get("seasonings") is Dictionary else []
+	# SEN-C-781: what goes on after the oven, and the cheese crust (rules from before them have neither).
+	out.after = Array(ing.get("after", {}).keys()) if ing.get("after") is Dictionary else []
+	out.crust = Array(ing.get("crust", {}).keys()) if ing.get("crust") is Dictionary else []
 	out.amounts = {}
 	for a in ["few", "normal", "lots"]:
 		var r = p.get("amounts", {}).get(a)
@@ -88,6 +95,8 @@ static func parse_rules(raw: Variant) -> Dictionary:
 	# SEN-C-753: the pizza skill, the recipes, the traits the clues are said by and each ingredient's placement.
 	for k in ["skill", "orders", "recipes", "traits", "placement"]:
 		out[k] = p.get(k) if p.get(k) is Dictionary else {}
+	# SEN-C-781: the codex's shop looks.
+	out.looks = Array(p.get("looks", [])).filter(func(l): return l is Dictionary and str(l.get("id", "")) != "") if p.get("looks") is Array else []
 	# SEN-C-774 (R45): the 3-customer short shift's size and Energy, {} without one.
 	var ss = p.get("short_shift")
 	out.short_shift = {}
@@ -183,9 +192,11 @@ static func settled(farm: Dictionary, id: int) -> Dictionary:
 ## What half `h` wants, the mind changed after the sauce counted in (server `wanted`).
 static func want(order: Dictionary, h: String) -> Dictionary:
 	var half: Dictionary = order.get("halves", {}).get(h, {})
-	var out := {"sauce": half.get("sauce"), "cheese": half.get("cheese") == true, "toppings": {}, "season": []}
+	var out := {"sauce": half.get("sauce"), "cheese": half.get("cheese") == true, "toppings": {}, "season": [], "after": {},
+		"crust": half.get("crust") == true}
 	if half.get("toppings") is Dictionary: out.toppings = half.toppings.duplicate()
 	if half.get("season") is Array: out.season = half.season.duplicate()
+	if half.get("after") is Dictionary: out.after = half.after.duplicate()
 	var twist = order.get("twist")
 	if twist is Dictionary and str(twist.get("half", "")) == h: out.toppings[str(twist.topping)] = str(twist.amount)
 	return out
@@ -263,15 +274,20 @@ static func asks(order: Dictionary, kind: String, id: String) -> bool:
 			"cheese": if w.cheese: return true
 			"topping": if w.toppings.has(id): return true
 			"season": if w.season.has(id): return true
+			"after": if w.after.has(id): return true
+			"crust": if w.crust: return true
 	return false
 
 ## The trays on the prep bench (GEN-003, GEN-008: the bins the player has, never only what the order asks for): every
 ## sauce, the cheese, every topping and every seasoning open at the pizza `level` (SEN-C-753: one more a level, only in
 ## the shop: nothing from the farm's bag or store), in the rules' order; what an order asks for that is not open yet (an
-## order from before) is there too. The bench slides when they do not fit (SEN-C-449).
-static func bench(r: Dictionary, order: Dictionary, raw_rules: Dictionary, level: int) -> Array:
+## order from before) is there too. The bench slides when they do not fit (SEN-C-449). SEN-C-781: the cheese crust after
+## the cheese; with `after` the trays of the step after the oven instead (only what goes on after the oven).
+static func bench(r: Dictionary, order: Dictionary, raw_rules: Dictionary, level: int, after := false) -> Array:
 	var out: Array = []
-	for group: Array in [["sauce", "sauces"], ["cheese", ""], ["topping", "toppings"], ["season", "seasonings"]]:
+	var groups: Array = [["after", "after"]] if after else [["sauce", "sauces"], ["cheese", ""], ["crust", "crust"], ["topping", "toppings"],
+		["season", "seasonings"]]
+	for group: Array in groups:
 		if group[0] == "cheese":
 			out.append({"kind": "cheese", "id": "mozzarella"})
 			continue
@@ -280,8 +296,11 @@ static func bench(r: Dictionary, order: Dictionary, raw_rules: Dictionary, level
 			if open.has(id) or asks(order, group[0], id): out.append({"kind": group[0], "id": id})
 	return out
 
-## The ingredients of a group (`sauces`, `toppings`, `seasonings`) open at the pizza `level` (SEN-C-753: each opens at its
-## level in the rules; the server refuses others as `bad_topping`).
+## The rules' ingredient groups (SEN-C-781: `after`, what goes on after the oven, and `crust`, the cheese crust).
+const GROUPS := ["sauces", "toppings", "seasonings", "after", "crust"]
+
+## The ingredients of a group (`sauces`, `toppings`, `seasonings`, `after`, `crust`) open at the pizza `level` (SEN-C-753:
+## each opens at its level in the rules; the server refuses others as `bad_topping`).
 static func open_of(raw_rules: Dictionary, group: String, level: int) -> Array:
 	var p = raw_rules.get("pizza", {})
 	var out: Array = []
@@ -296,7 +315,7 @@ static func open_of(raw_rules: Dictionary, group: String, level: int) -> Array:
 static func item_level(raw_rules: Dictionary, id: String) -> int:
 	var ing = raw_rules.get("pizza", {}).get("ingredients", {})
 	if not ing is Dictionary: return 99
-	for group in ["sauces", "toppings", "seasonings"]:
+	for group in GROUPS:
 		var g = ing.get(group, {})
 		if g is Dictionary and g.has(id): return int(g[id])
 	return 99
@@ -349,7 +368,7 @@ static func placement(r: Dictionary, id: String) -> Dictionary:
 ## The ingredients the levels from `from` (exclusive) to `to` opened, in the rules' order (the level-up card).
 static func opened_between(raw_rules: Dictionary, from: int, to: int) -> Array:
 	var out: Array = []
-	for group in ["sauces", "toppings", "seasonings"]:
+	for group in GROUPS:
 		for id in open_of(raw_rules, group, to):
 			if item_level(raw_rules, id) > from: out.append(id)
 	return out
@@ -371,7 +390,42 @@ static func kind_of(order: Dictionary) -> String:
 ## Any ingredient's name as the trays show it.
 static func item_name(id: String) -> String:
 	if id == "mozzarella" or id == "cheese": return "Mozzarella"
-	return str(TOPPING_NAMES.get(id, SEASONING_NAMES.get(id, SAUCE_NAMES.get(id, id.capitalize()))))
+	for names: Dictionary in [TOPPING_NAMES, SEASONING_NAMES, SAUCE_NAMES, AFTER_NAMES, CRUST_NAMES]:
+		if names.has(id): return str(names[id])
+	return id.capitalize()
+
+# ---------------------------------------------------------------- the second batch (SEN-C-781)
+## How an ingredient goes on (the rules' `placement.by` gesture): "dot" a tap a piece, "spread" a drag scattering it, "line"
+## a drag drawing it (one stroke a piece: bacon, the balsamic, the crust); the sauces and the cheese are spread as before.
+static func gesture_of(r: Dictionary, id: String) -> String:
+	var g := str(placement(r, id).get("gesture", ""))
+	return g if g in ["spread", "line"] else "dot"
+
+## The step after the oven (SEN-C-781: from level 11, every order the same, whether it wants anything there or not):
+## anything that goes on after the oven is open at the pizza `level`.
+static func after_step(raw_rules: Dictionary, level: int) -> bool:
+	return not open_of(raw_rules, "after", level).is_empty()
+
+## A whole-pizza shape (right in the middle, a pile in the middle, the zigzags, the ring round the crust): never on a half.
+static func whole_only(r: Dictionary, id: String) -> bool:
+	return str(placement(r, id).get("where", "")) in ["center", "pile", "zigzag", "ring"]
+
+## The recipes known, regular and hidden apart ({regular, hidden}; the two known from the start count).
+static func known_counts(r: Dictionary, farm: Dictionary) -> Dictionary:
+	var out := {"regular": 0, "hidden": 0}
+	for id in known_recipes(r, farm):
+		if r.recipes[id].get("hidden") == true: out.hidden += 1
+		else: out.regular += 1
+	return out
+
+## The shop looks the codex has earned (the rules' `looks`: one for so many regular recipes known, one for the hidden
+## ones), in the rules' order; with `less` the counts taken off first (the recipes a shift found out: the looks before it).
+static func looks_earned(r: Dictionary, farm: Dictionary, less := {}) -> Array:
+	var have := known_counts(r, farm)
+	for k in ["regular", "hidden"]: have[k] -= int(less.get(k, 0))
+	return Array(r.get("looks", [])).filter(func(l):
+		return (l.has("regular") and have.regular >= int(l.regular)) or (l.has("hidden") and have.hidden >= int(l.hidden))) \
+		.map(func(l): return str(l.id))
 
 ## The share of half `h` (its 18 cells) a grid has at `value` (0 counts any non-zero value as itself).
 static func cover(grid: Array, h: String, value: int) -> float:
@@ -451,7 +505,7 @@ static func clip_to(a: Vector2, b: Vector2, r: float) -> Array:
 ## (topped, the bake, sliced, boxed, served): a later one is never put before an earlier one.
 static func submission(work: Work, topped: int, bake: Dictionary, served: int, r := {}, cut := {}) -> Dictionary:
 	var out := {"sauce": work.sauce_grid(), "sauce_share": work.sauce_shares(), "cheese": work.cheese_grid(),
-		"toppings": work.points("top"), "season": work.points("season"),
+		"toppings": work.points("top"), "season": work.points("season"), "after": work.points("after", false), "lines": work.strokes(),
 		"bake": {"in_ms": int(bake.get("in_ms", topped)), "out_ms": int(bake.get("out_ms", topped)),
 			"turns": Array(bake.get("turns", [])).map(func(p): return [int(p[0]), float(p[1])])}, "t": {"topped": topped}}
 	var at := maxi(topped, int(out.bake.out_ms))

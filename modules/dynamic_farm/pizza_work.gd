@@ -9,8 +9,11 @@ extends RefCounted
 ##   {k: "cheese", p: [x, y, …]}           a stroke of cheese
 ##   {k: "top", id, x, y, r}               a topping put down (r: its turn, degrees)
 ##   {k: "season", id, x, y}               a pinch of a seasoning
-##   {k: "mv", i, x, y}                    topping or pinch i (its action's index) dragged to x, y
-##   {k: "off", i}                         topping or pinch i dragged off the dough
+##   {k: "after", id, x, y}                SEN-C-781: something put on after the oven (a leaf, a shaving, the burrata)
+##   {k: "line", id, p: [x, y, …]}         SEN-C-781: a stroke drawn (a bacon strip, the crust, a balsamic zigzag)
+##   {k: "mv", i, x, y}                    topping, pinch or stroke i (its action's index) dragged to x, y (a stroke by its
+##                                         middle, all of it moved alike)
+##   {k: "off", i}                         topping, pinch or stroke i dragged off the dough
 ## Undo takes the last action back; Clear takes them all. Saved as is in the shift's snapshot (C-435 §8.2).
 ## The dough (SEN-C-481, GEN-003): a new pizza starts as a ball in its bowl (BALL), is put on the board (BOARD) and rolled
 ## out there (`rolled` 0 → 1) until it is flat (FLAT); only flat dough takes sauce, cheese and toppings. Not sent: the
@@ -37,6 +40,12 @@ const SAUCE_BRUSH := 0.17
 const CHEESE_BRUSH := 0.15
 ## Points along a stroke at most this far apart (in dough radii) before the gap is filled.
 const STROKE_STEP := 0.06
+## SEN-C-781: a drawn stroke keeps at most this many points (the server takes 64: past it every other point goes and
+## the spacing doubles, so a long stroke round the rim is kept whole); a pizza takes at most MAX_LINES strokes (the server
+## 32); a stroke's points stay within LINE_REACH of the middle when it is moved.
+const LINE_POINTS := 48
+const MAX_LINES := 24
+const LINE_REACH := 0.99
 const BALL := "ball"
 const BOARD := "board"
 const FLAT := "flat"
@@ -47,8 +56,9 @@ var actions: Array = []
 ## The sauce rasters, one after the other per code (1 …): 0 … 1 per sample (one array: painting writes in place).
 var sauce := PackedFloat32Array()
 var cheese := PackedFloat32Array()
-## The toppings and pinches on the dough now: {i (action index), k ("top"/"season"), id, x, y, r, u}; `u` is true once
-## cheese has been spread over it (SEN-C-753: under the cheese; put down or moved again it is on top).
+## The toppings and pinches on the dough now: {i (action index), k ("top"/"season"/"after"/"line"), id, x, y, r, u}; `u` is true
+## once cheese has been spread over it (SEN-C-753: under the cheese; put down or moved again it is on top). A stroke
+## (SEN-C-781) has its points `pts` too ([x, y, …]); its x, y are their middle (what counts for its half and the cheese).
 var pieces: Array = []
 ## Per sauce sample, the way of the last stroke over it (cos 2θ, sin 2θ); (1, 0) where none has been.
 var sauce_way := PackedVector2Array()
@@ -122,10 +132,76 @@ func place(id: String, x: float, y: float, rot := 0.0, kind := "top") -> int:
 	pieces.append({"i": actions.size() - 1, "k": kind, "id": id, "x": a.x, "y": a.y, "r": float(a.get("r", 0.0)), "u": false})
 	return actions.size() - 1
 
+## SEN-C-781: a stroke of a drag-line ingredient begins at x, y; add_line_point draws it on, end_line keeps it (one that
+## never went anywhere is not kept). Returns its action index.
+func begin_line(id: String, x: float, y: float) -> int:
+	if pieces.filter(func(q): return q.k == "line").size() >= MAX_LINES: return -1
+	actions.append({"k": "line", "id": id, "p": [snappedf(x, 0.001), snappedf(y, 0.001)]})
+	pieces.append({"i": actions.size() - 1, "k": "line", "id": id, "x": snappedf(x, 0.001), "y": snappedf(y, 0.001), "r": 0.0, "u": false,
+		"pts": actions.back().p})
+	return actions.size() - 1
+
+## The stroke under way goes on to x, y (points closer than STROKE_STEP to the last are not kept; at most LINE_POINTS).
+func add_line_point(x: float, y: float) -> void:
+	if actions.is_empty() or actions.back().k != "line": return
+	var a: Dictionary = actions.back()
+	var p: Array = a.p
+	if Vector2(p[-2], p[-1]).distance_to(Vector2(x, y)) < STROKE_STEP * int(a.get("s", 1)): return
+	p.append_array([snappedf(x, 0.001), snappedf(y, 0.001)])
+	if p.size() >= LINE_POINTS * 2:
+		# Too many points: every other one goes (the first and the last kept), in place (the piece shares the array).
+		var kept: Array = []
+		var n := p.size() / 2
+		for j in n:
+			if j % 2 == 0 or j == n - 1: kept.append_array([p[2 * j], p[2 * j + 1]])
+		p.clear()
+		p.append_array(kept)
+		a.s = int(a.get("s", 1)) * 2
+	_line_middle(pieces.back())
+
+func end_line() -> void:
+	if actions.is_empty() or actions.back().k != "line": return
+	if actions.back().p.size() < 4:
+		actions.pop_back()
+		pieces.pop_back()
+
+## A stroke's x, y: the middle of its points; `ax`, `ay` the point of it nearest that middle (where the cheese is looked
+## for: a ring round the rim is under the cheese only if the cheese reaches the rim).
+static func _line_middle(piece: Dictionary) -> void:
+	var p: Array = piece.pts
+	var at := Vector2.ZERO
+	for j in range(0, p.size() - 1, 2): at += Vector2(p[j], p[j + 1])
+	at /= maxf(1.0, p.size() / 2.0)
+	piece.x = snappedf(at.x, 0.001)
+	piece.y = snappedf(at.y, 0.001)
+	var near := Vector2(p[0], p[1])
+	for j in range(0, p.size() - 1, 2):
+		if Vector2(p[j], p[j + 1]).distance_to(at) < near.distance_to(at): near = Vector2(p[j], p[j + 1])
+	piece.ax = near.x
+	piece.ay = near.y
+
+## Whether stroke (or piece) `i` moved to x, y keeps all of it on the dough (a piece always does).
+func move_fits(i: int, x: float, y: float) -> bool:
+	for piece: Dictionary in pieces:
+		if int(piece.i) != i or not piece.has("pts"): continue
+		var d := Vector2(x, y) - Vector2(piece.x, piece.y)
+		for j in range(0, piece.pts.size() - 1, 2):
+			if (Vector2(piece.pts[j], piece.pts[j + 1]) + d).length() > LINE_REACH: return false
+	return true
+
 func move(i: int, x: float, y: float) -> void:
 	actions.append({"k": "mv", "i": i, "x": snappedf(x, 0.001), "y": snappedf(y, 0.001)})
 	for piece: Dictionary in pieces:
-		if piece.i == i: piece.x = actions.back().x; piece.y = actions.back().y; piece.u = false
+		if piece.i != i: continue
+		if piece.has("pts"):
+			# A stroke moves by its middle, every point alike.
+			var d := Vector2(actions.back().x, actions.back().y) - Vector2(piece.x, piece.y)
+			var moved: Array = []
+			for j in range(0, piece.pts.size() - 1, 2): moved.append_array([snappedf(piece.pts[j] + d.x, 0.001), snappedf(piece.pts[j + 1] + d.y, 0.001)])
+			piece.pts = moved
+			piece.ax = float(piece.ax) + d.x
+			piece.ay = float(piece.ay) + d.y
+		piece.x = actions.back().x; piece.y = actions.back().y; piece.u = false
 
 func remove(i: int) -> void:
 	actions.append({"k": "off", "i": i})
@@ -146,6 +222,10 @@ func piece_at(x: float, y: float, reach := 0.13) -> int:
 	var near := reach
 	for piece: Dictionary in pieces:
 		var d := Vector2(piece.x, piece.y).distance_to(Vector2(x, y))
+		# A stroke (SEN-C-781) is taken by any of its points, not its middle (a ring's middle is the pizza's).
+		if piece.has("pts"):
+			d = INF
+			for j in range(0, piece.pts.size() - 1, 2): d = minf(d, Vector2(piece.pts[j], piece.pts[j + 1]).distance_to(Vector2(x, y)))
 		if d <= near: near = d; best = int(piece.i)
 	return best
 
@@ -171,8 +251,14 @@ func rebuild() -> void:
 				actions.append({"k": a.k, "p": []} if a.k == "cheese" else {"k": a.k, "c": clampi(int(a.get("c", 1)), 1, _sauces), "p": []})
 				var p: Array = a.get("p", [])
 				for j in range(0, p.size() - 1, 2): add_point(float(p[j]), float(p[j + 1]))
-			"top", "season":
+			"top", "season", "after":
 				place(str(a.id), float(a.x), float(a.y), float(a.get("r", 0.0)), a.k)
+			"line":
+				var p: Array = a.get("p", [])
+				if p.size() < 4 or begin_line(str(a.id), float(p[0]), float(p[1])) < 0: continue
+				for j in range(2, p.size() - 1, 2):
+					actions.back().p.append_array([float(p[j]), float(p[j + 1])])
+				_line_middle(pieces.back())
 			"mv": move(int(a.i), float(a.x), float(a.y))
 			"off": remove(int(a.i))
 
@@ -208,7 +294,7 @@ func _stamp(a: Dictionary, x: float, y: float, way := Vector2.ZERO) -> void:
 ## Cheese spread fully over sample `i` covers the pieces lying on it (SEN-C-753: under the cheese).
 func _cover(i: int) -> void:
 	for piece: Dictionary in pieces:
-		if not piece.u and sample_at(float(piece.x), float(piece.y)) == i: piece.u = true
+		if not piece.u and sample_at(float(piece.get("ax", piece.x)), float(piece.get("ay", piece.y))) == i: piece.u = true
 
 ## The raster sample a point of the dough is in.
 static func sample_at(x: float, y: float) -> int:
@@ -277,9 +363,17 @@ func _cell_fractions(r: PackedFloat32Array) -> PackedFloat32Array:
 	return hit
 
 ## The toppings and pinches as SEN-C-437 takes them: [[id, x, y, under], …] (SEN-C-753: under is 1 for a piece the cheese
-## covers when handed over, judged against its placement).
-func points(kind: String) -> Array:
-	return pieces.filter(func(p): return p.k == kind).map(func(p): return [p.id, p.x, p.y, 1 if p.u else 0])
+## covers when handed over, judged against its placement); `layered` false leaves it off (SEN-C-781: what goes on after the
+## oven is never under the cheese).
+func points(kind: String, layered := true) -> Array:
+	return pieces.filter(func(p): return p.k == kind).map(func(p): return [p.id, p.x, p.y, 1 if p.u else 0] if layered else [p.id, p.x, p.y])
+
+## SEN-C-781: the strokes as the server takes them: [{id, pts: [[x, y], …], under}, …] (under: its middle under the cheese).
+func strokes() -> Array:
+	return pieces.filter(func(p): return p.k == "line").map(func(p):
+		var pts: Array = []
+		for j in range(0, p.pts.size() - 1, 2): pts.append([p.pts[j], p.pts[j + 1]])
+		return {"id": p.id, "pts": pts, "under": 1 if p.u else 0})
 
 func to_dict() -> Dictionary:
 	return {"actions": actions.duplicate(true), "dough": dough, "rolled": snappedf(rolled, 0.001)}

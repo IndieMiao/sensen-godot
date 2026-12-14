@@ -551,18 +551,20 @@ func _first_visit() -> void:
 	await process_frame
 	_check(not farming._cover.visible, "the cover lifts once the save is applied")
 	_check(farming.farm.bag.get("hoe_starter") == 1 and farming.farm.bag.get("seed_carrot") == 3, "first entry: 1 hoe, 3 carrot seeds")
-	# C-151: the one-off grant (the well blueprint and the pail) comes with the first-entry gift.
-	_check(farming.last_gains == {"hoe_starter": 1, "seed_carrot": 3, "blueprint_cottage": 1, "blueprint_well": 1, "pail": 1},
-		"the gift is announced item by item, the blueprints and the pail too: %s" % [farming.last_gains])
+	# C-151: the one-off grant (the pail) comes with the first-entry gift; SEN-C-776 (R25): the gift's Timber and Stone for a
+	# well and a coop (their blueprints, as the cottage's, are kept from the start, not items).
+	_check(farming.last_gains == {"hoe_starter": 1, "seed_carrot": 3, "wood": 10, "stone": 8, "pail": 1},
+		"the gift is announced item by item, its Timber, Stone and the pail too: %s" % [farming.last_gains])
 	# Floats stack at most four lines; a fifth kind joins the newest line (C-185 MS-06); every item still flies (at most five).
-	_check(_floats(farming) == ["+1 Starter Spade", "+3 Carrot Seeds", "+1 Cottage Blueprint", "+1 Well Blueprint · +1 Pail"],
+	_check(_floats(farming) == ["+1 Starter Spade", "+3 Carrot Seeds", "+10 Timber", "+8 Stone · +1 Pail"],
 		"one float per gift item, the fifth merged into the fourth: %s" % [_floats(farming)])
 	_check(_flights(farming) == 5, "each gift item flies to the quick bar")
 	await create_timer(1.2).timeout
 	_check(_heard().has(Sfx.PICKUP), "C-691 (SEN-C-690 R1): the gift's icons chime as they land on the bar")
 	_check(not farming._toast.current_text().begins_with("Received"), "no gift toast")
 	_check(not scene._hint.visible, "no preview hint on one's own farm")
-	_check(_tip(farming) == "Pick a spot in your yard and press Till.", "the guide's card teaches tilling once the house stands (C-35): " + _tip(farming))
+	# SEN-C-776 (R25): the well comes right after the house (it waters), from the gift's Timber and Stone.
+	_check(_tip(farming) == "Open your Bag to place your well.", "the guide's card teaches the well once the house stands: " + _tip(farming))
 	await process_frame
 	var tip_rect: Rect2 = farming._tip.get_global_rect()
 	_check(tip_rect.position.y >= scene._place_chip.get_global_rect().end.y and tip_rect.end.y < farming._bar.get_global_rect().position.y,
@@ -662,8 +664,8 @@ func _first_visit() -> void:
 		freed = freed and not farming.obstacle_cells().has(at) and not (await _key(farming, at))[0] in ["Clear", "Chop"]
 	_check(freed and walk.clear_position(walk.point(obstacle)), "and frees the whole block and the walk")
 	_check(farming.farm.bag.get("hoe_starter") == 1 and farming.energy_value() == 197, "clearing uses no item, the tree's 3 Energy (C-290)")
-	_check(farming.farm.bag.get("wood") == 2 and farming.farm.get("cleared_drops") == {"tree": 1} and farming.last_gains == {"wood": 2},
-		"C-290: the tree gives 2 Timber into the bag (%s)" % [farming.farm.bag])
+	_check(farming.farm.bag.get("wood") == 12 and farming.farm.get("cleared_drops") == {"tree": 1} and farming.last_gains == {"wood": 2},
+		"C-290: the tree gives 2 Timber into the bag, beside the gift's 10 (%s)" % [farming.farm.bag])
 	_check("−3 Energy" in seen.floats and "+2 Timber" in seen.floats, "the Energy it cost and the Timber float up: %s" % [seen.floats])
 	_check(farming.gather_stage.played.has("drop wood"), "C-290: the Timber pops from the felled tree (%s)" % [farming.gather_stage.played])
 	await _weed_waits(farming)
@@ -678,11 +680,12 @@ func _first_visit() -> void:
 	_check(seen.tools.keys() == ["Spade"], "C-608: tilling holds the spade, no other tool (%s)" % [seen.tools])
 	_check(await _tools_away(), "C-608: the till clip done, the spade is put away (%s)" % [_held_tools()])
 	_check(ParcelFarm.key(cell) in farming.farm.tilled and farming._crop_art.counts().soil == {"dry": 1, "wet": 0}, "one press tills, one dry soil block drawn")
-	_check(_tip(farming) == "Press Sow to plant Carrot Seeds in your soil.", "the next step's card comes back after tilling: " + _tip(farming))
+	# SEN-C-776: still the well's step (closed by the tap above): no card until the step changes.
+	_check(_tip(farming) == "" and farming.tip_step == "well", "tilled before the well: the well's step stays, its card closed: " + _tip(farming))
 	await _sow_line_follows_seed(farming)
 	_check(await _key(farming, cell) == ["Sow", "3 Energy", UiSceneAction.State.DEFAULT], "tilled soil offers Sow for 3 Energy")
 	# C-302 (takes over C-343's points): on the guide's Sow step the key sows, the Flatten capsule beside it.
-	_check(farming.tip_step == "sow" and _second_verb(farming) == "Flatten", "C-302: the guide's Sow step: Sow, Flatten beside it (%s / %s)"
+	_check(farming.tip_step == "well" and _second_verb(farming) == "Flatten", "C-302: tilled soil: Sow, Flatten beside it (%s / %s)"
 		% [farming.tip_step, _second_verb(farming)])
 	seen = await _press(farming, cell)
 	_check(seen.moved < 0.01 and seen.clips.has("labour_sow"), "already beside it: no walk, the sow clip")
@@ -870,7 +873,8 @@ func _reopen() -> void:
 	# round the yard: a tree's 2 more Timber, or a rock's Stone, which comes after the four slots (in the bag only).
 	var stone := int(farming.farm.bag.get("stone", 0))
 	# C-302 (R3): the middle slots hold the tools and the feeds only; the Timber and Stone stay in the bag.
-	_check(_bar_counts(farming) == {"hoe_starter": 1, "pail": 1, "crop_carrot": 1} and int(farming.farm.bag.get("wood", 0)) == (2 if stone == 1 else 4)
+	# SEN-C-776: the gift's 10 Timber and 8 Stone, less the well's 2 and 4.
+	_check(_bar_counts(farming) == {"hoe_starter": 1, "pail": 1, "crop_carrot": 1} and int(farming.farm.bag.get("wood", 0)) == (10 if stone == 5 else 12)
 		and farming._bar.seeds_item.get("id") == "seed_carrot", "the quick bar matches the save (%s, Stone %d)" % [_bar_counts(farming), stone])
 	var names: Array = farming._bar.cells().slice(0, 3).map(func(c): return str(c.get("_name").text).replace("\n", " "))
 	_check(names == ["Starter Spade", "Pail", "Carrot"], "quick bar names stay English: %s" % [names])
@@ -1059,9 +1063,9 @@ func _full_bag(farming: Node) -> void:
 	var screen: Rect2 = farming._ui.get_global_rect()
 	var ids: Array = farming.bag_ids()
 	var shown: Array = farming._bar.slots.map(func(slot): return slot.id)
-	_check(ids.size() == 9 and farming._bar.slot_count == 4 and shown == farming.bar_items() and shown.has("wild_herb")
+	_check(ids.size() == 8 and farming._bar.slot_count == 4 and shown == farming.bar_items() and shown.has("wild_herb")
 		and shown.all(func(id): return id in farming.tool_items() or id in farming.feed_items()),
-		"9 kinds of items: the quick bar shows the tools and feeds only (C-302 R3): %s of %s" % [shown, ids])
+		"8 kinds of items: the quick bar shows the tools and feeds only (C-302 R3): %s of %s" % [shown, ids])
 	_check(screen.encloses(farming._bar.get_global_rect()), "the quick bar stays on screen: %s in %s" % [farming._bar.get_global_rect(), screen])
 	await create_timer(0.5).timeout   # MS-03: the coins roll up to 1234
 	_check(screen.encloses(scene._header.get_global_rect()) and scene._coins.text == "1234", "the top bar with 1234 coins stays on screen: %s" % scene._header.get_global_rect())
@@ -1346,6 +1350,12 @@ func _place_from_book(type: String) -> bool:
 ## C-281: the Sow card names the seed the key sows: Corn Seeds once picked in the bag, Carrot Seeds again once the
 ## carrot's are picked back (the bag lends corn seeds for this, then drops them; the key then sows a carrot as before).
 func _sow_line_follows_seed(farming: Node) -> void:
+	# SEN-C-776: the Sow step comes once a well stands; one stands in (for the guide only) while the seed lines are checked.
+	var kept: Dictionary = farming.farm
+	var with_well: Dictionary = kept.duplicate(true)
+	with_well.buildings.append({"id": 99, "type": "well", "model": "well", "x": 1000, "y": 1000, "width": 1, "depth": 1, "rotation": 0, "built_at": 0})
+	farming.farm = with_well
+	farming._refresh_tip()
 	farming.farm.bag["seed_corn"] = 2
 	for seed: String in ["seed_corn", "seed_carrot"]:
 		farming.open_bag()
@@ -1360,6 +1370,9 @@ func _sow_line_follows_seed(farming: Node) -> void:
 		var shows := ["Corn", "×2", 1.0] if seed == "seed_corn" else ["Carrot", "×3", 1.0]
 		_check(_seeds_end(farming) == shows, "C-287: %s picked, the Seeds end reads %s (%s)" % [seed, shows, _seeds_end(farming)])
 	farming.farm.bag.erase("seed_corn")
+	kept.bag = farming.farm.bag
+	farming.farm = kept
+	farming._refresh_tip()
 	farming._draw_bag()
 	await create_timer(0.4).timeout
 
@@ -1537,7 +1550,7 @@ func _bag_drawer(farming: Node) -> void:
 	tabs.tab_selected.emit(0)
 	await process_frame
 	var ids: Array = farming._bag_slots.keys()
-	_check(farming.bag_tab == "items" and ids == ["hoe_starter", "pail", "seed_carrot"] and farming._bag_slots.seed_carrot.item.qty == 3,
+	_check(farming.bag_tab == "items" and ids == ["hoe_starter", "pail", "seed_carrot", "wood", "stone"] and farming._bag_slots.seed_carrot.item.qty == 3,
 		"the Items page lists the bag without its blueprints (C-302 R2): %s" % [ids])
 	_check(farming._slots.get_child_count() == 9 and farming._slots.columns == 3, "three rows of three round slots")
 	farming._bag_slots.seed_carrot.tapped.emit("seed_carrot")
@@ -1594,8 +1607,9 @@ func _placement_takes_over() -> void:
 	var house_dir := dir + "_house"
 	var farming := await _open(LocalStore.new(raw.block_id, house_dir))
 	farming.blueprints_seen_path = house_dir.path_join("blueprints_seen.json")
-	_check(scene.get("_build") == null and farming._bar.blueprints == 2 and farming._bar.blueprint_disc().visible,
-		"a fresh save: no Blueprints key; the Bag end's disc counts the cottage's and the well's blueprints (%d)" % farming._bar.blueprints)
+	# SEN-C-776 (R23, R25): the cottage, well and coop from the start, the gift's Timber and Stone pay for the well and the coop.
+	_check(scene.get("_build") == null and farming._bar.blueprints == 3 and farming._bar.blueprint_disc().visible,
+		"a fresh save: no Blueprints key; the Bag end's disc counts the cottage, the well and the coop (%d)" % farming._bar.blueprints)
 	_check(_tip(farming) == "Open your Bag to place your first home.", "the guide's first card points at the Bag")
 	var end: Rect2 = farming._bar.bag_end().get_global_rect()
 	_check(farming.pointer.visible and farming.pointer.on_screen and absf(farming.pointer.target.x - end.get_center().x) <= 1.0
@@ -1672,7 +1686,7 @@ func _house_pops_once() -> void:
 func _placement_turns() -> void:
 	var turn_dir := dir + "_turn"
 	await _open(LocalStore.new(raw.block_id, turn_dir))
-	_check(scene._farming._bar.blueprints == 2, "the Bag end's disc counts the cottage and the well")
+	_check(scene._farming._bar.blueprints == 3, "the Bag end's disc counts the cottage, the well and the coop (SEN-C-776)")
 	await _place_from_book("cottage")
 	var p = scene._placement
 	_check(p._bar.secondary == "Rotate" and p._bar.confirm == "Build" and p._bar.cancel == "Cancel", "the bar: Cancel · Rotate · Build")
@@ -1696,8 +1710,8 @@ func _placement_turns() -> void:
 	var built: Array = scene.buildings_state()
 	_check(reason == "" and built.size() == 1 and int(built[0].rotation) == 2 and Building.at_of(built[0]) == start and built[0].type == "cottage",
 		"Build places the cottage turned half way round: %s" % [built])
-	_check(scene._farming._bar.blueprints == 1 and scene._placement == null and not scene.book_open(),
-		"built: back on the farm, not in the book; the disc counts the well left")
+	_check(scene._farming._bar.blueprints == 2 and scene._placement == null and not scene.book_open(),
+		"built: back on the farm, not in the book; the disc counts the well and the coop left")
 	scene.queue_free()
 	await process_frame
 	await _open(LocalStore.new(raw.block_id, turn_dir))
@@ -1727,14 +1741,14 @@ func _watering_loop() -> void:
 	seeded.buildings = [cottage.merged({"id": 1, "type": "cottage"})]
 	seeded.house = cottage
 	seeded.welcomed_at = now - 8 * 86400000
-	seeded.bag = {"hoe_starter": 1}
+	seeded.bag = {"hoe_starter": 1, "wood": 2, "stone": 4}   # SEN-C-776: a well's Timber and Stone
 	var water_dir := dir + "_water"
 	var store := LocalStore.new(raw.block_id, water_dir)
 	store.now_ms = func() -> int: return int(Time.get_unix_time_from_system() * 1000.0) + shift[0]
 	DirAccess.make_dir_recursive_absolute(water_dir)
 	store._save(seeded, 6)
 	var farming := await _open(store)
-	_check(farming.last_gains == {"blueprint_well": 1, "pail": 1} and farming.farm_version == 7, "an older farm gets the well blueprint and the pail on entering")
+	_check(farming.last_gains == {"pail": 1} and farming.farm_version == 7, "an older farm gets the pail on entering (the well's blueprint kept from the start)")
 	var cells := _free_row(data, farming, 4)
 	_check(cells.size() == 4, "four free cells in a row: %s" % [cells])
 	if cells.size() != 4: return
@@ -1751,7 +1765,8 @@ func _watering_loop() -> void:
 	_check(farming.last_gains.is_empty(), "the grant comes once")
 	_check(farming._crop_art.counts().soil == {"dry": 4, "wet": 0} and farming._crop_art.counts().stages == [0, 4, 0, 0, 0, 0, 0],
 		"ten minutes on, the four dry carrots are still at sowing: %s" % [farming._crop_art.counts()])
-	_check(farming._bar.blueprints == 1 and scene.book_entries().map(func(e): return e.type) == ["well"], "the book offers the well, the disc counts it")
+	_check(farming._bar.blueprints == 1 and scene.book_entries().map(func(e): return e.type) == ["coop", "well"]
+		and scene.book_entries()[1].reason == "", "the book offers the coop (short) and the well, the disc counts the well")
 	_check(_tip(farming) == "Open your Bag to place your well.", "the card asks for the well: " + _tip(farming))
 	await _place_from_book("well")
 	var p = scene._placement
@@ -1759,8 +1774,8 @@ func _watering_loop() -> void:
 	p._bar.confirmed.emit()
 	for _i in 3: await process_frame
 	var wells: Array = ParcelFarm.wells(farming.rules, farming.farm)
-	_check(wells.size() == 1 and not farming._bar.blueprint_disc().visible and scene.book_entries().is_empty(),
-		"the well stands; no blueprint left, no disc on the Bag end and the book is empty")
+	_check(wells.size() == 1 and not farming._bar.blueprint_disc().visible and scene.book_entries().all(func(e): return e.reason != ""),
+		"the well stands; nothing left to pay for another, no disc on the Bag end")
 	if wells.is_empty(): return
 	var well: Dictionary = wells[0]
 	var built: Dictionary = scene._buildings.get(int(well.id), {})
@@ -1846,7 +1861,8 @@ func _watering_loop() -> void:
 	for name in DirAccess.get_files_at(water_dir): DirAccess.remove_absolute(water_dir.path_join(name))
 	DirAccess.remove_absolute(water_dir)
 
-## C-152: the Build key follows the farm level's well limit (1 at Lv1, 2 from Lv3); the chip's top follows the level.
+## C-152: the chip's top follows the farm level. SEN-C-776 (R23, R24): wells are no level reward any more: at Lv1 the book
+## places one well after another while their Timber and Stone last (2 and 4 each, never ×1.25), then its card is a grey Place.
 func _level_wells() -> void:
 	var data: Dictionary = scene_data()
 	var house_at := _free_block(data)
@@ -1857,20 +1873,27 @@ func _level_wells() -> void:
 	seeded.house = cottage
 	seeded.welcomed_at = now - 8 * 86400000
 	seeded.grants = {"watering": now}
-	seeded.bag = {"hoe_starter": 1, "pail": 1, "blueprint_well": 2}
+	seeded.bag = {"hoe_starter": 1, "pail": 1, "wood": 4, "stone": 8}
 	var level_dir := dir + "_levels"
 	var store := LocalStore.new(raw.block_id, level_dir)
 	store.now_ms = func() -> int: return int(Time.get_unix_time_from_system() * 1000.0) + shift[0]
 	DirAccess.make_dir_recursive_absolute(level_dir)
 	store._save(seeded, 3)
 	var farming := await _open(store)
-	_check(scene.book_entries().size() == 1 and scene.book_entries()[0].reason == "", "Lv1 without a well: the book places a well")
+	var well_card := func() -> Dictionary:
+		var found: Array = scene.book_entries().filter(func(e): return e.type == "well")
+		return found[0] if not found.is_empty() else {}
+	_check(well_card.call().get("reason") == "", "Lv1 without a well: the book places a well")
 	await _place_from_book("well")
 	scene._placement._bar.confirmed.emit()
 	for _i in 3: await process_frame
-	_check(ParcelFarm.wells(farming.rules, farming.farm).size() == 1 and farming.farm.bag.blueprint_well == 1
-		and scene.book_entries().size() == 1 and scene.book_entries()[0].reason == "Farm Lv3 needed" and not await _place_from_book("well"),
-		"Lv1: one well stands; the spare blueprint's card reads Farm Lv3 needed and places nothing")
+	_check(ParcelFarm.wells(farming.rules, farming.farm).size() == 1 and farming.farm.bag.wood == 2 and farming.farm.bag.stone == 4
+		and well_card.call().get("reason") == "", "Lv1: one well stands, 2 Timber and 4 Stone taken; the card places another (no level limit)")
+	await _place_from_book("well")
+	scene._placement._bar.confirmed.emit()
+	for _i in 3: await process_frame
+	_check(ParcelFarm.wells(farming.rules, farming.farm).size() == 2 and well_card.call().get("reason") == "Place" and not await _place_from_book("well"),
+		"Lv1: two wells stand; out of Timber and Stone the card is a grey Place and places nothing")
 	scene.close_book()
 	var saved: Dictionary = store.read()
 	saved.farm.level = 3
@@ -1880,11 +1903,6 @@ func _level_wells() -> void:
 	farming = await _open(store)
 	# The save's 200 (full at Lv1) stays; the top is now Lv3's 230 (SEN-C-754: +15 a level), and the 30 come back with time.
 	_check(scene._header.get_node("Energy").value_label.text == "200/230", "Lv3: the chip tops at 230: " + scene._header.get_node("Energy").value_label.text)
-	_check(scene.book_entries().size() == 1 and scene.book_entries()[0].reason == "", "Lv3: the spare blueprint places the second well")
-	await _place_from_book("well")
-	scene._placement._bar.confirmed.emit()
-	for _i in 3: await process_frame
-	_check(ParcelFarm.wells(farming.rules, farming.farm).size() == 2 and scene.book_entries().is_empty(), "Lv3: two wells stand")
 	scene.queue_free()
 	await process_frame
 	for name in DirAccess.get_files_at(level_dir): DirAccess.remove_absolute(level_dir.path_join(name))
@@ -1904,8 +1922,8 @@ func _feeder_yields_to_tapped_cell() -> void:
 	seeded.house = cottage
 	seeded.welcomed_at = now - 8 * 86400000
 	seeded.grants = {"watering": now}
-	seeded.bag = {"hoe_starter": 1, "pail": 1, "blueprint_well": 1, "blueprint_coop": 1, "crop_carrot": 2}
-	# SEN-C-775 (R15): hens open at farm Lv2.
+	# SEN-C-776: the coop's and the well's Timber and Stone; Lv2 so the coop gets its hen (R25).
+	seeded.bag = {"hoe_starter": 1, "pail": 1, "wood": 10, "stone": 8, "crop_carrot": 2}
 	seeded.level = 2
 	var feed_dir := dir + "_feeder"
 	var store := LocalStore.new(raw.block_id, feed_dir)
@@ -2068,7 +2086,12 @@ func _barn_key_and_cold_milk() -> void:
 	seeded.house = cottage
 	seeded.welcomed_at = now - 8 * 86400000
 	# C-231: the cows eat 5 corn.
-	seeded.bag = {"hoe_starter": 1, "blueprint_barn": 1, "crop_corn": 5, "wood": 20, "stone": 10}
+	# SEN-C-776: the barn's blueprint claimed, its first one's 600 coins, 20 Timber and 10 Stone.
+	seeded.bag = {"hoe_starter": 1, "crop_corn": 5, "wood": 20, "stone": 10}
+	seeded.blueprints_claimed = {"barn": now}
+	seeded.coins = 600
+	seeded.level = 3   # SEN-C-776: the barn's blueprint level; the barn gets its cow (Ranching open)
+	seeded.grants = {"barn_corn": now}   # C-231's corn for barn owners already noted (a claimed barn blueprint counts)
 	var barn_dir := dir + "_barn"
 	var store := LocalStore.new(raw.block_id, barn_dir)
 	store.now_ms = func() -> int: return int(Time.get_unix_time_from_system() * 1000.0) + shift[0]
