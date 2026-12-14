@@ -6,6 +6,11 @@ extends RefCounted
 ## coins and the `sell` / `claim_blueprint` commands (mirrored here for the local store, C-59);
 ## the `gather` command (outer gathering, C-60) is ParcelGather's. C-149 added `buy` (Jasmine's seeds,
 ## `economy.buy_prices`).
+## SEN-C-778 (final plan §14 R47 / R48; LOCK-17 / LOCK-19 reconsidered, SEN-Q-1231): where each thing is sold is the rules'
+## `economy.shops` (server rules.ts ShopRule): the home stall by the cottage (the three starter seeds, a little Timber and
+## Stone) and the pier's tackle stall (rods, baits); what no stall sells is Jasmine's (MARKET_SHOP). A `buy` may name its
+## stall (`shop`), which must sell the item (NOT_FOR_SALE); a stall's `daily` caps an item per player day (the save's
+## `shop_bought` {day, counts}, DAILY_LIMIT), as the server.
 ## C-150 (0.4.5): `buildings` holds every building with its type, spot, quarter turns (0–3) and the footprint it was
 ## built with; types (model, blueprint, footprint, how many per parcel) are the rules' `buildings`. An older save has
 ## only `house` (the one cottage): it reads as cottage 1 where it stood and facing as it did, and `house` stays the
@@ -126,6 +131,8 @@ const NEVER := 8640000000000000
 const DAY_MS := 86400000
 ## The first house's building type: an old save's `house` and `place_house` are cottages (server rules.ts HOME_BUILDING).
 const HOME_BUILDING := "cottage"
+## SEN-C-778: Jasmine's counter at the Washington Square post, the shop of whatever no stall (`economy.shops`) sells.
+const MARKET_SHOP := "market"
 ## Most buildings on one parcel, all types together; most cells along a building's side (server rules.ts).
 const MAX_BUILDINGS := 64
 const MAX_BUILDING_SIDE := 16
@@ -632,6 +639,29 @@ static func _parse_economy(raw: Variant) -> Dictionary:
 		if raw.get(field) is Dictionary:
 			for id in raw[field]:
 				if id is String and whole_in(raw[field][id], 1, 100000): out[field][id] = int(raw[field][id])
+	# SEN-C-778: the stalls with the server's bounds (rules.ts parseEconomy): each sells at least one thing, all for sale,
+	# each thing at one stall only; `daily` 1–999 of that stall's own goods. Out of them: the rules are refused.
+	if raw.has("shops"):
+		if not raw.shops is Dictionary: return {}
+		var shops := {}
+		var sold := {}
+		for id in raw.shops:
+			var shop = raw.shops[id]
+			if not _is_id(id) or id == MARKET_SHOP or not shop is Dictionary or not shop.get("goods") is Array or (shop.goods as Array).is_empty():
+				return {}
+			var goods: Array[String] = []
+			for item in shop.goods:
+				if not _is_id(item) or not out.buy_prices.has(item) or sold.has(item): return {}
+				sold[item] = true
+				goods.append(item)
+			var daily := {}
+			if shop.has("daily"):
+				if not shop.daily is Dictionary: return {}
+				for item in shop.daily:
+					if not item in goods or not whole_in(shop.daily[item], 1, 999): return {}
+					daily[item] = int(shop.daily[item])
+			shops[id] = {"goods": goods, "daily": daily}
+		out["shops"] = shops
 	if raw.get("blueprints") is Dictionary:
 		for id in raw.blueprints:
 			var rule = raw.blueprints[id]
@@ -790,6 +820,14 @@ static func normalize(raw: Variant) -> Dictionary:
 		state.other_buildings = (raw.other_buildings as Array).filter(func(t): return _is_id(t))
 	# C-232: the pier's fishing, kept only when the save has it (as the server reads it, fishingOf).
 	if raw.has("fishing") and raw.fishing != null: state.fishing = Fishing.fishing_of(raw.fishing)
+	# SEN-C-778: the day's stall purchases, kept only when well formed (as the server's shopBoughtOf); bad counts dropped.
+	var shop = raw.get("shop_bought")
+	if shop is Dictionary and _is_day(shop.get("day")):
+		var counts := {}
+		if shop.get("counts") is Dictionary:
+			for id in shop.counts:
+				if id is String and whole_in(shop.counts[id], 1, 1 << 30): counts[id] = int(shop.counts[id])
+		state.shop_bought = {"day": shop.day, "counts": counts}
 	# SEN-C-754: the skills' experience, kept only when the save has it (as the server reads it, skillsOf).
 	if raw.has("skills"): state.skills = Skills.skills_of(raw.skills)
 	# C-290: the drops yard clearing has given, per role, kept only when the save has them; malformed entries are dropped.
@@ -1620,11 +1658,11 @@ static func demolish_refund(rule_set: Dictionary, type: String, standing: int) -
 		if v > 0: materials[item] = v
 	return {"coins": _half_up(float(back.coins) * refund), "materials": materials}
 
-## How many of `type` stand on the farm (this parcel).
 ## SEN-C-779: a bought second or third parcel (its save has `bought`).
 static func bought(state: Dictionary) -> bool:
 	return state.get("bought") is Dictionary and not (state.bought as Dictionary).is_empty()
 
+## How many of `type` stand on the farm (this parcel).
 static func standing(state: Dictionary, type: String) -> int:
 	return buildings_of(state).filter(func(b: Dictionary): return str(b.get("type", "")) == type).size()
 
@@ -1709,6 +1747,49 @@ static func _half_up(v: float) -> int:
 	return int(floor(v + 0.5 + 1e-9))
 
 ## The farm level from which Jasmine sells `item` (C-231): the `min_level` of the crop it is the seed of, else 1.
+## SEN-C-778: the stall that sells `item`, an `economy.shops` id, else MARKET_SHOP (Jasmine; also for what is not for sale).
+static func shop_of(rule_set: Dictionary, item: String) -> String:
+	var shops: Dictionary = rule_set.get("economy", {}).get("shops", {})
+	for id: String in shops:
+		if item in shops[id].goods: return id
+	return MARKET_SHOP
+
+## SEN-C-778: what `shop` sells, item id -> coins each: a stall's goods in its own order, Jasmine's (MARKET_SHOP) the rest of
+## `buy_prices` in theirs.
+static func shop_prices(rule_set: Dictionary, shop: String) -> Dictionary:
+	var prices: Dictionary = rule_set.get("economy", {}).get("buy_prices", {})
+	var out := {}
+	var stall = rule_set.get("economy", {}).get("shops", {}).get(shop)
+	if stall is Dictionary:
+		for id: String in stall.goods: out[id] = int(prices[id])
+		return out
+	if shop != MARKET_SHOP: return out
+	for id: String in prices:
+		if shop_of(rule_set, id) == MARKET_SHOP: out[id] = int(prices[id])
+	return out
+
+## SEN-C-778: how many of `item` its stall's day limit still leaves today (server time `now`), -1 without a limit.
+static func shop_left(rule_set: Dictionary, state: Dictionary, item: String, now: int) -> int:
+	var daily: Dictionary = rule_set.get("economy", {}).get("shops", {}).get(shop_of(rule_set, item), {}).get("daily", {})
+	if not daily.has(item): return -1
+	var bought: Dictionary = state.get("shop_bought", {})
+	var had := int(bought.get("counts", {}).get(item, 0)) if bought.get("day") == day_key(rule_set, now) else 0
+	return maxi(0, int(daily[item]) - had)
+
+## SEN-C-778 (server farm.ts buy): a stall's day limit for `n` more of `item`: {code: "DAILY_LIMIT", detail} when over it;
+## else counts them in the state's `shop_bought` and gives {code: ""}.
+static func _shop_refusal(rule_set: Dictionary, state: Dictionary, item: String, n: int, now: int) -> Dictionary:
+	var left := shop_left(rule_set, state, item, now)
+	if left < 0: return {"code": ""}
+	var daily := int(rule_set.economy.shops[shop_of(rule_set, item)].daily[item])
+	if n > left: return {"code": "DAILY_LIMIT", "detail": {"item": item, "limit": daily, "bought": daily - left}}
+	var day := day_key(rule_set, now)
+	var bought: Dictionary = state.get("shop_bought", {})
+	var counts: Dictionary = (bought.get("counts", {}) as Dictionary).duplicate() if bought.get("day") == day else {}
+	counts[item] = daily - left + n
+	state.shop_bought = {"day": day, "counts": counts}
+	return {"code": ""}
+
 static func seed_level(rule_set: Dictionary, item: String) -> int:
 	var level := 1
 	for crop: Dictionary in rule_set.get("crops", {}).values():
@@ -2064,6 +2145,8 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 				var tree := sapling_tree(rule_set, item)
 				# C-232: the tackle limits (fishing.goods) before the coins; today's count is kept only if the batch goes through.
 				var limit := Fishing.goods_refusal(rule_set, next, item, int(command.count), now) if prices.has(item) and tree.is_empty() else {"code": ""}
+				# SEN-C-778: then a stall's day limit (Timber, Stone).
+				if prices.has(item) and tree.is_empty() and str(limit.code).is_empty(): limit = _shop_refusal(rule_set, next, item, int(command.count), now)
 				var farming := Skills.level(rule_set, next, "farming")
 				if not tree.is_empty():
 					var sp: Dictionary = rule_set.buildings[tree].sapling
@@ -2071,6 +2154,10 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 					if int(command.count) != 1:
 						failure = "BAD_COUNT"
 						detail = {"item": item, "max": 1}
+					elif command.has("shop") and str(command.shop) != MARKET_SHOP:
+						# SEN-C-778: saplings are Jasmine's (until the farmers market).
+						failure = "NOT_FOR_SALE"
+						detail = {"item": item, "shop": command.shop}
 					elif farm_level(next) < int(sp.min_level):
 						failure = "CONDITION_NOT_MET"
 						detail = {"level": farm_level(next), "min_level": int(sp.min_level)}
@@ -2086,6 +2173,10 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 				elif not prices.has(item):
 					failure = "NOT_FOR_SALE"
 					detail = {"item": item}
+				elif command.has("shop") and shop_of(rule_set, item) != str(command.shop):
+					# SEN-C-778: a buy naming its stall must be sold there.
+					failure = "NOT_FOR_SALE"
+					detail = {"item": item, "shop": command.shop}
 				elif farm_level(next) < seed_level(rule_set, item):
 					# C-231 (SEN-Q-342): a crop's `min_level` (none ship since SEN-C-775).
 					failure = "CONDITION_NOT_MET"

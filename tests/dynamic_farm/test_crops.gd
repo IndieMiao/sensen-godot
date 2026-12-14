@@ -241,20 +241,22 @@ func _guide() -> void:
 
 ## Jasmine's shelf: a row per seed in the rules' order, three and a half shown (C-238; the rest scroll), the Farming level
 ## before the coins (SEN-C-775: seeds by Farming level, `Farming Lv2 needed`).
+## SEN-C-778 (R47 / R48): the three starter seeds moved to the home stall (its shelf: the seeds and Timber and Stone), Jasmine
+## keeps the seeds from Farming 2 on.
 func _shelf() -> void:
 	var rules := ParcelFarm.rules()
 	var farm := ParcelFarm.empty_state()
 	farm.coins = 30
 	var counter: Variant = Counter.new(farm, rules.economy.sell_prices, {"name": "Jasmine", "role": "Market", "title": "Jasmine's Market"}, null,
-		rules.economy.buy_prices)
+		ParcelFarm.shop_prices(rules, ParcelFarm.MARKET_SHOP))
 	root.add_child(counter)
 	await process_frame
 	# C-232: the tackle rows stay hidden until the first pier visit; SEN-C-775: the saplings until their farm level. The shelf
 	# shows three and a half rows past three (its scroll, C-238).
 	var ids: Array = counter.shelf_ids()
-	_check(ids == ["seed_carrot", "seed_wheat", "seed_potato", "seed_cabbage", "seed_corn", "seed_pumpkin", "seed_pineapple", "seed_sweet_potato",
+	_check(ids == ["seed_cabbage", "seed_corn", "seed_pumpkin", "seed_pineapple", "seed_sweet_potato",
 		"seed_strawberry", "seed_melon", "seed_pea", "seed_lettuce", "seed_beet", "seed_tomato", "seed_soybean", "seed_onion", "seed_cotton",
-		"seed_grape", "seed_chili", "seed_tea", "seed_sunflower", "seed_artichoke"], "shelf: a row per seed: %s" % [ids])
+		"seed_grape", "seed_chili", "seed_tea", "seed_sunflower", "seed_artichoke"], "shelf: a row per seed from Farming 2 on: %s" % [ids])
 	# SEN-C-684: two and a half on a screen under 700 high (the tests' 360 × 640).
 	var rows: float = Counter.ROWS_SHORT if root.get_visible_rect().size.y < Counter.SHORT_SCREEN else Counter.ROWS_SHOWN
 	_check(counter.shelf_scroll.custom_minimum_size.y == rows * Counter.ROW_H and counter.shelf_scroll is TouchScrollContainer,
@@ -263,7 +265,13 @@ func _shelf() -> void:
 	var kind := func(id: String) -> StringName: return counter.buy_spec(id).buttons[0].kind
 	var farming := func(level: int) -> void:
 		farm.skills = {"xp": {"farming": 0 if level <= 1 else int(rules.skills.list.farming.xp[level - 2])}, "firsts": []}
-	_check(label.call("seed_wheat") == "Buy" and label.call("seed_potato") == "Buy", "shelf: Farming 1 buys wheat and potato seeds")
+	var stall: Variant = Counter.stall(farm, "Home Stall", "home_stall")
+	root.add_child(stall)
+	await process_frame
+	_check(stall.shelf_ids() == ["seed_carrot", "seed_wheat", "seed_potato", "wood", "stone"], "shelf: the home stall, no saplings: %s" % [stall.shelf_ids()])
+	_check(str(stall.buy_spec("seed_wheat").buttons[0].label) == "Buy" and str(stall.buy_spec("seed_potato").buttons[0].label) == "Buy",
+		"shelf: Farming 1 buys wheat and potato seeds (at the home stall)")
+	stall.queue_free()
 	_check(label.call("seed_cabbage") == "Farming Lv2 needed" and kind.call("seed_cabbage") == &"unavailable" and label.call("seed_corn") == "Farming Lv2 needed"
 		and label.call("seed_pumpkin") == "Farming Lv5 needed", "shelf: cabbage and corn wait for Farming 2, pumpkin for 5 (the level before the coins)")
 	farming.call(3)
