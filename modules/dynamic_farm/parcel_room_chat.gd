@@ -582,8 +582,7 @@ func _show_typing() -> void:
 	typing = true
 	unread = false
 	_close_invite()
-	if typing_layer.get_parent() != null: typing_layer.get_parent().remove_child(typing_layer)
-	safety.add_child(typing_layer)
+	_host_typing()
 	if toast.get_parent() != null: toast.get_parent().remove_child(toast)
 	typing_layer.add_child(toast)   # over the strip: the toasts sit over the field
 	field.text = draft
@@ -1013,17 +1012,33 @@ func mode() -> String:
 
 ## C-828 (V-2945): the folded chip goes into `host` (a full-rect Control on a layer over the play's own input: the pier's
 ## phone layer, over the fishing panel's input shield), so a tap on it reaches it; it stands where it would stand here.
+## C-828 (V-2951): typing from the folded chip goes onto that layer too (the play's input shield under it), so the
+## send key, the field and a tap on the scene (ending typing) all take their touches there and the screen stands over the
+## play's own gauge; unfolded, typing stays in the safety layer (under the name card it opens).
 func put_chip_in(host: Control) -> void:
 	if host == null or chip.get_parent() == host: return
 	chip.get_parent().remove_child(chip)
 	host.add_child(chip)
 	_place_bar()
 
+## Where the typing layer stands now: over the play's input with the dock folded (the chip's host), else the safety layer.
+func _typing_host() -> Control:
+	if folded and chip.get_parent() != self and chip.get_parent() is Control: return chip.get_parent() as Control
+	return safety if is_instance_valid(safety) else null
+
+func _host_typing() -> void:
+	var host := _typing_host()
+	if host == null or typing_layer.get_parent() == host: return
+	if typing_layer.get_parent() != null: typing_layer.get_parent().remove_child(typing_layer)
+	host.add_child(typing_layer)
+	_strip_bottom = -1.0
+
 ## §4: a play puts keys at the screen's foot (`on`), or took them away: the dock folds to the chip / comes back.
 func fold(on: bool) -> void:
 	if on == folded: return
 	folded = on
 	if not on: unread = false
+	if typing: _host_typing()   # the play over (or begun) while typing: the layer to where it now belongs
 	_refresh_bar()
 
 func _build_bar() -> void:

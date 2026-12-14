@@ -290,6 +290,18 @@ func _pier() -> void:
 	team.changed.emit()
 	await _frames(6)
 	await _shot("c828_5b_fish_reel_folded.png")
+	# V-2951: the chip tapped while reeling: typing over the panel (its layer over the input shield), the keyboard 300 high
+	chat.keyboard = func() -> float: return 300.0
+	chat.start_typing()
+	await _frames(4)
+	chat.field.text = "one sec, reeling"
+	chat.field.text_changed.emit(chat.field.text)
+	await _frames(10)
+	print("C828 fishing typing strip=%s screen=%s" % [chat.strip.get_global_rect(), chat.typing_scroll.get_global_rect()])
+	await _shot("c828_5d_fish_reel_typing.png")
+	chat.end_typing()
+	chat.keyboard = Callable()
+	await _frames(4)
 	await _until(func(): return not pier.panel.visible, 60.0)
 	await _frames(30)
 	print("C828 after fishing mode=%s" % chat.mode())

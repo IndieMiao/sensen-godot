@@ -1185,16 +1185,42 @@ func _fishing_fold(pier: Node3D, room: RoomStub) -> void:
 	at = await _tap_chip(chat)
 	await _until(func() -> bool: return chat.typing, 1.0)
 	_check(chat.typing and chat.field.text == "not yet", "reeling: a real tap on the chip types, the words kept (at %s)" % at)
-	chat.end_typing()
+	# V-2951: the typing layer over the panel's input shield too: the send key and a tap on the scene take real touches
+	var typing_up: Node = chat.typing_layer.get_parent()
+	while typing_up != null and not typing_up is CanvasLayer: typing_up = typing_up.get_parent()
+	_check(typing_up is CanvasLayer and (typing_up as CanvasLayer).layer > int(pier.panel.layer),
+		"reeling: typing stands over the shield (layer %s)" % [(typing_up as CanvasLayer).layer if typing_up is CanvasLayer else -1])
+	chat.send_ready_at = 0
+	chat.field.text_changed.emit(chat.field.text)
+	room.sent.clear()
+	await _tap_at(chat.send_key.get_global_transform_with_canvas() * (chat.send_key.size * 0.5))
+	await _frames(2)
+	var says: Array = room.sent.filter(func(m): return m.t == "say")
+	_check(says.size() == 1 and says[0].text == "not yet" and chat.field.text == "" and chat.typing,
+		"reeling: a real tap on the send key sends the words (%s)" % [says])
+	chat.field.text = "brb"
+	chat.field.text_changed.emit("brb")
+	var view: Vector2 = chat.size
+	var blank := Vector2(view.x - 16.0, chat.top_limit + 24.0)
+	await _tap_at(blank)
+	await _frames(2)
+	_check(not chat.typing and chat.draft == "brb" and chat.typing_layer.get_parent() == null and chat.mode() == "folded",
+		"reeling: a real tap on the scene ends typing, the words kept, folded again (at %s)" % blank)
 	await _until(func() -> bool: return not pier.panel.visible, REEL_S + REPLY_S)
 	await _frames(3)
 	_check(chat.mode() == "bar" and chat.bar.visible and not chat.chip.visible and not chat.unread
-		and chat.lines.size() == lines_before + 1, "the result gone: the dock back, the line that came in it")
+		and chat.lines.size() == lines_before + 2 and chat.lines.any(func(l): return str(l.text) == "biting yet?"),
+		"the result gone: the dock back, the line that came and the one sent meanwhile in it")
 	panel_script.auto_play = was_auto
 
 ## A press and release through the viewport's hit test at the folded chip's centre (V-2945): what a finger does.
 func _tap_chip(chat: Control) -> Vector2:
 	var at: Vector2 = chat.chip.get_global_transform_with_canvas() * (chat.chip.size * 0.5)
+	await _tap_at(at)
+	return at
+
+## A press and release through the viewport's hit test at `at`.
+func _tap_at(at: Vector2) -> void:
 	for pressed in [true, false]:
 		var e := InputEventMouseButton.new()
 		e.button_index = MOUSE_BUTTON_LEFT
@@ -1203,4 +1229,3 @@ func _tap_chip(chat: Control) -> Vector2:
 		e.global_position = at
 		root.push_input(e, true)
 		await process_frame
-	return at
