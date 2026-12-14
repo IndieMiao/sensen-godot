@@ -76,7 +76,10 @@ const Thumbs = preload("res://scenes/dynamic_farm/blueprint_thumbs.gd")
 const Portraits = preload("res://modules/p0/p0_keeper_portraits.gd")
 const ShopPanel = preload("res://scenes/dynamic_farm/shop_panel.gd")
 const LandSheet = preload("res://scenes/dynamic_farm/land_sheet.gd")
+const ProcessingCopy = preload("res://modules/dynamic_farm/processing_copy.gd")
 const MARKET := "market"
+## SEN-C-777: the most blueprint keys Scott's greeting shows at once (offered_blueprints).
+const TAKE_KEYS := 2
 const CARPENTER := "carpenter"
 ## C-191: the Request Board, a facility rather than a keeper.
 const BOARD := "board"
@@ -447,7 +450,8 @@ func claim_coffee() -> Dictionary:
 
 func _greet_carpenter() -> void:
 	# SEN-C-776 (R23, R24): a key per blueprint not kept yet, free from its level; the first that can be taken leads.
-	var offers := claimable_blueprints()
+	# SEN-C-777: with the processing buildings' eight more, at most TAKE_KEYS of them (offered_blueprints).
+	var offers := offered_blueprints()
 	if ParcelFarm.rules().get("economy", {}).get("blueprints", {}).is_empty(): card.line = LINES.scott_none
 	else: card.line = LINES.scott_give if offers.any(func(id: String): return claim_gap(id).is_empty()) else LINES.scott_done
 	for id: String in offers:
@@ -537,6 +541,7 @@ func open_kitchen() -> void:
 	kitchen_sheet = KitchenUpgrades.new(farm)
 	kitchen_sheet.close_requested.connect(func(): stack.close_drawer())
 	kitchen_sheet.buy_requested.connect(buy_upgrade)
+	kitchen_sheet.upgrade_requested.connect(buy_farm_upgrade)
 	_open_panel(kitchen_sheet)
 
 ## SEN-C-225: `buy_kitchen_upgrade` at the rules' price (the server's own; none is sent). The sheet follows the answer
@@ -547,6 +552,16 @@ func buy_upgrade(upgrade: String) -> Dictionary:
 	if result.get("ok", false):
 		toast.show_toast(KitchenCopy.ADDED % str(KitchenCopy.UPGRADES.get(upgrade, upgrade)), ToastLayer.Severity.SUCCESS, "", 0.0,
 			load(str(KitchenUpgrades.ICONS.get(upgrade, KitchenUpgrades.ICONS.extension))))
+	return result
+
+## SEN-C-777 (R22, R37): `buy_farm_upgrade` at the rules' price, from the Kitchen Upgrades (the processing queue) or Animals (the
+## auto feeder) panel; the panel follows the answer (`Built`), a toast says it was added.
+func buy_farm_upgrade(upgrade: String) -> Dictionary:
+	if busy: return {}
+	var result := await _send({"type": "buy_farm_upgrade", "upgrade": upgrade})
+	if result.get("ok", false):
+		toast.show_toast(ProcessingCopy.ADDED % str(ProcessingCopy.UPGRADES.get(upgrade, upgrade)), ToastLayer.Severity.SUCCESS, "", 0.0,
+			load(str(ProcessingCopy.UPGRADE_ICONS.get(upgrade, ProcessingCopy.UPGRADE_ICONS.queue))))
 	return result
 
 ## SEN-C-655: the Animals key follows the town's auto-translation, as Scott's other keys do (English under the dynamic
@@ -561,6 +576,7 @@ func open_animals() -> void:
 	animals_sheet = AnimalsSheet.new(farm, animal_picture)
 	animals_sheet.close_requested.connect(func(): stack.close_drawer())
 	animals_sheet.buy_requested.connect(buy_animal)
+	animals_sheet.upgrade_requested.connect(buy_farm_upgrade)
 	_open_panel(animals_sheet)
 
 ## SEN-C-601: an animal's picture (its model drawn once, BlueprintThumbs).
@@ -773,6 +789,19 @@ func claimable_blueprints() -> Array:
 	for id: String in rules.get("economy", {}).get("blueprints", {}):
 		if not ParcelFarm.blueprint_owned(rules, farm, id): out.append(id)
 	return out
+
+## SEN-C-777: the blueprints Scott's greeting offers: at most TAKE_KEYS of claimable_blueprints, those that can be taken now
+## first (the rules' order), then those waiting for a level (the nearest level first). Taking one brings the next.
+func offered_blueprints() -> Array:
+	var all := claimable_blueprints()
+	var now := all.filter(func(id: String): return claim_gap(id).is_empty())
+	var later := all.filter(func(id: String): return not claim_gap(id).is_empty())
+	var rules := ParcelFarm.rules()
+	later.sort_custom(func(a: String, b: String):
+		var la := ParcelFarm.blueprint_level(rules, a)
+		var lb := ParcelFarm.blueprint_level(rules, b)
+		return la < lb or (la == lb and all.find(a) < all.find(b)))
+	return (now + later).slice(0, TAKE_KEYS)
 
 ## Why a blueprint cannot be taken now, the grey key's text: below its level the blueprint and the level it needs
 ## (`Barn Blueprint · Farm Lv3`, copy finalised per C-776#65 / C-45); "" when it can be taken.

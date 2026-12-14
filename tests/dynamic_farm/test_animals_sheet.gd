@@ -367,7 +367,8 @@ func _short_screen_toasts() -> void:
 		root.size = Vector2i(360, h)
 		for i in 4: await process_frame
 		places.append(_toast_under(town, sheet))
-	_check(places == ["under", "above"], "800 high: under the foot; cut to 640: above the band (%s)" % [places])
+	# SEN-C-777: the auto feeder's card makes the panel taller: on 640 it leaves no room above the band, so over it (SEN-C-688's last case).
+	_check(places == ["under", "over"], "800 high: under the foot; cut to 640: over the band (%s)" % [places])
 	town.close()
 	await process_frame
 	root.size = was

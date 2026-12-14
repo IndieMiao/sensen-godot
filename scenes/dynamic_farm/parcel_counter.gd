@@ -324,8 +324,13 @@ func affordable(id: String) -> int:
 ## C-232: whether the shelf shows `id` now: always, unless it is tackle (fishing.goods) and the player has not been to the
 ## pier yet, or a rod already owned.
 ## SEN-C-775: a sapling from its farm level on.
+## SEN-C-777 (R21): what the workbench takes (the copper and iron ingots) from the farm level of the first thing made of it (Lv8).
 func on_shelf(id: String) -> bool:
 	if not ParcelFarm.sapling_tree(ParcelFarm.rules(), id).is_empty(): return level_needed(id) == 0
+	var from := 0
+	for c: Dictionary in ParcelFarm.rules().get("processing", {}).get("crafts", {}).values():
+		if c.items.has(id): from = int(c.min_level) if from == 0 else mini(from, int(c.min_level))
+	if from > 0: return ParcelFarm.farm_level(farm) >= from
 	var g: Dictionary = ParcelFarm.rules().get("fishing", {}).get("goods", {}).get(id, {})
 	if g.is_empty(): return true
 	if farm.get("fishing", {}).get("gifted_at") == null: return false

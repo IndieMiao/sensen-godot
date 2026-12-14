@@ -81,6 +81,9 @@ const Regrow = preload("res://modules/dynamic_farm/parcel_regrow.gd")
 const Skills = preload("res://modules/dynamic_farm/parcel_skills.gd")
 const WildArt = preload("res://modules/dynamic_farm/parcel_wild_art.gd")
 const Proxy = preload("res://modules/dynamic_farm/farm_prop_proxy.gd")
+## SEN-C-777: a processing building's panel and its words.
+const WorkshopPanel = preload("res://scenes/dynamic_farm/workshop_panel.gd")
+const ProcessingCopy = preload("res://modules/dynamic_farm/processing_copy.gd")
 ## Which task the player last saw in the drop-down or the phone, per parcel on this device: a newer one marks the task
 ## and phone buttons (`badge/notify`) until it is seen. SEN-C-598: the phone button away from the farm keeps it too.
 const PhoneSeen = preload("res://modules/dynamic_farm/parcel_phone_seen.gd")
@@ -215,6 +218,7 @@ var held := false:
 		held = value
 		if value:
 			close_bag()
+			close_workshop()
 			close_energy()
 			close_phone()
 			if drop_down != null: drop_down.fold()
@@ -275,6 +279,8 @@ var _toast: ToastLayer
 ## the FARM_UI_BUILD line ({"us": the whole, "parts": [part, µs it took]}), which a device's cold entry is timed by.
 var ui_parts: Array = []
 var _ui: Control
+## SEN-C-777: the processing building's panel open over the farm (open_workshop), else null.
+var workshop: Control
 ## The open bag panel (null when closed; one closing plays out on its own) and its slots by item id.
 var _bag: UiModalPanel
 var _slots: GridContainer
@@ -1670,6 +1676,7 @@ func _adopt(result: Dictionary) -> void:
 	_draw_gathered()
 	if livestock != null: livestock.sync(farm, rules, server_now())
 	if not visiting: _draw_bag()   # C-391: no bag on another's farm (nor its seen-marks kept on this device)
+	if workshop != null: workshop.refresh(farm)   # SEN-C-777
 	_refresh_tip()
 	_refresh_tasks()
 	state_changed.emit(farm.duplicate(true))
@@ -1931,7 +1938,7 @@ func _draw_bag() -> void:
 	var seeds_item := {"icon": item_icon(sow_seed if not sow_seed.is_empty() else Guide.SEED)} if seed.is_empty() \
 		else {"id": seed, "icon": item_icon(seed), "title": item_name(seed), "quantity": int(shown_bag()[seed])}
 	if seeds_item != _bar.seeds_item: _bar.seeds_item = seeds_item
-	if _bag == null and phone == null and _energy_layer == null: _bar.visible = not farm.is_empty() and not held
+	if _bag == null and phone == null and _energy_layer == null and workshop == null: _bar.visible = not farm.is_empty() and not held
 	# C-246: while an object is being gathered the key keeps its tool (`_refresh_key`); a reply does not swap it.
 	if not swinging: _keys.tool_icon = _key_badge()
 	if _bag != null and _slots != null: _draw_bag_slots(ids)
@@ -2215,6 +2222,7 @@ func _cell_screen(cell: Vector2i) -> Vector2:
 func open_bag(focus := "", tab := "", page := "") -> void:
 	if _bag != null or farm.is_empty(): return
 	_bar.cancel_drag()
+	close_workshop()   # SEN-C-777: one overlay at a time
 	# G-02 (C-185 §3.5): one overlay at a time; the task drop-down folds first.
 	close_phone()
 	close_energy()
@@ -2341,6 +2349,55 @@ func close_bag(fade := false) -> bool:
 	return true
 
 func bag_open() -> bool: return _bag != null
+
+# ------------------------------------------------------------------ SEN-C-777 processing buildings
+## A processing building's panel (WorkshopPanel) over the farm, as the bag is: one overlay at a time (the bag, the phone and
+## the drop-down close first). Its keys send `process`, `collect_goods` and `craft`; the answer redraws it.
+func open_workshop(id: int) -> void:
+	if workshop != null or farm.is_empty() or visiting: return
+	close_bag()
+	close_phone()
+	close_energy()
+	if drop_down != null: drop_down.fold()
+	workshop = WorkshopPanel.new(farm, id, server_now)
+	workshop.close_requested.connect(close_workshop)
+	workshop.command_requested.connect(workshop_command)
+	workshop.clear_top = maxf(hud_bottom, 0.0)
+	_ui.add_child(workshop)
+	_ui.move_child(_toast, -1)
+	workshop.open()
+	workshop.stagger(workshop.entering())
+	UiMotion.bar_shown(_bar, false, _bar.position.y)
+	_refresh_tip()
+
+func workshop_open() -> bool: return workshop != null
+
+func close_workshop() -> bool:
+	if workshop == null: return false
+	workshop.close()
+	workshop = null
+	# The quick bar back as close_bag brings it (M-16).
+	_place_bar()
+	if not farm.is_empty() and not held:
+		var rest := _bar.position.y
+		_bar.position.y = rest + UiMotion.BAR_HIDE_Y
+		UiMotion.bar_shown(_bar, true, rest)
+	_refresh_tip()
+	return true
+
+## Sends a panel's command; what came into the bag rises as floats (collected goods, a crafted tool), what was queued says so.
+func workshop_command(command: Dictionary) -> Dictionary:
+	if busy: return {}
+	if command.type == "process": WorkshopPanel.last_recipe[int(command.building)] = str(command.recipe)
+	var result := await send(command, 0.0, false)
+	if not result.get("ok", false) or not is_inside_tree(): return result
+	var gains: Dictionary = result.get("gains", {})
+	if command.type == "process":
+		_toast.show_toast(ProcessingCopy.QUEUED % [ParcelItems.name_of(str(command.recipe)), int(command.count)], ToastLayer.Severity.SUCCESS, "", 0.0,
+			ParcelItems.icon_of(str(command.recipe)))
+	elif not gains.is_empty():
+		announce_gains(gains, get_viewport().get_visible_rect().size * Vector2(0.5, 0.35))
+	return result
 
 ## C-224: the selected dish's Eat key (Meals.eat_state); SEN-C-629: the Coffee's Drink key in its place
 ## (ParcelCoffee.drink_state); hidden for anything else.
@@ -2647,7 +2704,7 @@ func _refresh_tip() -> void:
 	# C-281: a seed picked in the bag changes the Sow line while the step stays; C-287: the Harvest and gather lines
 	# follow the key (walk up to it, then press).
 	elif not step.is_empty() and _tip.tip != _tip_line(step): _tip.show_tip(_tip_line(step))
-	_tip.visible = not tip_step.is_empty() and tip_step != _tip_closed and not held and _bag == null and phone == null \
+	_tip.visible = not tip_step.is_empty() and tip_step != _tip_closed and not held and _bag == null and phone == null and workshop == null \
 		and not (drop_down != null and drop_down.showing) and _energy_layer == null and not tip_yield
 	# Under the top bar (the main farm puts its TipCard under the HUD, clear of the key and the bar).
 	if _tip.visible: _tip_box.offset_top = tip_top if tip_top >= 0.0 else TIP_TOP + _safe_top()
@@ -2815,6 +2872,7 @@ func _place_drop_down() -> void:
 func open_phone(tab := Phone.TASKS_TAB) -> void:
 	if phone != null or farm.is_empty() or held: return
 	close_bag()
+	close_workshop()
 	close_energy()
 	drop_down.fold()
 	_bar.cancel_drag()

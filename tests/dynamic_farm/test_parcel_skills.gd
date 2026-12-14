@@ -91,8 +91,12 @@ func _decay() -> void:
 	_check(Skills.decay_gap(rules, _farm(1, {"fishing": 19}), "fishing", 19, 13) == 6
 		and Skills.decay_gap(rules, _farm(15, {"fishing": 4}), "fishing", 6, 1) == 2,
 		"decay: fish needing tackle not sold yet do not count")
-	_check(Skills.decay_gap(rules, _farm(2, {"ranching": 6}), "ranching", 6, 3) == 0 and Skills.decay_gap(rules, _farm(15), "cooking", 12, 3) == 0,
+	# SEN-C-777: a Lv2 farm has no processing building's blueprint yet, so its cooking is the kitchen's tiers alone.
+	_check(Skills.decay_gap(rules, _farm(2, {"ranching": 6}), "ranching", 6, 3) == 0 and Skills.decay_gap(rules, _farm(2), "cooking", 12, 3) == 0,
 		"decay: the sheep pen before its level, tier 3 dishes before the kitchen wing do not count")
+	# SEN-C-777 (R3): processing recipes count once their building stands or its blueprint's level is reached (server skills.test.ts).
+	_check(Skills.decay_gap(rules, _farm(15), "cooking", 12, 3) == 9 and Skills.decay_gap(rules, _farm(3), "cooking", 6, 1) == 5
+		and Skills.decay_gap(rules, _farm(4), "crafting", 5, 1) == 1, "decay: the mill's, oven's and workbench's recipes are content")
 	_check(_near(Skills.xp_for(rules, _farm(2, {"farming": 1}), "farming", 3, 1), 9.0) and _near(Skills.xp_for(rules, _farm(4, {"farming": 4}), "farming", 3, 1), 3.0 / 3.25),
 		"decay: stuck below the next level's need ×3, at the need decayed again")
 

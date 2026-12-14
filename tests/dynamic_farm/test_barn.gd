@@ -98,7 +98,7 @@ func _rules() -> void:
 		and not bad.call(func(c): c.buildings.barn.coins = 0), "rules: a first price out of 0–1,000,000 refused")
 	for level in [0, 100, 1.5]:
 		_check(bad.call(func(c): c.economy.blueprints.barn.min_level = level), "rules: a blueprint level %s refused" % [level])
-	_check(not bad.call(func(c): c.economy.blueprints.barn.min_level = 99) and bad.call(func(c): c.economy.blueprints.mill = {"min_level": 2}),
+	_check(not bad.call(func(c): c.economy.blueprints.barn.min_level = 99) and bad.call(func(c): c.economy.blueprints.smelter = {"min_level": 2}),
 		"rules: level 99 parses; a blueprint for no building is refused")
 
 func _cases() -> void:

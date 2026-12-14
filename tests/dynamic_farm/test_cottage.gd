@@ -801,6 +801,10 @@ func _dish_and_mark_art() -> void:
 	var seen := {}
 	for recipe: String in copy.DISHES:
 		var t: Texture2D = copy.dish_icon(recipe)
+		# SEN-C-777: the three new dishes stand in with P0's mystery dish until their item art (another card).
+		if recipe in ["lettuce_salad", "pea_soup", "beet_soup"]:
+			_check(t != null and t.resource_path == "res://assets/p0/icons/dish_mystery.svg", "%s stands in with the mystery dish" % recipe)
+			continue
 		_check(t != null and t.resource_path == "res://assets/ui/v3/items/icon_item_dish_%s.png" % recipe and not seen.has(t)
 			and copy.item_icon("dish_%s@good" % recipe) == t, "%s shows its own dish art" % recipe)
 		seen[t] = recipe
