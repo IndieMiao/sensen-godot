@@ -20,6 +20,9 @@ extends RefCounted
 ## SEN-C-775 (batch 2): the twelve new crops and their seeds, the three fruits and their saplings, named plainly until PM
 ## finalises them (C-45); their icons are P0's nearest crop art (ICONS) until item art comes, the rest P0's sprout.
 ## SEN-C-780 (batch 7): the five rare materials, the golden pumpkin and the amber lamp, bell chime and pearl hairpin likewise.
+## SEN-C-852: the processed goods, the workbench's makes and the dishes show their own item art where it is in the build
+## (own_art, SEN-C-832); ICONS' stand-ins only where it is not.
+const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const NAMES := {"hoe_starter": "Starter Spade", "blueprint_cottage": "Cottage Blueprint", "blueprint_coop": "Coop Blueprint", "blueprint_well": "Well Blueprint",
 	"blueprint_barn": "Barn Blueprint", "blueprint_sheep_pen": "Sheep Pen Blueprint", "pail": "Pail", "egg": "Egg", "milk": "Milk",
 	"wool": "Wool", "crop_wheat": "Wheat", "seed_wheat": "Wheat Seeds", "crop_potato": "Potato", "seed_potato": "Potato Seeds",
@@ -142,7 +145,26 @@ static func icon_of(id: String) -> Texture2D:
 	if ART.has(id):
 		var art := UiArt.item(str(ART[id]))
 		if art != null: return art
+	var own := own_art(id)
+	if own != null: return own
 	return P0Logic.icon(str(ICONS.get(id, id)))
+
+## SEN-C-852 (SEN-C-832#15): the processing goods' and the workbench's makes' own item art (UiArt.item(id),
+## icon_item_<id>, 128 px), and a dish's (icon_item_dish_<recipe>, 256 px; the bag's `dish_<recipe>@good` the same), or
+## null where that file is not in the build yet: ICONS' stand-in then.
+static func own_art(id: String) -> Texture2D:
+	if id.begins_with("dish_"): return UiArt.item(id.get_slice("@", 0))
+	return UiArt.item(id) if processed(id) else null
+
+## Whether the rules' processing makes `id`: a building's recipe (`processing.recipes`, keyed by what it makes) or the
+## workbench's craft (`processing.crafts`, its `item` or else its key: the 2nd and 3rd fish traps make `fish_trap`).
+static func processed(id: String) -> bool:
+	var processing: Dictionary = ParcelFarm.rules().get("processing", {})
+	if processing.get("recipes", {}).has(id): return true
+	var crafts: Dictionary = processing.get("crafts", {})
+	for key: String in crafts:
+		if ParcelFarm.Processing.craft_item(key, crafts[key]) == id: return true
+	return false
 
 static func _content_names() -> Dictionary:
 	var content := P0Logic.content()

@@ -76,7 +76,8 @@ func _card(row: Dictionary) -> Control:
 	card.add_theme_stylebox_override(&"panel", box.with_margins(10, 10, 10, 10))
 	var hand := UiHandInRow.new()
 	card.add_child(hand)
-	var pic := UiKit.icon(P0Logic.icon("trap_fish"), ICON)
+	# SEN-C-852: the fish trap's own item art (SEN-C-832) where it is in the build, else P0's trap (ParcelItems ICONS).
+	var pic := UiKit.icon(ParcelItems.icon_of("fish_trap"), ICON)
 	pic.name = "Icon"
 	hand.set_picture(pic)
 	var title := UiKit.label(str(row.name), UiTokens.STYLE_ROW_TITLE_XB15)
