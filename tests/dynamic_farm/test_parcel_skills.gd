@@ -50,6 +50,10 @@ func _rules() -> void:
 		"rules: 20 levels, Mining 5 until the mine, Foraging and Mining shown from 5 and 7")
 	_check(not k.list.smelting.has("open") and int(k.list.cooking.open) == 3 and int(k.list.ranching.open) == 2, "rules: the opening order")
 	_check(int(k.list.farming.xp[0]) == 72 and int(k.list.farming.xp[18]) == 28000, "rules: Farming's table")
+	# SEN-C-825: Ranching's levels that open a batch of R15's (hens 7–10 at 10, cows 5–6 at 12, sheep 9–12 at 14) say so.
+	var opens := func(level: int) -> Array: return Skills.opened(rules, "ranching", level, {})
+	_check(opens.call(10).has("egg") and opens.call(12).has("milk") and opens.call(14).has("wool") and opens.call(15).size() == 3 and opens.call(11).is_empty(),
+		"rules: Ranching 10 / 12 / 14 / 15 open the next batches: %s" % [[opens.call(10), opens.call(12), opens.call(14), opens.call(15), opens.call(11)]])
 	_check(int(rules.energy.per_level) == 15 and ParcelFarm.max_energy(rules, _farm(15)) == 410, "rules: Max Energy 200 + 15 a level, 410 at Lv15")
 	var lv3: Dictionary = ParcelFarm.next_level(rules, 2)
 	_check(lv3.items == {"egg": 6, "@fish": 3} and lv3.skills == {"farming": 2, "ranching": 2} and int(lv3.coins) == 310,

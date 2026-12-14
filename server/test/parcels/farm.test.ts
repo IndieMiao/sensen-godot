@@ -8,7 +8,7 @@ import { applyFarmCommands, emptyFarm, grant, MAX_BATCH, MAX_BUY_COUNT, MAX_COIN
 import { dayKey, maxEnergy } from '../../src/parcels/energy.js';
 import { emptyBoard } from '../../src/parcels/requests.js';
 import { emptyKitchen } from '../../src/parcels/kitchen.js';
-import { buildingMax, communityOf, isNewerDataset, loadParcelRules, MARKET_SHOP, nextFarmLevel, parseParcelRules, seedSkill, shopDaily, shopOf, type Cutout } from '../../src/parcels/rules.js';
+import { buildingMax, communityOf, isNewerDataset, loadParcelRules, MARKET_SHOP, nextAnimals, nextFarmLevel, parseParcelRules, seedSkill, shopDaily, shopOf, type Cutout } from '../../src/parcels/rules.js';
 import type { SkillId } from '../../src/parcels/skills.js';
 
 const rules = loadParcelRules(DEFAULT_CONTENT_DIR);
@@ -31,17 +31,24 @@ function run(state: ParcelFarmState, commands: FarmCommand[], now = T0): ParcelF
 /**
  * SEN-C-600：给编号 building 的养殖建筑买 n 只。先按规则里这几只的价补上金币和饲料，买完金币、饲料和买之前一样，
  * 只多了动物（新建的棚子只带 1 只，测多只动物时用它）。SEN-C-816：买到的进背包，再放进这座棚（place_animal）。
+ * SEN-C-825：一条 buy_animal 买一整批（nextAnimals），n 要正好凑成整批。
  */
 function buyAnimals(state: ParcelFarmState, building: number, n: number, now = T0): ParcelFarmState {
   const b = state.buildings.find(x => x.id === building)!;
   const l = rules.buildings[b.type].livestock!;
   // SEN-C-775: an empty barn or pen buys its first animal at buy.first. SEN-C-816: priced by every one of the kind.
-  const have = ownedAnimals(state, b.type);
-  const prices = [...(have === 0 && l.buy!.first ? [l.buy!.first] : []), ...l.buy!.prices.slice(Math.max(0, have - 1))].slice(0, n);
+  const batches: { coins: number; feed: number }[] = [];
+  for (let have = ownedAnimals(state, b.type), left = n; left > 0;) {
+    const next = nextAnimals(l, have)!;
+    if (next.count > left) throw new Error(`buyAnimals: ${n} is not whole batches`);
+    batches.push(next);
+    have += next.count;
+    left -= next.count;
+  }
   const s = structuredClone(state);
-  s.coins += prices.reduce((sum, p) => sum + p.coins, 0);
-  s.bag[l.feed] = (s.bag[l.feed] ?? 0) + prices.reduce((sum, p) => sum + p.feed, 0);
-  return run(s, [...Array.from({ length: n }, () => ({ type: 'buy_animal', building }) as FarmCommand),
+  s.coins += batches.reduce((sum, p) => sum + p.coins, 0);
+  s.bag[l.feed] = (s.bag[l.feed] ?? 0) + batches.reduce((sum, p) => sum + p.feed, 0);
+  return run(s, [...batches.map(() => ({ type: 'buy_animal', building }) as FarmCommand),
     ...Array.from({ length: n }, () => ({ type: 'place_animal', building }) as FarmCommand)], now);
 }
 /** 井在这一格（C-151 的测试用位置，离其它测试用的格子都远）。 */
@@ -1121,7 +1128,7 @@ describe('barn, milk and its blueprint (C-181, SEN-C-776)', () => {
     // SEN-C-775（R15、R16，C-748 最终版第 7 节）：建筑 3 级开、奶牛 4 级加养殖 3 级；2 小时一份奶；饲料槽 10 小时（每头 5 份）。
     expect(livestock).toMatchObject({ animals: [], open: { level: 4, ranching: 3 }, feed: 'crop_corn', feed_amount: 5, product: 'milk', amount: 1,
       produce_seconds: 7200, trough_hours: 10, max_ground: 64, capacity: 4, buy: { max: 8, animals: ['cow'], first: { coins: 200, feed: 0 } } });
-    expect(livestock!.buy!.prices.map(p => p.ranching)).toEqual([5, 5, 5, 12, 12, 15, 15]); // SEN-C-795: cows 5–8 for a Lv2–3 barn
+    expect(livestock!.buy!.batches.map(p => [p.to, p.ranching])).toEqual([[4, 5], [6, 12], [8, 15]]); // SEN-C-825 (R15): cows 2–4, 5–6, 7–8
     expect(rules.economy.blueprints.barn).toEqual({ min_level: 3 });
     expect(rules.economy.sell_prices.milk).toBe(45);
     // The coop's blueprint comes from the start (R25); its hens still eat one carrot.
@@ -1161,7 +1168,7 @@ describe('barn, milk and its blueprint (C-181, SEN-C-776)', () => {
     expect(empty({ ...b, first: undefined })).toThrow();
     expect(empty({ ...b, animals: undefined })).toThrow();
     expect(empty({ ...b, first: { coins: 200, feed: 0, ranching: 3 } })).toThrow();
-    expect(empty({ ...b, prices: b.prices.map(p => ({ ...p, ranching: 0 })) })).toThrow();
+    expect(empty({ ...b, batches: b.batches.map(p => ({ ...p, ranching: 0 })) })).toThrow();
   });
 
   it('SEN-C-776: Scott gives the blueprint free from farm level 3, once; below it nothing changes', () => {
@@ -1342,7 +1349,7 @@ describe('sheep pen, wool and its unlock (C-182, SEN-C-776)', () => {
     // SEN-C-775（R15、R16，C-748 最终版第 7 节）：绵羊 6 级加养殖 6 级；野草药 4 份；4 小时一份毛；饲料槽 10 小时（每只 2 份）。
     expect(livestock).toMatchObject({ animals: [], open: { level: 6, ranching: 6 }, buy: { max: 16, animals: ['sheep'], first: { coins: 100, feed: 0 } }, capacity: 8,
       feed: 'wild_herb', feed_amount: 4, product: 'wool', amount: 1, produce_seconds: 14_400, trough_hours: 10, max_ground: 64 });
-    expect(livestock!.buy!.prices.slice(0, 7).every(p => p.ranching === 8)).toBe(true); // SEN-C-795: sheep 9–16 for a Lv2–3 pen at 14, 15
+    expect(livestock!.buy!.batches.map(p => [p.to, p.ranching])).toEqual([[8, 8], [12, 14], [16, 15]]); // SEN-C-825 (R15): sheep 2–8, 9–12, 13–16
     expect(rules.economy.blueprints.sheep_pen).toEqual({ min_level: 5 });
     expect(rules.economy.sell_prices.wool).toBe(30);
     expect(rules.energy.costs.feed).toBe(1);
