@@ -1,11 +1,13 @@
 [gd_scene format=3]
 
+[ext_resource type="Material" path="res://assets/dynamic_farm/gathering/mineral.tres" id="mineral"]
 [ext_resource type="PackedScene" path="res://assets/dynamic_farm/gathering/Flint.glb" id="geo"]
 [ext_resource type="Shader" path="res://assets/dynamic_farm/gathering/gather_surface.gdshader" id="paint"]
 
 [sub_resource type="ShaderMaterial" id="active"]
 resource_local_to_scene = true
 shader = ExtResource("paint")
+shader_parameter/subject = 3
 shader_parameter/rock_height = 0.4383760392665863
 
 [sub_resource type="Animation" id="stage_0"]
@@ -219,18 +221,23 @@ _data = {&"stage_0": SubResource("stage_0"), &"stage_1": SubResource("stage_1"),
 material_override = SubResource("active")
 
 [node name="Shard1" parent="Art/Flint"]
+material_override = ExtResource("mineral")
 visible = false
 
 [node name="Shard2" parent="Art/Flint"]
+material_override = ExtResource("mineral")
 visible = false
 
 [node name="Shard3" parent="Art/Flint"]
+material_override = ExtResource("mineral")
 visible = false
 
 [node name="Shard4" parent="Art/Flint"]
+material_override = ExtResource("mineral")
 visible = false
 
 [node name="Scree" parent="Art/Flint"]
+material_override = ExtResource("mineral")
 visible = false
 
 [node name="AnimationPlayer" type="AnimationPlayer" parent="."]

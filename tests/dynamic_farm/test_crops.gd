@@ -74,8 +74,8 @@ func _rules() -> void:
 	_check(levels == {"crop_carrot": 1, "crop_wheat": 1, "crop_potato": 1, "crop_cabbage": 2, "crop_corn": 2, "crop_pumpkin": 5,
 		"crop_pineapple": 6, "crop_sweet_potato": 6, "crop_strawberry": 8, "crop_melon": 10, "crop_pea": 2, "crop_lettuce": 3, "crop_beet": 4,
 		"crop_tomato": 4, "crop_soybean": 4, "crop_onion": 5, "crop_cotton": 7, "crop_grape": 9, "crop_chili": 11, "crop_tea": 12,
-		"crop_sunflower": 14, "crop_artichoke": 16} and rules.crops.values().all(func(c): return not c.has("min_level")),
-		"rules: the 22 crops and the Farming level each is sold from (C-748 final §6): %s" % [levels])
+		"crop_sunflower": 14, "crop_artichoke": 16, "crop_golden_pumpkin": 11} and rules.crops.values().all(func(c): return not c.has("min_level")),
+		"rules: the 23 crops (SEN-C-780: the golden pumpkin, its gold seed not sold but sown from Lv11) and each one's Farming level (C-748 final §6): %s" % [levels])
 	# C-309 (SEN-C-306 §4.1): seed price, sell price, yield, sowing Energy, seconds.
 	var table := {"crop_pineapple": [20, 25, 1, 4, 120], "crop_sweet_potato": [15, 10, 2, 4, 80], "crop_strawberry": [17, 8, 3, 6, 100],
 		"crop_melon": [20, 27, 1, 6, 120]}

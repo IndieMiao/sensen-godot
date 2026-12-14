@@ -165,6 +165,8 @@
  * set_lock 设一样东西的锁定数：0 到 economy.lock_max（rules.ts lockMax，不看拥有数，可以比拥有的多），不是能卖的东西拒 NOT_LOCKABLE，
  * 超过上限拒 LOCK_RANGE；不花体力。锁定只挡卖出：sell 的个数大于“拥有 − 锁定”拒 LOCKED（客户端灰键已经挡住，这里兜底）。
  * 别的消耗（交东西、委托单、加工、做菜、喂动物、播种、吃喝）不看锁定，用掉以后锁定数也不变，只有玩家自己改或解锁才变。
+ * 动态农场第 7 批（SEN-C-780，C-748 最终版第 12 节 R41；见 rare.ts、docs/plans/C-780.md）：收作物、果子、捡动物产物、采集、清杂物在内容
+ * 8 级起掉稀有材料（150 次保底，记在 rare，跟人走，v1 上追加的可选字段）；拿稀有材料当种子的 sow 要种植到这种作物的等级（SKILL_LOW，金南瓜 11 级）。
  */
 import { dayIndex, dayKey, energyCost, nextTickIn, settleEnergy, spendEnergy, type EnergyState } from './energy.js';
 import { boardOf, emptyBoard, hash32, requestCommand, settleBoard, type BoardState } from './requests.js';
@@ -177,6 +179,7 @@ import { animalQuota, buildingMax, lockMax, clearDropOf, FISH_ANY, gatherSourceO
   seedSkill, shopDaily, shopOf, troughCap, houseBonus, houseCapacity, houseLevelOf, nextHouseLevel, upgradesCost, type Cutout, type LivestockRule,
   type ParcelRules } from './rules.js';
 import { onClear, onFruit, onGather, onHarvest, onPickUp, openRefusal, skillLevel, skillsOf, skillShort, type SkillState } from './skills.js';
+import { isRare, rareOf, type RareRoll, type RareState } from './rare.js';
 import { markIdle, obstacleCells, parseYard, regrowFieldsOf, settleRegrow, wildClearOf, type RegrowState, type WildState, type YardMap } from './regrow.js';
 import { cellFlags, CORE, GAME_CELL_M, flagsAt, outerPool, PATH, type ParcelGeometry } from './geometry.js';
 import { outfitRefusal, parseOutfit, partPrice, partsBoughtOf, type WardrobeCatalog } from './wardrobe.js';
@@ -363,6 +366,8 @@ export interface ParcelFarmState {
   farm_upgrades?: Record<string, number>;
   /** SEN-C-777（R20）：码头上的鱼笼格（processing.ts），每格 {set_at, fish} 或 null；跟人走。没放过的存档没有这一项。 */
   traps?: (TrapState | null)[];
+  /** SEN-C-780（R41）：每种稀有材料从上次掉起没掉的次数、一共掷过几次（rare.ts）；跟人走。没掷过的存档没有这一项。 */
+  rare?: RareState;
   /**
    * SEN-C-776（R30）：这块地的开垦区上限，进农场时按服务端的地块几何算好记下（routes.ts enter），客户端和没有几何的命令都读它；
    * 没进过（或没有几何来源）的存档没有这一项，按 land.default_core 算。地上的东西（PLOT_FIELDS）。
@@ -484,6 +489,11 @@ export interface FarmContext {
   pizza_seed?: () => number;
   /** C-775#48：施肥零头那一掷的服务端随机来源（同 cast_seed）；不传时按地块、格子、种下和施肥时刻算。 */
   fertilizer_seed?: () => number;
+  /**
+   * SEN-C-780（V-2962）：正式服为 true：稀有材料按存档里服务端定的盐掷（rare.ts，同一份存档重发同一批结果相同），还没有盐的存档不掷；
+   * 不传时（本地替身、共用用例）按地块编号代替盐。
+   */
+  rare_salted?: boolean;
   /** C-307：认领时间；只在存档第一次结算刷新时用来定新地前 3 天不刷。不传按下一个时段起。 */
   claimed_at?: number;
   /**
@@ -606,6 +616,8 @@ export function withEconomy(state: ParcelFarmState): ParcelFarmState {
     if (traps?.some(t => t)) s.traps = traps;
     else delete s.traps;
   }
+  // SEN-C-780：有就按 rare.ts 的形状读，不成形的部分丢掉；没有就不补。
+  if (s.rare !== undefined) s.rare = rareOf(s.rare);
   for (const b of s.buildings) {
     if (b.jobs === undefined) continue;
     const jobs = jobsOf(b.jobs);
@@ -1274,6 +1286,8 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
   if (ctx) settleFarm(rules, s, now, ctx.parcel_id, ctx.claimed_at);
   // SEN-C-437：过期没交的披萨订单按过期收店（SEN-C-478 起不退体力）。
   settlePizza(rules, s, now);
+  // SEN-C-780（R41、V-2962）：稀有材料的掷数（rare.ts）：存档里的盐和掷过的次数，同一份存档上可以复现；没有盐时按地块编号。
+  const rare: RareRoll = { parcel: ctx?.parcel_id ?? '', ...(ctx?.rare_salted ? { salted: true } : {}) };
   for (const [index, c] of commands.entries()) {
     const fail = (code: string, detail?: Record<string, unknown>): FarmOutcome => ({ ok: false, index, code, ...(detail ? { detail } : {}) });
     const cost = energyCost(rules, c, s.bag);
@@ -1376,7 +1390,7 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         if ((refused = pay())) return refused;
         s.cleared.push(c.cell);
         // SEN-C-754：花 1 点体力给 1 点，杂草、灌木、树记采集，碎石记挖矿（没报种类的旧客户端不给）。
-        onClear(rules, s, c.role, cost);
+        onClear(rules, s, c.role, cost, rare);
         if (drop && c.role !== undefined) {
           const given = s.cleared_drops ?? {};
           if ((given[c.role] ?? 0) < drop.max_objects) {
@@ -1396,7 +1410,7 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         const drop = role === null ? null : clearDropOf(rules, role);
         if ((refused = pay())) return refused;
         delete s.wild![c.cell];
-        onClear(rules, s, role ?? undefined, cost);
+        onClear(rules, s, role ?? undefined, cost, rare);
         if (drop) s.bag[drop.item] = (s.bag[drop.item] ?? 0) + drop.amount;
         break;
       }
@@ -1436,6 +1450,12 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         if (!s.tilled.includes(c.cell)) return fail('NOT_TILLED');
         if (s.crops[c.cell]) return fail('CELL_OCCUPIED', { cells: [c.cell] });
         if (!(s.bag[rule.seed] > 0)) return fail('NO_SEED', { item: rule.seed });
+        // SEN-C-780：拿稀有材料当种子的（金南瓜用金种子）要种植到这种作物的等级。别的种子照 C-231：背包里有就能播，等级只拦 Jasmine 卖种子。
+        const needFarming = isRare(rules, rule.seed) ? rules.skills?.farming[c.crop] : undefined;
+        if (needFarming !== undefined) {
+          const farming = skillLevel(rules, s, 'farming');
+          if (farming < needFarming) return fail('SKILL_LOW', { skill: 'farming', level: farming, need: needFarming });
+        }
         if ((refused = pay())) return refused;
         take(s.bag, rule.seed, 1);
         // C-151：播下是干土，不计时，浇过水才开始长。
@@ -1483,7 +1503,7 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         const amount = (rules.crops[crop.crop]?.yield ?? 1) + fertilizerBonus(rules, c.cell, crop);
         s.bag[crop.crop] = (s.bag[crop.crop] ?? 0) + amount;
         // SEN-C-754：收一格给这种作物播一格的体力的种植经验；第一次收这种另给。
-        onHarvest(rules, s, crop.crop);
+        onHarvest(rules, s, crop.crop, rare);
         break;
       }
       case 'sell': {
@@ -1614,7 +1634,7 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         s.gathered[id] = now;
         s.bag[src.item] = (s.bag[src.item] ?? 0) + src.amount;
         // SEN-C-754：树、花记采集，石堆记挖矿，花 1 点体力给 1 点。
-        onGather(rules, s, gatherKindOf(rules, src), cost);
+        onGather(rules, s, gatherKindOf(rules, src), cost, rare);
         break;
       }
       case 'claim_blueprint': {
@@ -1701,7 +1721,7 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         const got = ripe * fruit.amount;
         s.bag[fruit.item] = (s.bag[fruit.item] ?? 0) + got;
         b.fruit_day = fruitDayAfterPick(rules, b, now);
-        onFruit(rules, s, b.type, got);
+        onFruit(rules, s, b.type, got, rare);
         break;
       }
       case 'buy_animal': {
@@ -1802,7 +1822,7 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         s.drops.splice(at, 1);
         s.bag[d.item] = (s.bag[d.item] ?? 0) + d.amount;
         // SEN-C-754：捡一份蛋、奶、毛给养殖经验。
-        onPickUp(rules, s, d.item);
+        onPickUp(rules, s, d.item, rare);
         break;
       }
       case 'upgrade_farm': {
@@ -1853,7 +1873,7 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
           const locked = openRefusal(rules, s, 'fishing');
           if (locked) return fail(locked.code, locked.detail);
         }
-        const refusal = fishingCommand(rules, s, c, now, ctx?.parcel_id ?? '', fail, ctx?.cast_seed);
+        const refusal = fishingCommand(rules, s, c, now, ctx?.parcel_id ?? '', fail, ctx?.cast_seed, rare);
         if (refusal) return refusal;
         break;
       }

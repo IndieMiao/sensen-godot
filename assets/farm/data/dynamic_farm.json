@@ -228,7 +228,8 @@
     "crop_chili": { "seed": "seed_chili", "grow_seconds": 1800, "yield": 3, "energy": 5 },
     "crop_tea": { "seed": "seed_tea", "grow_seconds": 7200, "yield": 3, "energy": 7 },
     "crop_sunflower": { "seed": "seed_sunflower", "grow_seconds": 21600, "yield": 4, "energy": 9 },
-    "crop_artichoke": { "seed": "seed_artichoke", "grow_seconds": 43200, "yield": 2, "energy": 12 }
+    "crop_artichoke": { "seed": "seed_artichoke", "grow_seconds": 43200, "yield": 2, "energy": 12 },
+    "crop_golden_pumpkin": { "seed": "gold_seed", "grow_seconds": 14400, "yield": 1, "energy": 5 }
   },
   "fertilizer": { "coins": 5, "bonus_percent": 25, "farming": 6 },
   "energy": {
@@ -594,6 +595,10 @@
       "crop_tea": 8,
       "crop_sunflower": 8,
       "crop_artichoke": 20,
+      "crop_golden_pumpkin": 300,
+      "amber_lamp": 260,
+      "bell_chime": 240,
+      "pearl_hairpin": 280,
       "fruit_lemon": 10,
       "fruit_apple": 15,
       "fruit_avocado": 40,
@@ -803,7 +808,7 @@
       "pumpkin_pie": { "building": "oven", "items": { "egg": 1, "crop_pumpkin": 1, "wheat_flour": 1 }, "seconds": 2700, "level": 6 },
       "sweet_potato_pie": { "building": "oven", "items": { "egg": 1, "crop_sweet_potato": 2, "wheat_flour": 1 }, "seconds": 7200, "level": 7 },
       "apple_pie": { "building": "oven", "items": { "fruit_apple": 2, "egg": 1, "wheat_flour": 1 }, "seconds": 3600, "level": 12 },
-      "golden_pumpkin_pie": { "building": "oven", "items": { "egg": 1, "golden_pumpkin": 1, "wheat_flour": 1 }, "seconds": 7200, "level": 12 },
+      "golden_pumpkin_pie": { "building": "oven", "items": { "egg": 1, "crop_golden_pumpkin": 1, "wheat_flour": 1 }, "seconds": 7200, "level": 12 },
       "honey_cake": { "building": "oven", "items": { "egg": 1, "honey": 1, "wheat_flour": 1 }, "seconds": 5400, "level": 13 },
       "ketchup": { "building": "jam_pot", "items": { "crop_tomato": 3, "beet_sugar": 1 }, "seconds": 1800, "level": 6 },
       "strawberry_jam": { "building": "jam_pot", "items": { "crop_strawberry": 3, "beet_sugar": 1 }, "seconds": 3600, "level": 8 },
@@ -843,7 +848,10 @@
       "gold_bell_collar": { "items": { "stone": 10, "lucky_bell": 3 }, "min_level": 8, "crafting": 10, "xp": 300, "nth": 1 },
       "rod_pearl": { "items": { "wood": 20, "pearl": 4 }, "min_level": 8, "crafting": 12, "xp": 350, "nth": 1 },
       "gold_sickle": { "items": { "wood": 20, "iron_ingot": 10, "gold_seed": 4 }, "min_level": 11, "crafting": 13, "xp": 400, "nth": 1 },
-      "bait_pea": { "items": { "crop_pea": 2 }, "min_level": 4, "crafting": 1, "xp": 2 }
+      "bait_pea": { "items": { "crop_pea": 2 }, "min_level": 4, "crafting": 1, "xp": 2 },
+      "amber_lamp": { "items": { "amber": 1 }, "min_level": 4, "crafting": 9, "xp": 2 },
+      "bell_chime": { "items": { "lucky_bell": 1 }, "min_level": 4, "crafting": 10, "xp": 2 },
+      "pearl_hairpin": { "items": { "pearl": 1 }, "min_level": 4, "crafting": 11, "xp": 2 }
     },
     "traps": { "item": "fish_trap", "bait": "bait_pea", "seconds": 28800, "fish": 3, "xp": 4 },
     "tools": {
@@ -857,6 +865,13 @@
       "queue": { "hours": 16, "coins": 3000, "items": { "wood": 20, "stone": 20 }, "min_level": 10, "skills": { "cooking": 11 } },
       "feeder": { "hours": 16, "coins": 2000, "items": { "wood": 20, "stone": 10 }, "min_level": 7, "skills": { "ranching": 9 } }
     }
+  },
+  "rare": {
+    "min_content": 8,
+    "base_percent": 1,
+    "step_percent": 0.25,
+    "pity": 150,
+    "items": { "farming": "gold_seed", "fishing": "pearl", "foraging": "amber", "ranching": "lucky_bell", "mining": "gem_rough" }
   },
   "new_plots": {
     "levels": [6, 14],
@@ -1014,6 +1029,23 @@
         "fresh_milk": [2, 2],
         "wool_bundle": [2, 2],
         "workshop_goods": [1, 2]
+      }
+    },
+    "daily_order": {
+      "template": "daily_order",
+      "min_level": 6,
+      "bonus": 200,
+      "sizes": [
+        {"buildings": 1, "goods": [1, 1], "goods_qty": [1, 1], "raw": [2, 3]},
+        {"buildings": 3, "goods": [3, 5], "goods_qty": [1, 2], "raw": [0, 0]}
+      ],
+      "raw_qty": {
+        "fresh_greens": [5, 6],
+        "timber_run": [6, 8],
+        "stone_order": [6, 8],
+        "egg_basket": [3, 4],
+        "fresh_milk": [2, 2],
+        "wool_bundle": [2, 2]
       }
     }
   },
@@ -1423,7 +1455,8 @@
     },
     "farming": { "crop_carrot": 1, "crop_wheat": 1, "crop_potato": 1, "crop_cabbage": 2, "crop_corn": 2, "crop_pumpkin": 5, "crop_pineapple": 6, "crop_sweet_potato": 6, "crop_strawberry": 8, "crop_melon": 10,
       "crop_pea": 2, "crop_lettuce": 3, "crop_beet": 4, "crop_tomato": 4, "crop_soybean": 4, "crop_onion": 5, "crop_cotton": 7, "crop_grape": 9,
-      "crop_chili": 11, "crop_tea": 12, "crop_sunflower": 14, "crop_artichoke": 16 },
+      "crop_chili": 11, "crop_tea": 12, "crop_sunflower": 14, "crop_artichoke": 16,
+      "crop_golden_pumpkin": 11 },
     "products": { "egg": [1, 3], "milk": [3, 6], "wool": [6, 6] },
     "gather": { "tree": ["foraging", 1], "flower": ["foraging", 1], "rock": ["mining", 1] },
     "clear": { "weed": ["foraging", 1], "bush": ["foraging", 1], "tree": ["foraging", 1], "stone": ["mining", 1] },

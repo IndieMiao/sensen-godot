@@ -2,9 +2,11 @@ shader_type spatial;
 render_mode specular_disabled, ambient_light_disabled;
 #include "res://modules/dynamic_farm/daylight.gdshaderinc"
 
+#include "res://assets/dynamic_farm/gathering/woodland.gdshaderinc"
+
 // Linear glTF vertex colours still identify each part, even on multi-colour
 // merged meshes. Suppress the old baked value changes within a pigment.
-uniform int surface_kind : hint_enum("Meadow", "Cottage", "Well", "Conifer", "Broadleaf", "Rock", "Cliff");
+uniform int surface_kind : hint_enum("Meadow", "Cottage", "Well", "Conifer", "Broadleaf", "Rock", "Cliff", "Sapling", "Young pine");
 uniform float height_m = 1.0;
 varying vec3 local;
 varying flat vec4 foliage;
@@ -57,6 +59,8 @@ void fragment() {
 			day = paint(0xf7efe7);
 			shade = paint(0x92a698);
 		}
+	} else if (surface_kind == 7 || surface_kind == 8) {
+		woodland(c, vec3(1.0), h, surface_kind == 8, day, shade, soft);
 	} else if (surface_kind == 4) {
 		// The two fieldkit meshes store bark at linear G <= 0.151 and
 		// foliage at G >= 0.221. Read this ID before applying autumn colour.

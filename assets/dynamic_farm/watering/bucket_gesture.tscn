@@ -1,12 +1,15 @@
 [gd_scene format=3]
 
+[ext_resource type="Material" path="res://assets/dynamic_farm/gathering/pail.tres" id="pail"]
 [ext_resource type="PackedScene" path="res://assets/dynamic_farm/watering/orchard_pail.gltf" id="bucket"]
 [ext_resource type="ArrayMesh" path="res://assets/dynamic_farm/watering/pour_geometry.res" id="jet"]
 [ext_resource type="Shader" path="res://assets/dynamic_farm/watering/pour_water.gdshader" id="shader"]
 
-[sub_resource type="StandardMaterial3D" id="surface"]
-albedo_color = Color(0.30, 0.68, 0.70, 1)
-roughness = 0.48
+[ext_resource type="Shader" path="res://assets/dynamic_farm/gathering/field_props.gdshader" id="pool"]
+
+[sub_resource type="ShaderMaterial" id="surface"]
+shader = ExtResource("pool")
+shader_parameter/piece = 6
 
 [sub_resource type="CylinderMesh" id="meniscus"]
 material = SubResource("surface")
@@ -34,6 +37,12 @@ position = Vector3(0.106178, -0.000381, -0.018197)
 quaternion = Quaternion(-0.055876, -0.090488, -0.697081, -0.709062)
 
 [node name="Pail" parent="Hand/Grip" instance=ExtResource("bucket")]
+
+[node name="Bail" parent="Hand/Grip/Pail"]
+material_override = ExtResource("pail")
+
+[node name="Bowl" parent="Hand/Grip/Pail"]
+material_override = ExtResource("pail")
 
 [node name="Water" type="MeshInstance3D" parent="Hand/Grip/Pail/Bowl"]
 visible = false
