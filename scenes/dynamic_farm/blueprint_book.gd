@@ -8,7 +8,7 @@ extends VBoxContainer
 ## the reason it cannot (`Need 6 more Stone`, `Farm Lv3 needed`) in the neutral look, which only shakes when tapped
 ## (C-185 M-02's exception) and flashes the short tile. `No blueprints` alone when the bag has none. The bag's ✕, scrim
 ## and Android Back close it. C-229: while a building stands, a full-width secondary `Arrange` key (44 high) under the
-## cards (under `No blueprints` too) asks the host for the arrange mode (moving and storing buildings).
+## cards (under `No blueprints` too) asks the host for the arrange mode (SEN-C-800: the edit mode, moving and demolishing).
 ## C-704 (SEN-C-701 design v2 §2 / §4, owner SEN-Q-1125; LOCK-10 and LOCK-12 as it scopes them, dynamic farm only; this
 ## replaces C-228 / C-302's "the gap stays on the grey key"): a card's materials sit in UiNeedGrid's columns (the card's
 ## 124-wide column takes two), a name too wide for its column on its own line; `Place` stays at the column's foot. Short

@@ -1152,7 +1152,8 @@ func _on_move_confirmed(at: Vector2i, rotation_steps: int) -> void:
 		if not now.is_empty(): _pop(now)
 
 ## Save (SEN-C-783 README §4): the whole draft in one save_layout; meanwhile Save and Cancel do nothing and the scene takes no
-## touch. No answer in SAVE_WAIT_MS: the parcel is read, the draft on it is a success, else a failure. Saved: the mode ends
+## touch. No answer in SAVE_WAIT_MS, or none from the server: the parcel is read, the draft on it is a success, else a
+## failure. Saved: the mode ends
 ## (the confirm sound, the fifths back flying into the Bag, a player under a building stepping out where the camera sees
 ## them). Not saved for want of the server: the draft stays, `Couldn't save. Try again.` above the bar. Refused: the save's
 ## buildings stand as the server has them, the draft goes, `Couldn't save · <why>` above the bar and the building refused
@@ -1170,8 +1171,8 @@ func save_layout() -> void:
 	while not box.done and Time.get_ticks_msec() < deadline and is_inside_tree(): await get_tree().process_frame
 	if not is_inside_tree(): return
 	var reply: Dictionary = box.reply
-	if not box.done:
-		# README §4: no answer: read the parcel; the draft found there is saved, else it is not.
+	if not box.done or (not reply.get("ok", false) and not reply.has("farm")):
+		# README §4: no answer, or none from the server: read the parcel; the draft found there is saved, else it is not.
 		var read: Dictionary = await _farming.read_now()
 		if not is_inside_tree(): return
 		reply = {"ok": true} if read.get("ok", false) and _layout_saved(command, ParcelFarm.normalize(read.get("farm"))) \
@@ -1190,10 +1191,10 @@ func save_layout() -> void:
 		end_arrange()
 		_step_out_if_covered()
 		return
-	if _unsaved_lost or not reply.has("farm"):
-		if _unsaved_lost:
-			end_arrange()
-			return
+	if _unsaved_lost:   # the connection went meanwhile: the mode ends, NOT_SAVED once it is back
+		end_arrange()
+		return
+	if not reply.has("farm"):
 		arrange.tray.caption = Arrange.SAVE_FAILED
 		return
 	# Refused by the server (its farm came back with the reply and is the save now).
