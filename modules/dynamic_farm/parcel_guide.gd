@@ -58,7 +58,8 @@ const TIPS := {
 	"sell": "Head back to the map and tap Washington Square to sell your carrot.",
 	"coop": "Open your Bag to place your coop.",
 	"feed": "Walk up to the feeder in your coop and press Feed.",
-	"buy_seeds": "Head back to the map and tap Washington Square to buy Carrot Seeds.",
+	# SEN-C-778 (R47): carrot seeds are the home stall's, by the cottage (draft for PM, C-45).
+	"buy_seeds": "Buy Carrot Seeds at the Home Stall by your cottage.",
 	"egg": "Your hen lays an egg soon. Walk over to pick it up.",
 	"sell_egg": "Head back to the map and tap Washington Square to sell your egg.",
 	"gather_upgrade": "Gather Timber from trees and Stone from rocks for your farm upgrade.",
@@ -101,7 +102,7 @@ const SOW_NAMED := "Press Sow to plant %s in your soil."
 ## The map's line for the steps done off the parcel (and gathering, done back on it).
 const MAP_TIPS := {
 	"sell": "Tap Washington Square to sell your carrot.",
-	"buy_seeds": "Tap Washington Square to buy Carrot Seeds.",
+	"buy_seeds": "Enter my farm and buy Carrot Seeds at the Home Stall.",
 	"sell_egg": "Tap Washington Square to sell your egg.",
 	"gather_upgrade": "Enter my farm and gather Timber and Stone.",
 	"grow_upgrade": "Enter my farm and grow crops for your upgrade.",

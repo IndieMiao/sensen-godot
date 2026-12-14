@@ -346,7 +346,7 @@ func _map_guide(page: Control, selector: Node, home_pick: Dictionary) -> void:
 		[claimed.merged({"buildings": [coop], "bag": {"crop_carrot": 5, "crop_wheat": 5}, "coins": 100}, true), "Tap Washington Square to upgrade your farm."],
 		[claimed.merged({"buildings": [coop.merged({"animals": []})], "bag": {"crop_carrot": 5, "crop_wheat": 5}, "coins": 100}, true),
 			"Tap Washington Square to upgrade your farm."],
-		[lv2, "Tap Washington Square to buy Carrot Seeds."],
+		[lv2, "Enter my farm and buy Carrot Seeds at the Home Stall."],   # SEN-C-778: the home stall's
 		[lv2.merged({"bag": {"crop_carrot": 1}}, true), page.PICK_HOME],
 		[lv2.merged({"drop_seq": 1, "bag": {"egg": 1}}, true), "Tap Washington Square to sell your egg."],
 		[lv2.merged({"drop_seq": 1}, true), "Tap Washington Square to deliver a request at the Request Board."],

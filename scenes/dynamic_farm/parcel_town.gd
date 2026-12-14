@@ -59,6 +59,13 @@ extends Control
 ## the cottage, well and coop come from the start): one key each, `Take Barn Blueprint`, the first one that can be taken
 ## primary, one below its level grey `Barn Blueprint · Farm Lv3`. After Upgrade Farm a secondary `Expand Land` key opens the land
 ## sheet (land_sheet.gd), whose Expand sends `expand_land`; a step bought says `Land +30`. Copy for PM to finalise (C-45).
+## SEN-C-778 (final plan §14 R47 / R48; LOCK-17 / LOCK-19 reconsidered on SEN-Q-1231, LOCK-15 / LOCK-16 unchanged):
+## Jasmine's shelf is what no stall sells (the seeds from planting level 2 on), her buys name her shelf (`shop: market`).
+## Two unmanned stalls open here as the board does (who = HOME_STALL / TACKLE_STALL): no keeper and no greeting, their
+## panel (parcel_counter.gd stall(): name tag, Coins, the shelf; no Bag half) straight away, over the save the host
+## already holds (`farm_`), then the save read again; closing it leaves. The home stall stands by the cottage on the farm
+## (dynamic_farm.gd), the tackle stall on the Aquatic Park pier (parcel_pier.gd); their buys name the stall. A stall's used
+## up day (DAILY_LIMIT, which the grey key already says) is silent, as a refused grey key's.
 ## The parcel save (store: read / send, parcel_farm_remote_store.gd or the local stand-in) is authoritative; this
 ## node draws what it answers. Coins are the parcel's own, separate from the main farm's.
 signal closed
@@ -80,6 +87,11 @@ const MARKET := "market"
 const CARPENTER := "carpenter"
 ## C-191: the Request Board, a facility rather than a keeper.
 const BOARD := "board"
+## SEN-C-778: the unmanned stalls, by their rules id (`economy.shops`), and their name tags (LOCK-17's `Home Stall`;
+## `Tackle Stall` a draft for PM's C-45 final).
+const HOME_STALL := "home_stall"
+const TACKLE_STALL := "tackle_stall"
+const STALLS := {HOME_STALL: "Home Stall", TACKLE_STALL: "Tackle Stall"}
 const BLUEPRINT := "coop"
 ## Looks from catalogue parts (no NPC-only part of another keeper, no hairHat + cloth pair another NPC wears).
 const NPCS := {
@@ -148,13 +160,17 @@ var _handing_in := false   # MS-17: the needs are going in; a second tap does no
 ## SEN-C-629: redraws the Coffee key's countdown each second while Jasmine's greeting is open (its text turns by the minute).
 var _coffee_clock: Timer
 
-## who: MARKET, CARPENTER or BOARD; store answers read() and send(); parcel_id names the player's parcel (the met record).
-static func open(parent: Node, who_: String, store_: RefCounted, parcel_id_: String, met_path := MET_PATH) -> Control:
+## who: MARKET, CARPENTER, BOARD or a stall (STALLS); store answers read() and send(); parcel_id names the player's parcel
+## (the met record). SEN-C-778: `farm_` / `farm_version_`, the save the host already holds, drawn until the read answers.
+static func open(parent: Node, who_: String, store_: RefCounted, parcel_id_: String, met_path := MET_PATH, farm_ := {},
+		farm_version_ := -1) -> Control:
 	var town: Control = load("res://scenes/dynamic_farm/parcel_town.gd").new()
 	town.who = who_
 	town.store = store_
 	town.parcel_id = parcel_id_
 	town._met_path = met_path
+	town.farm = ParcelFarm.normalize(farm_) if not farm_.is_empty() else {}
+	town.farm_version = farm_version_
 	parent.add_child(town)
 	return town
 
@@ -192,6 +208,9 @@ func _ready() -> void:
 func reload() -> void:
 	if who == BOARD:
 		await _reload_board()
+		return
+	if is_stall():
+		await _reload_stall()
 		return
 	busy = true
 	# MS-13: the greeting waits up to `motion/delay/loadingGrace` for the read; past it, it opens with the dots.
@@ -273,11 +292,34 @@ func board_command(command: Dictionary) -> Dictionary:
 		"drop_request": board.dropped()
 	return result
 
+# ---------------------------------------------------------------- the unmanned stalls (SEN-C-778)
+## Whether this is a stall (no keeper, no greeting).
+func is_stall() -> bool: return STALLS.has(who)
+
+## The stall's panel at once (over the save the host holds), then the save read again; a failed read with no save to
+## draw says so and leaves.
+func _reload_stall() -> void:
+	if counter == null or not is_instance_valid(counter): _open_stall()
+	busy = true
+	var result: Dictionary = await store.read()
+	busy = false
+	if not is_inside_tree(): return
+	if not _adopt(result) and farm.is_empty():
+		toast.show_toast(LINES.unreachable, ToastLayer.Severity.REFUSED)
+		if counter != null and is_instance_valid(counter): stack.close_drawer()
+
+func _open_stall() -> void:
+	counter = Counter.stall(farm, STALLS[who], who)
+	counter.now_ms = server_now   # the day's limits run on the server's day
+	counter.close_requested.connect(func(): stack.close_drawer())
+	counter.buy_requested.connect(buy)
+	_open_panel(counter)
+
 ## MS-13: still reading after the grace: open the greeting now, the dots looping in its line.
 func _open_late() -> void:
 	if not is_inside_tree() or not busy or (card != null and is_instance_valid(card)): return
 	await get_tree().create_timer(UiKit.secs(UiTokens.MOTION_DELAY_LOADING_GRACE), true).timeout
-	if not is_inside_tree() or not busy or (card != null and is_instance_valid(card)) or who == BOARD: return
+	if not is_inside_tree() or not busy or (card != null and is_instance_valid(card)) or who == BOARD or is_stall(): return
 	_waited = true
 	_greet()
 
@@ -495,7 +537,10 @@ func open_counter() -> void:
 	if farm.is_empty(): return
 	var data := npc(MARKET)
 	var economy: Dictionary = ParcelFarm.rules().get("economy", {})
-	counter = Counter.new(farm, economy.get("sell_prices", {}), data, portrait(MARKET, false), economy.get("buy_prices", {}))
+	# SEN-C-778 (R48): her shelf is what no stall sells (the seeds from planting level 2 on); the starter seeds are the home
+	# stall's, the tackle the pier's.
+	counter = Counter.new(farm, economy.get("sell_prices", {}), data, portrait(MARKET, false),
+		ParcelFarm.shop_prices(ParcelFarm.rules(), ParcelFarm.MARKET_SHOP))
 	counter.now_ms = server_now   # C-232: the day's bait limit runs on the server's day
 	counter.refresh(farm)
 	counter.keeper_bar.line = LINES.hello
@@ -758,7 +803,8 @@ func buy(item: String, count: int) -> Dictionary:
 	if busy or count <= 0: return {}
 	var before := int(farm.get("coins", 0))
 	var had := int(farm.get("bag", {}).get(item, 0))
-	var result := await _send({"type": "buy", "item": item, "count": count})
+	# SEN-C-778: the buy names its shelf, Jasmine's or the stall's (the server checks it is sold there).
+	var result := await _send({"type": "buy", "item": item, "count": count, "shop": who if is_stall() else ParcelFarm.MARKET_SHOP})
 	if result.get("ok", false):
 		if counter != null and is_instance_valid(counter):
 			counter.roll_coins(before)
@@ -846,6 +892,7 @@ func _send(command: Dictionary) -> Dictionary:
 	_adopt(result)
 	if result.get("ok", false): return result
 	if result.get("code") == "VERSION_CONFLICT": toast.show_toast("Your farm was updated. Try again.", ToastLayer.Severity.INFO)
+	elif result.get("code") == "DAILY_LIMIT": pass   # SEN-C-778: the row redrawn from the answer says `Sold out today`
 	else: toast.show_toast("That didn't work.", ToastLayer.Severity.REFUSED)
 	return result
 
@@ -877,7 +924,7 @@ func _on_layer_closed(layer: int, _content: Control) -> void:
 		animals_sheet = null
 		land_sheet = null
 		board = null
-		if who == BOARD: close()
+		if who == BOARD or is_stall(): close()
 		elif is_inside_tree(): _greet_again.call_deferred()
 	elif layer == ModalStack.Layer.CARD:
 		card = null

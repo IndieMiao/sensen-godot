@@ -22,6 +22,7 @@ import { parcelReselectFromEnv } from '../../src/parcels/routes.js';
 import { emptyFarm, NEVER, withEconomy, type ParcelFarmState } from '../../src/parcels/farm.js';
 import { farmFor, saveFor, type FarmSave } from '../../src/parcels/plots.js';
 import { emptyBoard, settleBoard } from '../../src/parcels/requests.js';
+import { dayKey } from '../../src/parcels/energy.js';
 import { periodOf, periodStart } from '../../src/parcels/regrow.js';
 import type { StarterZones } from '../../src/parcels/starter_zone.js';
 import { castSeed, initialReel, pickFish, reelTier, stepReel } from '../../src/parcels/fishing.js';
@@ -723,6 +724,20 @@ for (const [name, enabled, makeStores] of makers) {
       expect(short.json()).toMatchObject({ code: 'NOT_ENOUGH_COINS', detail: { coins: 6, need: 9 } });
       expect(await mine(app, ada)).toMatchObject({ farm_version: v + 2, farm: { coins: 6, bag: { seed_carrot: seeds + 2 } } });
       expect((await command(app, ada, v + 2, [{ type: 'buy', item: 'crop_carrot', count: 1 }])).json().code).toBe('NOT_FOR_SALE');
+    });
+
+    it('SEN-C-778 stalls: a buy names its stall and must be sold there; the home stall\'s day count of Timber is saved with the farm', async () => {
+      const ada = await account(app, 'Ada');
+      const v = await withCarrots(app, ada, A);
+      expect((await command(app, ada, v, [{ type: 'sell', item: 'crop_carrot', count: 2 }])).statusCode).toBe(200);
+      const elsewhere = await command(app, ada, v + 1, [{ type: 'buy', item: 'seed_carrot', count: 1, shop: 'market' }]);
+      expect(elsewhere.statusCode).toBe(422);
+      expect(elsewhere.json()).toMatchObject({ code: 'NOT_FOR_SALE', detail: { item: 'seed_carrot', shop: 'market' }, parcel: { farm_version: v + 1 } });
+      expect((await command(app, ada, v + 1, [{ type: 'buy', item: 'wood', count: 1, shop: 'home_stall' }, { type: 'buy', item: 'seed_wheat', count: 3, shop: 'home_stall' }])).statusCode).toBe(200);
+      const after = await mine(app, ada);
+      expect(after).toMatchObject({ farm_version: v + 2, farm: { coins: 24 - 10 - 12, shop_bought: { day: dayKey(rules, clock), counts: { wood: 1 } } } });
+      expect((await command(app, ada, v + 2, [{ type: 'buy', item: 'wood', count: 1, shop: 'tackle_stall' }])).json().code).toBe('NOT_FOR_SALE');
+      expect((await command(app, ada, v + 2, [{ type: 'buy', item: 'wood', count: 1, shop: 'Home Stall' }])).json().code).toBe('SCHEMA');
     });
 
     it('C-152 / SEN-C-754 upgrade_farm: short of the goods or coins is refused and the save stays; paid, the farm is Lv2 with 15 more max Energy', async () => {

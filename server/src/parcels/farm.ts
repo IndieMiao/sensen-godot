@@ -118,14 +118,14 @@
  * 客户端拿到的也是它，和以前逐字段相同。库里按块存：地上的东西（plots.ts PLOT_FIELDS）在 plots 里每块一项，每座建筑记所在地块，
  * 其余跟人走；存储层读出时拼、写回时拆。旧格式的存档就是第一块地的扁平农场，下次写入时存成按块存。
  */
-import { energyCost, nextTickIn, settleEnergy, spendEnergy, type EnergyState } from './energy.js';
+import { dayKey, energyCost, nextTickIn, settleEnergy, spendEnergy, type EnergyState } from './energy.js';
 import { boardOf, emptyBoard, requestCommand, settleBoard, type BoardState } from './requests.js';
 import { claimSeedAid } from './seed_aid.js';
 import { claimCoffee, drinkCoffee, isCoffeeAt } from './coffee.js';
 import { emptyKitchen, kitchenCommand, kitchenOf, parseKitchenCommand, sellPrice, type KitchenCommand, type KitchenState } from './kitchen.js';
 import { fishingCommand, fishingOf, goodsRefusal, parseFishingCommand, type FishingCommand, type FishingState } from './fishing.js';
 import { parsePizzaCommand, pizzaCommand, pizzaOf, settlePizza, type PizzaCommand, type PizzaState } from './pizza.js';
-import { buildingMax, clearDropOf, FISH_ANY, gatherSourceOf, HOME_BUILDING, MAX_BUILDINGS, nextAnimal, nextFarmLevel, ownCells, seedLevel, type Cutout, type ParcelRules } from './rules.js';
+import { buildingMax, clearDropOf, FISH_ANY, gatherSourceOf, HOME_BUILDING, MAX_BUILDINGS, nextAnimal, nextFarmLevel, ownCells, seedLevel, shopDaily, shopOf, type Cutout, type ParcelRules } from './rules.js';
 import { onClear, onGather, onHarvest, onPickUp, openRefusal, skillsOf, skillShort, type SkillState } from './skills.js';
 import { markIdle, obstacleCells, parseYard, regrowFieldsOf, settleRegrow, wildClearOf, type RegrowState, type WildState, type YardMap } from './regrow.js';
 import { cellFlags, CORE, GAME_CELL_M, flagsAt, outerPool, PATH, type ParcelGeometry } from './geometry.js';
@@ -133,6 +133,20 @@ import { outfitRefusal, parseOutfit, partPrice, partsBoughtOf, type WardrobeCata
 import type { Appearance } from '../p0/online/appearance.js';
 import { blueprintLevel, blueprintOwned, buildingPrice, buildingsCost, demolishRefund, type BuildingPrice } from './blueprints.js';
 import { coreCountOf, landArea, landCap, landStepsOf, nextLandOffer, type LandRules } from './land.js';
+
+/** SEN-C-778：这个玩家日（YYYY-MM-DD，同体力的 day）在无人小摊买过的限量东西各几个。 */
+export interface ShopBought { day: string; counts: Record<string, number> }
+
+/** 存档里的 shop_bought 读成 ShopBought；不成形的为 null，个数里不成形的条目丢掉。 */
+export function shopBoughtOf(v: unknown): ShopBought | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const { day, counts } = v as { day?: unknown; counts?: unknown };
+  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  const out: Record<string, number> = {};
+  if (counts && typeof counts === 'object' && !Array.isArray(counts))
+    for (const [id, n] of Object.entries(counts)) if (Number.isInteger(n) && (n as number) > 0) out[id] = n as number;
+  return { day, counts: out };
+}
 
 export const FARM_STATE_VERSION = 1;
 /** 格坐标上限与每类格数上限；地块总格数不超过 8192（客户端 parcel_metadata）。 */
@@ -230,6 +244,8 @@ export interface ParcelFarmState {
   fishing?: FishingState;
   /** SEN-C-437：北滩披萨店（pizza.ts）；没进过披萨店做事的存档没有这一项。 */
   pizza?: PizzaState;
+  /** SEN-C-778：这个玩家日在无人小摊买过的限量东西（economy.shops 的 daily）；没买过的存档没有这一项。跟人走。 */
+  shop_bought?: ShopBought;
   /** C-290：清院子杂物给过几次掉落，按类（economy.clear_drops 的键）；没清出过掉落的存档没有这一项。 */
   cleared_drops?: Record<string, number>;
   /** C-307：客户端报的院子格局（核心区、保护通道、原有杂物，regrow.ts）；没报过的存档没有。 */
@@ -282,7 +298,7 @@ export type FarmCommand =
   | { type: 'sow'; cell: string; crop: string }
   | { type: 'harvest'; cell: string }
   | { type: 'sell'; item: string; count: number }
-  | { type: 'buy'; item: string; count: number }
+  | { type: 'buy'; item: string; count: number; shop?: string }
   /** C-37：at 是采的时候玩家站的位置，网格本地格坐标 [x, y]（可带小数，格 (x, y) 的中心是 x + 0.5, y + 0.5）；旧客户端不带。 */
   | { type: 'gather'; object: string; at?: [number, number] }
   | { type: 'claim_blueprint'; blueprint: string }
@@ -412,6 +428,11 @@ export function withEconomy(state: ParcelFarmState): ParcelFarmState {
   if (s.fishing !== undefined) s.fishing = fishingOf(s.fishing);
   // SEN-C-437：同上，没有就不补。
   if (s.pizza !== undefined) s.pizza = pizzaOf(s.pizza);
+  // SEN-C-778：同上，没有就不补；不成形的丢掉（按今天没买过读）。
+  if (s.shop_bought !== undefined) {
+    const b = shopBoughtOf(s.shop_bought);
+    if (b) s.shop_bought = b; else delete s.shop_bought;
+  }
   // C-290：有就按类、非负整数读，不成形的条目丢掉；没有就不补。
   if (s.cleared_drops !== undefined) {
     const given = map(s.cleared_drops);
@@ -715,9 +736,10 @@ export function parseFarmCommands(raw: unknown): FarmCommand[] | null {
         out.push({ type: 'sell', item: c.item, count: c.count as number });
         break;
       case 'buy':
-        // 只取物品和个数；请求里的 price 等其它字段不进命令（单价只看服务端配置）。
+        // 只取物品、个数和在哪个摊买（SEN-C-778，可不带）；请求里的 price 等其它字段不进命令（单价只看服务端配置）。
         if (typeof c.item !== 'string' || c.item.length > 64 || !Number.isInteger(c.count) || (c.count as number) < 1 || (c.count as number) > MAX_BUY_COUNT) return null;
-        out.push({ type: 'buy', item: c.item, count: c.count as number });
+        if (c.shop !== undefined && (typeof c.shop !== 'string' || !/^[a-z][a-z0-9_]{0,63}$/.test(c.shop))) return null;
+        out.push(c.shop === undefined ? { type: 'buy', item: c.item, count: c.count as number } : { type: 'buy', item: c.item, count: c.count as number, shop: c.shop });
         break;
       case 'gather': {
         if (typeof c.object !== 'string' || c.object.length > 256) return null;
@@ -1128,6 +1150,9 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         // 单价只看服务端配置；请求里的价格在 parseFarmCommands 已丢掉。
         const price = Object.hasOwn(eco.buy_prices, c.item) ? eco.buy_prices[c.item] : undefined;
         if (price === undefined) return fail('NOT_FOR_SALE', { item: c.item });
+        // SEN-C-778（R47、R48）：带了摊位的，这个摊得卖它（家门口小摊只卖 3 种初级种子和木石，渔具摊只卖竿和饵，其余在 Jasmine）。
+        // “人在哪个摊”由客户端限定；不带摊位的旧客户端照旧按单价卖。
+        if (c.shop !== undefined && shopOf(rules, c.item) !== c.shop) return fail('NOT_FOR_SALE', { item: c.item, shop: c.shop });
         // C-231（SEN-Q-342）：卷心菜、玉米 2 级、南瓜 4 级起 Jasmine 才卖种子。
         const minLevel = seedLevel(rules, c.item);
         if (s.level < minLevel) return fail('CONDITION_NOT_MET', { level: s.level, min_level: minLevel });
@@ -1135,6 +1160,15 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         // C-232：鱼竿每种一根、鱼饵每天限量、碳素竿和亮片要 4 级（fishing.goods）；先核条件，再核金币。
         const limited = goodsRefusal(rules, s, c.item, c.count, now, fail);
         if (limited) return limited;
+        // SEN-C-778：小摊的限量（木材、石头每天各 20 个），同钓饵的 DAILY_LIMIT；先核限量，再核金币。
+        const daily = shopDaily(rules, c.item);
+        if (daily !== undefined) {
+          const day = dayKey(rules, now);
+          const bought = s.shop_bought?.day === day ? s.shop_bought : { day, counts: {} };
+          const had = bought.counts[c.item] ?? 0;
+          if (had + c.count > daily) return fail('DAILY_LIMIT', { item: c.item, limit: daily, bought: had });
+          s.shop_bought = { day, counts: { ...bought.counts, [c.item]: had + c.count } };
+        }
         if (s.coins < total) return fail('NOT_ENOUGH_COINS', { coins: s.coins, need: total });
         s.coins -= total;
         s.bag[c.item] = (s.bag[c.item] ?? 0) + c.count;

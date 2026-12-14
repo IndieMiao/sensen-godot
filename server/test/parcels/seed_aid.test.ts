@@ -41,8 +41,8 @@ describe('dynamic_farm.json seed_aid (C-197)', () => {
     expect(bad({ item: 'seed_carrot' })).toThrow();
     expect(bad({ item: 'egg', amount: 3 })).toThrow();   // 不是作物的种子
     expect(bad([])).toThrow();
-    // Jasmine 不卖的种子没法判断“没钱”。
-    expect(() => parseParcelRules({ ...structuredClone(rules), economy: { ...rules.economy, buy_prices: {} } })).toThrow(/seed_aid/);
+    // 不卖的种子没法判断“没钱”（SEN-C-778：小摊从 buy_prices 里卖，一起去掉）。
+    expect(() => parseParcelRules({ ...structuredClone(rules), economy: { ...rules.economy, buy_prices: {}, shops: undefined } })).toThrow(/seed_aid/);
     const none = parseParcelRules({ ...structuredClone(rules), seed_aid: undefined });
     expect(applyFarmCommands(none, broke(), CLAIM, T0)).toEqual({ ok: false, index: 0, code: 'NO_SEED_AID' });
   });
