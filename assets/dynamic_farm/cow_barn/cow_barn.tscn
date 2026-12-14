@@ -54,3 +54,9 @@ position = Vector3(5.5, 0, 5.5)
 
 [node name="EatingEdge" type="Marker3D" parent="."]
 position = Vector3(4, 0, 4.5)
+
+[editable path="Perimeter"]
+[editable path="LoadedHayShelter"]
+[editable path="SlattedHayRack"]
+[editable path="WaterTrough"]
+[editable path="CattleFeeder"]

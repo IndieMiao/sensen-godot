@@ -140,3 +140,17 @@ position = Vector3(5.5, 0, 5.5)
 
 [node name="GX-09" parent="Approach/EntryPath" index="0"]
 material_override = ExtResource("mat_sand")
+
+[editable path="Furnishings/RaisedCoop"]
+[editable path="Furnishings/CleatedRamp"]
+[editable path="Furnishings/ThreeNests"]
+[editable path="Furnishings/Haystack"]
+[editable path="Furnishings/BowlFront"]
+[editable path="Furnishings/BowlRight"]
+[editable path="Furnishings/ContinuousRearHedge"]
+[editable path="Furnishings/RoundShrubsLeft"]
+[editable path="Furnishings/RoundShrubsRight"]
+[editable path="Furnishings/StrawUnderCoop"]
+[editable path="Furnishings/WildflowerVerge"]
+[editable path="Furnishings/SandSurfaceMarks"]
+[editable path="Approach/EntryPath"]
