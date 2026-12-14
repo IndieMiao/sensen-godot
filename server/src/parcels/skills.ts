@@ -29,6 +29,8 @@
  * skills.fishing.xp_by_level；竿饵按钓鱼等级卖（goods.fishing），“现在能做”跟着看钓鱼等级。R2 升级礼物：level_gifts["技能:级"] 是升到
  * 这一级时放进背包的东西（攒经验跨过几级就给几份），没写的级不给；级数不超过这个技能的上限。
  * SEN-C-797：规则表里的礼物只放在第 5 节图谱上“什么都不开”的等级（清单见 SEN-C-797#6，所有者批在 SEN-Q-1300）。
+ * SEN-C-780（R41）：onHarvest、onFruit（每个果子）、onPickUp、onGather、onClear 也是稀有材料的“一次”，按同一个内容等级掷（rare.ts rollRare）；
+ * 钓鱼的那一次在 fishing.ts settle（咬钩后结算的一竿）。
  * 存档 skills = { xp: {技能: 累计经验}, firsts: [...], cook_day?, cooked_today? }，是在 v1 上追加的可选字段：没有时按都没攒过读。
  * 动态农场第 1 批按清档后的新档设计，不给旧存档迁移。客户端 modules/dynamic_farm/parcel_skills.gd 照同一套算。
  */

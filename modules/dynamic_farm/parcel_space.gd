@@ -9,6 +9,8 @@ extends RefCounted
 ## PATH_HALF_WIDTH cells, plus the spawn clearance core obstacles already keep free.
 const Data = preload("res://modules/dynamic_farm/farm_data.gd")
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
+const Skills = preload("res://modules/dynamic_farm/parcel_skills.gd")
+const Rare = preload("res://modules/dynamic_farm/parcel_rare.gd")
 const PATH_HALF_WIDTH := 1
 const SPAWN_CLEARANCE := 1
 const NEIGHBORS := [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]
@@ -30,6 +32,8 @@ const PAIL_FULL := "pail_full"
 const LAND_FULL := "land_full"
 ## SEN-C-793 (R29): a core cell outside the land's rectangles (the server's OUTSIDE_LAND); Scott's steps reach further.
 const OUTSIDE_LAND := "outside_land"
+## SEN-C-780: the seed picked is a rare material and Farming is below its crop's level (`need` on the action).
+const FARMING_LOW := "farming_low"
 
 ## Core cells of the protected path, as {Vector2i: true}.
 static func protected_path(data: Dictionary) -> Dictionary:
@@ -111,8 +115,13 @@ static func action(rules: Dictionary, data: Dictionary, path: Dictionary, obstac
 	if key in state.tilled:
 		var picked := sow_crop(rules, state, seed)
 		if not picked.is_empty():
+			# SEN-C-780: the gold seed sows the golden pumpkin from its Farming level (server farm.ts sow SKILL_LOW).
+			var need := ParcelFarm.sow_need(rules, picked)
+			if need > Skills.level(rules, state, "farming"): return {"verb": "sow", "refusal": FARMING_LOW, "need": need, "command": {}}
 			return {"verb": "sow", "refusal": "", "command": {"type": "sow", "cell": key, "crop": picked}}
 		for crop_id: String in rules.crops:
+			# SEN-C-780: a rare material is sown only when picked (the Seeds end), never as the fallback seed.
+			if Rare.is_rare(rules, str(rules.crops[crop_id].seed)): continue
 			if int(state.bag.get(rules.crops[crop_id].seed, 0)) > 0:
 				return {"verb": "sow", "refusal": "", "command": {"type": "sow", "cell": key, "crop": crop_id}}
 		return {"verb": "sow", "refusal": NO_SEED, "command": {}}

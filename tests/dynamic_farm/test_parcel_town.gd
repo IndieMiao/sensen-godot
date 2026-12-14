@@ -82,6 +82,8 @@ func _rules() -> void:
 	# trellis line, C-777#9); the rest as they were.
 	var sold: Dictionary = eco.sell_prices.duplicate()
 	for id: String in ParcelFarm.rules().processing.recipes: sold.erase(id)
+	# SEN-C-780: the golden pumpkin 300 and the amber lamp, bell chime and pearl hairpin 260 / 240 / 280 are test_rare.gd's.
+	for id in ["crop_golden_pumpkin", "amber_lamp", "bell_chime", "pearl_hairpin"]: sold.erase(id)
 	# SEN-C-775: the twelve batch-2 crops and the three fruits at C-748 final §6.
 	_check(sold == {"crop_carrot": 12, "crop_wheat": 3, "crop_potato": 6, "crop_cabbage": 13, "crop_corn": 5, "crop_pumpkin": 22,
 		"crop_pineapple": 25, "crop_sweet_potato": 10, "crop_strawberry": 8, "crop_melon": 27,

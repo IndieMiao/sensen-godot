@@ -66,7 +66,9 @@ const BATCH_2 := {"crop_pea": ["crop_wheat", Color(0.62, 1.0, 0.55)], "crop_lett
 	"crop_soybean": ["crop_wheat", Color(0.8, 0.95, 0.6)], "crop_onion": ["crop_carrot", Color(1.0, 0.95, 0.85)],
 	"crop_cotton": ["crop_wheat", Color(1.0, 1.0, 0.95)], "crop_grape": ["crop_melon", Color(0.75, 0.6, 0.95)],
 	"crop_chili": ["crop_strawberry", Color(1.0, 0.6, 0.5)], "crop_tea": ["crop_cabbage", Color(0.55, 0.8, 0.5)],
-	"crop_sunflower": ["crop_corn", Color(1.0, 0.95, 0.5)], "crop_artichoke": ["crop_cabbage", Color(0.7, 0.85, 0.75)]}
+	"crop_sunflower": ["crop_corn", Color(1.0, 0.95, 0.5)], "crop_artichoke": ["crop_cabbage", Color(0.7, 0.85, 0.75)],
+	# SEN-C-780 (R41): the golden pumpkin grows as the pumpkin, tinted gold, until its own art.
+	"crop_golden_pumpkin": ["crop_pumpkin", Color(1.0, 0.85, 0.35)]}
 static var _all := {}
 
 ## Every crop drawn: CROPS with its own art, BATCH_2's as their stand-in's library and stages with the tint.
