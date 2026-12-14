@@ -245,6 +245,58 @@ static func recipes_at(rules: Dictionary, type: String) -> Array:
 	for id: String in recipes: if str(recipes[id].building) == type: out.append(id)
 	return out
 
+## SEN-C-831 (final plan R18: the board's requests ask for processed goods, none the farm is too low to make): the goods the farm can
+## make now, in the rules' order (server processing.ts makeableGoods). One can be made when its building stands on some plot
+## (`other_buildings` too), the building's skill is open and at the recipe's level, and every input has a source: another recipe the
+## same way, a crop at its Farming level (`skills.farming`), a fruit of a tree standing, an animal product of a building standing.
+## Anything the rules give no source (honey, duck eggs… not live yet) cannot.
+static func makeable_goods(rules: Dictionary, state: Dictionary) -> Array:
+	var p: Dictionary = rules.get("processing", {})
+	if p.is_empty(): return []
+	var memo := {}
+	var out: Array = []
+	for id: String in p.recipes:
+		if _can_make(rules, state, id, 0, memo): out.append(id)
+	return out
+
+static func _can_make(rules: Dictionary, state: Dictionary, id: String, depth: int, memo: Dictionary) -> bool:
+	if memo.has(id): return bool(memo[id])
+	var rec: Dictionary = rules.processing.recipes[id]
+	var skill: String = rules.processing.buildings[rec.building]
+	var ok := _built(state, str(rec.building)) and str(Skills.open_refusal(rules, state, skill).code).is_empty() \
+		and Skills.level(rules, state, skill) >= int(rec.level)
+	if ok:
+		for item: String in rec.items:
+			if not _sourced(rules, state, item, depth, memo):
+				ok = false
+				break
+	memo[id] = ok
+	return ok
+
+static func _sourced(rules: Dictionary, state: Dictionary, item: String, depth: int, memo: Dictionary) -> bool:
+	if rules.processing.recipes.has(item): return depth < 8 and _can_make(rules, state, item, depth + 1, memo)
+	if rules.get("crops", {}).has(item):
+		return Skills.level(rules, state, "farming") >= int(rules.get("skills", {}).get("farming", {}).get(item, 1))
+	for type: String in rules.get("buildings", {}):
+		var b: Dictionary = rules.buildings[type]
+		if (b.get("fruit", {}).get("item") == item or b.get("livestock", {}).get("product") == item) and _built(state, type): return true
+	return false
+
+## A building of `type` stands on one of the player's plots (SEN-C-779: the others' in `other_buildings`).
+static func _built(state: Dictionary, type: String) -> bool:
+	for b in state.get("buildings", []):
+		if b is Dictionary and b.get("type") == type: return true
+	return (state.get("other_buildings", []) as Array).has(type)
+
+## SEN-C-831 (final plan R18 "flour, yarn and the like are kept as inputs; Sell All skips them"): a processed good another recipe takes
+## as an input (wheat flour, beet sugar, yarn…). Jasmine's counter offers only Sell (one at a time) for it, no Sell All.
+static func is_material(rules: Dictionary, id: String) -> bool:
+	var recipes: Dictionary = rules.get("processing", {}).get("recipes", {})
+	if not recipes.has(id): return false
+	for r: Dictionary in recipes.values():
+		if (r.items as Dictionary).has(id): return true
+	return false
+
 ## SEN-C-777 (R20): how many cells one press of `verb` (harvest / sow) works with the best tool for it in the bag (the rules'
 ## `tools`), 1 without one. The server sees each cell's own command.
 static func tool_cells(rules: Dictionary, state: Dictionary, verb: String) -> int:

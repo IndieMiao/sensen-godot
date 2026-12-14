@@ -41,6 +41,7 @@ func _run() -> void:
 	_kitchen()
 	_levels()
 	_bag_and_names()
+	_goods()
 	print("PROCESSING_TESTS checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -193,3 +194,36 @@ func _ints(v: Variant) -> Variant:
 		return out
 	if v is Array: return v.map(_ints)
 	return v
+
+## SEN-C-831 (final plan R18): what the farm can make now (the board's goods requests draw from it, as server makeableGoods) and the
+## input goods Sell All skips.
+func _goods() -> void:
+	var rules := ParcelFarm.rules()
+	var xp := func(levels: Dictionary) -> Dictionary:
+		var out := {}
+		for id: String in levels: out[id] = 0 if int(levels[id]) <= 1 else int(rules.skills.list[id].xp[int(levels[id]) - 2])
+		return {"xp": out, "firsts": []}
+	var b := func(id: int, type: String) -> Dictionary:
+		return {"id": id, "type": type, "model": type, "x": 2 * id, "y": 2, "width": 3, "depth": 3, "rotation": 0, "built_at": T0}
+	_check(Processing.makeable_goods(rules, {"level": 4, "buildings": []}).is_empty(), "goods: no workshop, nothing")
+	_check(Processing.makeable_goods(rules, {"level": 2, "buildings": [b.call(5, "mill")]}).is_empty(), "goods: Cooking opens at Lv3")
+	_check(Processing.makeable_goods(rules, {"level": 3, "buildings": [b.call(5, "mill")]}) == ["wheat_flour"], "goods: a mill at Lv3 makes wheat flour")
+	var mill := {"level": 3, "buildings": [b.call(5, "mill")], "skills": xp.call({"cooking": 4})}
+	_check(Processing.makeable_goods(rules, mill) == ["wheat_flour", "potato_starch", "flour_sack"],
+		"goods: Cooking 4, Farming 1: no corn flour or beet sugar yet (%s)" % [Processing.makeable_goods(rules, mill)])
+	mill.skills = xp.call({"cooking": 4, "farming": 4})
+	_check(Processing.makeable_goods(rules, mill) == ["wheat_flour", "corn_flour", "beet_sugar", "potato_starch", "flour_sack"], "goods: Farming 4 adds them")
+	var oven := {"level": 5, "buildings": [b.call(6, "oven")], "skills": xp.call({"cooking": 4})}
+	_check(Processing.makeable_goods(rules, oven) == ["hash_browns"], "goods: an oven alone makes hash browns")
+	oven.buildings.append(b.call(5, "mill"))
+	_check(Processing.makeable_goods(rules, oven) == ["wheat_flour", "potato_starch", "flour_sack", "hash_browns"], "goods: no bread without a coop")
+	oven.buildings.append(b.call(2, "coop"))
+	_check(Processing.makeable_goods(rules, oven).has("bread"), "goods: bread with a coop and a mill")
+	_check(Processing.makeable_goods(rules, {"level": 3, "buildings": [], "other_buildings": ["mill"]}) == ["wheat_flour"], "goods: a mill on another plot counts")
+	var top := {"level": 15, "buildings": [b.call(6, "oven"), b.call(5, "mill"), b.call(2, "coop")], "skills": xp.call({"cooking": 20, "farming": 20})}
+	var made := Processing.makeable_goods(rules, top)
+	_check(made.has("pumpkin_pie") and made.has("sweet_potato_pie") and not made.has("honey_cake") and not made.has("golden_pumpkin_pie")
+		and not made.has("apple_pie"), "goods: no honey or golden pumpkin source, no apple tree: those pies never (%s)" % [made])
+	var inputs := (rules.processing.recipes.keys() as Array).filter(func(id): return Processing.is_material(rules, id))
+	_check(inputs == ["wheat_flour", "corn_flour", "beet_sugar", "yarn", "cotton_cloth"], "goods: the input goods Sell All skips (%s)" % [inputs])
+	_check(not Processing.is_material(rules, "crop_wheat") and not Processing.is_material(rules, "bread"), "goods: a crop or a finished good is not one")
