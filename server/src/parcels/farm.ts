@@ -828,7 +828,8 @@ export function rebaseFarm(rules: ParcelRules, state: ParcelFarmState, now: numb
 
 /**
  * SEN-C-779 放弃一块买来的地（所有者 SEN-Q-1254 选 A，细则 8、9）：地上每座建筑按拆掉算（同一种一座座拆，每座退再盖回来的价的
- * demolish.refund，所以合计和一座座拆掉一样），已下的产物进背包、正在产的那份没了，买过的动物记下（再盖这一类时带回）；作物、果树
+ * demolish.refund，所以合计和一座座拆掉一样），已下的产物进背包、正在产的那份没了，买过的动物记下（再盖这一类时带回）；加工建筑的队
+ * 也照拆掉（SEN-C-777 demolishJobs：做好的进背包，正在做的那件没了，还没开始的退原料）；作物、果树
  * 不赔；地价退 new_plots.refund。返回新的扁平农场（只有人身上的东西有用，地本身由存储层去掉）和退的金币、材料合计。不改入参。
  */
 export function abandonPlotFarm(rules: ParcelRules, state: ParcelFarmState, now: number): { state: ParcelFarmState; refund: BuildingPrice } {
@@ -840,6 +841,8 @@ export function abandonPlotFarm(rules: ParcelRules, state: ParcelFarmState, now:
   };
   const counts = new Map<string, number>();
   for (const b of s.buildings) {
+    // SEN-C-777：加工建筑的队照拆掉算（demolishJobs）：做好的进背包、给经验，正在做的那件没了，还没开始的退原料。
+    if (b.jobs) demolishJobs(rules, s, b, now);
     if (!Object.hasOwn(rules.buildings, b.type)) continue;
     counts.set(b.type, (counts.get(b.type) ?? 0) + 1);
     stashAnimals(s, b, rules.buildings[b.type].livestock?.animals.length ?? 0);
