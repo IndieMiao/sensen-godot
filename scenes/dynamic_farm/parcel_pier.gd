@@ -74,6 +74,12 @@ extends Node3D
 ## height, the Hook key (centred at the foot) left where it is. It stands on its own layer (PHONE_LAYER) over the fishing
 ## panel's input shield, so it opens the phone while a line is out; the phone's scrim then takes every touch, the thumb
 ## key's too, and the cast goes on under it. Like the bait chip it steps aside under the safety layer's drawers and cards.
+## SEN-C-796 (R40 / R50, C-748 final §12): the fishing edge is ten spots by Fishing level (the rules' `fishing.spots`, Dock at
+## the foot's inner side, then each side's stretches outward, Salmon Point at the belvedere's north). Tapping the water walks
+## to the nearest fishing point as C-297 has it, among the spots open to this save only (cast_plan, _open_spots); the spot it
+## stands in decides the fish, experience and coins. The server still refuses a locked one (`Fishing Lv7 needed` /
+## `Carbon Rod needed`, the panel's notice). Each spot has a sign over its stretch (SpotTags:
+## level and name, a lock while locked), hidden while the panel is up.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Skills = preload("res://modules/dynamic_farm/parcel_skills.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
@@ -98,6 +104,7 @@ const Emotes = preload("res://modules/dynamic_farm/parcel_emotes.gd")
 const RoomChat = preload("res://modules/dynamic_farm/parcel_room_chat.gd")
 const ParcelCoins = preload("res://modules/dynamic_farm/parcel_coins.gd")
 const PhoneKey = preload("res://scenes/dynamic_farm/phone_key.gd")
+const SpotTags = preload("res://scenes/dynamic_farm/pier_spot_tags.gd")
 ## SEN-C-598: the phone button's layer, over the fishing panel's (FishingPanel: 30).
 const PHONE_LAYER := 31
 const PIER_SCENE := "res://scenes/aquatic_park/aquatic_park_pier.tscn"
@@ -328,6 +335,8 @@ var online_client: ApiClient
 var online: P0Online
 var crowd: Node3D
 var player_tags: RoomOnline.NameTags
+## SEN-C-796: the fishing spots' signs (pier_spot_tags.gd).
+var spot_tags: SpotTags
 var people_pill: RoomOnline.PeoplePill
 var world_hints: Control
 ## SEN-C-330's safety layer (Block / Report, room_safety.gd once the room is attached): pick(screen: Vector2) -> bool takes
@@ -833,6 +842,7 @@ func cast_plan(tap: Vector3, from := Vector3.INF, bay := false) -> Dictionary:
 	var rule := pier_rules()
 	var spots := fish_spots()
 	var weight := float(rule.tap_weight)
+	var open: Variant = _open_spots()   # SEN-C-796: only the fishing spots open to this save
 	_walk_from(from if from.is_finite() else actor.position)
 	var tried := {}   # spot index → its line did not land
 	var best := -1
@@ -843,7 +853,7 @@ func cast_plan(tap: Vector3, from := Vector3.INF, bay := false) -> Dictionary:
 			var c := _walk_reached[k]
 			var at: Vector2 = spots[_spot_at[c]]
 			var v := _walk_m[c] + weight * at.distance_to(t)
-			if tried.has(c): continue
+			if tried.has(c) or not _open_at(open, at): continue
 			if best < 0 or v < best_v or (v == best_v and _before(at, spots[_spot_at[best]])):
 				best = c
 				best_v = v
@@ -862,6 +872,21 @@ func cast_plan(tap: Vector3, from := Vector3.INF, bay := false) -> Dictionary:
 		best_v = INF
 		seen = 0
 	return {}
+
+## SEN-C-796: the spots open to this save ({id: true}); null when every point is (no spots in the rules, or no save yet:
+## the server then says).
+func _open_spots() -> Variant:
+	var f: Dictionary = ParcelFarm.rules().get("fishing", {})
+	if not f.has("spots") or farm.is_empty(): return null
+	var level := Skills.level(ParcelFarm.rules(), farm, "fishing")
+	var rod := str(Fishing.best_rod(f, farm.get("bag", {})).get("id", ""))
+	var out := {}
+	for sp: Dictionary in f.spots:
+		if Fishing.spot_lack(f, sp, level, rod).is_empty(): out[sp.id] = true
+	return out
+
+func _open_at(open: Variant, at: Vector2) -> bool:
+	return open == null or (open as Dictionary).has(Fishing.spot_at(ParcelFarm.rules().fishing, [at.x, at.y]).get("id", ""))
 
 ## C-382: whether a tap on the water at `tap` is one cast_plan plans from (not the spots yet): on water_polygon, or on
 ## the bay one sees (`bay`) off the deck.
@@ -928,6 +953,7 @@ func _process(dt: float) -> void:
 	actor.step(dt)
 	crowd.step(dt, actor.position)
 	player_tags.step(crowd, cam, Callable())
+	spot_tags.step(pier, cam, is_instance_valid(view) or (panel != null and panel.visible))   # SEN-C-796
 	if emotes.ring_open and not can_emote(): emotes.close_ring()
 	emotes.step(dt, Emotes.head_of(actor.screen_box(cam)))
 	if chat: chat.self_head = Emotes.head_of(actor.screen_box(cam))
@@ -1389,6 +1415,7 @@ func _adopt(result: Dictionary) -> void:
 					toast.show_toast(Skills.level_up_line(up, ParcelItems.name_of), ToastLayer.Severity.SUCCESS)
 			farm = next
 			farm_version = int(result.get("farm_version", farm_version))
+			if spot_tags != null: spot_tags.refresh(ParcelFarm.rules(), farm)   # SEN-C-796: open or locked for this save
 			if phone_key != null: phone_key.show_save(parcel_id, farm, server_now())
 	if is_inside_tree():
 		_refresh_bait()
@@ -1744,6 +1771,10 @@ func _build_hud() -> void:
 	add_child(keys)
 	# C-329: the world hints over the scene (the read's spinner, the catch's line over the head), then the other players'
 	# names over them (C-328's NameTags: a name is never under a hint), then the bar, the keys and the toasts.
+	# SEN-C-796: the fishing spots' signs lie on the scene, under the hints and the names.
+	spot_tags = SpotTags.new()
+	spot_tags.setup(ParcelFarm.rules().get("fishing", {}), entrance.y)
+	root.add_child(spot_tags)
 	world_hints = Control.new()
 	world_hints.name = "WorldHints"
 	world_hints.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)

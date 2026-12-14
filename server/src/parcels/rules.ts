@@ -33,7 +33,7 @@ import { parseRequestRules, type RequestRules } from './requests.js';
 import { parseSeedAidRules, type SeedAidRules } from './seed_aid.js';
 import { parseCoffeeRules, type CoffeeRules } from './coffee.js';
 import { parseKitchenRules, type KitchenRules } from './kitchen.js';
-import { parseFishingRules, type FishingRules } from './fishing.js';
+import { parseFishingRules, parseFishingSpots, type FishingRules } from './fishing.js';
 import { parseMapMini, type MapMiniRules } from './map_mini.js';
 import { parseRegrowRules, type RegrowRules } from './regrow.js';
 import { parsePizzaRules, type PizzaRules } from './pizza.js';
@@ -378,6 +378,7 @@ export function parseParcelRules(raw: unknown): ParcelRules {
   parsePizzaRules(r, fail);
   parseWardrobeRules(r, fail);
   parseSkillRules(r, fail);
+  parseFishingSpots(r, fail);
   parseLandRules(r, fail);
   return r;
 }

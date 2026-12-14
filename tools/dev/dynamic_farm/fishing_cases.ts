@@ -6,6 +6,9 @@
  * SEN-C-775 (R40, C-748 final §12): tackle by Fishing level (Spinner 3, Carbon Rod 5, Reed Rod 11, Worm 13), fish by Fishing level
  * (skills.fishing.fish) and the Carbon Rod for the level-5-and-up fish; the old cases fish at Fishing 19 (everything open), the new
  * ones at their level; `gated_rolls` are the tier rolls at Fishing 1, 3, 5, 9 and 13.
+ * SEN-C-796 (R40 / R50, C-748 final §12): ten fishing spots along the pier (fishing.spots). The old cases stand on the Dock (Fishing 1,
+ * its three common fish); the Legendary, Fishing-level and edge cases stand on the spot they need; the new cases lock and open spots,
+ * give the spot's experience and its coins per cast (the fraction carried).
  *
  *   cd server && npx tsx ../tools/dev/dynamic_farm/fishing_cases.ts
  */
@@ -24,8 +27,14 @@ const OUT = path.join(DEFAULT_CONTENT_DIR, '..', '..', '..', 'tests', 'dynamic_f
 const T0 = 1795406400000;
 const PARCEL = 'p-3512001';
 type Farm = Record<string, unknown>;
-/** C-297: a spot on the pier one can fish from (0.86 m from the water, dynamic_farm.json fishing.pier); every cast below stands here. */
-const SPOT: [number, number] = [14.23, 2.75];
+/** C-297: a spot on the pier one can fish from (dynamic_farm.json fishing.pier); every cast below stands here unless it names another.
+ * SEN-C-796: it is on the Dock (fishing.spots, Fishing 1). */
+const SPOT: [number, number] = [2.21, 6.3];
+/** SEN-C-796: a point on the fishing edge in each spot (the middle of its stretch). */
+const AT: Record<string, [number, number]> = {
+  spinner_point: [-1.52, 5.75], mackerel_run: [4.55, 2.74], deep_water: [1.0, 0.93], night_rail: [8.43, 0.98], reed_corner: [5.49, -2.14],
+  worm_bank: [12.27, 2.12], deep_channel: [10.89, -2.77], eel_rocks: [16.22, 1.88], salmon_point: [16.06, -2.49],
+};
 
 /** Fishing experience that is exactly `level` (SEN-C-775). */
 const fishingAt = (level: number): number => level <= 1 ? 0 : rules.skills!.list.fishing.xp[level - 2];
@@ -39,8 +48,8 @@ const base = (change: Farm = {}): Farm => ({
   ...change,
 });
 /** The cast the server makes for `farm` at `now` (no bait, its best rod). */
-function castOf(farm: Farm, now: number, bait: string | null = null) {
-  const r = applyFarmCommands(rules, structuredClone(farm) as never, [{ type: 'cast_line', bait, spot: SPOT }], now, { parcel_id: PARCEL });
+function castOf(farm: Farm, now: number, bait: string | null = null, spot: [number, number] = SPOT) {
+  const r = applyFarmCommands(rules, structuredClone(farm) as never, [{ type: 'cast_line', bait, spot }], now, { parcel_id: PARCEL });
   if (!r.ok) throw new Error(r.code);
   return r.state.fishing!.cast!;
 }
@@ -54,9 +63,9 @@ function played(seed: number, tier: ReelTier, hold: (s: ReturnType<typeof initia
 const good = (seed: number, tier: ReelTier) => played(seed, tier, s => s.fish > s.bar);
 const idle = (seed: number, tier: ReelTier) => played(seed, tier, () => false);
 /** A line in the water: cast at T0, its seed for the 4th cast of this parcel. */
-const inWater = (change: Farm = {}, bait: string | null = null) => {
+const inWater = (change: Farm = {}, bait: string | null = null, spot: [number, number] = SPOT) => {
   const before = base(change);
-  const c = castOf(before, T0, bait);
+  const c = castOf(before, T0, bait, spot);
   return { farm: base({ ...change, energy: { value: 205, at: T0, rested_on: null },
     fishing: { ...(before.fishing as Farm), casts: 4, cast: c } }), c };
 };
@@ -90,23 +99,27 @@ const inEdge = edge(7 * DAY - 1), outEdge = edge(7 * DAY);
 // C-310: the first Legendary sure bite of a new account with a Carbon Rod and a Spinner (the seed found by the cast count).
 const carbonLure = (() => {
   for (let casts = 0; casts < 500; casts++) {
-    const x = inWater({ ...newbie(T0 - DAY, 0, casts), bag: { rod_starter: 1, rod_reed: 1, rod_carbon: 1, bait_lure: 2 } }, 'bait_lure');
+    const x = inWater({ ...newbie(T0 - DAY, 0, casts), bag: { rod_starter: 1, rod_reed: 1, rod_carbon: 1, bait_lure: 2 } }, 'bait_lure', AT.salmon_point);
     if (x.c.rarity === 4) return x;
   }
   throw new Error('no Legendary cast');
 })();
 // SEN-C-775: a new account at Fishing 1 (sure bites): whatever tier comes back, the pier's three common fish; at Fishing 3 the
 // Fine tier's perch and bass join, and with a Carbon Rod at Fishing 5 the mackerel and trout.
-const gate = (level: number, bag: Farm, want: string[]) => {
+const gate = (level: number, bag: Farm, want: string[], spot: [number, number] = SPOT) => {
   for (let casts = 0; casts < 500; casts++) {
-    const x = inWater({ ...newbie(T0 - DAY, 0, casts), ...at(level), bag });
+    const x = inWater({ ...newbie(T0 - DAY, 0, casts), ...at(level), bag }, null, spot);
     if (want.includes(pickFish(f, x.c.seed, x.c.rarity, x.c.rod, x.c.bait, { levels: rules.skills!.fishing.fish, top: level }))) return x;
   }
   throw new Error(`no ${want} at Fishing ${level}`);
 };
 const g1 = gate(1, { rod_starter: 1 }, ['fish_crucian', 'fish_carp', 'fish_mullet']);
-const g3 = gate(3, { rod_starter: 1 }, ['fish_perch', 'fish_bass']);
-const g5 = gate(5, { rod_starter: 1, rod_carbon: 1 }, ['fish_mackerel', 'fish_trout']);
+const g3 = gate(3, { rod_starter: 1 }, ['fish_perch', 'fish_bass'], AT.spinner_point);
+const g5 = gate(5, { rod_starter: 1, rod_carbon: 1 }, ['fish_mackerel', 'fish_trout'], AT.mackerel_run);
+// SEN-C-796: a sure bite at Salmon Point (Fishing 19, ×1.45) and at Deep Water (Fishing 7, ×1.15); the second with 0.9 coins carried.
+const s19 = gate(19, { rod_starter: 1, rod_carbon: 1, bait_lure: 1 }, ['fish_salmon', 'fish_sturgeon', 'fish_eel', 'fish_koi'], AT.salmon_point);
+const d7 = gate(7, { rod_starter: 1, rod_carbon: 1 }, ['fish_arctic_char'], AT.deep_water);
+const d7carry = { ...d7.farm, fishing: { ...(d7.farm.fishing as Farm), carry: 0.9 } };
 const oldSave = (() => {   // a save from before C-252: no bites, its one cast still in the water
   const x = inWater(newbie(T0 - 30 * DAY, 0, 0));
   const { bites: _, ...fishing } = x.farm.fishing as Farm;
@@ -184,8 +197,8 @@ const cases: [string, Farm, FarmCommand[], number][] = [
   ['C-310: the seven new fish sell at Jasmine’s', base({ bag: { rod_starter: 1, fish_trout: 1, fish_arctic_char: 1, fish_koi: 1, fish_catfish: 1,
     fish_sturgeon: 1, fish_eel: 1, fish_salmon: 1 } }), ['fish_trout', 'fish_arctic_char', 'fish_koi', 'fish_catfish', 'fish_sturgeon', 'fish_eel',
     'fish_salmon'].map(item => ({ type: 'sell', item, count: 1 }) as FarmCommand), T0],
-  ['C-297: any edge within reach of the water fishes: the belvedere’s', base(), [cast(null, [13.4, 2.6])], T0],
-  ['C-297: … the outer arm’s', base(), [cast(null, [5, 2.4])], T0],
+  ['C-297: any edge within reach of the water fishes: the belvedere’s', base({ bag: { rod_starter: 1, rod_carbon: 1 } }), [cast(null, [13.4, 2.6])], T0],
+  ['C-297: … the inner arm’s', base({ bag: { rod_starter: 1, rod_carbon: 1 } }), [cast(null, [5, 2.4])], T0],
   ['C-297: … by the steps at its foot', base(), [cast(null, [1.9, 8])], T0],
   ['C-297: the middle of the belvedere is too far from the water', base(), [cast(null, [14, 0])], T0],
   ['C-297: the land at the entrance is too far from the water', base(), [cast(null, [0, 10])], T0],
@@ -196,6 +209,19 @@ const cases: [string, Farm, FarmCommand[], number][] = [
   ['SEN-C-775: at Fishing 1 the sure bite lands one of the three common fish, 8 experience', g1.farm, [reel(0, '0')], g1.c.bite_at + 50],
   ['SEN-C-775: at Fishing 3 a Fine bite lands a perch or a bass, 9 experience', g3.farm, [reel(0, '0')], g3.c.bite_at + 50],
   ['SEN-C-775: at Fishing 5 with a Carbon Rod a Fine bite can be a mackerel or a trout, 10 experience', g5.farm, [reel(0, '0')], g5.c.bite_at + 50],
+  ['SEN-C-796: the Dock opens at Fishing 1: a cast there notes the spot', base(at(1)), [cast()], T0],
+  ['SEN-C-796: Spinner Point needs Fishing 3: at 2 it is locked, no Energy taken', base(at(2)), [cast(null, AT.spinner_point)], T0],
+  ['SEN-C-796: Spinner Point at Fishing 3 with the Starter Rod', base(at(3)), [cast(null, AT.spinner_point)], T0],
+  ['SEN-C-796: Deep Water at Fishing 7 without a Carbon Rod is locked', base(at(7)), [cast(null, AT.deep_water)], T0],
+  ['SEN-C-796: Deep Water at Fishing 6 with a Carbon Rod is locked', base({ ...at(6), bag: { rod_starter: 1, rod_carbon: 1 } }), [cast(null, AT.deep_water)], T0],
+  ['SEN-C-796: Deep Water at Fishing 7 with a Carbon Rod', base({ ...at(7), bag: { rod_starter: 1, rod_carbon: 1 } }), [cast(null, AT.deep_water)], T0],
+  ['SEN-C-796: Salmon Point needs Fishing 19', base({ ...at(18), bag: { rod_starter: 1, rod_carbon: 1 } }), [cast(null, AT.salmon_point)], T0],
+  ...(['mackerel_run', 'night_rail', 'reed_corner', 'worm_bank', 'deep_channel', 'eel_rocks'] as const).map(id => [
+    `SEN-C-796: ${id} opens at its Fishing level with a Carbon Rod`,
+    base({ ...at(rules.fishing!.spots!.find(x => x.id === id)!.fishing), bag: { rod_starter: 1, rod_carbon: 1 } }), [cast(null, AT[id])], T0] as [string, Farm, FarmCommand[], number]),
+  ['SEN-C-796: a catch at Salmon Point gives 17 experience and its price × 0.45 in coins, the fraction carried', s19.farm, [reel(0, '0')], s19.c.bite_at + 50],
+  ['SEN-C-796: a catch at Deep Water gives 11 experience and 9 × 0.15 coins', d7.farm, [reel(0, '0')], d7.c.bite_at + 50],
+  ['SEN-C-796: the carried fraction pays out once it reaches a coin', d7carry, [reel(0, '0')], d7.c.bite_at + 50],
   ['fish sell at Jasmine’s', base({ bag: { rod_starter: 1, fish_seabass: 1, fish_mackerel: 2, fish_crucian: 3 } }),
     [{ type: 'sell', item: 'fish_seabass', count: 1 }, { type: 'sell', item: 'fish_mackerel', count: 2 }, { type: 'sell', item: 'fish_crucian', count: 3 }], T0],
 ];
@@ -250,7 +276,9 @@ const note = 'C-232 fishing at the Aquatic Park pier (SEN-C-223 §6, SEN-Q-342):
   + 'any spot on the deck within fishing.pier.reach_m of the water (SPOT_FAR otherwise, NO_SPOT without one); C-310 (SEN-C-306 §5, SEN-Q-468): seven more fish, a Legendary tier, fish that need a better rod or a bait, `rolls` per rod and bait. Each case runs through server/src/parcels/farm.ts (server/test/parcels/fishing.test.ts) and '
   + 'modules/dynamic_farm/parcel_farm.gd (tests/dynamic_farm/test_parcel_fishing.gd); both must give `expect`. `reels` are reel replays with the '
   + 'state every 40th step, `rolls` the tier rolls. SEN-C-775 (R40): tackle and fish by Fishing level, the Carbon Rod for the level-5-and-up fish, '
-  + 'experience by the fish\'s level; `gated_rolls` are tier rolls and Fine picks at those Fishing levels. Generated by the server rules: tools/dev/dynamic_farm/fishing_cases.ts.';
+  + 'experience by the fish\'s level; `gated_rolls` are tier rolls and Fine picks at those Fishing levels. SEN-C-796: ten fishing spots along the '
+  + 'pier by Fishing level (fishing.spots; SPOT_LOCKED below its level or without its rod), the spot\'s fish and lower ones, the spot\'s experience and '
+  + 'its coins per cast (price × (coins − 1), the fraction carried). Generated by the server rules: tools/dev/dynamic_farm/fishing_cases.ts.';
 writeFileSync(OUT, JSON.stringify({ _note: note, parcel_id: PARCEL, cases: out, reels, rolls, gated_rolls }, null, 1) + '\n');
 console.log(`${out.length} cases, ${reels.length} reels → ${OUT}`);
 for (const c of out) console.log(c.expect.ok ? 'ok  ' : `${String(c.expect.code).padEnd(18)}`, c.name);

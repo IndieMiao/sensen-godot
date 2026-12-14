@@ -16,7 +16,8 @@
  *   养殖：捡起一份产物给 products[产物][1]，内容等级 products[产物][0]（蛋 3、牛奶 6、羊毛 6）；喂不给。
  *   采集、挖矿：花 1 点体力给 1 点；外围采集按 gather[类]（树、花归采集，石堆归挖矿），清院子杂物、刷出来的东西按清理类别
  *   clear[类]（杂草、灌木、树归采集，碎石归挖矿；LOCK-02 复议 SEN-Q-1231 / SEN-Q-1232：采集归采集、敲石块归挖矿）。
- *   钓鱼：钓上一条给 fishing.xp（8，现在只有码头一个钓点），内容等级 fishing.fish[鱼]。
+ *   钓鱼：钓上一条给 fishing.xp（8，现在只有码头一个钓点），内容等级 fishing.fish[鱼]；SEN-C-796 起按钓点：经验
+ *   xp_by_level[钓点等级]、内容等级是钓点等级，“现在能做的最高内容”是现在能去的最高钓点（onLanded、contentLevels）。
  *   烹饪：出锅一道给 cooking.xp（10），每个玩家日前 cooking.daily 道（12），内容等级按菜谱档 cooking.tiers（一档 1、二档 3、三档 10）。
  *   披萨的经验和等级是披萨店自己的（SEN-C-753 pizza.ts），这里只有它的经验表给个人页显示；制造、冶炼现在没有来源。
  * - R6 开放顺序：list.<技能>.open 是农场到几级开这个技能（种植、采集、挖矿、披萨 1；养殖、钓鱼 2；烹饪 3；制造 4；冶炼不写，
@@ -216,11 +217,14 @@ function contentLevels(rules: ParcelRules, s: ParcelFarmState, id: SkillId): num
     case 'fishing': {
       const f = rules.fishing;
       if (!f) return [];
-      return Object.entries(k.fishing.fish).filter(([fish]) => {
-        if (!Object.hasOwn(f.fish, fish)) return false;
-        const need = f.fish_needs?.[fish];
+      const fish = Object.entries(k.fishing.fish).filter(([id]) => {
+        if (!Object.hasOwn(f.fish, id)) return false;
+        const need = f.fish_needs?.[id];
         return (!need?.rod || obtainable(rules, s, need.rod)) && (!need?.bait || obtainable(rules, s, need.bait));
       }).map(([, n]) => n);
+      // SEN-C-796：有钓点时按钓点算——鱼竿够得着（5 级起碳素竿在背包里或能买）、它的新鱼有一条钓得上的钓点。
+      if (!f.spots) return fish;
+      return f.spots.filter(sp => (!sp.rod || obtainable(rules, s, sp.rod)) && fish.includes(sp.fishing)).map(sp => sp.fishing);
     }
     case 'cooking': {
       const bought = s.kitchen?.upgrades ?? {};
@@ -311,11 +315,11 @@ export function onClear(rules: ParcelRules, s: ParcelFarmState, role: string | u
   if (c) earn(rules, s, c[0], energy, c[1]);
 }
 
-/** 钓上一条鱼。 */
-export function onLanded(rules: ParcelRules, s: ParcelFarmState, fish: string): void {
+/** 钓上一条鱼；SEN-C-796：spot 是在几级的钓点钓的（经验和内容等级都按钓点），没有钓点时按鱼的等级。 */
+export function onLanded(rules: ParcelRules, s: ParcelFarmState, fish: string, spot?: number): void {
   const k = rules.skills;
   if (!k) return;
-  const content = k.fishing.fish[fish] ?? 1;
+  const content = spot ?? k.fishing.fish[fish] ?? 1;
   earn(rules, s, 'fishing', k.fishing.xp_by_level?.[String(content)] ?? k.fishing.xp, content);
 }
 
