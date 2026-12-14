@@ -16,7 +16,7 @@ static func finish(node: Node) -> StringName:
 		node = node.get_parent()
 	return &""
 
-static func paint(source: Material, slot: StringName, style: StringName) -> Material:
+static func paint(source: Material, slot: StringName, style: StringName, contact := false) -> Material:
 	if style == &"" or not source is ShaderMaterial: return source
 	var original := (source as ShaderMaterial).shader
 	if original == null or not FLAT.has(original.resource_path): return source
@@ -25,11 +25,38 @@ static func paint(source: Material, slot: StringName, style: StringName) -> Mate
 	mat.set_shader_parameter(&"skin", slot == &"body")
 	mat.set_shader_parameter(&"fabric", slot == &"cloth")
 	mat.set_shader_parameter(&"hair", slot == &"hairHat")
-	# Only the close-up body's skin receives contact. Cloth, hair, FX and
-	# distant rigs in the world incur no extra pass or scene depth read.
-	if slot == &"body" and style == &"close" and mat.next_pass == null:
-		mat.next_pass = preload("res://modules/avatar/shaders/avatar_contact.tres")
+	mat.set_shader_parameter(&"contact", contact)
 	return mat
+
+# Signed gaps per body00 vertex, baked separately for each built-in garment,
+# hairstyle, shoe and the eyes. Rebake after any body00 topology/order change.
+# 0.5 = touching. White = open skin, including slots without a bake.
+const GAPS := preload("res://modules/avatar/shaders/skin_contacts.res")
+
+static func _gaps(parts: Dictionary, slot: StringName, fallback: PackedByteArray) -> PackedByteArray:
+	var part: AvatarPartDef = parts.get(slot)
+	if part == null or not GAPS.has_meta(part.id): return fallback
+	var field: PackedByteArray = GAPS.get_meta(part.id)
+	return field if field.size() == fallback.size() else fallback
+
+# Called at outfit merge only. Never write into a shared body mesh. Eyes and
+# shoes can share a channel because their influence regions never overlap.
+static func skin_contacts(arrays: Array, parts: Dictionary) -> bool:
+	var jaw: PackedByteArray = GAPS.get_meta(&"body00")
+	if arrays[Mesh.ARRAY_VERTEX].size() != jaw.size() or arrays[Mesh.ARRAY_COLOR] != null: return false
+	var clear := PackedByteArray()
+	clear.resize(jaw.size())
+	clear.fill(255)
+	var fringe := _gaps(parts, &"hairHat", clear)
+	var eyes := _gaps(parts, &"eyes", clear)
+	var cuffs := _gaps(parts, &"cloth", clear)
+	var shoes := _gaps(parts, &"shoes", clear)
+	var colours := PackedColorArray()
+	colours.resize(jaw.size())
+	for i in jaw.size():
+		colours[i] = Color8(fringe[i], cuffs[i], mini(eyes[i], shoes[i]), jaw[i])
+	arrays[Mesh.ARRAY_COLOR] = colours
+	return true
 
 static func dress(mesh: MeshInstance3D, slot: StringName, style: StringName) -> void:
 	if style == &"" or mesh.mesh == null: return
