@@ -2362,11 +2362,12 @@ func send_silent(command: Dictionary) -> Dictionary:
 	return result
 
 ## SEN-C-800: the save read now, a send still out or not (the edit mode's Save with no answer, SEN-C-783 README §4);
-## a read save is applied.
+## a read save is applied unless older than the one held.
 func read_now() -> Dictionary:
 	if store == null: return {"ok": false, "code": "NETWORK"}
 	var result: Dictionary = await store.read()
-	if is_inside_tree() and result.get("ok", false): _adopt(result)
+	# A send answered meanwhile may have brought a newer save than this read: that one stays.
+	if is_inside_tree() and result.get("ok", false) and int(result.get("farm_version", -1)) >= farm_version: _adopt(result)
 	return result
 
 ## Reads the save again (C-224: back from the cottage, whose commands moved the save on) and applies it. SEN-C-598: the

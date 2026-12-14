@@ -391,7 +391,8 @@ func _keys(col: VBoxContainer, left: UiCommandButton, right: UiCommandButton, wi
 		keys.add_child(key)
 	if wide: right.size_flags_stretch_ratio = 1.4
 
-## The building's card: picture, name (with a shed's level), facts, Demolish (not the cottage's) and Move.
+## The building's card: picture, name (with a shed's level), facts, Demolish (not the cottage's, nor a type the rules no
+## longer have) and Move.
 func _fill_card() -> void:
 	var b := building()
 	if b.is_empty():
@@ -418,10 +419,10 @@ func _fill_card() -> void:
 	_text = text
 	_show_facts(building_facts(b))
 	demolish_key = null
-	if str(b.type) != ParcelFarm.HOME_BUILDING:
+	var refusal := ParcelFarm.demolish_refusal(ParcelFarm.rules(), b)
+	if refusal.code in ["", "HAS_ANIMALS"]:
 		demolish_key = UiCommandButton.new(DEMOLISH, UiCommandButton.Kind.SECONDARY)
 		demolish_key.name = "Demolish"
-		var refusal := ParcelFarm.demolish_refusal(ParcelFarm.rules(), b)
 		demolish_key.reason = HAS_ANIMALS if refusal.code == "HAS_ANIMALS" else ""
 		demolish_key.activated.connect(_ask_demolish)
 		demolish_key.unavailable_pressed.connect(func(_r: String): UiMotion.shake(demolish_key))

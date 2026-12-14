@@ -1159,13 +1159,17 @@ func _on_move_confirmed(at: Vector2i, rotation_steps: int) -> void:
 ## buildings stand as the server has them, the draft goes, `Couldn't save · <why>` above the bar and the building refused
 ## ringed red. The connection lost meanwhile: an unsaved draft ends the mode (NOT_SAVED when it is back).
 func save_layout() -> void:
-	if _arrange == null or _arrange.saving or not _arrange.has_changes() or _farming.busy: return
+	if _arrange == null or _arrange.saving or not _arrange.has_changes(): return
+	if _farming.busy:
+		# A Save given up on (no answer in time) may still be out: not again until it answers.
+		_arrange.tray.caption = Arrange.SAVE_FAILED
+		return
 	var arrange := _arrange
 	var command: Dictionary = arrange.command()
 	var before: Dictionary = _farming.farm.get("bag", {}).duplicate()
 	var from := _gain_point(command)
 	arrange.saving = true
-	var box := {"done": false, "reply": {}}
+	var box := {"done": false, "reply": {}, "late": false, "before": before, "from": from, "arrange": arrange}
 	_send_layout(command, box)
 	var deadline := Time.get_ticks_msec() + save_wait_ms
 	while not box.done and Time.get_ticks_msec() < deadline and is_inside_tree(): await get_tree().process_frame
@@ -1173,12 +1177,19 @@ func save_layout() -> void:
 	var reply: Dictionary = box.reply
 	if not box.done or (not reply.get("ok", false) and not reply.has("farm")):
 		# README §4: no answer, or none from the server: read the parcel; the draft found there is saved, else it is not.
+		box.late = not box.done
 		var read: Dictionary = await _farming.read_now()
 		if not is_inside_tree(): return
-		reply = {"ok": true} if read.get("ok", false) and _layout_saved(command, ParcelFarm.normalize(read.get("farm"))) \
-			else {"ok": false, "code": "NETWORK"}
+		var saved: bool = read.get("ok", false) and _layout_saved(command, ParcelFarm.normalize(read.get("farm")))
+		if saved: box.late = false
+		reply = {"ok": true} if saved else {"ok": false, "code": "NETWORK"}
 	if is_instance_valid(arrange): arrange.saving = false
-	if _arrange != arrange: return   # left meanwhile: the draft went with the mode
+	_finish_save(arrange, reply, before, from)
+
+## A Save's answer shown (save_layout): saved, the mode ends; not reached, the draft stays with SAVE_FAILED; refused, the
+## save's buildings back with the reason and the refused building ringed. Nothing when the mode it was sent from is gone.
+func _finish_save(arrange: Control, reply: Dictionary, before: Dictionary, from: Vector2) -> void:
+	if _arrange != arrange or arrange == null: return   # left meanwhile: the draft went with the mode
 	if reply.get("ok", false):
 		_unsaved_lost = false   # saved after all: nothing to say once the connection is back
 		Sfx.play(Sfx.CONFIRM)
@@ -1203,9 +1214,14 @@ func save_layout() -> void:
 	var refused = reply.get("detail", {}).get("building") if reply.get("detail") is Dictionary else null
 	if refused is int or refused is float: arrange.ring(int(refused))
 
+## The Save's send; one answering after it was given up on (`late`) is shown then, unless the mode has moved on to
+## another Save.
 func _send_layout(command: Dictionary, box: Dictionary) -> void:
 	box.reply = await _farming.send_silent(command)
 	box.done = true
+	var arrange = box.arrange
+	if box.late and is_instance_valid(arrange) and not arrange.saving and (box.reply.has("farm") or box.reply.get("ok", false)):
+		_finish_save(arrange, box.reply, box.before, box.from)
 
 ## Whether `farm` (the parcel read back) has `command`'s layout: each moved building where it was put, the demolished gone.
 static func _layout_saved(command: Dictionary, farm: Dictionary) -> bool:
