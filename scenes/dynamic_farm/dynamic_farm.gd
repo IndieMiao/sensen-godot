@@ -709,37 +709,27 @@ func _on_farm_changed(farm: Dictionary) -> void:
 func buildings_state() -> Array:
 	return ParcelFarm.buildings_of(_farming.farm) if _farming != null else []
 
-## The blueprint book's cards for the save the farm holds (Book.entries_for: C-228, SEN-C-227 README §3).
+## The blueprint book's cards for the save the farm holds (Book.entries_for: C-228, SEN-C-227 README §3). SEN-C-776: the
+## parcel's core cells size its land.
 func book_entries() -> Array:
 	if _farming == null or _farming.farm.is_empty(): return []
-	return Book.entries_for(ParcelFarm.rules(), _farming.farm, _farming.item_name, _farming.item_icon)
+	return Book.entries_for(ParcelFarm.rules(), _farming.farm, _farming.item_name, _farming.item_icon, core_cells())
 
-## Blueprints in the bag for the rules' building types.
+## SEN-C-776: the parcel's core cells (its land's cap, ParcelLand), -1 before the parcel is read.
+func core_cells() -> int:
+	return int(_data.counts.core) if _data is Dictionary and _data.get("counts") is Dictionary else -1
+
+## Blueprints the farm keeps for the rules' building types (SEN-C-776: from the start or claimed, no longer bag items).
 func blueprint_count() -> int:
-	if _farming == null: return 0
-	var bag: Dictionary = _farming.farm.get("bag", {})
-	var n := 0
-	for rule: Dictionary in ParcelFarm.rules().get("buildings", {}).values(): n += int(bag.get(rule.blueprint, 0))
-	return n
-
-## C-302 (SEN-C-294 D2, owner SEN-Q-462): how many blueprints can be placed now (the Bag end's blue disc): per type the
-## book can place (reason ""), its blueprints in the bag, no more than its level limit leaves room for and the materials
-## in the bag pay for.
-func placeable_count() -> int:
 	if _farming == null or _farming.farm.is_empty(): return 0
 	var rules := ParcelFarm.rules()
-	var built := buildings_state()
-	var level := ParcelFarm.farm_level(_farming.farm)
-	var n := 0
-	for entry: Dictionary in book_entries():
-		if str(entry.reason) != "": continue
-		var type := str(entry.type)
-		var standing := built.filter(func(b): return b.type == type).size()
-		var can := mini(int(entry.count), ParcelFarm.building_max(rules, type, level) - standing)
-		for m: Dictionary in entry.materials:
-			if int(m.need) > 0: can = mini(can, int(m.have) / int(m.need))
-		n += maxi(0, can)
-	return n
+	return rules.get("buildings", {}).keys().filter(func(t: String): return ParcelFarm.blueprint_owned(rules, _farming.farm, t)).size()
+
+## C-302 (SEN-C-294 D2, owner SEN-Q-462): how many blueprints can be placed now (the Bag end's blue disc). SEN-C-776: a
+## blueprint is kept for good, so this counts the types the book can place one of now (reason "").
+func placeable_count() -> int:
+	if _farming == null or _farming.farm.is_empty(): return 0
+	return book_entries().filter(func(e: Dictionary): return str(e.reason) == "").size()
 
 ## C-302: the Bag end's disc follows the save (the Blueprints key of C-228 is gone, R1); a Build pops it as it lands.
 func _refresh_build() -> void:
@@ -750,7 +740,9 @@ func _refresh_build() -> void:
 ## C-644: what placeable_count reads from a save (besides the rules), as last counted in `_build_key`.
 var _build_key = null
 static func _build_inputs(farm: Dictionary) -> Array:
-	return [farm.get("bag", {}), ParcelFarm.buildings_of(farm), ParcelFarm.farm_level(farm)].duplicate(true)
+	# SEN-C-776: the price (coins), the blueprints kept and the land (tilled cells, steps bought) count too.
+	return [farm.get("bag", {}), ParcelFarm.buildings_of(farm), ParcelFarm.farm_level(farm), farm.get("coins", 0),
+		farm.get("blueprints_claimed", {}), (farm.get("tilled", []) as Array).size(), farm.get("land_steps", 0)].duplicate(true)
 
 ## C-302: the blueprint book as the bag's Blueprints page (ParcelFarming.show_bag_tab asks for it each time it shows):
 ## today's cards, Place starts that type's placement, Arrange the arrange mode; back from a Cancel its list is scrolled

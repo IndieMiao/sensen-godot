@@ -52,7 +52,7 @@ func _run() -> void:
 	var store := LocalStore.new(PARCEL, DIR)
 	store.now_ms = func() -> int: return T0
 	store._save(ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {},
-		"bag": {"crop_carrot": 2}, "welcomed_at": T0, "level": 2}), 3)   # SEN-C-754 (R6): the coop's blueprint from Lv2
+		"bag": {"crop_carrot": 2}, "welcomed_at": T0, "level": 3}), 3)   # SEN-C-776: Scott gives the barn's blueprint from Lv3
 	var room: Node3D = (load(SCENE) as PackedScene).instantiate()
 	# The save the map hands in for the phone button (SEN-C-598), as on the way in from the map.
 	room.setup({"store": store, "parcel_id": PARCEL, "met_path": DIR.path_join("met.json"),
@@ -145,7 +145,7 @@ func _run() -> void:
 			"Back closes the greeting; the room keeps the save it saw")
 		_check(room.coins != null and await _wait_for(func(): return room.coins.label.text == "12"),
 			"the sale's coins show in the capsule at once (SEN-C-623)")
-	# Scott, after that sale: the coop blueprint.
+	# Scott: the barn's blueprint, free at Lv3 and kept for good (SEN-C-776; no first-sale coop blueprint any more).
 	room.walk_to("npc_sam")
 	deadline = Time.get_ticks_msec() + 20000
 	while not is_instance_valid(room.town) and Time.get_ticks_msec() < deadline: await process_frame
@@ -153,9 +153,10 @@ func _run() -> void:
 	if is_instance_valid(room.town):
 		deadline = Time.get_ticks_msec() + 10000
 		while room.town.busy and Time.get_ticks_msec() < deadline: await process_frame
-		_check(room.town.keys.has("take"), "after a sale Scott offers the blueprint")
-		await room.town.claim_blueprint()
-		_check(store.read().farm.bag.get("blueprint_coop") == 1, "the coop blueprint is in the parcel's bag")
+		_check(room.town.keys.has("take_barn") and room.town.keys.take_barn.reason == "", "at Lv3 Scott offers the barn's blueprint")
+		await room.town.claim_blueprint("barn")
+		_check(store.read().farm.blueprints_claimed.has("barn") and not store.read().farm.bag.has("blueprint_barn"),
+			"the barn's blueprint is kept in the parcel's save, not as a bag item")
 		room.town.close()
 		await process_frame
 	# C-191: the Request Board on the left wall: walking up to it opens the board drawer, no greeting; Back closes it.

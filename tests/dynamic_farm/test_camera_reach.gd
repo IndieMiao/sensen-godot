@@ -39,7 +39,8 @@ func _run() -> void:
 	dir = "user://test_camera_reach_%d" % Time.get_ticks_usec()
 	DirAccess.make_dir_recursive_absolute(dir)
 	var store := LocalStore.new(raw.block_id, dir)
-	var tilled := await _seed(store, {"hoe_starter": 1, "pail": 1, "blueprint_coop": 1, "blueprint_well": 1})
+	# SEN-C-776 (R25): the coop's and well's blueprints come from the start; one coop's and one well's Timber and Stone.
+	var tilled := await _seed(store, {"hoe_starter": 1, "pail": 1, "wood": 10, "stone": 8})
 	var farming := await _open(store)
 	await _zoom()
 	await _marker(farming, tilled)

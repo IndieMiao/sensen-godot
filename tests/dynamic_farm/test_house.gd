@@ -111,23 +111,26 @@ func _local_save() -> void:
 		"the cottage matches dynamic_farm.json")
 	_check(Building.KINDS.keys().all(func(t): return rules.buildings.has(t)) and rules.buildings.keys().all(func(t): return not Building.kind(t).is_empty()),
 		"every building type has art and every art entry a rule")
-	_check(int(rules.welcome_gift.get(BLUEPRINT, 0)) == 1, "the welcome gift holds one blueprint")
+	# SEN-C-776 (R23): the cottage's blueprint is kept from the start, not a gift item.
+	_check(not rules.welcome_gift.has(BLUEPRINT) and rules.economy.blueprints.cottage.start, "the cottage's blueprint is there from the start")
 	var dir := "user://test_house_%d" % Time.get_ticks_usec()
 	var save := LocalStore.new("p-A", dir)
 	var first: Dictionary = save.enter()
-	_check(first.granted and int(first.farm.bag.get(BLUEPRINT, 0)) == 1, "first entry gives the blueprint")
+	_check(first.granted and not first.farm.bag.has(BLUEPRINT) and ParcelFarm.blueprint_owned(rules, first.farm, "cottage"),
+		"first entry gives the gift; the cottage's blueprint is kept, not in the bag")
+	var gift_bag: Dictionary = first.farm.bag.duplicate()
 	var second: Dictionary = save.enter()
-	_check(not second.granted and int(second.farm.bag.get(BLUEPRINT, 0)) == 1, "a second entry gives nothing")
+	_check(not second.granted and second.farm.bag == gift_bag, "a second entry gives nothing")
 	var placed: Dictionary = save.send(second.farm_version, [{"type":"place_house", "x":4, "y":4, "rotation":0}])
-	_check(placed.ok and placed.farm.house.x == 4 and placed.farm.house.y == 4 and not placed.farm.bag.has(BLUEPRINT),
-		"placing spends the blueprint and builds at once")
+	_check(placed.ok and placed.farm.house.x == 4 and placed.farm.house.y == 4 and placed.farm.bag == gift_bag,
+		"placing builds at once and takes nothing (the cottage costs nothing; its blueprint is kept)")
 	_check(placed.farm.house.model == "cottage" and placed.farm.house.width == 3 and placed.farm.house.built_at > 0, "cottage 3×3 built now")
 	_check(ParcelFarm.building_cells(placed.farm).keys().all(func(c): return Building.cells(Vector2i(4, 4), SIZE).has(c)), "one footprint for save and scene")
 	var again: Dictionary = save.send(placed.farm_version, [{"type":"place_house", "x":10, "y":4, "rotation":0}])
 	_check(not again.ok and again.code == "HOUSE_PLACED", "only one house")
 	var reopened: Dictionary = LocalStore.new("p-A", dir).enter()
 	_check(not reopened.granted and int(reopened.farm.house.x) == 4 and int(reopened.farm.house.y) == 4, "reopened: the house in place, no new gift")
-	_check(int(reopened.farm.bag.get(BLUEPRINT, 0)) == 0, "reopened: no second blueprint")
+	_check(not reopened.farm.bag.has(BLUEPRINT), "reopened: no blueprint item")
 	var other := LocalStore.new("p-B", dir)
 	var entered: Dictionary = other.enter()
 	var tilled: Dictionary = other.send(entered.farm_version, [{"type":"till", "cell":"2,2"}])
@@ -135,7 +138,7 @@ func _local_save() -> void:
 	_check(over.code == "CELL_OCCUPIED", "not over a tilled cell")
 	var built: Dictionary = other.send(tilled.farm_version, [{"type":"place_house", "x":5, "y":5, "rotation":0}])
 	var none: Dictionary = other.send(built.farm_version, [{"type":"place_house", "x":10, "y":10, "rotation":0}])
-	_check(built.ok and none.code == "HOUSE_PLACED", "the blueprint builds once")
+	_check(built.ok and none.code == "HOUSE_PLACED", "one cottage per parcel (its max, SEN-C-776: the blueprint is kept)")
 	# C-150: the scene's place_building, turned, on a third save; reopened it stands as it was turned.
 	var third := LocalStore.new("p-C", dir)
 	var opened: Dictionary = third.enter()

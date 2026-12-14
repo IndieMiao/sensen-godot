@@ -56,16 +56,15 @@ func _run() -> void:
 func _rules() -> void:
 	var rules := ParcelFarm.rules()
 	var pen: Dictionary = rules.buildings.sheep_pen
-	_check(pen.width == 6 and pen.depth == 6 and pen.get("cutouts", []) == [] and pen.max == 1 and pen.blueprint == "blueprint_sheep_pen"
-		and pen.materials == {"wood": 15, "stone": 15}, "pen: 6×6, one per parcel, its blueprint and 15 Timber + 15 Stone")
+	# SEN-C-776 (R24, R27): no limit; the first one 1,200 coins, 15 Timber, 15 Stone (×1.25 a pen more on the parcel).
+	_check(pen.width == 6 and pen.depth == 6 and pen.get("cutouts", []) == [] and pen.max == ParcelFarm.MAX_BUILDINGS and pen.blueprint == "blueprint_sheep_pen"
+		and pen.coins == 1200 and pen.materials == {"wood": 15, "stone": 15}, "pen: 6×6, no limit, its first one 1,200 coins + 15 Timber + 15 Stone")
 	var l: Dictionary = pen.livestock
 	_check(l.animals == ["sheep"] and l.feed == "wild_herb" and l.feed_amount == 3 and l.product == "wool"
 		and l.amount == 1 and l.produce_seconds == 1800 and l.max_ground == 8 and l.spots.size() >= 8,
 		"pen: one sheep (SEN-C-600, more bought at Scott's), 3 Wild Herbs give a wool in 30 min, 8 on the ground (Q-957)")
-	_check(rules.economy.blueprints.sheep_pen == {"item": "blueprint_sheep_pen", "amount": 1, "min_sales": 0, "min_level": 3, "min_requests": 15,
-		"coins": 1200}, "Scott: the sheep pen blueprint 1,200 coins after 15 delivered requests at farm level 3 (SEN-Q-282)")
-	_check(rules.economy.blueprints.barn.min_requests == 0 and rules.economy.blueprints.coop.min_requests == 0,
-		"the barn's and the coop's blueprints ask for no requests")
+	_check(rules.economy.blueprints.sheep_pen == {"start": false, "min_level": 5},
+		"Scott: the sheep pen blueprint free from farm Lv5, no requests asked (SEN-C-776, final plan's building table)")
 	_check(rules.economy.sell_prices.wool == 30 and rules.energy.costs.feed == 1, "wool sells for 30; feeding 1 Energy")
 	_check(rules.requests.templates.wool_bundle == {"item": "wool", "building": "sheep_pen"}, "the board asks for wool once a sheep pen stands")
 	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(ParcelFarm.RULES_PATH))
@@ -75,13 +74,7 @@ func _rules() -> void:
 		return ParcelFarm.parse_rules(copy).is_empty()
 	_check(not bad.call(func(_c): pass), "rules: the shipped pen parses")
 	_check(bad.call(func(c): c.buildings.sheep_pen.livestock.spots.append([6.5, 1])), "rules: a spot outside the 6×6 footprint refused")
-	var requests := func(n) -> Dictionary:
-		var copy: Dictionary = raw.duplicate(true)
-		copy.economy.blueprints.sheep_pen.min_requests = n
-		return ParcelFarm.parse_rules(copy).economy.blueprints
-	_check(not requests.call(-1).has("sheep_pen") and not requests.call(100001).has("sheep_pen") and not requests.call(1.5).has("sheep_pen")
-		and requests.call(0).sheep_pen.min_requests == 0 and requests.call(100000).sheep_pen.min_requests == 100000,
-		"rules: a request count out of 0–100000 is left out, as the server refuses it")
+	_check(bad.call(func(c): c.economy.blueprints.sheep_pen = {"start": true, "min_level": 5}), "rules: from the start and a level refused")
 
 func _cases() -> void:
 	var rules := ParcelFarm.rules()
@@ -98,7 +91,7 @@ func _cases() -> void:
 		_check(JSON.stringify(_ints(got), "", true) == want, "pen case '%s': %s, server %s" % [c.name, JSON.stringify(_ints(got)), want])
 		_check(JSON.stringify(farm, "", true) == frozen, "pen case '%s': the input save is untouched" % c.name)
 
-## Wool and sheep survive the save's JSON; a request delivered in the same batch opens the blueprint (the 15th).
+## Wool and sheep survive the save's JSON; the blueprint waits for Lv5, then Scott gives it free (SEN-C-776).
 func _saves() -> void:
 	var rules := ParcelFarm.rules()
 	var shared = JSON.parse_string(FileAccess.get_file_as_string(CASES))
@@ -109,15 +102,13 @@ func _saves() -> void:
 	_check(not fed.is_empty() and fed.drops.size() == 4 and JSON.stringify(reread, "", true) == JSON.stringify(fed, "", true),
 		"saves: the wool on its way and the sheep read back as written")
 	var farm := ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {}, "welcomed_at": T0,
-		"coins": 1300, "level": 3, "requests_done": 14})
-	var board := ParcelFarm.view(rules, farm, T0)
-	var req: Dictionary = board.board.slots[0].req
-	board.bag[req.item] = int(req.qty)
-	var out := ParcelFarm.apply(rules, board, [{"type": "deliver_request", "request": int(req.id)}, {"type": "claim_blueprint", "blueprint": "sheep_pen"}], T0 + 1000)
-	_check(out.ok and out.state.requests_done == 15 and out.state.bag.get("blueprint_sheep_pen") == 1,
-		"saves: the 15th delivered request opens the blueprint in the same batch")
-	var early := ParcelFarm.apply(rules, board, [{"type": "claim_blueprint", "blueprint": "sheep_pen"}], T0 + 1000)
-	_check(not early.ok and early.code == "CONDITION_NOT_MET" and early.detail == {"requests_done": 14, "min_requests": 15}, "saves: at 14 it does not")
+		"coins": 1300, "level": 4, "requests_done": 0})
+	var early := ParcelFarm.apply(rules, farm, [{"type": "claim_blueprint", "blueprint": "sheep_pen"}], T0 + 1000)
+	_check(not early.ok and early.code == "CONDITION_NOT_MET" and early.detail == {"level": 4, "min_level": 5}, "saves: at Lv4 it does not")
+	farm.level = 5
+	var out := ParcelFarm.apply(rules, farm, [{"type": "claim_blueprint", "blueprint": "sheep_pen"}], T0 + 1000)
+	_check(out.ok and out.state.blueprints_claimed.has("sheep_pen") and out.state.coins == 1300 and out.state.bag.is_empty(),
+		"saves: at Lv5 Scott gives it, no requests, no coins, nothing into the bag")
 
 ## The art file: the fence leaves the gate open; walls are the runs and the parts; the feeder, its fill and eat points
 ## and the wool spots inside.
@@ -369,7 +360,9 @@ func _keys() -> void:
 	farming.farm = {"bag": {"wood": 15, "stone": 3}}
 	_check(dyn.build_gap("sheep_pen") == "Need 12 more %s" % farming.item_name("stone"), "build key: %s" % dyn.build_gap("sheep_pen"))
 	farming.farm = {"bag": {"wood": 15, "stone": 15}}
-	_check(dyn.build_gap("sheep_pen") == "", "build key: with the materials no gap")
+	_check(dyn.build_gap("sheep_pen") == "Need 1200 more coins", "build key (SEN-C-776): then its coins: %s" % dyn.build_gap("sheep_pen"))
+	farming.farm = {"bag": {"wood": 15, "stone": 15}, "coins": 1200}
+	_check(dyn.build_gap("sheep_pen") == "", "build key: with the materials and coins no gap")
 	dyn.free()
 	farming.free()
 

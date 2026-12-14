@@ -29,9 +29,14 @@ extends RefCounted
 ## C-287 (SEN-C-285 playtest G03, G09): before the first sale a farm that never gathered is taught to gather (`gather`),
 ## after a ripe or dry carrot and before the sale, so the map keeps naming the sale. The parcel marks the tree or rock
 ## and words the Harvest and gather lines by what its key shows (walk up first, then press); copy for PM per C-45.
+## SEN-C-776 (final plan §9 R23–R26: no more "sell once, then take Scott's coop blueprint"): the cottage, the well and the
+## coop come from the start with the well's and the coop's Timber and Stone, so the order is: build the cottage, place the
+## well, till, sow (water), harvest, sell the carrot, place the coop, upgrade to Lv2 (Ranching opens and the coop's hen
+## moves in; `upgrade_hens` says so while the coop stands empty), feed a hen, sell an egg, then the request, the barn
+## (Scott gives its blueprint at Lv3; its coins, Timber and Stone) and the sheep pen (Lv5). New copy for PM (C-45).
 
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
-const BLUEPRINT := "blueprint_cottage"
+const BLUEPRINT := "blueprint_cottage"   # the cottage's blueprint item (its name and picture; kept for good, SEN-C-776)
 const SEED := "seed_carrot"
 const CROP := "crop_carrot"
 ## The economy's blueprint the Carpenter gives (C-58 `economy.blueprints`); also the coop's building type (C-154).
@@ -39,7 +44,6 @@ const COOP := "coop"
 ## C-190: 0.4.6's blueprints, also their building types (C-192, C-182).
 const BARN := "barn"
 const SHEEP_PEN := "sheep_pen"
-const WELL_BLUEPRINT := "blueprint_well"
 ## C-302: the steps that place a blueprint (their arrow points at the Bag end).
 const PLACE_STEPS := ["build", "well", "coop", "barn", "sheep_pen"]
 const TIPS := {
@@ -52,7 +56,6 @@ const TIPS := {
 	"harvest": "Your carrot is ripe. Press Harvest!",
 	"gather": "Chop a tree or break a rock by your yard for Timber or Stone.",
 	"sell": "Head back to the map and tap Washington Square to sell your carrot.",
-	"blueprint": "Head back to the map and tap Washington Square for a coop blueprint.",
 	"coop": "Open your Bag to place your coop.",
 	"feed": "Walk up to the feeder in your coop and press Feed.",
 	"buy_seeds": "Head back to the map and tap Washington Square to buy Carrot Seeds.",
@@ -65,14 +68,16 @@ const TIPS := {
 	"sell_for_coins": "Need more coins to upgrade. Sell farm goods at Washington Square.",
 	"earn_coins": "Need more coins to upgrade. Grow carrots to sell.",
 	"request": "Tap Washington Square on the map and deliver a request at the Request Board.",
-	"barn_coins": "Save up coins for the Barn Blueprint. Deliver requests and sell at Washington Square.",
-	"barn_blueprint": "Head back to the map and tap Washington Square. Scott sells the Barn Blueprint.",
+	# SEN-C-776: the coop stands empty until Lv2; the barn's and pen's blueprints are free at Scott's, their coins go into
+	# building them (drafts for PM, C-45).
+	"upgrade_hens": "Upgrade your farm at Washington Square. Your hen moves in at Lv2.",
+	"barn_coins": "Save up coins for the Barn. Deliver requests and sell at Washington Square.",
+	"barn_blueprint": "Head back to the map and tap Washington Square. Scott has the Barn Blueprint for you.",
 	"gather_barn": "Gather Timber from trees and Stone from rocks for your barn.",
 	"barn": "Open your Bag to place your barn.",
 	"feed_cows": "Walk up to the trough in your barn and press Feed.",
-	"pen_requests": "Deliver more requests at the Request Board to unlock the Sheep Pen.",
-	"pen_coins": "Save up coins for the Sheep Pen Blueprint. Deliver requests and sell at Washington Square.",
-	"pen_blueprint": "Head back to the map and tap Washington Square. Scott sells the Sheep Pen Blueprint.",
+	"pen_coins": "Save up coins for the Sheep Pen. Deliver requests and sell at Washington Square.",
+	"pen_blueprint": "Head back to the map and tap Washington Square. Scott has the Sheep Pen Blueprint for you.",
 	"gather_pen": "Gather Timber from trees and Stone from rocks for your sheep pen.",
 	"sheep_pen": "Open your Bag to place your sheep pen.",
 	"gather_herbs": "Gather Wild Herb from the flowers around your yard to feed your sheep.",
@@ -96,21 +101,20 @@ const SOW_NAMED := "Press Sow to plant %s in your soil."
 ## The map's line for the steps done off the parcel (and gathering, done back on it).
 const MAP_TIPS := {
 	"sell": "Tap Washington Square to sell your carrot.",
-	"blueprint": "Tap Washington Square to get your coop blueprint.",
 	"buy_seeds": "Tap Washington Square to buy Carrot Seeds.",
 	"sell_egg": "Tap Washington Square to sell your egg.",
 	"gather_upgrade": "Enter my farm and gather Timber and Stone.",
 	"grow_upgrade": "Enter my farm and grow crops for your upgrade.",
 	"upgrade": "Tap Washington Square to upgrade your farm.",
+	"upgrade_hens": "Tap Washington Square to upgrade your farm.",
 	"sell_for_coins": "Tap Washington Square to sell farm goods.",
 	"earn_coins": "Enter my farm and grow carrots to sell.",
 	"request": "Tap Washington Square to deliver a request at the Request Board.",
 	"barn_coins": "Tap Washington Square to deliver requests and sell.",
-	"barn_blueprint": "Tap Washington Square to buy the Barn Blueprint.",
+	"barn_blueprint": "Tap Washington Square for the Barn Blueprint.",
 	"gather_barn": "Enter my farm and gather Timber and Stone.",
-	"pen_requests": "Tap Washington Square to deliver requests at the Request Board.",
 	"pen_coins": "Tap Washington Square to deliver requests and sell.",
-	"pen_blueprint": "Tap Washington Square to buy the Sheep Pen Blueprint.",
+	"pen_blueprint": "Tap Washington Square for the Sheep Pen Blueprint.",
 	"gather_pen": "Enter my farm and gather Timber and Stone.",
 }
 
@@ -130,7 +134,8 @@ static func step(farm: Dictionary, now_ms: int, finished := false) -> String:
 	if dry:
 		if not ParcelFarm.wells(ParcelFarm.rules(), farm).is_empty():
 			return "water_pail" if int(farm.get("pail_water", 0)) > 0 else "water"
-		if int(bag.get(WELL_BLUEPRINT, 0)) > 0: return "well"
+		# SEN-C-776 (R23): the well's blueprint is there from the start.
+		if _has_well_blueprint(farm): return "well"
 	if finished and stage(farm, now_ms) == "feed_sheep": return ""
 	# C-287 (G03): while the first carrot grows, or before it is sold, a farm that never gathered is taught to.
 	if stage(farm, now_ms) in ["harvest", "sell"] and not gathered_once(farm): return "gather"
@@ -150,13 +155,12 @@ static func step_past_water(farm: Dictionary, now_ms: int) -> String:
 	var crops: Dictionary = farm.get("crops", {})
 	var rules := ParcelFarm.rules()
 	match stage(farm, now_ms):
-		"build": return "build" if int(bag.get(BLUEPRINT, 0)) > 0 else ""
+		# SEN-C-776: the cottage's blueprint is kept from the start; before the first entry (V-2206: no blueprint in the bag
+		# then) the farm has not been visited, so the guide has no line yet and the map's stands in.
+		"build": return "build" if farm.get("welcomed_at") != null and ParcelFarm.blueprint_owned(rules, farm, ParcelFarm.HOME_BUILDING) else ""
+		"well": return "well"
 		"sell": return "sell"
-		# SEN-C-754 (R6): the coop's blueprint waits for farm Lv2 (Ranching); until then the upgrade's step.
-		"blueprint": return _upgrade_step(farm, rules) if _blueprint_state(farm, rules, COOP) == "level" else "blueprint"
-		"coop":
-			var blueprint := str(rules.get("buildings", {}).get(COOP, {}).get("blueprint", ""))
-			return "coop" if int(bag.get(blueprint, 0)) > 0 else ""
+		"coop": return "coop" if ParcelFarm.blueprint_owned(rules, farm, COOP) else ""
 		"feed":
 			var feed := str(_livestock(rules).get("feed", ""))
 			if int(bag.get(feed, 0)) > 0: return "feed"
@@ -172,14 +176,18 @@ static func step_past_water(farm: Dictionary, now_ms: int) -> String:
 				if int(d.get("ready_at", 0)) <= now_ms: return "egg"
 			if int(bag.get(product, 0)) > 0: return "sell_egg"
 			return "egg"
-		"upgrade": return _upgrade_step(farm, rules)
+		"upgrade":
+			# SEN-C-776 (R25): a coop built before Ranching opened stands empty until Lv2: the upgrade's line says so.
+			var up := _upgrade_step(farm, rules)
+			return "upgrade_hens" if up == "upgrade" and _empty_house(farm, COOP) else up
 		"request": return "request"
 		"barn":
-			# Coins first, then Scott's blueprint, then its Timber and Stone and the Blueprints key.
+			# SEN-C-776: Scott's blueprint from its level, then its Timber and Stone, then its coins and the Blueprints page.
 			match _blueprint_state(farm, rules, BARN):
-				"bag": return "gather_barn" if _short_of_materials(farm, rules, BARN) else "barn"
+				"bag":
+					if _short_of_materials(farm, rules, BARN): return "gather_barn"
+					return "barn_coins" if _short_of_coins(farm, rules, BARN) else "barn"
 				"level": return _upgrade_step(farm, rules)
-				"coins": return "barn_coins"
 				"buy": return "barn_blueprint"
 			return ""
 		"sheep_pen":
@@ -187,16 +195,16 @@ static func step_past_water(farm: Dictionary, now_ms: int) -> String:
 			# pen waits on requests, Lv3 and coins come first (their milk sells and fills requests); a cow with milk still to
 			# give or on the ground leaves this to the pen.
 			var pen := _blueprint_state(farm, rules, SHEEP_PEN)
-			if pen == "bag": return "gather_pen" if _short_of_materials(farm, rules, SHEEP_PEN) else "sheep_pen"
+			if pen == "bag":
+				if _short_of_materials(farm, rules, SHEEP_PEN): return "gather_pen"
+				return "pen_coins" if _short_of_coins(farm, rules, SHEEP_PEN) else "sheep_pen"
 			var cows := _livestock(rules, BARN)
 			var barn := _building(farm, BARN)
 			if not barn.is_empty() and ParcelFarm.drops_in(farm, int(barn.get("id", 0))).is_empty() \
 					and int(bag.get(str(cows.get("feed", "")), 0)) >= int(cows.get("feed_amount", 1)):
 				return "feed_cows"
 			match pen:
-				"requests": return "pen_requests"
 				"level": return _upgrade_step(farm, rules)
-				"coins": return "pen_coins"
 				"buy": return "pen_blueprint"
 			return ""
 		"feed_sheep":
@@ -211,31 +219,45 @@ static func step_past_water(farm: Dictionary, now_ms: int) -> String:
 			return _sow_or_till(farm)
 	return ""
 
-## The milestone the save has reached, in the order of the phone's task rows (ParcelTasks.TASKS): build, till, sow,
-## harvest, sell (the first carrot), blueprint, coop, feed, sell_egg (the first egg), upgrade, then 0.4.6's request (the
+## The milestone the save has reached, in the order of the phone's task rows (ParcelTasks.TASKS): build, well, till, sow,
+## harvest, sell (the first carrot), coop, upgrade (to Lv2), feed, sell_egg (the first egg), then 0.4.6's request (the
 ## first delivered), barn, sheep_pen, feed_sheep (no wool from it yet); "" once every one is done (or before the save is
 ## read). Read from the save alone, so a parcel reopened halfway is at the same one; only the first egg and the first wool
-## cannot be told from later ones (ParcelTasks keeps what the device saw). Rules without the coop blueprint, the coop,
-## farm levels, the Request Board, the barn or the sheep pen skip those milestones.
+## cannot be told from later ones (ParcelTasks keeps what the device saw). Rules without the well, the coop, farm levels,
+## the Request Board, the barn or the sheep pen skip those milestones. SEN-C-776: no blueprint milestone (R23–R26); the
+## well right after the cottage (R25: dug at once, it waters); the upgrade before the hens (the coop is empty until Lv2).
 static func stage(farm: Dictionary, _now_ms: int) -> String:
 	if farm.is_empty(): return ""
 	var bag: Dictionary = farm.get("bag", {})
 	var rules := ParcelFarm.rules()
 	if int(farm.get("sales", 0)) > 0:
-		if rules.get("economy", {}).get("blueprints", {}).has(COOP) and not farm.get("blueprints_claimed", {}).has(COOP):
-			return "blueprint"
 		var level := ParcelFarm.farm_level(farm)
-		if not _livestock(rules).is_empty():
-			if not ParcelFarm.buildings_of(farm).any(func(b: Dictionary): return str(b.get("type", "")) == COOP): return "coop"
+		var hens := not _livestock(rules).is_empty()
+		if hens and _building(farm, COOP).is_empty() and ParcelFarm.blueprint_owned(rules, farm, COOP): return "coop"
+		if level <= 1 and not ParcelFarm.next_level(rules, level).is_empty(): return "upgrade"
+		if hens and not _building(farm, COOP).is_empty():
 			if int(farm.get("drop_seq", 0)) <= 0: return "feed"
 			var product := str(_livestock(rules).get("product", ""))
-			if level <= 1 and (not (farm.get("drops", []) as Array).is_empty() or int(bag.get(product, 0)) > 0): return "sell_egg"
-		if level <= 1 and not ParcelFarm.next_level(rules, level).is_empty(): return "upgrade"
+			# The first egg (Lv2, before the first request): Lv3 asks for eggs, so later ones do not bring the step back.
+			if level <= 2 and int(farm.get("requests_done", 0)) <= 0 \
+					and (not (farm.get("drops", []) as Array).is_empty() or int(bag.get(product, 0)) > 0): return "sell_egg"
 		return _stage_past_upgrade(farm, rules)
 	if int(bag.get(CROP, 0)) > 0: return "sell"
 	if not farm.get("house") is Dictionary: return "build"
+	if ParcelFarm.wells(rules, farm).is_empty() and _has_well_blueprint(farm): return "well"
 	if not (farm.get("crops", {}) as Dictionary).is_empty(): return "harvest"
 	return "sow" if not (farm.get("tilled", []) as Array).is_empty() else "till"
+
+## SEN-C-776: the farm keeps the well's blueprint (from the start, R23) and the rules water at a well.
+static func _has_well_blueprint(farm: Dictionary) -> bool:
+	var rules := ParcelFarm.rules()
+	var well := str(rules.get("watering", {}).get("well", ""))
+	return not well.is_empty() and ParcelFarm.blueprint_owned(rules, farm, well)
+
+## SEN-C-776 (R25): the first `type` building stands with no animals yet (built before Ranching opened).
+static func _empty_house(farm: Dictionary, type: String) -> bool:
+	var b := _building(farm, type)
+	return not b.is_empty() and b.get("animals") is Array and (b.animals as Array).is_empty()
 
 static func _sow_or_till(farm: Dictionary) -> String:
 	var crops: Dictionary = farm.get("crops", {})
@@ -262,9 +284,10 @@ static func _stage_past_upgrade(farm: Dictionary, rules: Dictionary) -> String:
 			return "feed_sheep"
 	return ""
 
-## The rules build `type` from a blueprint Scott sells (economy.blueprints.<type>).
+## The rules build `type` from a blueprint Scott gives at a level (economy.blueprints.<type>, not a start one; SEN-C-776).
 static func _sold(rules: Dictionary, type: String) -> bool:
-	return rules.get("buildings", {}).get(type) is Dictionary and rules.get("economy", {}).get("blueprints", {}).has(type)
+	var bp = rules.get("economy", {}).get("blueprints", {}).get(type)
+	return rules.get("buildings", {}).get(type) is Dictionary and bp is Dictionary and not bool(bp.get("start", false))
 
 ## The first building of `type` on the farm, {} when none.
 static func _building(farm: Dictionary, type: String) -> Dictionary:
@@ -272,23 +295,23 @@ static func _building(farm: Dictionary, type: String) -> Dictionary:
 		if str(b.get("type", "")) == type: return b
 	return {}
 
-## Where the blueprint for `type` stands, in the order Scott's key and the server check it (C-182 parcel_town):
-## "bag" (to build), "requests", "level", "coins" (what it still waits on), "buy", or "" (bought and not in the bag).
+## Where the blueprint for `type` stands (SEN-C-776: kept for good, free at Scott's from its level): "bag" (kept, to
+## build), "level" (below its level) or "buy" (Scott gives it now).
 static func _blueprint_state(farm: Dictionary, rules: Dictionary, type: String) -> String:
-	var item := str(rules.get("buildings", {}).get(type, {}).get("blueprint", ""))
-	if int(farm.get("bag", {}).get(item, 0)) > 0: return "bag"
-	if farm.get("blueprints_claimed", {}).has(type): return ""
-	var rule: Dictionary = rules.get("economy", {}).get("blueprints", {}).get(type, {})
-	if int(farm.get("requests_done", 0)) < int(rule.get("min_requests", 0)): return "requests"
-	if ParcelFarm.farm_level(farm) < int(rule.get("min_level", 1)): return "level"
-	if int(farm.get("coins", 0)) < int(rule.get("coins", 0)): return "coins"
+	if ParcelFarm.blueprint_owned(rules, farm, type): return "bag"
+	if ParcelFarm.farm_level(farm) < ParcelFarm.blueprint_level(rules, type): return "level"
 	return "buy"
 
+## This parcel's price for one more `type` asks for more Timber or Stone than the bag holds (SEN-C-776: × 1.25 a building).
 static func _short_of_materials(farm: Dictionary, rules: Dictionary, type: String) -> bool:
-	var materials: Dictionary = rules.get("buildings", {}).get(type, {}).get("materials", {})
-	for item: String in materials:
-		if int(farm.get("bag", {}).get(item, 0)) < int(materials[item]): return true
+	var price := ParcelFarm.building_price(rules, type, ParcelFarm.standing(farm, type))
+	for item: String in price.materials:
+		if int(farm.get("bag", {}).get(item, 0)) < int(price.materials[item]): return true
 	return false
+
+## SEN-C-776 (R27): the price's coins (the barn's 600, the pen's 1,200) are more than the farm has.
+static func _short_of_coins(farm: Dictionary, rules: Dictionary, type: String) -> bool:
+	return int(farm.get("coins", 0)) < int(ParcelFarm.building_price(rules, type, ParcelFarm.standing(farm, type)).coins)
 
 ## The next farm level's step (C-152, C-175#51): gather its Timber and Stone, sell farm goods or grow some when its
 ## coins are short, then upgrade at Scott's.

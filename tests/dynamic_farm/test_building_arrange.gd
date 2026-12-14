@@ -12,6 +12,10 @@ extends SceneTree
 ## Energy countdown goes on under the Move preview; the cottage moved over the player leaves them where the camera
 ## sees them, not behind its roof. C-254 (V-798): a building panned up to the top bar keeps its marker just under the
 ## bar (LOCK-06 as it was), still tappable, and loses it once up behind the bar.
+## SEN-C-776 (owner SEN-Q-1245 rules 7–8: no storing, demolishing gives back a fifth): no Store on the cards (Move only);
+## behind `demolish_entry` (the edit mode's, SEN-C-783) the Demolish key's question lists what comes back (a fifth of
+## building it again: 1 Stone) and the well goes, its blueprint kept for good.
+## The farm is Lv2 (its coop has hens: R25) with the welcome gift's Timber and Stone for the coop and the well.
 ## Run in the private preview project (README), optionally with `-- <farm.json>`.
 const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
@@ -56,7 +60,7 @@ func _cases() -> void:
 		var frozen := JSON.stringify(farm, "", true)
 		var r := ParcelFarm.apply(rules, farm, c.commands, int(c.now))
 		var got := {"ok": true, "buildings": r.state.buildings, "house": r.state.house, "drops": r.state.drops, "drop_seq": r.state.drop_seq,
-			"bag": r.state.bag, "energy": r.state.energy} if r.ok else {"ok": false, "index": r.index, "code": r.code, "detail": r.get("detail", {})}
+			"bag": r.state.bag, "energy": r.state.energy, "coins": r.state.coins} if r.ok else {"ok": false, "index": r.index, "code": r.code, "detail": r.get("detail", {})}
 		var want := JSON.stringify(_ints(c.expect), "", true)
 		_check(JSON.stringify(_ints(got), "", true) == want, "arrange case '%s': %s, server %s" % [c.name, JSON.stringify(_ints(got)), want])
 		_check(JSON.stringify(farm, "", true) == frozen, "arrange case '%s': the input save is untouched" % c.name)
@@ -69,7 +73,8 @@ func _cases() -> void:
 	_check(ParcelFarm.store_refusal(rules, state, 2, 2000) == {"code": "PRODUCING", "detail": {"ready_at": 5000}}, "an egg on its way: PRODUCING until 5000")
 	_check(ParcelFarm.store_refusal(rules, state, 2, 5000).code == "", "both laid: it can be stored")
 	_check(ParcelFarm.store_refusal(rules, state, 1, 0).code == "CANNOT_STORE", "the cottage never")
-	_check(ParcelFarm.store_returns(rules, state, 2) == {"blueprint_coop": 1, "egg": 2}, "the coop gives back its blueprint and both eggs")
+	_check(ParcelFarm.store_returns(rules, state, 2) == {"wood": 2, "stone": 1, "egg": 2},
+		"SEN-C-776: the coop gives back a fifth of building it again (2 Timber, 1 Stone) and both eggs")
 
 func _ints(v: Variant) -> Variant:
 	if v is float and v == floorf(v) and absf(v) < 9.0e15: return int(v)
@@ -109,6 +114,7 @@ func _close() -> void:
 func _seed(store: RefCounted, bag: Dictionary) -> Dictionary:
 	var now := int(Time.get_unix_time_from_system() * 1000.0)
 	var seeded := ParcelFarm.empty_state()
+	seeded.level = 2   # SEN-C-776 (R25): the coop gets its hen from Lv2
 	seeded.welcomed_at = now - 86400000
 	seeded.grants = {"watering": now}
 	seeded.bag = bag
@@ -229,7 +235,7 @@ func _marker_under_bar(arrange: Control, id: int) -> void:
 
 func _arrange() -> void:
 	var store := LocalStore.new(raw.block_id, dir)
-	await _seed(store, {"hoe_starter": 1, "pail": 1, "blueprint_cottage": 1, "blueprint_coop": 1, "blueprint_well": 1, "crop_carrot": 2})
+	await _seed(store, {"hoe_starter": 1, "pail": 1, "wood": 10, "stone": 8, "crop_carrot": 2})
 	var farming := await _open(store)
 	# No building yet: the book has no Arrange key.
 	scene.open_book()
@@ -277,6 +283,13 @@ func _arrange() -> void:
 	arrange.select(coop_id)
 	await process_frame
 	_check(arrange.card != null and arrange.facts == ["3 Hens", "1 Egg on the ground"], "the coop's card: %s" % [arrange.facts])
+	# SEN-C-776 (owner SEN-Q-1245 rule 7: no storing): Move only; Demolish waits for the edit mode (SEN-C-783).
+	_check(arrange.store_key == null and arrange.move_key != null and arrange.card.find_child("Store", true, false) == null,
+		"no Store on the card, Move only")
+	# The Demolish key behind its switch (the edit mode's to take in): it waits for the egg as Store did (D2).
+	arrange.demolish_entry = true
+	arrange.select(coop_id)
+	await process_frame
 	_check(arrange.store_key != null and arrange.store_key.reason.begins_with("Ready in") and arrange.move_key.label == "Move",
 		"an egg on its way: Store reads %s; Move is there" % (arrange.store_key.reason if arrange.store_key != null else "?"))
 	arrange.store_key.pressed.emit()
@@ -299,13 +312,13 @@ func _arrange() -> void:
 	var well := _id_of("well")
 	arrange.select(well)
 	await process_frame
-	_check(arrange.store_key != null and arrange.store_key.reason == "", "the well can be stored")
+	_check(arrange.store_key != null and arrange.store_key.reason == "" and arrange.store_key.text == "Demolish", "the well can be demolished")
 	arrange.store_key.pressed.emit()
 	await process_frame
-	_check(arrange.asking and arrange.card.name == "StoreCard" and arrange.returns == ["1 %s" % farming.item_name("blueprint_well")],
-		"Store asks first, listing the blueprint: %s" % [arrange.returns])
+	_check(arrange.asking and arrange.card.name == "StoreCard" and arrange.returns == ["1 %s" % farming.item_name("stone")],
+		"Demolish asks first, listing what comes back (a fifth: 1 Stone): %s" % [arrange.returns])
 	var question: Label = arrange.card.find_child("Question", true, false)
-	_check(question != null and question.text == "Store Well?", "the question reads Store Well?")
+	_check(question != null and question.text == "Demolish Well?", "the question reads Demolish Well?")
 	_check(scene.close_modal() and not arrange.asking and arrange.selected == well, "Back goes from the question to the well's card")
 	arrange.store_key.pressed.emit()
 	await process_frame
@@ -313,7 +326,8 @@ func _arrange() -> void:
 	var deadline := Time.get_ticks_msec() + 5000
 	while scene._sending and Time.get_ticks_msec() < deadline: await process_frame
 	for _i in 3: await process_frame
-	_check(_id_of("well") == 0 and farming.farm.bag.get("blueprint_well") == 1, "the well is stored: gone, its blueprint in the bag")
+	_check(_id_of("well") == 0 and farming.farm.bag.get("stone") == 1 and not farming.farm.bag.has("blueprint_well"),
+		"the well is demolished: gone, 1 Stone back, its blueprint kept (not an item)")
 	_check(scene._arrange == arrange and arrange.markers.size() == 2 and arrange.card == null, "the mode stays, two markers left")
 	var leaving: Node = scene.find_child("Building%dLeaving" % well, false, false)
 	_check(leaving != null or scene.find_child("Building%d" % well, false, false) == null, "the well's model shrinks away")
@@ -420,7 +434,8 @@ func _arrange() -> void:
 	_check(scene.close_modal() and arrange.card == null and scene._arrange != null, "Back folds the card")
 	_check(scene.close_modal() and scene._arrange == null, "Back again ends the mode")
 	await process_frame
-	_check(farming._keys.visible and farming._bar.visible and farming._bar.blueprints == 1, "the farming UI is back; the Bag end's disc counts the well's blueprint")
+	_check(farming._keys.visible and farming._bar.visible and farming._bar.blueprints == 0,
+		"the farming UI is back; nothing to pay for another well or coop: no disc")
 	# Done ends it too.
 	scene.open_book()
 	await process_frame
@@ -435,6 +450,6 @@ func _arrange() -> void:
 	var reopened := _state_of(coop_id)
 	_check(Building.at_of(reopened) == to and int(reopened.rotation) == turn and _id_of("well") == 0 and _id_of("cottage") == home,
 		"reopened: the coop where it was moved, the cottage, no well")
-	_check(farming.farm.bag.get("blueprint_well") == 1 and farming.farm.drops.size() == 2, "reopened: the well's blueprint and both eggs")
+	_check(farming.farm.bag.get("stone") == 1 and farming.farm.drops.size() == 2, "reopened: the Stone back and both eggs")
 	_check(scene._buildings.size() == 2, "reopened: two buildings drawn")
 	await _close()

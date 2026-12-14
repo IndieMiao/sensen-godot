@@ -30,7 +30,13 @@ const run = (s: ParcelFarmState, commands: FarmCommand[], now: number): ParcelFa
 };
 /** 存档里的样子（JSON 往返）。 */
 const saved = (s: ParcelFarmState): ParcelFarmState => JSON.parse(JSON.stringify(s));
-const welcomed = (extra: Partial<ParcelFarmState> = {}): ParcelFarmState => ({ ...welcome(rules, emptyFarm(), T0)!, ...extra });
+/** 首次进入后的农场；SEN-C-776（R25）开局礼包里井和鸡舍的木石当已经用掉（委托单数的是另外攒的木石）。 */
+const welcomed = (extra: Partial<ParcelFarmState> = {}): ParcelFarmState => {
+  const s = welcome(rules, emptyFarm(), T0)!;
+  delete s.bag.wood;
+  delete s.bag.stone;
+  return { ...s, ...extra };
+};
 const coop = { id: 2, type: 'coop', model: 'chicken_yard', x: 10, y: 10, width: 7, depth: 5, rotation: 0, built_at: T0,
   animals: ['hen_white', 'hen_brown', 'hen_white'] };
 const req = (s: ParcelFarmState, slot: number) => s.board.slots[slot].req!;

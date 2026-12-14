@@ -3,6 +3,7 @@
  * server/test/parcels/farm.test.ts、tests/dynamic_farm/test_parcel_farming.gd 各跑一遍，都要等于文件里记的结果）。
  * 第 1 批的升级（C-748 最终版第 4 节，R7、R8、R10）：交金币、4 级起交木石、交别的技能的产物（@fish 任意一种鱼，先交最便宜的）、
  * 技能到级；按东西 → 技能 → 金币的先后拒绝，缺一样整批不动。体力上限每级 +15（R39）。
+ * SEN-C-776（R23）：升级不再送井的蓝图，井不随等级限数；开局礼包里的木石在这里当已经用掉（只数升级要交的）。
  * 改了升级规则或 dynamic_farm.json 的 farm_levels、skills、energy 后重新生成，再逐条核对差异：
  *   pnpm --dir server exec tsx tools/gen_level_cases.ts
  */
@@ -22,9 +23,11 @@ const saved = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 
 /** 刚到某几级的技能经验（经验表里那一级的门槛）。 */
 const xpAt = (id: SkillId, level: number): number => level <= 1 ? 0 : rules.skills!.list[id].xp[level - 2];
-/** level 级、背包里另有 bag、金币 coins、技能 skills 的农场（首次进入后）。 */
+/** level 级、背包里另有 bag、金币 coins、技能 skills 的农场（首次进入后，开局礼包的木石已用掉）。 */
 function at(level: number, bag: Record<string, number> = {}, coins = 0, skills: Partial<Record<SkillId, number>> = {}): ParcelFarmState {
   const s = welcome(rules, emptyFarm(), T0)!;
+  delete s.bag.wood;
+  delete s.bag.stone;
   s.level = level;
   s.coins = coins;
   s.bag = { ...s.bag, ...bag };
@@ -49,7 +52,7 @@ const cases: Case[] = [];
 const add = (name: string, farm: ParcelFarmState, commands: FarmCommand[] = [UP], now = T0) => cases.push({ name, farm: saved(farm), commands, now });
 
 add('Lv1 -> Lv2: 100 coins, 5 carrots and 5 wheat, no skill: all taken, no Energy spent, Max Energy 215', enough(1));
-add('Lv2 -> Lv3: 6 eggs, 3 of any fish, Farming 2 and Ranching 2, 310 coins; a well blueprint given; leftovers stay',
+add('Lv2 -> Lv3: 6 eggs, 3 of any fish, Farming 2 and Ranching 2, 310 coins; no well blueprint any more (SEN-C-776); leftovers stay',
   (() => { const s = enough(2); s.bag.egg += 2; s.coins += 5; return s; })());
 add('any fish: the cheapest go first, then the next', at(2, { egg: 6, fish_perch: 2, fish_crucian: 1, fish_carp: 1 }, 310, { farming: 2, ranching: 2 }));
 add('any fish short: refused naming @fish with the fish counted together', at(2, { egg: 6, fish_perch: 1, fish_carp: 1 }, 310, { farming: 2, ranching: 2 }));
@@ -62,15 +65,15 @@ add('goods and skills enough, a coin short: refused naming the coins', at(2, goo
 add('Lv3 -> Lv4: Timber and Stone from Lv4, 6 corn and 10 eggs, Ranching 3', enough(3));
 add('no Timber: refused, naming Timber', at(3, { crop_corn: 6, egg: 10, stone: 11 }, 350, { ranching: 3 }));
 add('a Stone short: refused, naming Stone', at(3, { crop_corn: 6, egg: 10, wood: 15, stone: 10 }, 350, { ranching: 3 }));
-add('Lv4 -> Lv5 gives another well blueprint', enough(4));
+add('Lv4 -> Lv5 gives no well blueprint (SEN-C-776 R23)', enough(4));
 add('Lv5 -> Lv6 asks Foraging 7 (R10)', at(5, goods(5), 1100, { cooking: 5, foraging: 6, ranching: 7 }));
 add('Lv7 -> Lv8 asks Mining 4 (R10)', at(7, goods(7), 1400, { cooking: 9, farming: 6, mining: 3 }));
 add('Lv14 -> Lv15: three goods, one of them any fish', enough(14));
 add('Lv15 is the top: refused', at(15, { wood: 999 }, 99999));
 add('an old save without a level upgrades from Lv1', (() => { const s = enough(1) as Partial<ParcelFarmState>; delete s.level; return s as ParcelFarmState; })());
 add('two upgrades on Lv2 goods only: the second is refused and the batch is undone', enough(1), [UP, UP]);
-add('upgrade to Lv3 and build the second well with its blueprint in one batch',
-  (() => { const s = enough(2); s.bag.blueprint_well = 1; return s; })(),
+add('two wells around an upgrade to Lv3 in one batch, 2 Timber and 4 Stone each, no level limit (SEN-C-776)',
+  (() => { const s = enough(2); s.bag.wood = 4; s.bag.stone = 8; return s; })(),
   [{ type: 'place_building', building: 'well', x: 30, y: 30, rotation: 0 }, UP, { type: 'place_building', building: 'well', x: 32, y: 30, rotation: 0 }]);
 add('full at Lv1, upgraded: 200 of 215, counting from the upgrade', enough(1), [UP], T0 + 60_000);
 add('a Coffee at Lv5 fills up to 260', (() => { const s = at(5, { drink_coffee: 1 }); s.energy = { value: 230, at: T0, rested_on: null }; return s; })(),

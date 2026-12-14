@@ -10,6 +10,7 @@ import type { PlayerRow } from '../http/store.js';
 import { EVENTS, farmCommandEvents } from '../analytics/events.js';
 import { NO_ANALYTICS, type Analytics } from '../analytics/mixpanel.js';
 import { energyOf } from './energy.js';
+import { landCap } from './land.js';
 import { applyFarmCommands, emptyFarm, grant, parseFarmCommands, rebaseFarm, retireDraftBuildings, settleFarm, SPATIAL_COMMANDS, welcome, withEconomy, type FarmOutcome } from './farm.js';
 import { GeometryUnavailable, type ParcelGeometry, type ParcelGeometrySource } from './geometry.js';
 import { parseYard, type YardMap } from './regrow.js';
@@ -362,6 +363,11 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
         regrown = true;
       }
       if (settleFarm(deps.rules, settled, at, parcel.parcel_id, parcel.claimed_at)) regrown = true;
+      // SEN-C-776（R30）：按这次写入后这块地所在数据集的几何记下开垦区上限（客户端和没有几何的命令读它）；变了才写。
+      if (deps.rules.land && landed && dataset === landed.dataset_version && parcel.parcel_id === landed.parcel_id) {
+        const cap = landCap(deps.rules.land, landed.core_count);
+        if (settled.land_cap !== cap) { settled.land_cap = cap; regrown = true; }
+      }
       const next = regrown ? settled : topped?.state ?? gifted;
       return next || rebased || tookDown ? { farm: next ?? farm, dataset_version: dataset, granted: Boolean(gifted) } : null;
     }, at);

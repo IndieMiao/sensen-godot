@@ -94,7 +94,8 @@ func _commands() -> void:
 	var rules := ParcelFarm.rules()
 	var empty := ParcelFarm.empty_state()
 	var welcomed = ParcelFarm.welcome(rules, empty, T0)
-	_check(welcomed.bag == {"hoe_starter": 1, "seed_carrot": 3, "blueprint_cottage": 1} and welcomed.welcomed_at == T0, "first entry grants the gift")
+	# SEN-C-776 (R25): the gift brings one well's and one coop's Timber and Stone; the cottage's blueprint is kept from the start.
+	_check(welcomed.bag == {"hoe_starter": 1, "seed_carrot": 3, "wood": 10, "stone": 8} and welcomed.welcomed_at == T0, "first entry grants the gift")
 	_check(ParcelFarm.welcome(rules, welcomed, T0 + 5) == null, "second entry grants nothing")
 	_check(empty.bag.is_empty(), "welcome does not touch its input")
 	var no_tool := ParcelFarm.apply(rules, empty, [{"type": "till", "cell": "10,10"}], T0)
@@ -104,7 +105,7 @@ func _commands() -> void:
 		var step := ParcelFarm.apply(rules, state, [command], T0)
 		_check(step.ok, "one press completes " + command.type)
 		state = step.state
-	_check(state.bag.hoe_starter == 1 and state.bag.seed_carrot == 3, "clearing and tilling consume nothing")
+	_check(state.bag.hoe_starter == 1 and state.bag.seed_carrot == 3 and state.bag.wood == 10, "clearing and tilling consume nothing")
 	_check(not ParcelFarm.apply(rules, state, [{"type": "clear_obstacle", "cell": "9,10"}], T0).ok, "an obstacle clears once")
 	_check(ParcelFarm.apply(rules, state, [{"type": "till", "cell": "10,10"}], T0).code == "ALREADY_TILLED", "a tilled cell stays tilled")
 	_check(ParcelFarm.apply(rules, state, [{"type": "sow", "cell": "11,10", "crop": "crop_carrot"}], T0).code == "NOT_TILLED", "sow only on tilled soil")
@@ -129,11 +130,15 @@ func _commands() -> void:
 	var place := {"type": "place_house", "x": 30, "y": 8, "rotation": 1}
 	_check(ParcelFarm.apply(rules, state, [place], T0).ok, "the cottage blueprint places a house")
 	var placed: Dictionary = ParcelFarm.apply(rules, state, [place], T0).state
-	_check(placed.house == {"model": "cottage", "x": 30, "y": 8, "width": 3, "depth": 3, "rotation": 1, "built_at": T0} and not placed.bag.has("blueprint_cottage"), "placed at once, blueprint used")
+	_check(placed.house == {"model": "cottage", "x": 30, "y": 8, "width": 3, "depth": 3, "rotation": 1, "built_at": T0} and placed.bag == state.bag,
+		"placed at once, nothing taken (SEN-C-776: the cottage's blueprint kept, no materials)")
 	_check(ParcelFarm.apply(rules, placed, [place], T0).code == "HOUSE_PLACED", "one house only")
 	var over := ParcelFarm.apply(rules, state, [{"type": "place_house", "x": 9, "y": 9}], T0)
 	_check(over.code == "CELL_OCCUPIED" and over.detail.cells == ["10,10"], "no house over tilled soil or crops")
-	_check(ParcelFarm.apply(rules, empty, [place], T0).code == "NO_BLUEPRINT", "a house needs the blueprint")
+	var no_cottage := rules.duplicate(true)
+	no_cottage.economy.blueprints.erase("cottage")
+	_check(ParcelFarm.apply(rules, empty, [place], T0).ok and ParcelFarm.apply(no_cottage, empty, [place], T0).code == "NO_BLUEPRINT",
+		"the cottage's blueprint is there from the start; rules without it refuse the house")
 	_check(ParcelFarm.apply(rules, state, [{"type": "place_house", "x": 1022, "y": 0}], T0).code == "OUT_OF_BOUNDS", "the footprint stays on the grid")
 	_check(ParcelFarm.apply(rules, state, [{"type": "place_house", "x": 1.5, "y": 0}], T0).code == "SCHEMA", "whole coordinates only")
 	_check(ParcelFarm.parse_key("01,2") == null and ParcelFarm.parse_key("1, 2") == null and ParcelFarm.parse_key("3,4") == Vector2i(3, 4), "canonical cell keys only")
@@ -148,14 +153,15 @@ func _commands() -> void:
 ## lets the well be built 3 times and stands a plain 4×2 coop, at most 1, in for the shipped one.
 func _buildings() -> void:
 	var rules := ParcelFarm.rules()
-	_check(rules.buildings.cottage == {"model": "cottage", "blueprint": "blueprint_cottage", "width": 3, "depth": 3, "max": 1, "materials": {}},
+	_check(rules.buildings.cottage == {"model": "cottage", "blueprint": "blueprint_cottage", "width": 3, "depth": 3, "max": 1, "coins": 0, "materials": {}},
 		"buildings: one 3×3 cottage per parcel")
 	# C-192: the barn (C-181's rules) comes after the coop, C-182's sheep pen after it; their own checks are test_barn.gd's and
 	# test_sheep_pen.gd's.
 	_check(rules.buildings.keys() == ["cottage", "coop", "barn", "sheep_pen", "well"] and rules.buildings.coop.width == 7 and rules.buildings.coop.depth == 5 \
-		and rules.buildings.coop.max == 1 and rules.buildings.coop.blueprint == "blueprint_coop", "buildings: one 7×5 coop per parcel (C-154)")
-	_check(rules.buildings.well == {"model": "well", "blueprint": "blueprint_well", "width": 1, "depth": 1, "max": 1, "materials": {}},
-		"buildings: (C-151) one 1×1 well per parcel")
+		and rules.buildings.coop.max == ParcelFarm.MAX_BUILDINGS and rules.buildings.coop.blueprint == "blueprint_coop",
+		"buildings: the 7×5 coop (C-154), as many as the land holds (SEN-C-776 R24)")
+	_check(rules.buildings.well == {"model": "well", "blueprint": "blueprint_well", "width": 1, "depth": 1, "max": ParcelFarm.MAX_BUILDINGS, "coins": 0,
+		"materials": {"wood": 2, "stone": 4}}, "buildings: (C-151) the 1×1 well, 2 Timber and 4 Stone each, no limit (SEN-C-776)")
 	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(ParcelFarm.RULES_PATH))
 	raw.buildings["well"] = {"model": "well", "blueprint": "blueprint_well", "width": 1, "depth": 1, "max": 3}
 	raw.buildings["coop"] = {"model": "coop", "blueprint": "blueprint_coop", "width": 4, "depth": 2, "max": 1}
@@ -277,8 +283,8 @@ func _store() -> void:
 	store.now_ms = func() -> int: return clock[0]
 	var first := store.enter()
 	_check(first.ok and first.granted and first.farm.bag.seed_carrot == 3 and first.farm_version == 1, "first entry grants and saves")
-	_check(first.gift == {"hoe_starter": 1, "seed_carrot": 3, "blueprint_cottage": 1, "blueprint_well": 1, "pail": 1}
-		and first.farm.grants == {"watering": T0, "barn_corn": T0}, "first entry: the gift and (C-151) the well blueprint and the pail, in one save (C-231: the barn corn noted, none given)")
+	_check(first.gift == {"hoe_starter": 1, "seed_carrot": 3, "wood": 10, "stone": 8, "pail": 1}
+		and first.farm.grants == {"watering": T0, "barn_corn": T0}, "first entry: the gift and (C-151) the pail, in one save (C-231: the barn corn noted, none given)")
 	var version: int = first.farm_version
 	for command in [{"type": "till", "cell": "36,18"}, {"type": "sow", "cell": "36,18", "crop": "crop_carrot"},
 			{"type": "place_building", "building": "well", "x": 30, "y": 30, "rotation": 0}, {"type": "draw_water", "building": 1},
@@ -300,7 +306,8 @@ func _store() -> void:
 	var harvested := reopened.send(again.farm_version, [{"type": "harvest", "cell": "36,18"}])
 	_check(harvested.ok and harvested.farm.bag.crop_carrot == 1, "harvest after 60 s fills the bag")
 	_check(LocalStore.new("p-B", dir).enter().granted, "another parcel has its own save")
-	# C-151: a save from before watering (no grants) gets the well blueprint and the pail on its next entry, once.
+	# C-151: a save from before watering (no grants) gets the pail on its next entry, once (SEN-C-776: the well's blueprint is
+	# kept from the start, no longer an item).
 	var old := LocalStore.new("p-C", dir)
 	old.now_ms = func() -> int: return clock[0]
 	var welcomed: Dictionary = ParcelFarm.welcome(ParcelFarm.rules(), ParcelFarm.empty_state(), T0)
@@ -308,28 +315,29 @@ func _store() -> void:
 	welcomed.erase("pail_water")
 	old._save(welcomed, 3)
 	var topped := old.enter()
-	_check(topped.ok and not topped.granted and topped.gift == {"blueprint_well": 1, "pail": 1} and topped.farm_version == 4
-		and topped.farm.bag.blueprint_well == 1 and topped.farm.bag.pail == 1, "an old save gets the watering grant on entry")
+	_check(topped.ok and not topped.granted and topped.gift == {"pail": 1} and topped.farm_version == 4
+		and not topped.farm.bag.has("blueprint_well") and topped.farm.bag.pail == 1, "an old save gets the watering grant on entry")
 	var twice := old.enter()
 	_check(twice.gift.is_empty() and twice.farm_version == 4, "the watering grant only once")
 	for name in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(name))
 	DirAccess.remove_absolute(dir)
 
-## C-35 / C-61 / C-175: the guide's step follows the save alone: cottage, till, sow, the well and water, harvest, sell,
-## the coop blueprint, the coop, a hen fed, the egg sold, the farm upgraded, then nothing.
+## C-35 / C-61 / C-175: the guide's step follows the save alone. SEN-C-776 (final plan §9 R23–R26): cottage, the well (its
+## blueprint and Timber and Stone from the start), till, sow, water, harvest, sell, the coop, the upgrade to Lv2 (the coop's
+## hen moves in), a hen fed, the egg sold, then the request; no Scott's-blueprint step.
 func _guide() -> void:
 	var rules := ParcelFarm.rules()
 	_check(Guide.step({}, T0) == "", "guide: nothing before the save is read")
 	var state: Dictionary = ParcelFarm.grant(rules, ParcelFarm.welcome(rules, ParcelFarm.empty_state(), T0), T0).state
-	_check(Guide.step(state, T0) == "build", "guide: a blueprint and no house -> Build Cottage")
+	_check(Guide.step(state, T0) == "build", "guide: the cottage's blueprint and no house -> Build Cottage")
 	var bare: Dictionary = state.duplicate(true)
-	bare.bag.erase("blueprint_cottage")
-	_check(Guide.step(bare, T0) == "", "guide: no house and no blueprint -> nothing")
-	var steps := [[{"type": "place_house", "x": 4, "y": 4, "rotation": 0}, "till"],
+	bare.welcomed_at = null
+	_check(Guide.step(bare, T0) == "", "guide: never entered (V-2206) -> nothing, the map's line stands in")
+	var steps := [[{"type": "place_house", "x": 4, "y": 4, "rotation": 0}, "well"],
+		[{"type": "place_building", "building": "well", "x": 30, "y": 30, "rotation": 0}, "till"],
 		[{"type": "clear_obstacle", "cell": "9,10"}, "till"],
 		[{"type": "till", "cell": "10,10"}, "sow"],
-		[{"type": "sow", "cell": "10,10", "crop": "crop_carrot"}, "well"],
-		[{"type": "place_building", "building": "well", "x": 30, "y": 30, "rotation": 0}, "water"],
+		[{"type": "sow", "cell": "10,10", "crop": "crop_carrot"}, "water"],
 		[{"type": "draw_water", "building": 2}, "water_pail"],
 		[{"type": "water", "cell": "10,10"}, "gather"]]
 	for pair: Array in steps:
@@ -338,16 +346,13 @@ func _guide() -> void:
 		if not result.ok: return
 		state = result.state
 		_check(Guide.step(state, T0) == pair[1], "guide: after %s -> '%s' (got '%s')" % [pair[0].type, pair[1], Guide.step(state, T0)])
-	var no_well_blueprint: Dictionary = state.duplicate(true)
-	no_well_blueprint.buildings = no_well_blueprint.buildings.filter(func(b): return b.type != "well")
-	no_well_blueprint.crops["10,10"].watered_at = null
-	_check(Guide.step(no_well_blueprint, T0) == "gather", "guide: a dry carrot, no well and no blueprint -> nothing to water (C-287: gather)")
-	# A farm past the first ten minutes (sold, the coop blueprint claimed) still hears about a dry carrot.
-	var veteran: Dictionary = no_well_blueprint.duplicate(true)
+	var no_well: Dictionary = state.duplicate(true)
+	no_well.buildings = no_well.buildings.filter(func(b): return b.type != "well")
+	no_well.crops["10,10"].watered_at = null
+	_check(Guide.step(no_well, T0) == "well", "guide: a dry carrot and no well -> Build Well (its blueprint kept, SEN-C-776)")
+	# A farm past the first ten minutes (sold) still hears about a dry carrot.
+	var veteran: Dictionary = no_well.duplicate(true)
 	veteran.sales = 3
-	veteran.blueprints_claimed = {"coop": T0}
-	_check(Guide.step(veteran, T0) == "", "guide: a veteran farm without well or blueprint stays quiet")
-	veteran.bag.blueprint_well = 1
 	_check(Guide.step(veteran, T0) == "well", "guide: a veteran farm with a dry carrot -> Build Well")
 	veteran.buildings = state.buildings.duplicate(true)
 	veteran.pail_water = 0
@@ -356,7 +361,7 @@ func _guide() -> void:
 	_check(Guide.step(veteran, T0) == "water_pail", "guide: the same with water in the pail -> just Water")
 	veteran.crops["10,10"].watered_at = T0
 	veteran.crops["10,10"].ripe_at = T0 + 60000
-	_check(Guide.step(veteran, T0) == "", "guide: watered, the veteran farm is quiet again")
+	_check(Guide.step(veteran, T0) == "coop", "guide: watered, the veteran farm is back on its coop")
 	var mixed: Dictionary = state.duplicate(true)
 	mixed.crops["11,10"] = {"crop": "crop_carrot", "planted_at": T0, "ripe_at": ParcelFarm.NEVER, "watered_at": null}
 	_check(Guide.step(mixed, T0 + 60000) == "harvest", "guide: a ripe carrot beside a dry one -> Harvest first")
@@ -404,33 +409,37 @@ func _guide() -> void:
 	_check(dry_full.pail_water == 2 and Guide.step(dry_full, T0) == "water_pail", "guide: water left in the pail -> just Water")
 	dry_full.pail_water = 0
 	_check(Guide.step(dry_full, T0) == "water", "guide: an empty pail -> Fill at the well, then Water")
-	# C-175 (0.4.5): past the first sale, Scott's coop blueprint, the coop, a carrot for a hen (sown first when the bag
-	# has none), the egg picked up and sold, Timber and Stone gathered and the farm upgraded at Scott's; then nothing.
-	# SEN-C-754 (R6): the coop's blueprint waits for farm Lv2, so past the first sale the guide asks for Lv2's crops and the
-	# upgrade first (stage `blueprint`), then the coop; past the egg it is on to the first request.
+	# SEN-C-776: past the first sale, the coop (its blueprint and Timber and Stone from the start), Lv2's crops and coins and the
+	# upgrade (`upgrade_hens` while the coop stands empty), the hen fed (a carrot sown first when the bag has none), the egg
+	# picked up and sold, then the first request.
 	state = harvested.state
 	var now := T0 + 60000
 	var lay: int = rules.buildings.coop.livestock.produce_seconds * 1000
 	var sold := ParcelFarm.apply(rules, state, [{"type": "sell", "item": "crop_carrot", "count": 1}], now, "p-3139010")
-	_check(sold.ok and Guide.step(sold.state, now) == "grow_upgrade" and Guide.stage(sold.state, now) == "blueprint",
-		"guide: sold, the coop waits for Lv2 -> grow Lv2's crops (got '%s' / '%s')" % [Guide.step(sold.state, now), Guide.stage(sold.state, now)])
+	_check(sold.ok and Guide.step(sold.state, now) == "coop" and Guide.stage(sold.state, now) == "coop",
+		"guide: sold -> the coop (got '%s' / '%s')" % [Guide.step(sold.state, now), Guide.stage(sold.state, now)])
 	if not sold.ok: return
-	state = sold.state
+	var cooped := ParcelFarm.apply(rules, sold.state, [{"type": "place_building", "building": "coop", "x": 40, "y": 40, "rotation": 0}], now, "p-3139010")
+	_check(cooped.ok and cooped.state.buildings.back().animals == [] and Guide.step(cooped.state, now) == "grow_upgrade"
+		and Guide.stage(cooped.state, now) == "upgrade", "guide: the coop at Lv1 (empty, R25) -> grow Lv2's crops (got '%s' / '%s')"
+		% [Guide.step(cooped.state, now), Guide.stage(cooped.state, now)])
+	if not cooped.ok: return
+	state = cooped.state
 	state.bag.merge({"crop_carrot": 5, "crop_wheat": 5}, true)
 	_check(Guide.step(state, now) == "earn_coins", "guide: Lv2's crops in, coins short and nothing spare to sell -> grow carrots to sell")
 	state.bag.crop_carrot = 6
 	_check(Guide.step(state, now) == "sell_for_coins", "guide: a carrot more than the upgrade takes -> sell it")
 	state.bag.crop_carrot = 5
 	state.coins = 100
-	_check(Guide.step(state, now) == "upgrade" and Guide.map_step(state, now) == "upgrade", "guide: Lv2's crops and coins -> Scott's upgrade")
-	var chain := [[{"type": "upgrade_farm"}, "blueprint", "blueprint", now],
-		[{"type": "claim_blueprint", "blueprint": "coop"}, "coop", "coop", now],
-		[{"type": "place_building", "building": "coop", "x": 40, "y": 40, "rotation": 0}, "sow", "feed", now],
+	_check(Guide.step(state, now) == "upgrade_hens" and Guide.map_step(state, now) == "upgrade_hens"
+		and Guide.text("upgrade_hens") == "Upgrade your farm at Washington Square. Your hen moves in at Lv2.",
+		"guide: Lv2's crops and coins, the coop empty -> Scott's upgrade, the hen moving in")
+	var chain := [[{"type": "upgrade_farm"}, "sow", "feed", now],
 		[{"type": "sow", "cell": "10,10", "crop": "crop_carrot"}, "water_pail", "feed", now],
 		[{"type": "water", "cell": "10,10"}, "", "feed", now],
 		[{"type": "harvest", "cell": "10,10"}, "feed", "feed", now + 60000],
-		[{"type": "feed", "building": 3}, "request", "request", now + 60000],
-		[{"type": "pick_up", "drop": 1}, "request", "request", now + 60000 + lay],
+		[{"type": "feed", "building": 3}, "egg", "sell_egg", now + 60000],
+		[{"type": "pick_up", "drop": 1}, "sell_egg", "sell_egg", now + 60000 + lay],
 		[{"type": "sell", "item": "egg", "count": 1}, "request", "request", now + 60000 + lay]]
 	for c: Array in chain:
 		var result := ParcelFarm.apply(rules, state, [c[0]], c[3], "p-3139010")
@@ -442,8 +451,7 @@ func _guide() -> void:
 	now += 60000 + lay
 	var before_coop: Dictionary = harvested.state.duplicate(true)
 	before_coop.sales = 1
-	before_coop.blueprints_claimed = {"coop": now}
-	before_coop.bag.blueprint_coop = 1
+	before_coop.level = 2   # SEN-C-776 (R25): the coop gets its hen from Lv2
 	var placed := ParcelFarm.apply(rules, before_coop, [{"type": "place_building", "building": "coop", "x": 40, "y": 40, "rotation": 0}], now)
 	_check(placed.ok, "guide: the coop goes down beside a carrot in the bag")
 	if not placed.ok: return
@@ -480,42 +488,37 @@ func _guide() -> void:
 	_check(Guide.step(materials, now) == "earn_coins", "guide: coins short and nothing to sell -> grow carrots")
 	_check(Guide.TIPS.earn_coins == "Need more coins to upgrade. Grow carrots to sell.", "guide: the card's earn-coins line (C-175#79): " + Guide.TIPS.earn_coins)
 	materials.coins = int(price.coins)
-	_check(Guide.step(materials, now) == "upgrade", "guide: Lv2's crops and coins -> Scott's upgrade")
+	_check(Guide.step(materials, now) == "upgrade", "guide: Lv2's crops and coins, hens in the coop -> Scott's upgrade")
 	var upgraded := ParcelFarm.apply(rules, materials, [{"type": "upgrade_farm"}], now)
 	_check(upgraded.ok and Guide.step(upgraded.state, now) == "request" and Guide.stage(upgraded.state, now) == "request",
 		"guide: upgraded -> on to 0.4.6's first request (C-190)")
 	var again: Dictionary = upgraded.state.duplicate(true)
 	again.drops = [{"id": 9, "item": "egg", "amount": 1, "building": 3, "animal": 0, "spot": 0, "ready_at": now}]
 	again.drop_seq = 9
-	_check(Guide.stage(again, now) == "request", "guide: eggs on an upgraded farm do not bring the egg step back")
+	again.requests_done = 1
+	_check(Guide.stage(again, now) == "barn" or Guide.stage(again, now) == "request",
+		"guide: eggs after the first request do not bring the egg step back (Lv3 asks for eggs): %s" % Guide.stage(again, now))
 	_guide_046(upgraded.state, now)
 	var early: Dictionary = materials.duplicate(true)
 	early.buildings = early.buildings.filter(func(b): return b.type != "coop")
-	early.bag.blueprint_coop = 1
-	_check(Guide.step(early, now) == "coop", "guide: materials for the upgrade but no coop yet -> the coop first")
-	early.bag.erase("blueprint_coop")
-	_check(Guide.step(early, now) == "" and Guide.stage(early, now) == "coop", "guide: no coop and no blueprint for it -> nothing to teach")
-	var unclaimed: Dictionary = harvested.state.duplicate(true)
-	unclaimed.sales = 1
-	unclaimed.level = 2   # SEN-C-754: the coop's blueprint from Lv2
-	unclaimed.bag.erase("crop_carrot")
-	_check(Guide.step(unclaimed, now) == "blueprint", "guide: sold, the blueprint not taken -> Scott")
-	for key: String in ["build", "till", "sow", "well", "water", "water_pail", "harvest", "sell", "blueprint", "coop", "feed",
-			"buy_seeds", "egg", "sell_egg", "gather_upgrade", "upgrade", "sell_for_coins", "earn_coins", "request", "barn_coins",
-			"barn_blueprint", "gather_barn", "barn", "feed_cows", "pen_requests", "pen_coins", "pen_blueprint", "gather_pen",
+	_check(Guide.step(early, now) == "coop", "guide: materials for the upgrade but no coop yet -> the coop first (its blueprint kept)")
+	for key: String in ["build", "till", "sow", "well", "water", "water_pail", "harvest", "sell", "coop", "feed",
+			"buy_seeds", "egg", "sell_egg", "gather_upgrade", "upgrade", "upgrade_hens", "sell_for_coins", "earn_coins", "request", "barn_coins",
+			"barn_blueprint", "gather_barn", "barn", "feed_cows", "pen_coins", "pen_blueprint", "gather_pen",
 			"sheep_pen", "gather_herbs", "feed_sheep"]:
 		_check(not Guide.text(key).is_empty(), "guide: copy for " + key)
-	for key: String in ["sell", "blueprint", "buy_seeds", "sell_egg", "gather_upgrade", "upgrade", "sell_for_coins", "earn_coins",
-			"request", "barn_coins", "barn_blueprint", "gather_barn", "pen_requests", "pen_coins", "pen_blueprint", "gather_pen"]:
+	for key: String in ["sell", "buy_seeds", "sell_egg", "gather_upgrade", "upgrade", "upgrade_hens", "sell_for_coins", "earn_coins",
+			"request", "barn_coins", "barn_blueprint", "gather_barn", "pen_coins", "pen_blueprint", "gather_pen"]:
 		_check(not Guide.map_text(key).is_empty(), "guide: the map's line for " + key)
 	for key: String in ["build", "till", "sow", "well", "water", "water_pail", "harvest", "coop", "feed", "egg", "barn", "feed_cows",
-			"sheep_pen", "gather_herbs", "feed_sheep", ""]:
-		_check(Guide.map_text(key).is_empty(), "guide: no map line for '%s' (taught on the parcel)" % key)
+			"sheep_pen", "gather_herbs", "feed_sheep", "blueprint", "pen_requests", ""]:
+		_check(Guide.map_text(key).is_empty(), "guide: no map line for '%s' (taught on the parcel, or gone)" % key)
 
-## C-190 (0.4.6 run-through): past the Lv2 upgrade the guide asks for a first request at the Request Board, the barn
-## (Scott's 600-coin blueprint, its Timber and Stone, Build Barn), its cows fed while the sheep pen waits on 15 requests,
-## Lv3 and 1,200 coins, the pen built and its sheep fed with Wild Herb; then nothing, and once this device saw that,
-## selling the wool does not bring feeding back. The cows' feed and amount come from the rules (C-231: 5 corn).
+## C-190 (0.4.6 run-through): past the Lv2 upgrade the guide asks for a first request at the Request Board, the barn, its
+## cows fed while the sheep pen waits, the pen built and its sheep fed with Wild Herb; then nothing, and once this device saw
+## that, selling the wool does not bring feeding back. The cows' feed and amount come from the rules (C-231: 5 corn).
+## SEN-C-776: the barn's blueprint free at Scott's from Lv3, then its Timber and Stone, then its 600 coins; the pen's from
+## Lv5, then 15 Timber, 15 Stone and 1,200 coins; the levels between are the upgrade's steps.
 func _guide_046(lv2: Dictionary, now: int) -> void:
 	var rules := ParcelFarm.rules()
 	var cow_feed := str(rules.buildings.barn.livestock.feed)
@@ -523,21 +526,24 @@ func _guide_046(lv2: Dictionary, now: int) -> void:
 	var state: Dictionary = lv2.duplicate(true)
 	state.requests_done = 1
 	state.coins = 599
-	_check(Guide.stage(state, now) == "barn" and Guide.step(state, now) == "barn_coins", "guide 0.4.6: a request delivered, 599 coins -> save up for the barn")
-	state.coins = 600
-	_check(Guide.step(state, now) == "barn_blueprint", "guide 0.4.6: 600 coins at Lv2 -> Scott's Barn Blueprint")
+	state.land_steps = 7   # the barn and the pen beside the coop: the whole median parcel's land
+	_check(Guide.stage(state, now) == "barn" and Guide.step(state, now) == "", "guide 0.4.6: a request delivered at Lv2 -> Lv3's goods (eggs, fish), nothing said")
+	state.level = 3
+	_check(Guide.step(state, now) == "barn_blueprint", "guide 0.4.6: Lv3 -> Scott's Barn Blueprint")
 	var lv1: Dictionary = state.duplicate(true)
 	lv1.level = 1
 	lv1.requests_done = 0
 	_check(Guide.stage(lv1, now) == "upgrade", "guide 0.4.6: Lv1 still upgrades first")
 	var bought := ParcelFarm.apply(rules, state, [{"type": "claim_blueprint", "blueprint": "barn"}], now)
-	_check(bought.ok and bought.state.coins == 0, "guide 0.4.6: Scott sells the barn's blueprint (%s)" % bought.get("code", ""))
+	_check(bought.ok and bought.state.coins == 599, "guide 0.4.6: Scott gives the barn's blueprint, free (%s)" % bought.get("code", ""))
 	if not bought.ok: return
 	state = bought.state
 	_check(Guide.stage(state, now) == "barn" and Guide.step(state, now) == "gather_barn", "guide 0.4.6: blueprint, no Timber and Stone -> gather them")
 	state.bag.wood = 20
 	state.bag.stone = 10
-	_check(Guide.step(state, now) == "barn", "guide 0.4.6: blueprint and materials -> Build Barn")
+	_check(Guide.step(state, now) == "barn_coins", "guide 0.4.6: blueprint and materials, 599 coins -> save up for the barn")
+	state.coins = 600
+	_check(Guide.step(state, now) == "barn", "guide 0.4.6: blueprint, materials and 600 coins -> Build Barn")
 	state.bag[cow_feed] = cow_amount
 	var built := ParcelFarm.apply(rules, state, [{"type": "place_building", "building": "barn", "x": 20, "y": 20, "rotation": 0}], now)
 	_check(built.ok, "guide 0.4.6: the barn goes down (%s)" % built.get("code", ""))
@@ -550,27 +556,25 @@ func _guide_046(lv2: Dictionary, now: int) -> void:
 	if not fed.ok: return
 	state = fed.state
 	state.bag[cow_feed] = cow_amount
-	_check(Guide.step(state, now) == "pen_requests", "guide 0.4.6: a cow giving milk, 1 request of 15 -> more requests")
-	_check(Guide.TIPS.feed_cows.contains("Feed") and Guide.TIPS.pen_requests.contains("Request Board"), "guide 0.4.6: the lines name the key and the board")
+	# SEN-C-776: the pen's blueprint waits for Lv5; Lv4 asks for 6 corn first (a cow's 5 are not enough).
+	_check(Guide.step(state, now) == "grow_upgrade", "guide 0.4.6: a cow giving milk at Lv3 -> Lv4's crops")
+	_check(Guide.TIPS.feed_cows.contains("Feed"), "guide 0.4.6: the line names the key")
 	state.drops = []
 	state.bag[cow_feed] = cow_amount - 1
-	_check(Guide.step(state, now) == "pen_requests", "guide 0.4.6: short of a feed -> the pen's next need")
-	state.requests_done = 15
-	# SEN-C-754: Lv3 asks for eggs and fish (no Timber or Stone): the later batches' guide's, nothing said here.
-	_check(Guide.step(state, now) == "", "guide 0.4.6: 15 requests at Lv2 -> Lv3's goods, nothing said")
-	state.level = 3
-	state.coins = 1199
-	_check(Guide.step(state, now) == "pen_coins", "guide 0.4.6: Lv3, 1,199 coins -> save up for the pen")
-	state.coins = 1200
-	_check(Guide.step(state, now) == "pen_blueprint", "guide 0.4.6: 1,200 coins -> Scott's Sheep Pen Blueprint")
+	_check(Guide.step(state, now) == "grow_upgrade", "guide 0.4.6: short of a feed -> the pen's next need (the upgrade)")
+	state.level = 5
+	_check(Guide.step(state, now) == "pen_blueprint", "guide 0.4.6: Lv5 -> Scott's Sheep Pen Blueprint")
 	var pen_bought := ParcelFarm.apply(rules, state, [{"type": "claim_blueprint", "blueprint": "sheep_pen"}], now)
-	_check(pen_bought.ok, "guide 0.4.6: Scott sells the pen's blueprint (%s)" % pen_bought.get("code", ""))
+	_check(pen_bought.ok, "guide 0.4.6: Scott gives the pen's blueprint (%s)" % pen_bought.get("code", ""))
 	if not pen_bought.ok: return
 	state = pen_bought.state
 	_check(Guide.step(state, now) == "gather_pen", "guide 0.4.6: the pen's blueprint, short of materials -> gather them")
 	state.bag.wood = 15
 	state.bag.stone = 15
-	_check(Guide.stage(state, now) == "sheep_pen" and Guide.step(state, now) == "sheep_pen", "guide 0.4.6: blueprint and materials -> Build Sheep Pen")
+	state.coins = 1199
+	_check(Guide.step(state, now) == "pen_coins", "guide 0.4.6: materials, 1,199 coins -> save up for the pen")
+	state.coins = 1200
+	_check(Guide.stage(state, now) == "sheep_pen" and Guide.step(state, now) == "sheep_pen", "guide 0.4.6: blueprint, materials and coins -> Build Sheep Pen")
 	state.drops = []
 	state.bag[cow_feed] = cow_amount * 2
 	_check(Guide.step(state, now) == "sheep_pen", "guide 0.4.6: the pen ready to build comes before idle cows (C-190 run-through)")
@@ -601,9 +605,9 @@ func _guide_046(lv2: Dictionary, now: int) -> void:
 	_check(Guide.step(state, now, true) == "harvest", "guide 0.4.6: a ripe carrot still asks for Harvest past the rows")
 	# The three lines PM changed from the draft on C-190#29 (C-45).
 	_check(Guide.TIPS.request == "Tap Washington Square on the map and deliver a request at the Request Board."
-		and Guide.TIPS.barn_coins == "Save up coins for the Barn Blueprint. Deliver requests and sell at Washington Square."
-		and Guide.TIPS.pen_coins == "Save up coins for the Sheep Pen Blueprint. Deliver requests and sell at Washington Square.",
-		"guide 0.4.6: the card's lines as finalised (C-190#29)")
+		and Guide.TIPS.barn_coins == "Save up coins for the Barn. Deliver requests and sell at Washington Square."
+		and Guide.TIPS.pen_coins == "Save up coins for the Sheep Pen. Deliver requests and sell at Washington Square.",
+		"guide 0.4.6: the card's lines (C-190#29; SEN-C-776: the coins go into the building now, drafts for PM)")
 	# Rules without the 0.4.6 content skip it.
 	var bare := rules.duplicate(true)
 	bare.requests = {}
@@ -1141,7 +1145,7 @@ func _clear_drops() -> void:
 		"clear drops: a role that is no id is malformed")
 	var out := ParcelFarm.apply(rules, state, [{"type": "clear_obstacle", "cell": "1,1", "role": "tree"}], T0)
 	var trip := ParcelFarm.normalize(JSON.parse_string(JSON.stringify(out.state)))
-	_check(out.ok and trip.cleared_drops == {"tree": 1} and trip.bag.wood == 2, "clear drops: a JSON round trip keeps the count")
+	_check(out.ok and trip.cleared_drops == {"tree": 1} and trip.bag.wood == 12, "clear drops: a JSON round trip keeps the count (2 Timber on the gift's 10)")
 	_check(not ParcelFarm.normalize(JSON.parse_string(JSON.stringify(state))).has("cleared_drops"), "clear drops: an old save has none")
 	var bad := JSON.parse_string(FileAccess.get_file_as_string(ParcelFarm.RULES_PATH)) as Dictionary
 	bad.economy.clear_drops.tree.amount = 0
@@ -1223,7 +1227,7 @@ func _energy_space() -> void:
 func _watering() -> void:
 	var rules := ParcelFarm.rules()
 	_check(rules.watering == {"well": "well", "pail": "pail", "pail_uses": 3}, "watering: the well fills a pail of 3")
-	_check(rules.grants == {"watering": {"blueprint_well": 1, "pail": 1}}, "watering: every farm gets a well blueprint and a pail")
+	_check(rules.grants == {"watering": {"pail": 1}}, "watering: every farm gets a pail (SEN-C-776: the well's blueprint is kept from the start)")
 	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(ParcelFarm.RULES_PATH))
 	for broken: Array in [["watering", null], ["watering", {"well": "castle", "pail": "pail", "pail_uses": 3}],
 			["watering", {"well": "well", "pail": "pail", "pail_uses": 0}], ["grants", null], ["grants", {"watering": {}}],
@@ -1237,12 +1241,12 @@ func _watering() -> void:
 	# The grant: once, on a new farm with the first-entry gift, or on an old farm's next entry.
 	var welcomed: Dictionary = ParcelFarm.welcome(rules, ParcelFarm.empty_state(), T0)
 	var first = ParcelFarm.grant(rules, welcomed, T0)
-	_check(first != null and first.gift == {"blueprint_well": 1, "pail": 1} and first.state.grants == {"watering": T0, "barn_corn": T0}
-		and welcomed.bag == {"hoe_starter": 1, "seed_carrot": 3, "blueprint_cottage": 1}, "grant: given once, the input untouched")
+	_check(first != null and first.gift == {"pail": 1} and first.state.grants == {"watering": T0, "barn_corn": T0}
+		and welcomed.bag == {"hoe_starter": 1, "seed_carrot": 3, "wood": 10, "stone": 8}, "grant: given once, the input untouched")
 	_check(ParcelFarm.grant(rules, first.state, T0 + 5) == null, "grant: never twice")
 	var old := ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {"hoe_starter": 1}, "welcomed_at": T0})
 	_check(old.grants == {} and old.pail_water == 0, "an old save reads with no grant and an empty pail")
-	_check(ParcelFarm.grant(rules, old, T0).state.bag == {"hoe_starter": 1, "blueprint_well": 1, "pail": 1}, "grant: an old save gets it")
+	_check(ParcelFarm.grant(rules, old, T0).state.bag == {"hoe_starter": 1, "pail": 1}, "grant: an old save gets it")
 	# Commands' shapes, as the server's parse.
 	var s: Dictionary = first.state
 	for bad_building in [0, -1, 1.5, "1", null]:
@@ -1301,8 +1305,7 @@ func _levels() -> void:
 	# SEN-C-754 (C-748 §4, farm-levels-v9): Lv2–15, goods of other skills (any fish `@fish`), Timber and Stone from Lv4, skills.
 	var levels: Array = _ints(rules.farm_levels)
 	_check(levels.size() == 14 and levels[0] == {"level": 2, "coins": 100, "items": {"crop_carrot": 5, "crop_wheat": 5}}
-		and levels[1] == {"level": 3, "coins": 310, "items": {"egg": 6, "@fish": 3}, "skills": {"farming": 2, "ranching": 2},
-			"buildings": {"well": 2}, "gift": {"blueprint_well": 1}}
+		and levels[1] == {"level": 3, "coins": 310, "items": {"egg": 6, "@fish": 3}, "skills": {"farming": 2, "ranching": 2}}
 		and levels[2] == {"level": 4, "coins": 350, "items": {"crop_corn": 6, "egg": 10, "wood": 15, "stone": 11}, "skills": {"ranching": 3}}
 		and levels[13] == {"level": 15, "coins": 27000, "items": {"alpaca_wool": 6, "@fish": 15, "juice": 6, "wood": 92, "stone": 77}, "skills": {"fishing": 10}},
 		"levels: Lv2–15 as shipped")
@@ -1311,7 +1314,8 @@ func _levels() -> void:
 		s.level = level
 		return s
 	_check([1, 2, 3, 4, 5, 15].map(func(l): return ParcelFarm.max_energy(rules, at.call(l))) == [200, 215, 230, 245, 260, 410], "levels: Max Energy +15 a level")
-	_check([1, 2, 3, 4, 5, 6, 7].map(func(l): return ParcelFarm.building_max(rules, "well", l)) == [1, 1, 2, 2, 3, 3, 3], "levels: wells 1 / 2 / 3 at Lv1 / 3 / 5")
+	# SEN-C-776 (R23, R24): wells are no level reward; as many as the land holds at every level.
+	_check([1, 3, 5, 15].all(func(l): return ParcelFarm.building_max(rules, "well", l) == ParcelFarm.MAX_BUILDINGS), "levels: wells unlimited at every level")
 	_check(ParcelFarm.next_level(rules, 15).is_empty() and int(ParcelFarm.next_level(rules, 5).coins) == 1100
 		and int(ParcelFarm.next_level(rules, 1).coins) == 100, "levels: Lv15 is the top")
 	_check(ParcelFarm.empty_state().level == 1, "levels: a new farm is Lv1")
@@ -1407,8 +1411,9 @@ func _upgrade_sheet() -> void:
 	_check(m.reason == "Upgrade", "sheet: short of carrots, a grey Upgrade, no gap on the key: " + str(m.reason))
 	var rows := func(changes: Array) -> Array: return changes.map(func(c): return {"icon": c.icon, "text": c.text, "note": c.note})
 	_check(rows.call(m.changes) == [{"icon": "energy", "text": "Max Energy 215", "note": "now 200"},
+		{"icon": "field", "text": "Land +30", "note": "at Scott's"},
 		{"icon": "skill:ranching", "text": "Ranching", "note": "Opens"}, {"icon": "skill:fishing", "text": "Fishing", "note": "Opens"}],
-		"sheet: Lv2 adds 15 Max Energy and opens Ranching and Fishing: " + str(rows.call(m.changes)))
+		"sheet: Lv2 adds 15 Max Energy, opens a land step (SEN-C-776), Ranching and Fishing: " + str(rows.call(m.changes)))
 	_check(m.changes[0].get("from") == 200 and m.changes[0].get("to") == 215, "sheet: the level card's `200 → 215` numbers (C-186)")
 	farm.bag.crop_carrot = 5
 	_check(Upgrade.model(rules, farm).reason == "Upgrade", "sheet: short of coins, still a grey Upgrade")
@@ -1425,8 +1430,8 @@ func _upgrade_sheet() -> void:
 		{"id": "coins", "name": "Coins", "have": 310, "need": 310}], "sheet: Lv3's goods, skills and coins: " + str(three.tiles))
 	_check(three.reason == "Upgrade", "sheet: a fish and a Ranching level short, a grey Upgrade")
 	_check(rows.call(three.changes) == [{"icon": "energy", "text": "Max Energy 230", "note": "now 215"},
-		{"icon": "water", "text": "Wells 2", "note": "now 1"}, {"icon": "skill:cooking", "text": "Cooking", "note": "Opens"}],
-		"sheet: Lv3 adds a well and opens Cooking: " + str(rows.call(three.changes)))
+		{"icon": "field", "text": "Land +40", "note": "at Scott's"}, {"icon": "skill:cooking", "text": "Cooking", "note": "Opens"}],
+		"sheet: Lv3 opens a land step and Cooking, no Wells row (SEN-C-776): " + str(rows.call(three.changes)))
 	farm.bag.fish_mullet = 1
 	farm.skills.xp.ranching = 40.0
 	_check(Upgrade.model(rules, farm).reason == "", "sheet: three fish and Ranching 2, the key can go")

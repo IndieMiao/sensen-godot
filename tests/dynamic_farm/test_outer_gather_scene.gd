@@ -321,7 +321,8 @@ func _first_visit() -> Dictionary:
 	_check(stumps.size() == 2, "one stump batch, one scree batch")
 	await _refused(farming, chosen)
 	_check(_walk_snapshot(walk) == before, "gathering leaves the walk and collision as they were")
-	_check(farming.farm.bag.get("wood") == 2 and farming.farm.bag.get("wild_herb") == 1 and farming.farm.bag.get("stone") == 1,
+	# SEN-C-776 (R25): on top of the welcome gift's 10 Timber and 8 Stone.
+	_check(farming.farm.bag.get("wood") == 12 and farming.farm.bag.get("wild_herb") == 1 and farming.farm.bag.get("stone") == 9,
 		"2 Timber, 1 Wild Herb, 1 Stone")
 	picked["walk"] = before
 	picked["ids"] = objects.map(func(o): return o.id)
@@ -416,7 +417,7 @@ func _grown_back(picked: Dictionary) -> void:
 	farming.picked_object = index
 	_check(await _key(farming) == ["Chop", "3 Energy", UiSceneAction.State.DEFAULT], "the tree can be chopped again")
 	await _press(farming, true)
-	_check(farming.farm.bag.get("wood") == 4, "held down, three chops fell it again: 2 more Timber after 24 h")
+	_check(farming.farm.bag.get("wood") == 14, "held down, three chops fell it again: 2 more Timber after 24 h (on the gift's 10)")
 	scene.queue_free()
 	await process_frame
 

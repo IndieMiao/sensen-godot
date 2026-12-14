@@ -9,7 +9,8 @@
   "welcome_gift": {
     "hoe_starter": 1,
     "seed_carrot": 3,
-    "blueprint_cottage": 1
+    "wood": 10,
+    "stone": 8
   },
   "till_tool": "hoe_starter",
   "buildings": {
@@ -25,8 +26,7 @@
       "blueprint": "blueprint_coop",
       "width": 7,
       "depth": 5,
-      "max": 1,
-      "materials": {},
+      "materials": { "wood": 8, "stone": 4 },
       "livestock": {
         "animals": ["hen_white"],
         "buy": {
@@ -54,7 +54,7 @@
       "width": 11,
       "depth": 6,
       "cutouts": [[0, 0, 2, 2]],
-      "max": 1,
+      "coins": 600,
       "materials": {
         "wood": 20,
         "stone": 10
@@ -83,7 +83,7 @@
       "blueprint": "blueprint_sheep_pen",
       "width": 6,
       "depth": 6,
-      "max": 1,
+      "coins": 1200,
       "materials": {
         "wood": 15,
         "stone": 15
@@ -116,7 +116,7 @@
       "blueprint": "blueprint_well",
       "width": 1,
       "depth": 1,
-      "max": 1
+      "materials": { "wood": 2, "stone": 4 }
     }
   },
   "crops": {
@@ -163,7 +163,6 @@
   },
   "grants": {
     "watering": {
-      "blueprint_well": 1,
       "pail": 1
     }
   },
@@ -369,9 +368,7 @@
       "level": 3,
       "coins": 310,
       "items": { "egg": 6, "@fish": 3 },
-      "skills": { "farming": 2, "ranching": 2 },
-      "buildings": { "well": 2 },
-      "gift": { "blueprint_well": 1 }
+      "skills": { "farming": 2, "ranching": 2 }
     },
     {
       "level": 4,
@@ -383,9 +380,7 @@
       "level": 5,
       "coins": 380,
       "items": { "milk": 4, "beet_sugar": 6, "wood": 22, "stone": 17 },
-      "skills": { "cooking": 2, "farming": 4 },
-      "buildings": { "well": 3 },
-      "gift": { "blueprint_well": 1 }
+      "skills": { "cooking": 2, "farming": 4 }
     },
     {
       "level": 6,
@@ -536,28 +531,31 @@
       "stone": { "item": "stone", "amount": 1, "energy": 2, "max_objects": 266 }
     },
     "blueprints": {
-      "coop": {
-        "item": "blueprint_coop",
-        "amount": 1,
-        "min_sales": 1,
-        "min_level": 2
-      },
-      "barn": {
-        "item": "blueprint_barn",
-        "amount": 1,
-        "min_sales": 0,
-        "min_level": 2,
-        "coins": 600
-      },
-      "sheep_pen": {
-        "item": "blueprint_sheep_pen",
-        "amount": 1,
-        "min_sales": 0,
-        "min_requests": 15,
-        "min_level": 3,
-        "coins": 1200
-      }
-    }
+      "cottage": { "start": true },
+      "well": { "start": true },
+      "coop": { "start": true },
+      "barn": { "min_level": 3 },
+      "sheep_pen": { "min_level": 5 }
+    },
+    "repeat": { "mult": 1.25, "exempt": ["cottage", "well"] },
+    "demolish": { "refund": 0.2 }
+  },
+  "land": {
+    "start": 120,
+    "core_ratio": 0.42,
+    "round_to": 10,
+    "min": 240,
+    "max": 600,
+    "default_core": 717,
+    "steps": [
+      { "level": 2, "cells": 30, "coins": 100, "items": { "wood": 6, "stone": 4 } },
+      { "level": 3, "cells": 40, "coins": 300, "items": { "wood": 10, "stone": 6 } },
+      { "level": 4, "cells": 15, "coins": 450, "items": { "wood": 12, "stone": 8 } },
+      { "level": 5, "cells": 40, "coins": 800, "items": { "wood": 16, "stone": 12 } },
+      { "level": 6, "cells": 15, "coins": 1100, "items": { "wood": 18, "stone": 14 } },
+      { "level": 7, "cells": 20, "coins": 1500, "items": { "wood": 20, "stone": 16 } },
+      { "level": 8, "cells": 20, "coins": 2200, "items": { "wood": 24, "stone": 20 } }
+    ]
   },
   "seed_aid": { "item": "seed_carrot", "amount": 3 },
   "coffee": { "item": "drink_coffee", "cooldown_seconds": 14400, "max_held": 1, "energy": 60 },

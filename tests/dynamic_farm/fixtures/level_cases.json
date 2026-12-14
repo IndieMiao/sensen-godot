@@ -14,7 +14,6 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
      "crop_carrot": 5,
      "crop_wheat": 5
     },
@@ -68,8 +67,7 @@
     "coins": 0,
     "bag": {
      "hoe_starter": 1,
-     "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "seed_carrot": 3
     },
     "buildings": [],
     "energy": {
@@ -80,7 +78,7 @@
    }
   },
   {
-   "name": "Lv2 -> Lv3: 6 eggs, 3 of any fish, Farming 2 and Ranching 2, 310 coins; a well blueprint given; leftovers stay",
+   "name": "Lv2 -> Lv3: 6 eggs, 3 of any fish, Farming 2 and Ranching 2, 310 coins; no well blueprint any more (SEN-C-776); leftovers stay",
    "farm": {
     "v": 1,
     "buildings": [],
@@ -91,7 +89,6 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
      "egg": 8,
      "fish_crucian": 3
     },
@@ -153,9 +150,7 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
-     "egg": 2,
-     "blueprint_well": 1
+     "egg": 2
     },
     "buildings": [],
     "energy": {
@@ -177,7 +172,6 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
      "egg": 6,
      "fish_perch": 2,
      "fish_crucian": 1,
@@ -241,9 +235,7 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
-     "fish_perch": 1,
-     "blueprint_well": 1
+     "fish_perch": 1
     },
     "buildings": [],
     "energy": {
@@ -265,7 +257,6 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
      "egg": 6,
      "fish_perch": 1,
      "fish_carp": 1
@@ -344,7 +335,6 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
      "egg": 6,
      "fish_crucian": 3
     },
@@ -422,7 +412,6 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
      "egg": 6,
      "fish_crucian": 3
     },
@@ -493,7 +482,6 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
      "egg": 6,
      "fish_crucian": 3
     },
@@ -571,7 +559,6 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
      "egg": 5,
      "fish_crucian": 3
     },
@@ -648,7 +635,6 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
      "egg": 6,
      "fish_crucian": 3
     },
@@ -725,7 +711,6 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
      "crop_corn": 6,
      "egg": 10,
      "wood": 15,
@@ -787,8 +772,7 @@
     "coins": 0,
     "bag": {
      "hoe_starter": 1,
-     "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "seed_carrot": 3
     },
     "buildings": [],
     "energy": {
@@ -810,7 +794,6 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
      "crop_corn": 6,
      "egg": 10,
      "stone": 11
@@ -888,7 +871,6 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
      "crop_corn": 6,
      "egg": 10,
      "wood": 15,
@@ -956,7 +938,7 @@
    }
   },
   {
-   "name": "Lv4 -> Lv5 gives another well blueprint",
+   "name": "Lv4 -> Lv5 gives no well blueprint (SEN-C-776 R23)",
    "farm": {
     "v": 1,
     "buildings": [],
@@ -967,7 +949,6 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
      "milk": 4,
      "beet_sugar": 6,
      "wood": 22,
@@ -1030,9 +1011,7 @@
     "coins": 0,
     "bag": {
      "hoe_starter": 1,
-     "seed_carrot": 3,
-     "blueprint_cottage": 1,
-     "blueprint_well": 1
+     "seed_carrot": 3
     },
     "buildings": [],
     "energy": {
@@ -1054,7 +1033,6 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
      "lettuce_salad": 4,
      "bread": 6,
      "wood": 29,
@@ -1135,7 +1113,6 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
      "lemon_jam": 4,
      "ketchup": 6,
      "wood": 43,
@@ -1216,7 +1193,6 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
      "alpaca_wool": 6,
      "fish_crucian": 15,
      "juice": 6,
@@ -1279,8 +1255,7 @@
     "coins": 0,
     "bag": {
      "hoe_starter": 1,
-     "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "seed_carrot": 3
     },
     "buildings": [],
     "energy": {
@@ -1302,7 +1277,6 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
      "wood": 999
     },
     "welcomed_at": 1795665600000,
@@ -1370,7 +1344,6 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
      "crop_carrot": 5,
      "crop_wheat": 5
     },
@@ -1423,8 +1396,7 @@
     "coins": 0,
     "bag": {
      "hoe_starter": 1,
-     "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "seed_carrot": 3
     },
     "buildings": [],
     "energy": {
@@ -1446,7 +1418,6 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
      "crop_carrot": 5,
      "crop_wheat": 5
     },
@@ -1509,7 +1480,7 @@
    }
   },
   {
-   "name": "upgrade to Lv3 and build the second well with its blueprint in one batch",
+   "name": "two wells around an upgrade to Lv3 in one batch, 2 Timber and 4 Stone each, no level limit (SEN-C-776)",
    "farm": {
     "v": 1,
     "buildings": [],
@@ -1520,10 +1491,10 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
      "egg": 6,
      "fish_crucian": 3,
-     "blueprint_well": 1
+     "wood": 4,
+     "stone": 8
     },
     "welcomed_at": 1795665600000,
     "coins": 310,
@@ -1596,8 +1567,7 @@
     "coins": 0,
     "bag": {
      "hoe_starter": 1,
-     "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "seed_carrot": 3
     },
     "buildings": [
      "well",
@@ -1622,7 +1592,6 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
      "crop_carrot": 5,
      "crop_wheat": 5
     },
@@ -1676,8 +1645,7 @@
     "coins": 0,
     "bag": {
      "hoe_starter": 1,
-     "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "seed_carrot": 3
     },
     "buildings": [],
     "energy": {
@@ -1699,7 +1667,6 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
      "drink_coffee": 1
     },
     "welcomed_at": 1795665600000,
@@ -1752,8 +1719,7 @@
     "coins": 0,
     "bag": {
      "hoe_starter": 1,
-     "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "seed_carrot": 3
     },
     "buildings": [],
     "energy": {

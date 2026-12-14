@@ -200,7 +200,8 @@ func _greeting() -> void:
 	_check(town.keys.has("animals") and town.keys.animals.label == "Animals" and town.keys.animals.kind == UiCommandButton.Kind.SECONDARY
 		and names.back() == "Animals" and names[-2] == "Kitchen", "Scott's greeting: Animals, secondary, last, after Kitchen (%s)" % [names])
 	var before := names.slice(0, names.size() - 1)
-	_check(before == ["Buy_barn", "Buy_sheep_pen", "UpgradeFarm", "Kitchen"], "his other keys keep their order (%s)" % [before])
+	# SEN-C-776: the barn's and pen's blueprints are taken free (Take_), and Expand Land follows Upgrade Farm.
+	_check(before == ["Take_barn", "Take_sheep_pen", "UpgradeFarm", "ExpandLand", "Kitchen"], "his other keys keep their order (%s)" % [before])
 	town.close()
 	await process_frame
 	# The kitchen's key is left out in rules without its upgrades: Animals is still there (C-599 note §1).

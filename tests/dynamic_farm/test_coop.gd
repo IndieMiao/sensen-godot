@@ -51,8 +51,10 @@ func _run() -> void:
 func _rules() -> void:
 	var rules := ParcelFarm.rules()
 	var coop: Dictionary = rules.buildings.coop
-	_check(coop.width == 7 and coop.depth == 5 and coop.max == 1 and coop.blueprint == "blueprint_coop" and coop.materials == {},
-		"coop: 7×5, one per parcel, the coop blueprint only")
+	# SEN-C-776 (R24, R25): as many as the land holds, its first one 8 Timber + 4 Stone (the welcome gift's), ×1.25 a coop more.
+	_check(coop.width == 7 and coop.depth == 5 and coop.max == ParcelFarm.MAX_BUILDINGS and coop.blueprint == "blueprint_coop"
+		and coop.materials == {"wood": 8, "stone": 4} and coop.coins == 0 and rules.economy.blueprints.coop.start,
+		"coop: 7×5, no limit, from the start, 8 Timber + 4 Stone")
 	var l: Dictionary = coop.livestock
 	_check(l.animals == ["hen_white"] and l.feed == "crop_carrot" and l.product == "egg" and l.amount == 1 \
 		and l.produce_seconds == 120 and l.max_ground == 6 and l.spots.size() >= 6,
@@ -97,7 +99,11 @@ func _saves() -> void:
 	var old := {"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {"blueprint_coop": 1}, "welcomed_at": T0,
 		"coins": 12, "sales": 1, "gathered": {}, "blueprints_claimed": {"coop": T0}}
 	var read := ParcelFarm.normalize(old)
-	_check(read.drops == [] and read.drop_seq == 0 and read.bag == {"blueprint_coop": 1}, "saves: before C-154 no drops, the blueprint kept")
+	_check(read.drops == [] and read.drop_seq == 0 and read.bag == {"blueprint_coop": 1}, "saves: before C-154 no drops, the bag read as it is")
+	# SEN-C-776 (R24): its bag blueprint reads as kept (the coop's is a start one): out of the bag on the save's next read.
+	var kept := read.duplicate(true)
+	_check(ParcelFarm.retire_draft_buildings(rules, kept) and kept.bag == {} and ParcelFarm.blueprint_owned(rules, kept, "coop"),
+		"saves: the bag's coop blueprint leaves the bag, the coop's blueprint kept")
 	var odd: Dictionary = JSON.parse_string(JSON.stringify(fed))
 	odd.drops.append({"id": "x"})
 	odd.drop_seq = 1

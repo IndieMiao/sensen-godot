@@ -262,16 +262,21 @@ describe('R6 the opening order', () => {
     expect(applyFarmCommands(rules, { ...s, level: 2 }, [{ type: 'cast_line', bait: null, spot: SPOT }], T0, { parcel_id: PARCEL }).ok).toBe(true);
   });
 
-  it('Cooking opens at farm Lv3; the coop (Ranching) at Lv2; Smelting not yet', () => {
-    const home = applyFarmCommands(rules, { ...farm(2), bag: { blueprint_cottage: 1, crop_carrot: 2 } },
+  it('Cooking opens at farm Lv3; the coop\'s hens (Ranching) at Lv2; Smelting not yet', () => {
+    const home = applyFarmCommands(rules, { ...farm(2), bag: { crop_carrot: 2 } },
       [{ type: 'place_house', x: 9, y: 9 }], T0);
     if (!home.ok) throw new Error(home.code);
     expect(applyFarmCommands(rules, home.state, [{ type: 'cook', stove: 1, recipe: 'carrot_cake' }], T0))
       .toEqual({ ok: false, index: 0, code: 'CONDITION_NOT_MET', detail: { level: 2, min_level: 3, skill: 'cooking' } });
     expect(applyFarmCommands(rules, { ...home.state, level: 3 }, [{ type: 'cook', stove: 1, recipe: 'carrot_cake' }], T0).ok).toBe(true);
-    expect(applyFarmCommands(rules, { ...farm(1), sales: 1 }, [{ type: 'claim_blueprint', blueprint: 'coop' }], T0))
-      .toEqual({ ok: false, index: 0, code: 'CONDITION_NOT_MET', detail: { level: 1, min_level: 2 } });
-    expect(applyFarmCommands(rules, { ...farm(2), sales: 1 }, [{ type: 'claim_blueprint', blueprint: 'coop' }], T0).ok).toBe(true);
+    // SEN-C-776 (R25): the coop's blueprint comes from the start; a coop built at Lv1 stays empty until Ranching opens at Lv2.
+    const coop = applyFarmCommands(rules, { ...farm(1), bag: { wood: 8, stone: 4 } }, [{ type: 'place_building', building: 'coop', x: 20, y: 20, rotation: 0 }], T0);
+    if (!coop.ok) throw new Error(coop.code);
+    expect(coop.state.buildings[0].animals).toEqual([]);
+    expect(applyFarmCommands(rules, coop.state, [{ type: 'buy_animal', building: 1 }], T0))
+      .toEqual({ ok: false, index: 0, code: 'CONDITION_NOT_MET', detail: { level: 1, min_level: 2, skill: 'ranching' } });
+    const two = applyFarmCommands(rules, { ...farm(2), bag: { wood: 8, stone: 4 } }, [{ type: 'place_building', building: 'coop', x: 20, y: 20, rotation: 0 }], T0);
+    expect(two.ok && two.state.buildings[0].animals).toEqual(['hen_white']);
     expect(openRefusal(rules, farm(15), 'smelting')).toEqual({ code: 'CONDITION_NOT_MET', detail: { level: 15, min_level: null, skill: 'smelting' } });
     expect(openRefusal(rules, farm(1), 'foraging')).toBeNull();
     expect(openRefusal(rules, farm(1), 'mining')).toBeNull();
