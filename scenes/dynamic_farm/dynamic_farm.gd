@@ -1289,6 +1289,7 @@ func _take_parcel_aa() -> void:
 
 func _exit_tree() -> void:
 	_release_parcel_aa()
+	Music.stop(Music.FADE_OUT_MS, self)   # SEN-C-814: leaving the farm, its music fades out (only the one this farm began)
 	if visits != null: visits.stop()   # C-392: out of the farm's room, its cards closed
 
 func _release_parcel_aa() -> void:
@@ -1393,6 +1394,9 @@ func _process(delta: float) -> void:
 			if _farming != null: _farming.enter()
 			# C-392 / C-391: the farm's room, joined once the scene is up (as the save is read: no request in a stall).
 			if visits != null: visits.start(_actor.position, _visit_state)
+			# SEN-C-814: the farm's music, on the player's own farm and a visited one (not a map preview), until the
+			# farm leaves (_exit_tree); the cottage or the dressing room pushed over it do not stop it.
+			if _args.get("own_parcel") == true or visiting(): Music.play(Music.FARM, self)
 		elif loading_timed_out(delta):
 			_fail("The farm preview could not finish loading.")
 		return
