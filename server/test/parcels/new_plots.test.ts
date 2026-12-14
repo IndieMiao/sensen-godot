@@ -57,7 +57,8 @@ describe('rules: the second and third parcel (R31, R32)', () => {
 
   it('a line makes 400 / 500 coins of goods a day at 200 cells, with the cells (R31, R33); the player picks one of three (SEN-C-815)', () => {
     expect(Object.keys(plots.lines)).toEqual(['crab_pots', 'grape_trellis', 'greenhouse']);
-    expect([plots.lines.crab_pots.item, plots.lines.grape_trellis.item]).toEqual(['crab', 'raisins']);
+    expect([plots.lines.crab_pots.item, plots.lines.grape_trellis.item, plots.lines.greenhouse.item]).toEqual(['crab', 'raisins', 'crop_tomato']);
+    expect([rules.economy.sell_prices.crab, rules.economy.sell_prices.raisins, rules.economy.sell_prices.crop_tomato]).toEqual([20, 146, 6]);
     expect(plots.line_batches).toBe(2);
     expect([lineValue(rules, 1, 200, 'crab_pots'), lineValue(rules, 2, 200, 'crab_pots'), lineValue(rules, 2, 390, 'grape_trellis'), lineValue(rules, 2, 210, 'crab_pots')])
       .toEqual([400, 500, 975, 525]);
@@ -84,6 +85,8 @@ describe('rules: the second and third parcel (R31, R32)', () => {
     expect(days('grape_trellis', 1, 200, 6)).toEqual([3, 2, 3, 3, 3, 2]);
     expect(days('grape_trellis', 1, 160, 5)).toEqual([2, 2, 3, 2, 2]);
     expect(days('grape_trellis', 2, 390, 4)).toEqual([7, 6, 7, 7]);
+    expect(days('greenhouse', 1, 200, 3)).toEqual([67, 66, 67]);
+    expect(days('greenhouse', 2, 210, 4)).toEqual([88, 87, 88, 87]);
   });
 
   it('resource points are only an interface for now: no terrain data, so nobody has one (R35)', () => {

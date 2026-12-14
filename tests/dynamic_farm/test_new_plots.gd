@@ -49,7 +49,8 @@ func _numbers() -> void:
 			out.append(bag.values()[0])
 		return out
 	_check(days.call("crab_pots", 2, 180, 4) == [23, 22, 23, 22] and days.call("grape_trellis", 1, 200, 6) == [3, 2, 3, 3, 3, 2]
-		and days.call("grape_trellis", 2, 390, 4) == [7, 6, 7, 7], "each batch: value plus carry over the price (SEN-C-815 §3 cases)")
+		and days.call("grape_trellis", 2, 390, 4) == [7, 6, 7, 7] and days.call("greenhouse", 1, 200, 3) == [67, 66, 67]
+		and days.call("greenhouse", 2, 210, 4) == [88, 87, 88, 87], "each batch: value plus carry over the price (SEN-C-815 §3 cases)")
 	_check(Plots.parse({"levels": [14, 6]}, {}) == null and Plots.parse(null, {}) == {}, "malformed new_plots are refused; none sells none")
 	_check(Plots.bought_of({"nth": 1}) == {} and Plots.bought_of(_bought()).cells == 200, "the save's bought: whole or nothing")
 

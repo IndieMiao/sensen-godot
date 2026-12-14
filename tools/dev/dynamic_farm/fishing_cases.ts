@@ -3,6 +3,9 @@
  * test/parcels/fishing.test.ts, client tests/dynamic_farm/test_parcel_fishing.gd). Each `expect` is what the server
  * rules (assets/farm/data/dynamic_farm.json `fishing`) give; `reels` are reel replays step for step. Rerun after
  * changing the fishing numbers and review the diff.
+ * SEN-C-775 (R40, C-748 final §12): tackle by Fishing level (Spinner 3, Carbon Rod 5, Reed Rod 11, Worm 13), fish by Fishing level
+ * (skills.fishing.fish) and the Carbon Rod for the level-5-and-up fish; the old cases fish at Fishing 19 (everything open), the new
+ * ones at their level; `gated_rolls` are the tier rolls at Fishing 1, 3, 5, 9 and 13.
  *
  *   cd server && npx tsx ../tools/dev/dynamic_farm/fishing_cases.ts
  */
@@ -10,7 +13,7 @@ import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DEFAULT_CONTENT_DIR } from '../../../server/src/domain/content.js';
 import { applyFarmCommands, type FarmCommand } from '../../../server/src/parcels/farm.js';
-import { castDeadline, castSeed, initialReel, reelTier, replayReel, rollRarity, stepReel, type FishingRules, type ReelTier }
+import { castDeadline, castSeed, initialReel, pickFish, reelTier, replayReel, rollRarity, stepReel, type FishingRules, type ReelTier }
   from '../../../server/src/parcels/fishing.js';
 import { hash32 } from '../../../server/src/parcels/requests.js';
 import { loadParcelRules } from '../../../server/src/parcels/rules.js';
@@ -24,11 +27,14 @@ type Farm = Record<string, unknown>;
 /** C-297: a spot on the pier one can fish from (0.86 m from the water, dynamic_farm.json fishing.pier); every cast below stands here. */
 const SPOT: [number, number] = [14.23, 2.75];
 
-/** A welcomed farm at full Energy (210 at Lv2), a Starter Rod in the bag after its first pier visit. */
+/** Fishing experience that is exactly `level` (SEN-C-775). */
+const fishingAt = (level: number): number => level <= 1 ? 0 : rules.skills!.list.fishing.xp[level - 2];
+const at = (level: number) => ({ skills: { xp: { fishing: fishingAt(level) }, firsts: [] } });
+/** A welcomed farm at full Energy (210 at Lv2) and Fishing 19 (SEN-C-775: every fish and all tackle open), a Starter Rod in the bag after its first pier visit. */
 const base = (change: Farm = {}): Farm => ({
   v: 1, buildings: [], house: null, cleared: [], tilled: [], crops: {}, bag: { hoe_starter: 1, rod_starter: 1 },
   welcomed_at: T0 - 86_400_000 * 30, coins: 700, sales: 0, gathered: {}, blueprints_claimed: {},
-  energy: { value: 210, at: T0, rested_on: null }, drops: [], drop_seq: 0, pail_water: 0, grants: {}, level: 2, requests_done: 0,
+  energy: { value: 210, at: T0, rested_on: null }, drops: [], drop_seq: 0, pail_water: 0, grants: {}, level: 2, requests_done: 0, ...at(19),
   fishing: { cast: null, casts: 3, caught: { fish_carp: 2 }, gifted_at: T0 - 86_400_000, bought: { day: null, counts: {} }, last: null },
   ...change,
 });
@@ -64,7 +70,7 @@ const w = inWater();
 const wGood = good(w.c.seed, tierOf(w.c));
 const wIdle = idle(w.c.seed, tierOf(w.c));
 const done = (hook: number, inputs: string) => w.c.bite_at + hook + inputs.length * f.reel.step_ms;
-const carbon = inWater({ bag: { rod_starter: 1, rod_reed: 1, rod_carbon: 1 }, level: 4 });
+const carbon = inWater({ bag: { rod_starter: 1, rod_reed: 1, rod_carbon: 1 } });
 const cGood = good(carbon.c.seed, tierOf(carbon.c));
 const worm = inWater({ bag: { rod_starter: 1, bait_worm: 3 } }, 'bait_worm');
 const wormGood = good(worm.c.seed, tierOf(worm.c));
@@ -84,11 +90,23 @@ const inEdge = edge(7 * DAY - 1), outEdge = edge(7 * DAY);
 // C-310: the first Legendary sure bite of a new account with a Carbon Rod and a Spinner (the seed found by the cast count).
 const carbonLure = (() => {
   for (let casts = 0; casts < 500; casts++) {
-    const x = inWater({ ...newbie(T0 - DAY, 0, casts), bag: { rod_starter: 1, rod_reed: 1, rod_carbon: 1, bait_lure: 2 }, level: 4 }, 'bait_lure');
+    const x = inWater({ ...newbie(T0 - DAY, 0, casts), bag: { rod_starter: 1, rod_reed: 1, rod_carbon: 1, bait_lure: 2 } }, 'bait_lure');
     if (x.c.rarity === 4) return x;
   }
   throw new Error('no Legendary cast');
 })();
+// SEN-C-775: a new account at Fishing 1 (sure bites): whatever tier comes back, the pier's three common fish; at Fishing 3 the
+// Fine tier's perch and bass join, and with a Carbon Rod at Fishing 5 the mackerel and trout.
+const gate = (level: number, bag: Farm, want: string[]) => {
+  for (let casts = 0; casts < 500; casts++) {
+    const x = inWater({ ...newbie(T0 - DAY, 0, casts), ...at(level), bag });
+    if (want.includes(pickFish(f, x.c.seed, x.c.rarity, x.c.rod, x.c.bait, { levels: rules.skills!.fishing.fish, top: level }))) return x;
+  }
+  throw new Error(`no ${want} at Fishing ${level}`);
+};
+const g1 = gate(1, { rod_starter: 1 }, ['fish_crucian', 'fish_carp', 'fish_mullet']);
+const g3 = gate(3, { rod_starter: 1 }, ['fish_perch', 'fish_bass']);
+const g5 = gate(5, { rod_starter: 1, rod_carbon: 1 }, ['fish_mackerel', 'fish_trout']);
 const oldSave = (() => {   // a save from before C-252: no bites, its one cast still in the water
   const x = inWater(newbie(T0 - 30 * DAY, 0, 0));
   const { bites: _, ...fishing } = x.farm.fishing as Farm;
@@ -132,15 +150,17 @@ const cases: [string, Farm, FarmCommand[], number][] = [
   ['a Worm stays on the hook when the line comes in before the bite', worm.farm, [{ type: 'cancel_line' }], worm.c.bite_at - 1],
   ['a Reed Rod for 80', base(), [buy('rod_reed')], T0],
   ['one Reed Rod is enough', base({ bag: { rod_starter: 1, rod_reed: 1 } }), [buy('rod_reed')], T0],
-  ['the Carbon Rod needs farm level 4', base({ coins: 900 }), [buy('rod_carbon')], T0],
-  ['the Carbon Rod at level 4 for 600', base({ level: 4 }), [buy('rod_carbon')], T0],
-  ['599 coins: no Carbon Rod', base({ level: 4, coins: 599 }), [buy('rod_carbon')], T0],
+  ['SEN-C-775: the Reed Rod needs Fishing 11', base(at(10)), [buy('rod_reed')], T0],
+  ['the Carbon Rod needs Fishing 5 (SEN-C-775)', base({ coins: 900, ...at(4) }), [buy('rod_carbon')], T0],
+  ['the Carbon Rod at Fishing 5 for 600', base(at(5)), [buy('rod_carbon')], T0],
+  ['599 coins: no Carbon Rod', base({ coins: 599, ...at(5) }), [buy('rod_carbon')], T0],
+  ['SEN-C-775: Worms need Fishing 13', base(at(12)), [buy('bait_worm')], T0],
   ['30 Worms a day', base(), [buy('bait_worm', 20), buy('bait_worm', 10)], T0],
   ['the 31st Worm waits for tomorrow', base(), [buy('bait_worm', 30), buy('bait_worm', 1)], T0],
   ['yesterday’s Worms do not count', base({ fishing: { cast: null, casts: 0, caught: {}, gifted_at: T0, bought: { day: '2026-11-26', counts: { bait_worm: 30 } }, last: null } }),
     [buy('bait_worm', 30)], T0],
-  ['the Spinner needs level 4', base(), [buy('bait_lure')], T0],
-  ['10 Spinners a day at level 4', base({ level: 4 }), [buy('bait_lure', 10), buy('bait_lure', 1)], T0],
+  ['the Spinner needs Fishing 3 (SEN-C-775)', base(at(2)), [buy('bait_lure')], T0],
+  ['10 Spinners a day at Fishing 3', base(at(3)), [buy('bait_lure', 10), buy('bait_lure', 1)], T0],
   ['the Starter Rod is not sold', base(), [buy('rod_starter')], T0],
   ['C-252: a new account’s first bite lands whatever the trace', n0.farm, [reel(100, n0Idle)], n0.c.bite_at + 100 + n0Idle.length * f.reel.step_ms],
   ['C-252: the second bite lands though hooked after the window', n1.farm, [reel(n1.c.hook_ms + 5000, '0')], n1.c.bite_at + n1.c.hook_ms + 5050],
@@ -172,6 +192,10 @@ const cases: [string, Farm, FarmCommand[], number][] = [
   ['C-297: off the deck (over the rail) is no spot', base(), [cast(null, [14, 3.5])], T0],
   ['C-297: a cast without a spot is refused', base(), [cast(null, null)], T0],
   ['C-297: a spot too far is refused before the Energy is looked at', base({ energy: { value: 0, at: T0, rested_on: null } }), [cast(null, [14, 0])], T0],
+  ['SEN-C-775: at Fishing 1 a cast only rolls the pier\'s common tier', base(at(1)), [cast()], T0],
+  ['SEN-C-775: at Fishing 1 the sure bite lands one of the three common fish, 8 experience', g1.farm, [reel(0, '0')], g1.c.bite_at + 50],
+  ['SEN-C-775: at Fishing 3 a Fine bite lands a perch or a bass, 9 experience', g3.farm, [reel(0, '0')], g3.c.bite_at + 50],
+  ['SEN-C-775: at Fishing 5 with a Carbon Rod a Fine bite can be a mackerel or a trout, 10 experience', g5.farm, [reel(0, '0')], g5.c.bite_at + 50],
   ['fish sell at Jasmine’s', base({ bag: { rod_starter: 1, fish_seabass: 1, fish_mackerel: 2, fish_crucian: 3 } }),
     [{ type: 'sell', item: 'fish_seabass', count: 1 }, { type: 'sell', item: 'fish_mackerel', count: 2 }, { type: 'sell', item: 'fish_crucian', count: 3 }], T0],
 ];
@@ -208,6 +232,16 @@ const rolls = Array.from({ length: 64 }, (_, i) => {
     bait_worm: rollRarity(f, seed, 'bait_worm', rod.id), bait_lure: rollRarity(f, seed, 'bait_lure', rod.id) }])) };
 });
 
+/** SEN-C-775: the tier rolls with the Fishing-level gate. */
+const gated_rolls = Array.from({ length: 64 }, (_, i) => {
+  const seed = castSeed(PARCEL, T0 + i, i);
+  return { seed, ...Object.fromEntries([1, 3, 5, 9, 13].map(top => [`fishing_${top}`, Object.fromEntries(f.rods.map(rod => [rod.id, {
+    none: rollRarity(f, seed, null, rod.id, { levels: rules.skills!.fishing.fish, top }),
+    bait_worm: rollRarity(f, seed, 'bait_worm', rod.id, { levels: rules.skills!.fishing.fish, top }),
+    bait_lure: rollRarity(f, seed, 'bait_lure', rod.id, { levels: rules.skills!.fishing.fish, top }) }]))])),
+    picks: Object.fromEntries([3, 5, 9].map(top => [`fishing_${top}`, pickFish(f, seed, 2, 'rod_carbon', null, { levels: rules.skills!.fishing.fish, top })])) };
+});
+
 const note = 'C-232 fishing at the Aquatic Park pier (SEN-C-223 §6, SEN-Q-342): the Starter Rod on the first visit, casting (5 Energy, the server '
   + 'picks the tier, seed and bite), the reel replayed by the server (landed, got away 3 back, refused traces), the line in before the bite (5 back), '
   + 'the tackle limits at Jasmine\'s and fish sales; C-252 (SEN-Q-375): a new account\'s first two bites land whatever the trace, '
@@ -215,8 +249,9 @@ const note = 'C-232 fishing at the Aquatic Park pier (SEN-C-223 §6, SEN-Q-342):
   + 'is giving up — none back, newbie period or not — while a missed bite is a late hook (got away); C-297: a cast names the spot it stands on, '
   + 'any spot on the deck within fishing.pier.reach_m of the water (SPOT_FAR otherwise, NO_SPOT without one); C-310 (SEN-C-306 §5, SEN-Q-468): seven more fish, a Legendary tier, fish that need a better rod or a bait, `rolls` per rod and bait. Each case runs through server/src/parcels/farm.ts (server/test/parcels/fishing.test.ts) and '
   + 'modules/dynamic_farm/parcel_farm.gd (tests/dynamic_farm/test_parcel_fishing.gd); both must give `expect`. `reels` are reel replays with the '
-  + 'state every 40th step, `rolls` the tier rolls. Generated by the server rules: tools/dev/dynamic_farm/fishing_cases.ts.';
-writeFileSync(OUT, JSON.stringify({ _note: note, parcel_id: PARCEL, cases: out, reels, rolls }, null, 1) + '\n');
+  + 'state every 40th step, `rolls` the tier rolls. SEN-C-775 (R40): tackle and fish by Fishing level, the Carbon Rod for the level-5-and-up fish, '
+  + 'experience by the fish\'s level; `gated_rolls` are tier rolls and Fine picks at those Fishing levels. Generated by the server rules: tools/dev/dynamic_farm/fishing_cases.ts.';
+writeFileSync(OUT, JSON.stringify({ _note: note, parcel_id: PARCEL, cases: out, reels, rolls, gated_rolls }, null, 1) + '\n');
 console.log(`${out.length} cases, ${reels.length} reels → ${OUT}`);
 for (const c of out) console.log(c.expect.ok ? 'ok  ' : `${String(c.expect.code).padEnd(18)}`, c.name);
 const tally: Record<string, number> = {};

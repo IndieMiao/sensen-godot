@@ -131,7 +131,7 @@ func _offer(player: String, id: String) -> ApiClient.Response:
 	if nth >= 3: return _reply(409, {"code": "PLOT_LIMIT"})
 	return _reply(200, {"level": level, "offer": {"nth": nth, "min_level": [6, 14][nth - 1], "cells": 200, "coins": [5000, 30000][nth - 1],
 		"items": {"wood": 40 * nth, "stone": 40 * nth}, "lines": {"crab_pots": {"item": "crab", "per_day": 20},
-		"grape_trellis": {"item": "crop_strawberry", "per_day": 50}, "greenhouse": {"item": "crop_melon", "per_day": 15}}}})
+		"grape_trellis": {"item": "raisins", "per_day": 3}, "greenhouse": {"item": "crop_tomato", "per_day": 67}}}})
 
 func _parcel(id: String) -> Variant:
 	if id.is_empty(): return null

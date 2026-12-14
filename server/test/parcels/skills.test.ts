@@ -49,8 +49,10 @@ describe('dynamic_farm.json skills (SEN-C-754)', () => {
   });
 
   it('content levels and base experience: crops by the Farming graph, egg / milk / wool 3 / 6 / 6, a point a point of Energy, a fish 8, a dish 10', () => {
+    // SEN-C-775 (R14): the twelve batch-2 crops join the graph (C-748 final §5–6).
     expect(k.farming).toEqual({ crop_carrot: 1, crop_wheat: 1, crop_potato: 1, crop_cabbage: 2, crop_corn: 2, crop_pumpkin: 5, crop_pineapple: 6,
-      crop_sweet_potato: 6, crop_strawberry: 8, crop_melon: 10 });
+      crop_sweet_potato: 6, crop_strawberry: 8, crop_melon: 10, crop_pea: 2, crop_lettuce: 3, crop_beet: 4, crop_tomato: 4, crop_soybean: 4,
+      crop_onion: 5, crop_cotton: 7, crop_grape: 9, crop_chili: 11, crop_tea: 12, crop_sunflower: 14, crop_artichoke: 16 });
     expect(k.products).toEqual({ egg: [1, 3], milk: [3, 6], wool: [6, 6] });
     // LOCK-02 review (SEN-Q-1231 / SEN-Q-1232): gathering is Foraging, breaking stone is Mining
     expect(k.gather).toEqual({ tree: ['foraging', 1], flower: ['foraging', 1], rock: ['mining', 1] });
@@ -92,8 +94,8 @@ describe('levels and the one decay rule (R2, R3, R11)', () => {
   it('1 ÷ (1 + (gap ÷ 2)²): 100 %, 80 %, 50 %, 31 %, 20 %, 10 % at gaps 0, 1, 2, 3, 4, 6; never more for higher content', () => {
     // All 20 levels of Farming content, as the full game will have them; a Lv15 farm (no next level, nothing stuck) sows them all.
     const full = structuredClone(rules);
-    full.skills!.farming = { crop_carrot: 1, crop_wheat: 2, crop_potato: 3, crop_cabbage: 4, crop_corn: 5, crop_pumpkin: 7, crop_pineapple: 9,
-      crop_sweet_potato: 1, crop_strawberry: 1, crop_melon: 20 };
+    full.skills!.farming = { ...Object.fromEntries(Object.keys(rules.crops).map(id => [id, 1])), crop_carrot: 1, crop_wheat: 2, crop_potato: 3,
+      crop_cabbage: 4, crop_corn: 5, crop_pumpkin: 7, crop_pineapple: 9, crop_sweet_potato: 1, crop_strawberry: 1, crop_melon: 20 };
     for (const [gap, share] of [[0, 1], [1, 0.8], [2, 0.5], [3, 1 / 3.25], [4, 0.2], [6, 0.1], [8, 1 / 17], [19, 1 / (1 + 90.25)]] as const) {
       const level = 1 + gap;
       const s = farm(15, { farming: level });
@@ -105,16 +107,20 @@ describe('levels and the one decay rule (R2, R3, R11)', () => {
   });
 
   it('the gap counts only up to the newest content there is: nothing newer, the newest tier is not discounted', () => {
-    // Farming content here: 1, 2, 5, 6, 8, 10 (all sown on a Lv15 farm). At Farming 4 the newest is Lv2: a carrot is gap 1, corn 0.
+    // Farming content here (SEN-C-775): every level 1–12, 14 and 16 has a crop, the fruit trees 6, 10, 13 on a Lv15 farm. At Farming 4 the
+    // newest is Lv4 (beet, tomato, soybean): a carrot is gap 3, corn 2, a beet 0.
     const top = farm(15);
-    expect(decayGap(rules, top, 'farming', 4, 1)).toBe(1);
-    expect(decayGap(rules, top, 'farming', 4, 2)).toBe(0);
+    expect(decayGap(rules, top, 'farming', 4, 1)).toBe(3);
+    expect(decayGap(rules, top, 'farming', 4, 2)).toBe(2);
+    expect(decayGap(rules, top, 'farming', 4, 4)).toBe(0);
     expect(decayGap(rules, top, 'farming', 5, 1)).toBe(4);
     // Foraging and Mining have only level-1 content on the farm for now: never discounted.
     expect(decayGap(rules, top, 'foraging', 12, 1)).toBe(0);
     expect(decayGap(rules, top, 'mining', 5, 1)).toBe(0);
-    // Fishing at 6: the newest fish below it are Lv5 (mackerel, trout).
-    expect(decayGap(rules, top, 'fishing', 6, 1)).toBe(4);
+    // Fishing at 6: the newest fish below it are Lv5 (mackerel, trout; SEN-C-775: on the Carbon Rod, sold from Fishing 5).
+    expect(decayGap(rules, farm(15, { fishing: 6 }), 'fishing', 6, 1)).toBe(4);
+    // Below Fishing 5 the Carbon Rod is not sold, so a save at Fishing 4 has perch and bass (3) as its newest.
+    expect(decayGap(rules, farm(15, { fishing: 4 }), 'fishing', 6, 1)).toBe(2);
     // Cooking tiers 1 / 3 / 10, with the kitchen upgrades bought.
     const kitchen = { ...top, kitchen: { ...top.kitchen, upgrades: { spice_rack: T0, extension: T0 } } };
     expect(decayGap(rules, kitchen, 'cooking', 4, 1)).toBe(2);
@@ -122,25 +128,30 @@ describe('levels and the one decay rule (R2, R3, R11)', () => {
   });
 
   it('R3: content the farm cannot do yet (its level, a building, a rod, a kitchen upgrade) does not count; the newest it can is not discounted', () => {
-    // Farm Lv4, Farming 8: pumpkin (content 5, Jasmine sells its seed from Lv4) is the newest it can sow; pineapple (Lv5),
-    // strawberry (Lv6) and melon (Lv7) wait for the farm.
-    const lv4 = farm(4, { farming: 8 });
-    expect(decayGap(rules, lv4, 'farming', 8, 5)).toBe(0);
-    const pumpkin = { ...lv4, skills: { ...lv4.skills!, firsts: ['crop_pumpkin'] } };
-    onHarvest(rules, pumpkin, 'crop_pumpkin');
-    expect(xp(pumpkin, 'farming')).toBe(xpAt('farming', 8) + 4);   // its 4 sowing Energy, not 31 %
-    // A pineapple seed in the bag is something the farm can sow: then it is the newest.
-    expect(decayGap(rules, { ...lv4, bag: { seed_pineapple: 1 } }, 'farming', 8, 5)).toBe(1);
-    // Ranching 6 on a Lv2 farm: the sheep pen's blueprint waits for Lv3, so milk (3) is the newest; once the pen stands, wool is.
+    // SEN-C-775: seeds sell by Farming level, so the farm level no longer holds a crop back: Farming 8 on a Lv4 farm has the strawberry (8).
+    expect(decayGap(rules, farm(4, { farming: 8 }), 'farming', 8, 5)).toBe(3);
+    // A fruit tree waits for its farm level: Farming 13 on a Lv12 farm, the avocado tree (13) is not yet there, tea (12) is the newest.
+    const lv12 = farm(12, { farming: 13 });
+    expect(decayGap(rules, lv12, 'farming', 13, 12)).toBe(0);
+    const tea = { ...lv12, skills: { ...lv12.skills!, firsts: ['crop_tea'] } };
+    onHarvest(rules, tea, 'crop_tea');
+    expect(xp(tea, 'farming')).toBe(xpAt('farming', 13) + 7);   // its 7 sowing Energy, not 80 %
+    expect(decayGap(rules, farm(13, { farming: 13 }), 'farming', 13, 12)).toBe(1);
+    // An avocado tree standing on a lower farm counts.
+    const planted = { ...lv12, buildings: [...lv12.buildings, { id: 9, type: 'avocado_tree', model: 'avocado_tree', x: 30, y: 30, width: 2, depth: 2,
+      rotation: 0, built_at: T0 }] };
+    expect(decayGap(rules, planted, 'farming', 13, 12)).toBe(1);
+    // Ranching 6 on a Lv2 farm: the barn's and sheep pen's blueprints wait for Lv3 and Lv5 (SEN-C-775), so the egg (1) is the newest and
+    // milk (3) is not discounted; once the pen stands, wool is the newest.
     const lv2 = farm(2, { ranching: 6 });
     expect(decayGap(rules, lv2, 'ranching', 6, 3)).toBe(0);
     const pen = { ...lv2, buildings: [...lv2.buildings, { id: 9, type: 'sheep_pen', model: 'sheep_pen', x: 30, y: 30, width: 6, depth: 6, rotation: 0, built_at: T0 }] };
     expect(decayGap(rules, pen, 'ranching', 6, 3)).toBe(3);
-    // Fishing 19 on a Lv1 farm: no Carbon Rod or Spinner to buy yet, so sturgeon (15), eel (17) and salmon (19) do not count:
-    // the catfish (13, a worm, sold from Lv1) is the newest. With a Carbon Rod and a Spinner in the bag the salmon is.
+    // Fishing 19 on a Lv1 farm (SEN-C-775: tackle sells by Fishing level, not the farm level): the salmon (19) on a Carbon Rod with a
+    // Spinner is the newest. Without the skill for the tackle (a save at Fishing 4 asked about level 19) only what needs none counts.
     const angler = farm(1, { fishing: 19 });
-    expect(decayGap(rules, angler, 'fishing', 19, 13)).toBe(0);
-    expect(decayGap(rules, { ...angler, bag: { rod_carbon: 1, bait_lure: 1 } }, 'fishing', 19, 13)).toBe(6);
+    expect(decayGap(rules, angler, 'fishing', 19, 13)).toBe(6);
+    expect(decayGap(rules, farm(1, { fishing: 4 }), 'fishing', 19, 3)).toBe(0);
     // Cooking 12 without the kitchen wing: tier 3 (10) waits for it, tier 2 (3) is the newest.
     expect(decayGap(rules, farm(15), 'cooking', 12, 3)).toBe(0);
   });
@@ -150,8 +161,8 @@ describe('levels and the one decay rule (R2, R3, R11)', () => {
     near(xpFor(rules, farm(2, { farming: 1 }), 'farming', 3, 1), 9);
     // Lv4 → 5 needs Farming 4: at Farming 3 a carrot is gap 0 ×3 even though Farming 3 would discount it.
     near(xpFor(rules, farm(4, { farming: 3 }), 'farming', 3, 1), 9);
-    // at the need: back to the decay (Farming 4, newest reachable Lv2: carrot gap 1, 80 %)
-    near(xpFor(rules, farm(4, { farming: 4 }), 'farming', 3, 1), 2.4);
+    // at the need: back to the decay (Farming 4, newest reachable Lv4 since SEN-C-775: carrot gap 3, 1 ÷ 3.25)
+    near(xpFor(rules, farm(4, { farming: 4 }), 'farming', 3, 1), 3 / 3.25);
     // a skill the next level does not ask for is not stuck
     near(xpFor(rules, farm(2, { foraging: 1 }), 'foraging', 2, 1), 2);
   });
@@ -172,10 +183,10 @@ describe('levels and the one decay rule (R2, R3, R11)', () => {
 
   it('experience keeps three decimals (no random rounding), and a save reads malformed parts as nothing', () => {
     const s = farm(15, { farming: 3 });
-    onHarvest(rules, s, 'crop_carrot');   // newest reachable Lv2: gap 1 → 3 × 0.8 + 10
-    expect(xp(s, 'farming')).toBe(160 + 12.4);
+    onHarvest(rules, s, 'crop_carrot');   // newest reachable Lv3 (lettuce, SEN-C-775): gap 2 → 3 × 0.5 + 10
+    expect(xp(s, 'farming')).toBe(160 + 11.5);
     earn(rules, s, 'farming', 1, 1);
-    expect(xp(s, 'farming')).toBe(173.2);
+    expect(xp(s, 'farming')).toBe(172);
     expect(skillsOf({ xp: { farming: -1, fishing: 'a', mining: 4.5, baking: 3 }, firsts: ['x', 'x', 3], cook_day: 'bad', cooked_today: 2 }))
       .toEqual({ xp: { mining: 4.5 }, firsts: ['x'] });
     expect(skillsOf(null)).toEqual({ xp: {}, firsts: [] });

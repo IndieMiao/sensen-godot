@@ -19,8 +19,10 @@ const T0 := 1795392000000
 var DIR := "user://test_parcel_town_%d" % OS.get_process_id()
 const PARCEL := "p-3512001"
 ## C-231: the seeds Jasmine sells, in the rules' order (carrot first).
+## SEN-C-775: the twelve batch-2 seeds after the ten.
 const SEEDS := ["seed_carrot", "seed_wheat", "seed_potato", "seed_cabbage", "seed_corn", "seed_pumpkin", "seed_pineapple", "seed_sweet_potato",
-	"seed_strawberry", "seed_melon"]
+	"seed_strawberry", "seed_melon", "seed_pea", "seed_lettuce", "seed_beet", "seed_tomato", "seed_soybean", "seed_onion", "seed_cotton",
+	"seed_grape", "seed_chili", "seed_tea", "seed_sunflower", "seed_artichoke"]
 var checks := 0
 var failures := 0
 
@@ -66,8 +68,11 @@ func _clean() -> void:
 
 func _rules() -> void:
 	var eco: Dictionary = ParcelFarm.rules().economy
+	# SEN-C-775: the twelve batch-2 crops and the three fruits at C-748 final §6.
 	_check(eco.sell_prices == {"crop_carrot": 12, "crop_wheat": 3, "crop_potato": 6, "crop_cabbage": 13, "crop_corn": 5, "crop_pumpkin": 22,
 		"crop_pineapple": 25, "crop_sweet_potato": 10, "crop_strawberry": 8, "crop_melon": 27,
+		"crop_pea": 6, "crop_lettuce": 14, "crop_beet": 8, "crop_tomato": 6, "crop_soybean": 4, "crop_onion": 5, "crop_cotton": 6, "crop_grape": 6,
+		"crop_chili": 6, "crop_tea": 8, "crop_sunflower": 8, "crop_artichoke": 20, "fruit_lemon": 10, "fruit_apple": 15, "fruit_avocado": 40,
 		"wood": 2, "wild_herb": 1, "stone": 2, "egg": 20, "milk": 45, "wool": 30,
 		"fish_crucian": 3, "fish_carp": 4, "fish_mullet": 4, "fish_perch": 7, "fish_bass": 7, "fish_mackerel": 8, "fish_seabass": 14,
 		"fish_trout": 8, "fish_arctic_char": 9, "fish_koi": 13, "fish_catfish": 14, "fish_sturgeon": 28, "fish_eel": 30, "fish_salmon": 32,
@@ -82,6 +87,8 @@ func _rules() -> void:
 		"the barn's first one 600 coins, the pen's 1,200")
 	_check(eco.buy_prices == {"seed_carrot": 9, "seed_wheat": 4, "seed_potato": 9, "seed_cabbage": 10, "seed_corn": 11, "seed_pumpkin": 17,
 		"seed_pineapple": 20, "seed_sweet_potato": 15, "seed_strawberry": 17, "seed_melon": 20,
+		"seed_pea": 7, "seed_lettuce": 8, "seed_beet": 9, "seed_tomato": 8, "seed_soybean": 8, "seed_onion": 10, "seed_cotton": 12, "seed_grape": 14,
+		"seed_chili": 12, "seed_tea": 15, "seed_sunflower": 20, "seed_artichoke": 25,
 		"rod_reed": 80, "rod_carbon": 600, "bait_worm": 2, "bait_lure": 6},
 		"C-149: Jasmine sells carrot seeds at 9, the P0 seed price; C-231 the five new seeds (SEN-Q-342); C-232 the rods and baits (SEN-C-223 §6.2); C-309 the four 0.4.8 seeds (SEN-Q-468)")
 	var p0_carrot := {}
@@ -377,10 +384,15 @@ func _buy() -> void:
 	var row: UiShopRow = counter.row_of("seed_carrot")
 	# C-231: one row per seed the rules sell, carrot first (no tackle before the pier, C-232); more than three rows show three and
 	# a half (C-238), two and a half on a screen under 700 high (SEN-C-684), and scroll the rest (C-232's shelf; LOCK-15: at most four).
-	_check(row != null and counter.shelf_ids() == SEEDS and counter.shelf.get_child(0) == row, "ten shelf rows, carrot seeds first")
+	_check(row != null and counter.shelf_ids() == SEEDS and counter.shelf.get_child(0) == row, "22 shelf rows, carrot seeds first")
 	_shelf_rows(counter)
 	var spec: Dictionary = row.spec()
-	_check(spec.title == "Carrot Seeds" and spec.facts == ["Bag ×0"] and spec.price.text == "9 coins" and spec.price.line == "", "the row (C-149#10): name, bag count, 9 coins, no extra lines")
+	_check(spec.title == "Carrot Seeds" and spec.facts == ["Bag ×0", "High XP"] and spec.price.text == "9 coins" and spec.price.line == "",
+		"the row (C-149#10): name, bag count, SEN-C-775's XP tag, 9 coins")
+	# C-775#43: a seed still locked by Farming shows only the level, no XP tag.
+	var pumpkin: Dictionary = counter.row_of("seed_pumpkin").spec()
+	_check(pumpkin.facts == ["Bag ×0"] and counter.row_of("seed_pumpkin").buy.reason == "Farming Lv5 needed",
+		"Pumpkin Seeds at Farming 1: `Farming Lv5 needed`, no XP tag (%s)" % [pumpkin.facts])
 	_check(row.buy != null and row.buy.is_unavailable() and row.buy.reason == "Need 9 more coins" and row.stepper == null, "no coins: Buy is grey with the shortfall")
 	await town.sell("crop_carrot", 2)
 	row = counter.row_of("seed_carrot")
@@ -418,8 +430,10 @@ func _tackle() -> void:
 	_clean()
 	var store := LocalStore.new(PARCEL, DIR)
 	store.now_ms = func() -> int: return T0
+	# SEN-C-775: at Fishing 13, so every rod and bait is sold (the Fishing-level keys are checked on a lower copy below).
 	store._save(ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {"rod_starter": 1, "fish_seabass": 1},
-		"welcomed_at": T0, "coins": 300, "fishing": {"gifted_at": T0}}), 3)
+		"welcomed_at": T0, "coins": 300, "fishing": {"gifted_at": T0},
+		"skills": {"xp": {"fishing": int(ParcelFarm.rules().skills.list.fishing.xp[11])}, "firsts": []}}), 3)
 	var town := await _open(Town.MARKET, store)
 	town.keys.trade.activated.emit()
 	await process_frame
@@ -431,10 +445,19 @@ func _tackle() -> void:
 		and reed._gate.text == "Longer bite window", "Reed Rod: one-off, 80 coins, a longer bite window (C-232#28)")
 	_check(counter.row_of("rod_carbon")._gate.text == "Longest bite window", "Carbon Rod: the longest bite window")
 	var carbon: UiShopRow = counter.row_of("rod_carbon")
-	_check(carbon.buy.is_unavailable() and carbon.buy.reason == "Farm Lv4 needed", "Carbon Rod: Farm Lv4 needed")
-	_check(counter.row_of("bait_lure").buy.reason == "Farm Lv4 needed" and counter.row_of("bait_lure")._gate.text == "More Rare fish", "Spinner Lure: Lv4, more Rare fish")
+	_check(carbon.buy.is_unavailable() and carbon.buy.reason == "Need 300 more coins", "Carbon Rod: 600 coins, 300 short")
+	_check(not counter.row_of("bait_lure").buy.is_unavailable() and counter.row_of("bait_lure")._gate.text == "More Rare fish", "Spinner Lure: more Rare fish")
+	# SEN-C-775 (R40): tackle by Fishing level; at Fishing 4 the Carbon Rod, the Reed Rod and the Worms wait, the Spinner sells.
+	var low: Dictionary = town.farm.duplicate(true)
+	low.skills.xp.fishing = int(ParcelFarm.rules().skills.list.fishing.xp[2])
+	counter.refresh(low)
+	carbon = counter.row_of("rod_carbon")
+	_check(carbon.buy.reason == "Fishing Lv5 needed" and counter.row_of("rod_reed").buy.reason == "Fishing Lv11 needed"
+		and counter.row_of("bait_worm").buy.reason == "Fishing Lv13 needed" and not counter.row_of("bait_lure").buy.is_unavailable(),
+		"Fishing 4: `Fishing Lv5 needed` / `Fishing Lv11 needed` / `Fishing Lv13 needed`, the Spinner sells")
 	var tap := _tap_grey(counter, carbon)
-	_check(tap.shook and not tap.flashed, "C-261: a tap on Carbon Rod's `Farm Lv4 needed` shakes the key, the coins do not flash (%s)" % tap)
+	_check(tap.shook and not tap.flashed, "C-261: a tap on Carbon Rod's `Fishing Lv5 needed` shakes the key, the coins do not flash (%s)" % tap)
+	counter.refresh(town.farm)
 	var worm: UiShopRow = counter.row_of("bait_worm")
 	_check(worm.spec().title == "Worm Bait" and worm.stepper != null and worm.stepper.max_value == 30 and worm._gate.text == "Faster bites",
 		"Worm Bait: the stepper stops at the day's 30")
@@ -457,12 +480,14 @@ func _tackle() -> void:
 	var carrot: UiShopRow = counter.row_of("seed_carrot")
 	tap = _tap_grey(counter, carrot)
 	_check(carrot.buy.reason == "Need 4 more coins" and tap.shook and tap.flashed, "C-261: `Need 4 more coins` shakes the key and flashes the coins (%s)" % tap)
-	tap = _tap_grey(counter, counter.row_of("bait_lure"))
-	_check(counter.row_of("bait_lure").buy.reason == "Farm Lv4 needed" and tap.shook and not tap.flashed,
-		"C-261: with 5 coins `Farm Lv4 needed` still only shakes (%s)" % tap)
+	poor.skills.xp.fishing = int(ParcelFarm.rules().skills.list.fishing.xp[2])
+	counter.refresh(poor)
+	tap = _tap_grey(counter, counter.row_of("rod_carbon"))
+	_check(counter.row_of("rod_carbon").buy.reason == "Fishing Lv5 needed" and tap.shook and not tap.flashed,
+		"C-261: with 5 coins `Fishing Lv5 needed` still only shakes (%s)" % tap)
 	tap = _tap_grey(counter, counter.row_of("seed_pumpkin"))
-	_check(counter.row_of("seed_pumpkin").buy.reason == "Farm Lv4 needed" and tap.shook and not tap.flashed,
-		"C-261: … as a crop's level key does (%s)" % tap)
+	_check(counter.row_of("seed_pumpkin").buy.reason == "Farming Lv5 needed" and tap.shook and not tap.flashed,
+		"C-261: … as a crop's Farming level key does (%s)" % tap)
 	town.close()
 	await process_frame
 
@@ -478,9 +503,9 @@ func _shelf_rows(counter: Node) -> void:
 ## C-261: a tap on a grey shelf key: whether the key shook and whether the Coins number flashed (a new flash on it).
 func _tap_grey(counter: Node, row: UiShopRow) -> Dictionary:
 	var number: Label = counter.coins_label()
-	var before = number.get_meta(&"_ui_flash", null)
+	var before = number.get_meta(&"_ui_flash") if number.has_meta(&"_ui_flash") else null
 	row.buy.unavailable_pressed.emit(row.buy.reason)
-	var after = number.get_meta(&"_ui_flash", null)
+	var after = number.get_meta(&"_ui_flash") if number.has_meta(&"_ui_flash") else null
 	return {shook = row.buy.has_meta(&"_ui_shake"), flashed = after != null and after != before}
 
 func _carpenter() -> void:

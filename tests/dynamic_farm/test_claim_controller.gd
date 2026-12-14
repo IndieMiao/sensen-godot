@@ -550,7 +550,7 @@ func _second_parcel_card() -> void:
 	page._buy_key.pressed.emit(); await process_frame
 	var dialog: Control = page._buy_dialog
 	var keys: Array = dialog.find_children("*", "Button", true, false).map(func(b): return b.text)
-	check(dialog.visible and keys == ["Crab Pots · 20 Crab a day", "Grape Trellis · 50 Strawberry a day", "Greenhouse · 15 Melon a day", "Not now"],
+	check(dialog.visible and keys == ["Crab Pots · 20 Crab a day", "Grape Trellis · 3 Raisins a day", "Greenhouse · 67 Tomato a day", "Not now"],
 		"the dialog offers the three lines and Not now (%s)" % [keys])
 	await page._buy("crab_pots"); await process_frame
 	await _until(func(): return not page._claims._reading_mine)
