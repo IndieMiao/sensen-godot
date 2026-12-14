@@ -45,6 +45,7 @@ extends Control
 ##   icon 18, a 44 hit area, spoken `Chat`), a Ø8 `badge/unread` dot at its top right when a line came meanwhile, and a
 ##   Ø16 green mic at its foot while the player's mic is on in a team. A tap types straight in (§2); a bite while typing
 ##   ends typing (the scene's), the words kept. Unfolded, the dock is back as it was, the lines that came meanwhile in it.
+##   C-845: the chip steps aside while the safety layer has a card, drawer or menu up, and is back once they close.
 ## - The mic key (§5): in a team C-542's key as ever (off, on, speaking, banned, refused; a tap turns the mic on / off at
 ##   once); not in a team, the glass key with a white mic and a Ø16 green plus at its foot, spoken `Invite to voice`, whose
 ##   tap opens the `Invite to voice` drawer (voice_team_ui.gd InviteDrawer: the online friends with C-542's invite icon, or
@@ -1131,8 +1132,14 @@ static func pill_room() -> float:
 	return PILL_W - 24.0 - PILL_ICON - 8.0
 
 ## The folded chip shows: the dock up and folded, and this layer showing (the chip may stand on another layer).
+## C-845 (C-828's V-2948): not while the safety layer has something up (a name card, a drawer such as Report, a menu, the
+## terms card): on the pier's phone layer the chip stands over that layer, so it steps aside as the phone key does, and
+## comes back once they close.
 func _chip_shows() -> bool:
-	return shows() and mode() == "folded" and is_visible_in_tree()
+	return shows() and mode() == "folded" and is_visible_in_tree() and not _safety_open()
+
+func _safety_open() -> bool:
+	return is_instance_valid(safety) and safety.has_method(&"is_open") and bool(safety.call(&"is_open"))
 
 ## The screen's lines (§1): the sent ones, newest at the foot, as many as stand whole in FEED_MAX_H.
 func _build_feed() -> void:
