@@ -310,8 +310,10 @@ func _run() -> void:
 	var real_router := RouterFixture.install(root, router)
 	var store := LocalStore.new(PARCEL, DIR)
 	store.now_ms = func() -> int: return T0 + Time.get_ticks_msec() - _start
+	# SEN-C-797: Fishing already Lv2, so the two catches below (8 each) stay short of Lv4 and its gift of Spinner Lures,
+	# which would join the catch's line and the bait chip.
 	store._save(ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {"bait_worm": 2},
-		"welcomed_at": T0 - 86400000, "coins": 40, "level": 2}), 3)   # SEN-C-754 (R6): Fishing opens at farm Lv2
+		"welcomed_at": T0 - 86400000, "coins": 40, "level": 2, "skills": {"xp": {"fishing": 16.0}, "firsts": []}}), 3)   # SEN-C-754 (R6): Fishing opens at farm Lv2
 	var device_locale := TranslationServer.get_locale()
 	TranslationServer.set_locale("zh_CN")
 	_check(TranslationServer.translate("Cast") != "Cast", "the device locale is zh_CN with its translations (Cast → %s)" % TranslationServer.translate("Cast"))
