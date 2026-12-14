@@ -4,6 +4,7 @@
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import pg from 'pg';
@@ -24,6 +25,7 @@ import { farmFor, saveFor, type FarmSave } from '../../src/parcels/plots.js';
 import { emptyBoard, settleBoard } from '../../src/parcels/requests.js';
 import { dayKey } from '../../src/parcels/energy.js';
 import { periodOf, periodStart } from '../../src/parcels/regrow.js';
+import { keyedRoll } from '../../src/parcels/rolls.js';
 import type { StarterZones } from '../../src/parcels/starter_zone.js';
 import { castSeed, initialReel, pickFish, reelTier, stepReel } from '../../src/parcels/fishing.js';
 import { emptyKitchen } from '../../src/parcels/kitchen.js';
@@ -757,24 +759,109 @@ for (const [name, enabled, makeStores] of makers) {
       expect((await command(app, ada, v + 2, [{ type: 'buy', item: 'wood', count: 1, shop: 'Home Stall' }])).json().code).toBe('SCHEMA');
     });
 
-    it('SEN-C-780 (V-2962) over HTTP: entering salts the rare rolls once, the salt stays in the save and never reaches the client', async () => {
+    it('SEN-C-848 over HTTP: claiming sets the save\'s 32-byte roll key once, it stays in the save and never reaches the client', async () => {
+      const reg = await app.inject({ method: 'POST', url: '/v1/auth/email/register',
+        payload: { email: 'ada@example.com', password: 'correct horse', display_name: 'Ada' } });
+      const { token: ada, player_id } = reg.json();
+      const claimed = await claim(app, ada, A);
+      expect(claimed.json().parcel.farm).not.toHaveProperty('roll_key');
+      const key = (await stores.parcels.mine(player_id))!.farm.roll_key;
+      expect(key).toMatch(/^[0-9a-f]{64}$/);
+      const first = await enter(app, ada);
+      expect(first.json().parcel.farm).not.toHaveProperty('roll_key');
+      // Entering again writes nothing for it and keeps the same key.
+      const version = (await mine(app, ada)).farm_version;
+      expect((await enter(app, ada)).json().parcel.farm_version).toBe(version);
+      expect((await stores.parcels.mine(player_id))!.farm.roll_key).toBe(key);
+      // A command's answer hides it too.
+      const res = await command(app, ada, version, [{ type: 'till', cell: '1,1' }]);
+      expect(res.statusCode).toBe(200);
+      expect(JSON.stringify(res.json())).not.toContain(key!);
+      expect(JSON.stringify(res.json())).not.toContain('roll_key');
+      expect((await stores.parcels.mine(player_id))!.farm.roll_key).toBe(key);
+    });
+
+    it('SEN-C-848 over HTTP: an old save without a key gets one on entering; C-780\'s 32-bit salt is dropped', async () => {
       const reg = await app.inject({ method: 'POST', url: '/v1/auth/email/register',
         payload: { email: 'ada@example.com', password: 'correct horse', display_name: 'Ada' } });
       const { token: ada, player_id } = reg.json();
       await claim(app, ada, A);
-      const first = await enter(app, ada);
-      expect(first.json().parcel.farm.rare).toEqual({ since: {}, rolls: 0 });
-      const salt = withEconomy((await stores.parcels.mine(player_id))!.farm).rare!.salt;
-      expect(Number.isInteger(salt)).toBe(true);
-      // Entering again writes nothing (the salt is there) and keeps the same salt.
-      const version = (await mine(app, ada)).farm_version;
-      expect((await enter(app, ada)).json().parcel.farm_version).toBe(version);
-      expect(withEconomy((await stores.parcels.mine(player_id))!.farm).rare!.salt).toBe(salt);
-      // A command's answer hides it too.
-      const res = await command(app, ada, version, [{ type: 'till', cell: '1,1' }]);
+      const v0 = (await mine(app, ada)).farm_version;
+      const { roll_key: _k, ...old } = (await stores.parcels.mine(player_id))!.farm;
+      expect((await stores.parcels.updateFarm(player_id, v0, () => ({ ok: true, state: { ...old, rare: { since: {}, rolls: 4, salt: 7 } as never } }), clock)).kind).toBe('applied');
+      expect((await stores.parcels.mine(player_id))!.farm.roll_key).toBeUndefined();
+      expect((await enter(app, ada)).json().parcel.farm.rare).toEqual({ since: {}, rolls: 4 });
+      const saved = (await stores.parcels.mine(player_id))!.farm;
+      expect(saved.roll_key).toMatch(/^[0-9a-f]{64}$/);
+      expect(withEconomy(saved).rare).toEqual({ since: {}, rolls: 4 });
+    });
+
+    it('SEN-C-848 over HTTP: an old save sending a command before entering gets its key written first, then the batch, in one answer', async () => {
+      const reg = await app.inject({ method: 'POST', url: '/v1/auth/email/register',
+        payload: { email: 'ada@example.com', password: 'correct horse', display_name: 'Ada' } });
+      const { token: ada, player_id } = reg.json();
+      await claim(app, ada, A);
+      await enter(app, ada);
+      const v = (await mine(app, ada)).farm_version;
+      const { roll_key: _k, ...old } = (await stores.parcels.mine(player_id))!.farm;
+      expect((await stores.parcels.updateFarm(player_id, v, () => ({ ok: true, state: old }), clock)).kind).toBe('applied');
+      // The key is its own write (version + 1), then the batch on top (version + 2); the client sees one success.
+      const res = await command(app, ada, v + 1, [{ type: 'till', cell: '1,1' }]);
       expect(res.statusCode).toBe(200);
-      expect(res.json().parcel.farm.rare).toEqual({ since: {}, rolls: 0 });
-      expect(JSON.stringify(res.json())).not.toContain('salt');
+      expect(res.json().parcel).toMatchObject({ farm_version: v + 3, farm: { tilled: ['1,1'] } });
+      expect(res.json().parcel.farm).not.toHaveProperty('roll_key');
+      const key = (await stores.parcels.mine(player_id))!.farm.roll_key;
+      expect(key).toMatch(/^[0-9a-f]{64}$/);
+      // A refused batch still leaves the key written (it is not part of the batch), so a resend is not a reroll.
+      const { roll_key: _k2, ...again } = (await stores.parcels.mine(player_id))!.farm;
+      expect((await stores.parcels.updateFarm(player_id, v + 3, () => ({ ok: true, state: again }), clock)).kind).toBe('applied');
+      const refused = await command(app, ada, v + 4, [{ type: 'sell', item: 'crop_carrot', count: 99 }]);
+      expect(refused.statusCode).toBe(422);
+      expect(refused.json().parcel.farm_version).toBe(v + 5);
+      const kept = (await stores.parcels.mine(player_id))!.farm.roll_key;
+      expect(kept).toMatch(/^[0-9a-f]{64}$/);
+      expect((await command(app, ada, v + 5, [{ type: 'sell', item: 'crop_carrot', count: 99 }])).json().parcel.farm_version).toBe(v + 5);
+      expect((await stores.parcels.mine(player_id))!.farm.roll_key).toBe(kept);
+      // A stale base version stays a version conflict; the key is not written for it.
+      const { roll_key: _k3, ...stale } = (await stores.parcels.mine(player_id))!.farm;
+      expect((await stores.parcels.updateFarm(player_id, v + 5, () => ({ ok: true, state: stale }), clock)).kind).toBe('applied');
+      expect((await command(app, ada, v + 5, [{ type: 'till', cell: '2,1' }])).statusCode).toBe(409);
+      expect((await stores.parcels.mine(player_id))!.farm.roll_key).toBeUndefined();
+    });
+
+    it('SEN-C-848 (V-2962 probe) over HTTP: [fertilize, harvest, sell one more than the yield] resent 40 times gets one answer', async () => {
+      // Before this card each request threw the fertilizer's share anew (a crypto random number), so the batch, refused and unwritten,
+      // could be resent until it landed. Now the throw is the save key's: every resend answers the same, and the save stays as it was.
+      const reg = await app.inject({ method: 'POST', url: '/v1/auth/email/register',
+        payload: { email: 'ada@example.com', password: 'correct horse', display_name: 'Ada' } });
+      const { token: ada, player_id } = reg.json();
+      await claim(app, ada, A);
+      await enter(app, ada);
+      const v = (await mine(app, ada)).farm_version;
+      // Farming Lv6 (the fertilizer's level), 20 coins and a ripe carrot in 1,1, set on the save directly, with a roll key whose throw for
+      // this carrot misses a carrot's 25 % share (and then one whose throw lands).
+      const planted = clock - 120_000;
+      const throwOf = (key: string) => keyedRoll(key, `fertilizer:${A.parcel_id}:1,1:${planted}`) % 100;
+      const keys = Array.from({ length: 100 }, (_, n) => createHash('sha256').update(`probe-${n}`).digest('hex'));
+      const miss = keys.find(k => throwOf(k) >= 25)!, hit = keys.find(k => throwOf(k) < 25)!;
+      const ready = (key: string, base: number) => stores.parcels.updateFarm(player_id, base, f => ({ ok: true, state: { ...f, coins: 20, tilled: ['1,1'],
+        skills: { xp: { farming: rules.skills!.list.farming.xp[4] }, firsts: [] }, roll_key: key, bag: { ...f.bag, crop_carrot: 0 },
+        crops: { '1,1': { crop: 'crop_carrot', planted_at: planted, ripe_at: clock - 60_000, watered_at: planted } } } }), clock);
+      expect((await ready(miss, v)).kind).toBe('applied');
+      const batch = [{ type: 'fertilize', cell: '1,1' }, { type: 'harvest', cell: '1,1' }, { type: 'sell', item: 'crop_carrot', count: 2 }];
+      const answers = new Set<string>();
+      for (let i = 0; i < 40; i++) {
+        clock += 1000;
+        const res = await command(app, ada, v + 1, batch);
+        answers.add(res.statusCode === 200 ? 'landed' : `${res.statusCode} ${res.json().code}@${res.json().index}`);
+      }
+      expect([...answers]).toEqual(['422 NOT_ENOUGH@2']);
+      expect((await mine(app, ada)).farm_version).toBe(v + 1);
+      // The same crop on a save whose key lands it lands the first time.
+      expect((await ready(hit, v + 1)).kind).toBe('applied');
+      const landed = await command(app, ada, v + 2, batch);
+      expect(landed.statusCode).toBe(200);
+      expect(landed.json().parcel.farm.crops['1,1']).toBeUndefined();
     });
 
     it('C-152 / SEN-C-754 upgrade_farm: short of the goods or coins is refused and the save stays; paid, the farm is Lv2 with 15 more max Energy', async () => {
@@ -1604,8 +1691,8 @@ describe.skipIf(!DSN)('PgStore: dynamic farm parcels across processes and restar
       const bag = { hoe_starter: 1, seed_carrot: 2, crop_carrot: 1, ...WATERING };
       const entered = { ...legacy, buildings, bag, coins: 0, sales: 0, gathered: {}, blueprints_claimed: {}, drops: [], drop_seq: 0, pail_water: 0,
         grants: { watering: clock, barn_corn: clock }, level: 1, board: emptyBoard(), requests_done: 0, seed_aid_day: null, kitchen: emptyKitchen(), ...regrow,
-        // SEN-C-780 (V-2962): the entry also salts the rare rolls (kept in the save, never shown).
-        rare: { since: {}, rolls: 0, salt: expect.any(Number) } };
+        // SEN-C-848: the entry also sets the save's roll key (kept in the save, never shown).
+        roll_key: expect.stringMatching(/^[0-9a-f]{64}$/) };
       // SEN-C-752: the first write stores the old save by parcel: everything on the ground goes to the first parcel, nothing is lost.
       const first = (await pool!.query('SELECT farm_state FROM parcel_claims WHERE parcel_id = $1', [A.parcel_id])).rows[0].farm_state as FarmSave;
       expect(farmFor(first, A.parcel_id)).toEqual(entered);

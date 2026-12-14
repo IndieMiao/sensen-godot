@@ -6,7 +6,7 @@
  * 第二、三块地（SEN-C-779，docs/plans/C-779.md）：进入、命令、读农场都可以带 parcel_id 指定玩家的哪块地（不带为第一块地）；
  * 买地 POST /v1/parcels/mine/plots、报价 GET /v1/parcels/mine/plots/offer、放弃新地 POST /v1/parcels/mine/plots/abandon。
  */
-import { randomInt } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { PlayerRow } from '../http/store.js';
 import { EVENTS, farmCommandEvents } from '../analytics/events.js';
@@ -18,7 +18,7 @@ import { GeometryUnavailable, type ParcelGeometry, type ParcelGeometrySource } f
 import { parseYard, type YardMap } from './regrow.js';
 import { planYard, type YardRecipe } from './yard.js';
 import { castView } from './fishing.js';
-import { rareView, withRareSalt } from './rare.js';
+import { rollKeyOf, rollsView, withRollKey } from './rolls.js';
 import { settlePizza } from './pizza.js';
 import { mapMini } from './map_mini.js';
 import { settleBoard } from './requests.js';
@@ -53,6 +53,10 @@ export interface ParcelRouteDeps {
   /** 投竿种子（C-241）：0 到 2^32-1；不传用密码学随机数，客户端推不出来。测试可以换成固定的。 */
   castSeed?: () => number;
   /**
+   * SEN-C-848：存档的掷数钥匙（rolls.ts）：64 个十六进制字符；不传用 node:crypto 的 32 字节随机数。测试可以换成固定的。
+   */
+  rollKey?: () => string;
+  /**
    * 地块几何（C-37，geometry.ts）：认领时核对地块编号在数据集里、中心点由服务端算；放建筑、开垦、外围采集按地块几何校验。
    * 正式服务（index.ts）总是传；不传（旧测试、没接数据集的 QA 服务）时与以前一样，用客户端报的中心点、不做几何校验。
    */
@@ -80,6 +84,10 @@ export interface ParcelRouteDeps {
 
 /** 投竿种子的默认来源（C-241）：node:crypto 的随机整数，0 到 2^32-1。 */
 const randomCastSeed = (): number => randomInt(0x1_0000_0000);
+/** 掷数钥匙的默认来源（SEN-C-848）：node:crypto 的 32 字节随机数。 */
+const randomRollKey = (): string => randomBytes(32).toString('hex');
+/** SEN-C-848：命令执行时存档还没有掷数钥匙（applyFarmCommands 之前查到，整批不执行，路由写入钥匙后重来）。 */
+const NEEDS_ROLL_KEY = 'NEEDS_ROLL_KEY';
 
 interface Auth {
   auth: (req: FastifyRequest) => Promise<PlayerRow | null>;
@@ -129,7 +137,7 @@ function parseBbox(raw: unknown): [number, number, number, number] | null {
  * C-241：水里那一竿到咬钩时刻之前不带 rarity 和 seed（fishing.ts castView），客户端到咬钩时再读一次拿到。
  * C-307：资源刷新和空耕地退回也补到现在（settleFarm，和下一条命令开头补到的一样）。
  * SEN-C-437：过期没交的披萨订单按放弃显示（settlePizza，和下一条命令开头补到的一样）。
- * SEN-C-780（V-2962）：稀有材料的盐（rare.salt）不给客户端（rare.ts rareView）；进农场时还没有盐的存档在 enter 的写入里定下。
+ * SEN-C-848：掷数钥匙（roll_key，rolls.ts）不给客户端；认领时定下，进农场时还没有钥匙的存档在 enter 的写入里定下。
  */
 const farmView = (rules: ParcelRules, p: OwnedParcel, at: number) => {
   const f = withEconomy(p.farm);
@@ -138,8 +146,8 @@ const farmView = (rules: ParcelRules, p: OwnedParcel, at: number) => {
   settleBoard(rules, f, at);
   settleFarm(rules, f, at, p.parcel_id, p.claimed_at);
   if (f.fishing !== undefined) f.fishing = castView(f.fishing, at);
-  // SEN-C-780（V-2962）：稀有材料的盐不回给客户端（rare.ts rareView）。
-  if (f.rare !== undefined) f.rare = rareView(f.rare);
+  // SEN-C-848：掷数钥匙不回给客户端（rolls.ts）。C-780 的旧盐 rare.salt 读档时已经丢掉（rare.ts rareOf）。
+  rollsView(f);
   settlePizza(rules, f, at);
   return f;
 };
@@ -148,6 +156,7 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
   const now = deps.now;
   const analytics = deps.analytics ?? NO_ANALYTICS;
   const castSeed = deps.castSeed ?? randomCastSeed;
+  const rollKey = deps.rollKey ?? randomRollKey;
   if (deps.geometry && !deps.yardRecipe) throw new Error('parcel routes: geometry needs yardRecipe (C-354)');
   deps.wardrobe?.check(deps.rules.wardrobe);
   const parcelView = (p: OwnedParcel) => ({
@@ -258,7 +267,8 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
       return reply.code(target.status).send({ ...target.body, server_time: at });
     }
     const { claim, community, zone } = target;
-    const out = await deps.store.claim(p.id, claim, emptyFarm(), at);
+    // SEN-C-848：新存档认领时就定下掷数钥匙。
+    const out = await deps.store.claim(p.id, claim, { ...emptyFarm(), roll_key: rollKey() }, at);
     if (out.kind === 'claimed')
       analytics.track(EVENTS.parcelClaimed, p.user_id, { community_id: community, dataset_version: claim.dataset_version, starter_zone: zone?.id ?? null }, { time: at });
     switch (out.kind) {
@@ -465,8 +475,8 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
         const cap = landCap(deps.rules.land, landed.core_count);
         if (settled.land_cap !== cap) { settled.land_cap = cap; regrown = true; }
       }
-      // SEN-C-780（V-2962）：还没有稀有材料的盐的存档在这次写入里定下（之后的命令按它掷，重发同一批结果相同）。
-      if (withRareSalt(deps.rules, settled, castSeed)) regrown = true;
+      // SEN-C-848：还没有掷数钥匙的存档在这次写入里定下（之后的命令按它掷，重发同一批结果相同）。
+      if (withRollKey(settled, rollKey)) regrown = true;
       const next = regrown ? settled : topped?.state ?? gifted;
       return next || rebased || tookDown ? { farm: next ?? farm, dataset_version: dataset, granted: Boolean(gifted) } : null;
     }, at, which);
@@ -512,13 +522,31 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
         if (!geometry) return reply.code(422).send({ code: 'UNKNOWN_PARCEL', parcel: parcelView(own), server_time: at });
       }
     }
-    const out = await deps.store.updateFarm(p.id, b!.base_version as number, (farm, parcel): FarmOutcome => {
+    const run = (base: number) => deps.store.updateFarm(p.id, base, (farm, parcel): FarmOutcome => {
       if (geo && (geometry ? parcel.dataset_version !== geometry.dataset_version || parcel.parcel_id !== geometry.parcel_id
         : geo.covers(parcel.dataset_version))) return { ok: false, index: 0, code: 'PARCEL_CHANGED' };
-      return applyFarmCommands(deps.rules, farm, commands, at, { parcel_id: parcel.parcel_id, cast_seed: castSeed, pizza_seed: castSeed, fertilizer_seed: castSeed, rare_salted: true, claimed_at: parcel.claimed_at,
+      // SEN-C-848：还没有掷数钥匙的存档（没进过农场的老存档）不在这批里定：整批失败时它写不进去，重发就换了钥匙，等于重掷。
+      if (!rollKeyOf(farm)) return { ok: false, index: 0, code: NEEDS_ROLL_KEY };
+      return applyFarmCommands(deps.rules, farm, commands, at, { parcel_id: parcel.parcel_id, cast_seed: castSeed, keyed_rolls: true, claimed_at: parcel.claimed_at,
         geometry, ...(geometry ? { yard: planYard(geometry, deps.yardRecipe!) } : {}), retired: geo?.retired(parcel.dataset_version) ?? false,
         ...(deps.wardrobe ? { wardrobe: deps.wardrobe } : {}), debug_coins: deps.debugCoins === true });
     }, at, which);
+    const base = b!.base_version as number;
+    let out = await run(base);
+    if (out.kind === 'rejected' && out.code === NEEDS_ROLL_KEY) {
+      // 先单独写入钥匙（存档版本加一，只在版本还是这批的 base_version 时写），再按新版本执行这批，客户端看到的是一次成功的写入。
+      // 期间别的请求写过的，按版本冲突回 409，和平常一样。
+      let wrote = false;
+      const keyed = await deps.store.enter(p.id, parcel => {
+        wrote = false;
+        if (parcel.farm_version !== base) return null;
+        const farm = structuredClone(parcel.farm);
+        if (!withRollKey(farm, rollKey)) return null;
+        wrote = true;
+        return { farm, dataset_version: parcel.dataset_version, granted: false };
+      }, at, which);
+      out = await run(keyed.kind === 'entered' && wrote ? base + 1 : base);
+    }
     if (out.kind !== 'no_parcel')
       for (const e of farmCommandEvents(deps.rules, commands, out, out.parcel.community_id, out.kind === 'applied' ? out.parcel.farm.bag : undefined))
         analytics.track(e.event, p.user_id, e.props, { time: at });

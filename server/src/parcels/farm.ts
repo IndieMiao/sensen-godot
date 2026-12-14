@@ -175,6 +175,7 @@ import { animalQuota, buildingMax, clearDropOf, FISH_ANY, gatherSourceOf, hasPum
   type ParcelRules } from './rules.js';
 import { onClear, onFruit, onGather, onHarvest, onPickUp, openRefusal, skillLevel, skillsOf, skillShort, type SkillState } from './skills.js';
 import { isRare, rareOf, type RareRoll, type RareState } from './rare.js';
+import { keyedRoll, rollKeyOf } from './rolls.js';
 import { markIdle, obstacleCells, parseYard, regrowFieldsOf, settleRegrow, wildClearOf, type RegrowState, type WildState, type YardMap } from './regrow.js';
 import { cellFlags, CORE, GAME_CELL_M, flagsAt, outerPool, PATH, type ParcelGeometry } from './geometry.js';
 import { outfitRefusal, parseOutfit, partPrice, partsBoughtOf, type WardrobeCatalog } from './wardrobe.js';
@@ -362,6 +363,11 @@ export interface ParcelFarmState {
   /** SEN-C-780（R41）：每种稀有材料从上次掉起没掉的次数、一共掷过几次（rare.ts）；跟人走。没掷过的存档没有这一项。 */
   rare?: RareState;
   /**
+   * SEN-C-848：服务端随机结果（稀有材料、施肥零头、披萨）的钥匙，32 字节十六进制（rolls.ts）；只在库里，不回给客户端（routes.ts
+   * farmView）。跟人走。认领、进农场时定下；本地替身、共用用例和早先的存档没有这一项。
+   */
+  roll_key?: string;
+  /**
    * SEN-C-776（R30）：这块地的开垦区上限，进农场时按服务端的地块几何算好记下（routes.ts enter），客户端和没有几何的命令都读它；
    * 没进过（或没有几何来源）的存档没有这一项，按 land.default_core 算。地上的东西（PLOT_FIELDS）。
    */
@@ -471,15 +477,12 @@ export interface FarmContext {
   parcel_id: string;
   /** C-241：投竿种子的服务端随机来源（0 到 2^32-1，routes.ts 传密码学随机数）；不传时按地块、时间、第几竿算（fishing.ts castSeed）。 */
   cast_seed?: () => number;
-  /** SEN-C-437：披萨店订单和结算掷数的服务端随机来源（同 cast_seed）；不传时按地块、时间、单号算（pizza.ts pizzaSeed）。 */
-  pizza_seed?: () => number;
-  /** C-775#48：施肥零头那一掷的服务端随机来源（同 cast_seed）；不传时按地块、格子、种下和施肥时刻算。 */
-  fertilizer_seed?: () => number;
   /**
-   * SEN-C-780（V-2962）：正式服为 true：稀有材料按存档里服务端定的盐掷（rare.ts，同一份存档重发同一批结果相同），还没有盐的存档不掷；
-   * 不传时（本地替身、共用用例）按地块编号代替盐。
+   * SEN-C-848（V-2962）：正式服为 true：稀有材料、施肥零头、披萨按存档里服务端定的钥匙掷（rolls.ts，同一份存档重发同一批结果相同）。
+   * 还没有钥匙的存档稀有材料不掷，施肥、披萨拒绝（NO_ROLL_KEY；路由先写入钥匙再执行，正常到不了）。不传时（本地替身、共用用例）
+   * 稀有材料按地块编号、施肥零头按地块、格子、种下和施肥时刻、披萨按 pizza.ts pizzaSeed 算，客户端同一套。
    */
-  rare_salted?: boolean;
+  keyed_rolls?: boolean;
   /** C-307：认领时间；只在存档第一次结算刷新时用来定新地前 3 天不刷。不传按下一个时段起。 */
   claimed_at?: number;
   /**
@@ -594,6 +597,8 @@ export function withEconomy(state: ParcelFarmState): ParcelFarmState {
   }
   // SEN-C-780：有就按 rare.ts 的形状读，不成形的部分丢掉；没有就不补。
   if (s.rare !== undefined) s.rare = rareOf(s.rare);
+  // SEN-C-848：有就要是 64 个十六进制字符，不成形的丢掉（按没有读）；没有就不补。
+  if (s.roll_key !== undefined && !rollKeyOf(s)) delete s.roll_key;
   for (const b of s.buildings) {
     if (b.jobs === undefined) continue;
     const jobs = jobsOf(b.jobs);
@@ -1252,7 +1257,9 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
   // SEN-C-437：过期没交的披萨订单按过期收店（SEN-C-478 起不退体力）。
   settlePizza(rules, s, now);
   // SEN-C-780（R41、V-2962）：稀有材料的掷数（rare.ts）：存档里的盐和掷过的次数，同一份存档上可以复现；没有盐时按地块编号。
-  const rare: RareRoll = { parcel: ctx?.parcel_id ?? '', ...(ctx?.rare_salted ? { salted: true } : {}) };
+  // SEN-C-848：正式服的钥匙（rolls.ts）；本地替身、共用用例没有。
+  const key = ctx?.keyed_rolls ? rollKeyOf(s) : undefined;
+  const rare: RareRoll = { parcel: ctx?.parcel_id ?? '', ...(ctx?.keyed_rolls ? { keyed: true } : {}) };
   for (const [index, c] of commands.entries()) {
     const fail = (code: string, detail?: Record<string, unknown>): FarmOutcome => ({ ok: false, index, code, ...(detail ? { detail } : {}) });
     const cost = energyCost(rules, c, s.bag);
@@ -1651,11 +1658,13 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         const farming = skillLevel(rules, s, 'farming');
         if (farming < fz.farming) return fail('SKILL_LOW', { skill: 'farming', level: farming, need: fz.farming });
         if (s.coins < fz.coins) return fail('NOT_ENOUGH_COINS', { coins: s.coins, need: fz.coins });
+        if (ctx?.keyed_rolls && !key) return fail('NO_ROLL_KEY');
         s.coins -= fz.coins;
         crop.fertilized = true;
-        // C-775#48：多出零头的那一掷在施肥时由服务端定（fertilizer_seed，密码学随机数），客户端事先算不出；没有种子（本地替身、
-        // 共用用例）时按地块、格子、种下和施肥时刻算。
-        crop.fertilizer_roll = (ctx?.fertilizer_seed ? ctx.fertilizer_seed() : hash32(`${ctx?.parcel_id ?? ''}:${c.cell}:${crop.planted_at}:${now}`)) % 100;
+        // C-775#48：多出零头的那一掷在施肥时由服务端定，客户端事先算不出。SEN-C-848：按存档的钥匙和这一茬作物（地块、格子、种下时刻）
+        // 掷，重发同一批、换个时候施都一样；没有钥匙（本地替身、共用用例）时按地块、格子、种下和施肥时刻算。
+        crop.fertilizer_roll = (key ? keyedRoll(key, `fertilizer:${ctx?.parcel_id ?? ''}:${c.cell}:${crop.planted_at}`)
+          : hash32(`${ctx?.parcel_id ?? ''}:${c.cell}:${crop.planted_at}:${now}`)) % 100;
         break;
       }
       case 'pick_fruit': {
@@ -1829,7 +1838,9 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
       }
       case 'pizza_open': case 'pizza_close': case 'pizza_ask': case 'pizza_talk': case 'pizza_serve': case 'pizza_drop': {
         // SEN-C-437：在北滩披萨店里（客户端限定，同厨房不查站位）；订单、判分、奖励由服务端定（pizza.ts）。SEN-C-478：开店一组 5 位。
-        const refusal = pizzaCommand(rules, s, c, now, ctx?.parcel_id ?? '', fail, MAX_COINS, ctx?.pizza_seed);
+        // SEN-C-848：正式服按存档的钥匙和单号掷（pizza.ts）；还没有钥匙的，要掷数的开店、交单、放走拒绝。
+        if (ctx?.keyed_rolls && !key && (c.type === 'pizza_open' || c.type === 'pizza_serve' || c.type === 'pizza_drop')) return fail('NO_ROLL_KEY');
+        const refusal = pizzaCommand(rules, s, c, now, ctx?.parcel_id ?? '', fail, MAX_COINS, key);
         if (refusal) return refusal;
         break;
       }
