@@ -273,7 +273,7 @@ describe('the land you can use (R29–R31)', () => {
 });
 
 describe('a coop built before Ranching opens stays empty (R25)', () => {
-  it('at Lv1 the coop goes down with no hen; feeding and buying say so; at Lv2 its starting hen moves in', () => {
+  it('at Lv1 the coop goes down with no hen; feeding and buying say so; Lv2 gives its hen into the bag (SEN-C-816), placed from there', () => {
     const s = run(welcome(rules, emptyFarm(), T0)!, [place('coop', 5, 5)]);
     const coop = s.buildings[0];
     expect(coop.animals).toEqual([]);
@@ -283,12 +283,14 @@ describe('a coop built before Ranching opens stays empty (R25)', () => {
       .toEqual({ ok: false, index: 0, code: 'CONDITION_NOT_MET', detail: { level: 1, min_level: 2, skill: 'ranching' } });
     const up = run({ ...s, coins: 100, bag: { ...s.bag, crop_carrot: 5, crop_wheat: 5 } }, [{ type: 'upgrade_farm' }]);
     expect(up.level).toBe(2);
-    expect(up.buildings[0].animals).toEqual(['hen_white']);
-    // From Lv2 a new coop comes with its hen at once, to a player with no chicken; SEN-C-816 (the quota is the player's): with
-    // a chicken already, a second coop goes down empty.
+    // SEN-C-816 (design SEN-C-784 §3, SEN-C-771 rule 5): the Lv2 hen goes into the bag, the coop stays empty until she is placed.
+    expect(up.buildings[0].animals).toEqual([]);
+    expect(up.bag_animals).toEqual({ coop: ['hen_white'] });
+    expect(run(up, [{ type: 'place_animal', building: coop.id }]).buildings[0].animals).toEqual(['hen_white']);
+    // From Lv2 a new coop still goes down empty, with a chicken or without.
     expect(run({ ...up, bag: { ...up.bag, wood: 10, stone: 5 } }, [place('coop', 20, 5)]).buildings[1].animals).toEqual([]);
-    const none = { ...up, buildings: up.buildings.filter(b => b.type !== 'coop'), bag: { ...up.bag, wood: 10, stone: 5 } };
-    expect(run(none, [place('coop', 20, 5)]).buildings.find(b => b.type === 'coop')!.animals).toEqual(['hen_white']);
+    const none = { ...up, bag_animals: undefined, buildings: up.buildings.filter(b => b.type !== 'coop'), bag: { ...up.bag, wood: 10, stone: 5 } };
+    expect(run(none, [place('coop', 20, 5)]).buildings.find(b => b.type === 'coop')!.animals).toEqual([]);
   });
 });
 

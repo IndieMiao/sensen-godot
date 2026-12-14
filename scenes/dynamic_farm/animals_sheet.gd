@@ -42,7 +42,7 @@ const ROWS := [{"type": "coop", "name": "Chicken"}, {"type": "barn", "name": "Co
 ## Player-visible words, as PM finalised them on SEN-C-599#19 (C-45), in English; say() gives the game's language.
 const COPY := {"title": "Animals", "key": "Animals", "buy": "Buy", "count": "%d/%d", "needed": "%s needed", "full": "Max reached",
 	"farm_level": "Farm Lv%d needed", "ranching": "Ranching Lv%d needed",
-	"coins_tile": "Coins", "added": "%s added to Bag",
+	"coins_tile": "Coins", "added": "%s added to Bag", "gifted": "Gift: %s added to Bag",
 	"failed": "Couldn't buy. Try again."}
 ## SEN-C-655: the Journey table's (assets/localization/zh_CN.json) entries for this sheet carry `@animals`, so `Buy`,
 ## `Coins`, `Cow` … read in Chinese here and nowhere else. A whole line is one entry (`Coop needed`, `Chicken added`):
@@ -162,6 +162,10 @@ static func say(source: String, translate: bool) -> String:
 ## `Chicken added` for row name `english` (ROWS); with `translate` in the game's language.
 static func added(english: String, translate := false) -> String:
 	return say(COPY.added % english, translate)
+
+## SEN-C-816 (design SEN-C-784 §3, G1): `Gift: Chicken added to Bag`, the farm level's animal, for row name `english`.
+static func gifted(english: String, translate := false) -> String:
+	return say(COPY.gifted % english, translate)
 
 ## M-06 on opening: the cards.
 func entering() -> Array: return cards.values()

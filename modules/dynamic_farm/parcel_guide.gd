@@ -36,6 +36,9 @@ extends RefCounted
 ## well, till, sow (water), harvest, sell the carrot, place the coop, upgrade to Lv2 (Ranching opens and the coop's hen
 ## moves in; `upgrade_hens` says so while the coop stands empty), feed a hen, sell an egg, then the request, the barn
 ## (Scott gives its blueprint at Lv3; its coins, Timber and Stone) and the sheep pen (Lv5). New copy for PM (C-45).
+## SEN-C-816 (design SEN-C-784 §3, PM V-2885): the coop goes down empty and Lv2's hen goes into the bag, so the upgrade's line
+## says Lv2 gives a hen and, with the coop empty and the hen in the bag, `place_hen` asks to drag her in from the Bag (its
+## arrow on the Bag end) before feeding. Copy drafts for PM (C-45).
 
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const BLUEPRINT := "blueprint_cottage"   # the cottage's blueprint item (its name and picture; kept for good, SEN-C-776)
@@ -46,8 +49,8 @@ const COOP := "coop"
 ## C-190: 0.4.6's blueprints, also their building types (C-192, C-182).
 const BARN := "barn"
 const SHEEP_PEN := "sheep_pen"
-## C-302: the steps that place a blueprint (their arrow points at the Bag end).
-const PLACE_STEPS := ["build", "well", "coop", "barn", "sheep_pen"]
+## C-302: the steps that place a blueprint (their arrow points at the Bag end); SEN-C-816: and the hen from the bag.
+const PLACE_STEPS := ["build", "well", "coop", "barn", "sheep_pen", "place_hen"]
 const TIPS := {
 	"build": "Open your Bag to place your first home.",
 	"till": "Pick a spot in your yard and press Till.",
@@ -60,6 +63,8 @@ const TIPS := {
 	"sell": "Head back to the map and tap Washington Square to sell your carrot.",
 	"coop": "Open your Bag to place your coop.",
 	"feed": "Walk up to the feeder in your coop and press Feed.",
+	# SEN-C-816: Lv2's hen waits in the bag (draft for PM, C-45).
+	"place_hen": "Open your Bag and drag your hen into your coop.",
 	# SEN-C-778 (R47): carrot seeds are the home stall's, by the cottage (PM's C-45 final on SEN-C-778#6, with the map's).
 	"buy_seeds": "Buy Carrot Seeds at the Home Stall.",
 	"egg": "Your hen lays an egg soon. Walk over to pick it up.",
@@ -73,7 +78,7 @@ const TIPS := {
 	"request": "Tap Washington Square on the map and deliver a request at the Request Board.",
 	# SEN-C-776: the coop stands empty until Lv2; the barn's and pen's blueprints are free at Scott's, their coins go into
 	# building them (drafts for PM, C-45).
-	"upgrade_hens": "Upgrade your farm at Washington Square. Your hen moves in at Lv2.",
+	"upgrade_hens": "Upgrade your farm at Washington Square. Lv2 gives you a hen.",
 	"barn_coins": "Save up coins for the Barn. Deliver requests and sell at Washington Square.",
 	"barn_blueprint": "Head back to the map and tap Washington Square. Scott has the Barn Blueprint for you.",
 	"gather_barn": "Gather Timber from trees and Stone from rocks for your barn.",
@@ -165,6 +170,9 @@ static func step_past_water(farm: Dictionary, now_ms: int) -> String:
 		"sell": return "sell"
 		"coop": return "coop" if ParcelFarm.blueprint_owned(rules, farm, COOP) else ""
 		"feed":
+			# SEN-C-816: an empty coop takes Lv2's hen from the bag first.
+			if _empty_house(farm, COOP):
+				return "place_hen" if not (farm.get("bag_animals", {}).get(COOP, []) as Array).is_empty() else ""
 			var feed := str(_livestock(rules).get("feed", ""))
 			if int(bag.get(feed, 0)) > 0: return "feed"
 			if feed != CROP: return ""
@@ -180,7 +188,7 @@ static func step_past_water(farm: Dictionary, now_ms: int) -> String:
 			if int(bag.get(product, 0)) > 0: return "sell_egg"
 			return "egg"
 		"upgrade":
-			# SEN-C-776 (R25): a coop built before Ranching opened stands empty until Lv2: the upgrade's line says so.
+			# SEN-C-776 (R25), SEN-C-816: the coop stands empty until Lv2 gives a hen: the upgrade's line says so.
 			var up := _upgrade_step(farm, rules)
 			return "upgrade_hens" if up == "upgrade" and _empty_house(farm, COOP) else up
 		"request": return "request"

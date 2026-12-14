@@ -157,6 +157,8 @@ var _dots: Tween
 var level_card: UiRewardMoment
 var _level_layer: Control
 var _handing_in := false   # MS-17: the needs are going in; a second tap does nothing
+## SEN-C-816: what to do once the level-up card has gone (the gift animal's toast), empty when nothing.
+var _after_level := Callable()
 ## SEN-C-629: redraws the Coffee key's countdown each second while Jasmine's greeting is open (its text turns by the minute).
 var _coffee_clock: Timer
 
@@ -671,12 +673,15 @@ func _hand_over(drawer: UiDrawer) -> void:
 ## next level's (or the top's); a toast names the new level and any blueprint it gave.
 ## C-186 (MS-17): the sheet holds its level while the command is out; on success its needs go in and the level-up card
 ## shows what changed (M-12); the sheet moves on when the card closes. A refusal: the sheet as it is, the reason toast.
+## SEN-C-816 (design SEN-C-784 §3, frame G1): an animal the level gave went into the bag; when the card has gone a toast says
+## `Gift: Chicken added to Bag` with its picture (the Bag key's dot follows the bag's seen record).
 func upgrade() -> Dictionary:
 	if busy or level_card != null or _handing_in: return {}
 	var rules := ParcelFarm.rules()
 	var before := ParcelFarm.farm_level(farm)
 	var gift: Dictionary = ParcelFarm.next_level(rules, before).get("gift", {})
 	var rows := Upgrade.level_rows(rules, farm)
+	var waiting: Dictionary = (farm.get("bag_animals", {}) as Dictionary).duplicate(true)
 	var sheet: Upgrade = null
 	if upgrade_sheet != null and is_instance_valid(upgrade_sheet): sheet = upgrade_sheet
 	if sheet != null: sheet.hold = true
@@ -693,8 +698,23 @@ func upgrade() -> Dictionary:
 	var ms := sheet.hand_in() if sheet != null and is_instance_valid(sheet) else 0.0
 	if ms > 0.0 and is_inside_tree(): await get_tree().create_timer(UiKit.secs(ms), true).timeout
 	_handing_in = false
+	var gifted := gifted_animal(waiting, farm.get("bag_animals", {}))
 	if is_inside_tree(): show_level_card(level, rows, sheet)
+	if not gifted.is_empty():
+		var gift_toast := func() -> void:
+			if is_inside_tree(): toast.show_toast(AnimalsSheet.gifted(str(gifted.name), can_auto_translate()), ToastLayer.Severity.SUCCESS,
+				"", 0.0, animal_picture(str(gifted.look)))
+		if level_card != null: _after_level = gift_toast
+		else: gift_toast.call()
 	return result
+
+## SEN-C-816: the animal a level-up put into the bag, from the bag's animals `before` and `after` it: {name, look} (the
+## sheet's row name, e.g. `Chicken`, and the last one's look), {} when none.
+static func gifted_animal(before: Dictionary, after: Dictionary) -> Dictionary:
+	for row: Dictionary in AnimalsSheet.ROWS:
+		var now: Array = after.get(row.type, [])
+		if now.size() > (before.get(row.type, []) as Array).size(): return {"name": row.name, "look": now[-1]}
+	return {}
 
 ## M-12: the level-up card over the scene — scrim, the light turning behind, `hero_home` over the card, `Farm LvN`, what
 ## changes, the gift as the strip, the one button. The button or the scrim closes it (M-05); then `sheet` (if still open)
@@ -772,6 +792,10 @@ func close_level_card(sheet = null) -> void:
 	level_card = null
 	layer.propagate_call(&"set_mouse_filter", [Control.MOUSE_FILTER_IGNORE])
 	if is_instance_valid(sheet) and sheet.has_method(&"release"): sheet.call(&"release")
+	if _after_level.is_valid():
+		var after := _after_level
+		_after_level = Callable()
+		after.call()
 	if m != null and is_instance_valid(m): UiMotion.panel_out(m, layer.get_node_or_null(^"Scrim") as CanvasItem, layer.queue_free)
 	else: layer.queue_free()
 

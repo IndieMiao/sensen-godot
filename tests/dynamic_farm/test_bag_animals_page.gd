@@ -12,7 +12,7 @@ extends SceneTree
 ## - away: `Only on your farm`, the animals do not lift; nothing at all: `No animals`;
 ## - the rules on the client (parcel_farm.gd) against the server on the shared cases (fixtures/animal_bag_cases.json, also run
 ##   by server/test/parcels/livestock_bag.test.ts): buying into the bag, place_animal, stow_animal, a demolished house's
-##   animals into the bag, SEN-C-600's stored_animals read into the bag, a house's starting hen only for a player with none;
+##   animals into the bag, SEN-C-600's stored_animals read into the bag, a house built empty and farm Lv2's hen into the bag;
 ## - on the farm (the scene, a local save): new animals light the Bag end's disc and the bag opens on Animals; a hen dragged
 ##   onto the coop is saved there (`Chicken placed in Coop`), one dragged back from the open coop is in the bag again
 ##   (`Chicken moved to Bag`); a failed send says `Couldn't place. Try again.` and the hen is back in the bag.
@@ -351,8 +351,9 @@ func _on_the_farm() -> void:
 	seeded.bag = {"wood": 10, "stone": 5}
 	var built := ParcelFarm.apply(ParcelFarm.rules(), seeded, [{"type": "place_house", "x": 9, "y": 9},
 		{"type": "place_building", "building": "coop", "x": 20, "y": 9, "rotation": 0}], now)
-	_check(built.ok, "farm: a cottage and a coop with its hen (%s)" % built.get("code", ""))
+	_check(built.ok, "farm: a cottage and a coop (%s)" % built.get("code", ""))
 	seeded = built.state
+	seeded.buildings[-1].animals = ["hen_white"]   # SEN-C-816: built empty; Lv2's hen placed in it
 	seeded.bag = {"crop_carrot": 3}
 	seeded.bag_animals = {"coop": ["hen_brown", "hen_white"]}
 	seeded.energy = {"value": 60, "at": now, "rested_on": null}

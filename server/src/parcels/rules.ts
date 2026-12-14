@@ -112,7 +112,7 @@ export type Cutout = [number, number, number, number];
 /** 一类建筑最多几块缺口（C-202）。 */
 export const MAX_CUTOUTS = 8;
 /**
- * 养殖建筑的规则（C-154）：放下时带 animals 这些动物（按序号区分，类型只决定外观）。在建筑里喂一次 feed（1 个），
+ * 养殖建筑的规则（C-154）：animals 是开局的动物（按序号区分，类型只决定外观；SEN-C-816 起盖下的棚是空的，农场升到 open.level 时这些进背包）。在建筑里喂一次 feed（1 个），
  * 体力按 energy.costs.feed，喂过 produce_seconds 秒后，这只动物在建筑里的一个落点 spots[i] 下 amount 个 product，
  * 掉在地上，人走近拾取（pick_up）。每只动物同时只等一个产物；这栋建筑地上的产物（含还没产出的）到 max_ground 就不能再喂。
  * spots 是落点，按建筑未转向的自身坐标（[x, z]，单位为格，原点在占地后左角，x 向右，z 向入口），服务端只用它的个数，

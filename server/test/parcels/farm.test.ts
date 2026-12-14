@@ -866,13 +866,17 @@ describe('coop, feeding and drops (C-154)', () => {
   const coopAt = (x: number, y: number, rotation = 0): FarmCommand => ({ type: 'place_building', building: 'coop', x, y, rotation });
   const feed = (building = 1): FarmCommand => ({ type: 'feed', building });
   const pick = (drop: number): FarmCommand => ({ type: 'pick_up', drop });
-  /** 首次进入、农场 2 级（养殖开了，SEN-C-776 R25 起鸡舍蓝图开局就有、礼包带一座的木石），背包里有 5 根胡萝卜。SEN-C-775：首次进入后 48 小时内一个蛋 2 分钟。 */
+  /**
+   * 首次进入、农场 2 级（养殖开了，SEN-C-776 R25 起鸡舍蓝图开局就有、礼包带一座的木石），背包里有 5 根胡萝卜。SEN-C-775：首次进入后 48 小时内一个蛋 2 分钟。
+   * SEN-C-816：升 2 级送的那只鸡在背包里（giftAnimals）。
+   */
   const ready = (): ParcelFarmState => {
-    const s = { ...welcomed(), level: 2 };
+    const s = { ...welcomed(), level: 2, bag_animals: { coop: ['hen_white'] } };
     s.bag = { ...s.bag, crop_carrot: 5 };
     return s;
   };
-  const withCoop = (x = 20, y = 20, rotation = 0) => run(ready(), [coopAt(x, y, rotation)]);
+  /** SEN-C-816：盖下的鸡舍是空的，把背包里送的那只鸡放进去。 */
+  const withCoop = (x = 20, y = 20, rotation = 0) => run(ready(), [coopAt(x, y, rotation), { type: 'place_animal', building: 1 }]);
   const LAY = 120_000;
   const tryIt = (state: ParcelFarmState, commands: FarmCommand[], now = T0) => applyFarmCommands(rules, state, commands, now);
 
@@ -917,11 +921,15 @@ describe('coop, feeding and drops (C-154)', () => {
       expect(parseFarmCommands([bad])).toBeNull();
   });
 
-  it('places the 7×5 coop as one building in any of four turns, with its one hen (SEN-C-600), for 8 Timber and 4 Stone (SEN-C-776)', () => {
+  it('places the 7×5 coop as one building in any of four turns, empty (SEN-C-816: the gift hen waits in the bag), for 8 Timber and 4 Stone (SEN-C-776)', () => {
     for (const rotation of [0, 1, 2, 3]) {
+      const built = run(ready(), [coopAt(10, 10, rotation)]);
+      expect(built.buildings).toEqual([{ id: 1, type: 'coop', model: 'chicken_yard', x: 10, y: 10, width: 7, depth: 5, rotation, built_at: T0,
+        animals: [] }]);
+      expect(built.bag_animals).toEqual({ coop: ['hen_white'] });
       const s = withCoop(10, 10, rotation);
-      expect(s.buildings).toEqual([{ id: 1, type: 'coop', model: 'chicken_yard', x: 10, y: 10, width: 7, depth: 5, rotation, built_at: T0,
-        animals: ['hen_white'] }]);
+      expect(s.buildings[0].animals).toEqual(['hen_white']);
+      expect(s.bag_animals).toBeUndefined();
       expect(s.bag).toMatchObject({ wood: 2, stone: 4 });
       expect(s.house).toBeNull();
       // Turned a quarter it is 5 wide and 7 deep.
@@ -1475,9 +1483,13 @@ describe('an old 8×6 barn from before its cutout is taken down and given back (
     s.level = 3;
     s.bag = { ...s.bag, wood: 26, stone: 18, crop_carrot: 6 };
     const built = applyFarmCommands(c192, s, [{ type: 'place_house', x: 2, y: 2 }, { type: 'place_building', building: 'well', ...WELL_AT, rotation: 0 },
-      { type: 'claim_blueprint', blueprint: 'barn' }, { type: 'place_building', building: 'barn', x: 20, y: 20, rotation: 0 }, { type: 'feed', building: 3 }], T0);
+      { type: 'claim_blueprint', blueprint: 'barn' }, { type: 'place_building', building: 'barn', x: 20, y: 20, rotation: 0 }], T0);
     if (!built.ok) throw new Error(built.code);
-    const fed = applyFarmCommands(c192, built.state, [{ type: 'feed', building: 3 }], T0 + LAY);
+    // C-192's barn came with its cow (SEN-C-816: a house now goes down empty), so the old save has her in it.
+    built.state.buildings[2].animals = ['cow'];
+    const first = applyFarmCommands(c192, built.state, [{ type: 'feed', building: 3 }], T0);
+    if (!first.ok) throw new Error(first.code);
+    const fed = applyFarmCommands(c192, first.state, [{ type: 'feed', building: 3 }], T0 + LAY);
     if (!fed.ok) throw new Error(fed.code);
     expect(fed.state.buildings[2]).toMatchObject({ type: 'barn', width: 8, depth: 6 });
     expect(fed.state.buildings[2].cutouts).toBeUndefined();
@@ -2189,9 +2201,11 @@ describe('moving and demolishing a building (C-229, SEN-C-776)', () => {
     s.blueprints_claimed = { barn: T0, sheep_pen: T0 };
     s.skills = { xp: { ranching: rules.skills!.list.ranching.xp[6] }, firsts: [] };
     s.bag = { ...s.bag, wood: 45, stone: 33, crop_carrot: 10, crop_corn: 10, wild_herb: 9 };
-    // Two hens bought at Scott's (SEN-C-600), so the coop has more than the one it is placed with; SEN-C-775: the barn and the pen go
-    // down empty, their first cow and sheep bought.
-    const built = run(s, [at('cottage', 40, 40), at('coop', 20, 40), at('barn', 20, 20), at('sheep_pen', 40, 20), at('well', 50, 50)]);
+    // SEN-C-816: every house goes down empty; the Lv2 gift hen (in the bag) is placed, then two hens bought at Scott's (SEN-C-600);
+    // SEN-C-775: the barn and the pen get their first cow and sheep bought.
+    s.bag_animals = { coop: ['hen_white'] };
+    const built = run(s, [at('cottage', 40, 40), at('coop', 20, 40), at('barn', 20, 20), at('sheep_pen', 40, 20), at('well', 50, 50),
+      { type: 'place_animal', building: 2 }]);
     return buyAnimals(buyAnimals(buyAnimals(built, 2, 2), 3, 1), 4, 1);
   };
   const ID = { cottage: 1, coop: 2, barn: 3, sheep_pen: 4, well: 5 };

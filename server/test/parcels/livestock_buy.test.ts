@@ -30,7 +30,8 @@ function run(state: ParcelFarmState, commands: FarmCommand[], now = T0, r: Parce
 }
 /**
  * 农场 15 级、养殖 15 级（SEN-C-775：动物按农场等级、养殖等级开放，这里都开了），盖好一栋 type（编号 1；SEN-C-776：牛棚、羊圈的蓝图
- * 领过，第一座的金币和材料先补进来、盖的时候扣掉）带 1 只（牛棚、羊圈盖下是空的，第一只按 buy.first 买好）；金币、饲料按 coins / feed。
+ * 领过，第一座的金币和材料先补进来、盖的时候扣掉）带 1 只（SEN-C-816：盖下都是空的；鸡舍放进升 2 级送的那只，牛棚、羊圈第一只按 buy.first
+ * 买好）；金币、饲料按 coins / feed。
  */
 function withPen(type: Pen, coins = 0, feed = 0): ParcelFarmState {
   const s = welcome(rules, emptyFarm(), T0 - 86_400_000)!;
@@ -40,7 +41,9 @@ function withPen(type: Pen, coins = 0, feed = 0): ParcelFarmState {
   s.blueprints_claimed = { barn: T0, sheep_pen: T0 };
   s.coins = rule.coins ?? 0;
   s.bag = { ...s.bag, ...rule.materials };
-  let placed = run(s, [{ type: 'place_building', building: type, x: 20, y: 20, rotation: 0 }]);
+  // SEN-C-816: a house goes down empty; the coop gets the hen farm Lv2 gave (in the bag), the barn and pen buy their first.
+  if (rule.livestock!.animals.length) s.bag_animals = { [type]: [...rule.livestock!.animals] };
+  let placed = run(s, [{ type: 'place_building', building: type, x: 20, y: 20, rotation: 0 }, ...(s.bag_animals ? [placeOne(1)] : [])]);
   if (!placed.buildings[0].animals!.length) {
     const first = rule.livestock!.buy!.first!;
     placed.coins = first.coins;

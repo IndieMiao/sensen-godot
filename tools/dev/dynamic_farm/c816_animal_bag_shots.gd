@@ -5,7 +5,10 @@ extends SceneTree
 ##   godot --path . --resolution 540x1170 --script res://tools/dev/dynamic_farm/c816_animal_bag_shots.gd -- <empty dir>
 ##   godot --path . --resolution 720x1280 --script res://tools/dev/dynamic_farm/c816_animal_bag_shots.gd -- <empty dir> narrow
 ##   godot --path . --resolution 360x800 --script res://tools/dev/dynamic_farm/c816_animal_bag_shots.gd -- <empty dir> town
-## 540x1170 is 360 × 780 in UI units, 720x1280 with `narrow` 360 × 640; `town` is Scott's Animals sheet at 360 × 800 (T1, T2).
+##   godot --path . --resolution 540x1170 --script res://tools/dev/dynamic_farm/c816_animal_bag_shots.gd -- <empty dir> gift
+## 540x1170 is 360 × 780 in UI units, 720x1280 with `narrow` 360 × 640; `town` is Scott's Animals sheet at 360 × 800 (T1, T2);
+## `gift` is farm Lv2's hen (G1): Scott's level-up card, then `Gift: Chicken added to Bag` once it has gone, then the farm
+## with the hen new in the bag (the Bag end's disc).
 ## Writes C-816-*.png and C-816-report.json. The commands go to a local store (the rules in parcel_farm.gd) that can hold
 ## an answer (the waiting frames B4, E3) or fail it (B6).
 ## The drags are driven through the page's own down / move / up (the finger's path), the finger itself not drawn.
@@ -59,6 +62,8 @@ func _run() -> void:
 		await _town()
 		quit(0)
 		return
+	var gift := args.size() > 1 and args[1] == "gift"
+	if gift: await _gift_town()
 	create_timer(300).timeout.connect(func():
 		push_error("c816 shots timed out")
 		quit(1))
@@ -68,7 +73,7 @@ func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(save_dir)
 	for f in DirAccess.get_files_at(save_dir): DirAccess.remove_absolute(save_dir.path_join(f))
 	var local := LocalStore.new(raw.block_id, save_dir)
-	local._save(_save(), 3)
+	local._save(_gift_save() if gift else _save(), 3)
 	store = HoldStore.new(local)
 	scene = (load(SCENE_PATH) as PackedScene).instantiate()
 	scene.setup({"farm": raw, "dataset": raw.dataset_version, "block_id": raw.block_id, "own_parcel": true, "farm_store": store})
@@ -94,13 +99,69 @@ func _run() -> void:
 	if narrow:
 		await _open()
 		await _shot("N1_animals_640")
+	elif gift:
+		await _shot("G1c_farm_bag_end")
+		await _open()
+		await _shot("G1d_bag_animals")
 	else:
 		await _frames_v5()
-	FileAccess.open(out.path_join("C-816-report%s.json" % ("-narrow" if narrow else "")), FileAccess.WRITE).store_string(JSON.stringify(report, "\t"))
+	FileAccess.open(out.path_join("C-816-report%s.json" % ("-narrow" if narrow else "-gift" if gift else "")), FileAccess.WRITE).store_string(JSON.stringify(report, "\t"))
 	print("C816_SHOTS ", JSON.stringify(report))
 	scene.queue_free()
 	await _frames(2)
 	quit(0)
+
+## G1's farm: just past Lv2, a cottage and the coop built empty before it; Lv2's hen in the bag.
+func _gift_save() -> Dictionary:
+	var now := int(Time.get_unix_time_from_system() * 1000.0)
+	var s := ParcelFarm.empty_state()
+	s.welcomed_at = now - 86400000
+	s.level = 1
+	s.bag = {"wood": 8, "stone": 4}
+	var placed: Dictionary = ParcelFarm.apply(ParcelFarm.rules(), s, [{"type": "place_house", "x": 9, "y": 9},
+		{"type": "place_building", "building": "coop", "x": 20, "y": 9, "rotation": 0}], now)
+	if not placed.get("ok", false): push_error("c816 gift save: %s" % placed)
+	s = placed.state
+	s.level = 2
+	s.bag_animals = {"coop": ["hen_white"]}
+	s.bag = {"hoe_starter": 1, "pail": 1, "seed_carrot": 3, "crop_carrot": 5, "crop_corn": 7}
+	s.energy = {"value": 60, "at": now, "rested_on": null}
+	return s
+
+## G1 at Scott's: Lv1 → Lv2 (5 carrots, 5 wheat, 100 coins); the level-up card (G1a), then OK and the gift's toast (G1b).
+func _gift_town() -> void:
+	const PARCEL := "p-c816g"
+	const T0 := 1795406400000
+	var dir := out.path_join("save_gift")
+	DirAccess.make_dir_recursive_absolute(dir)
+	for f in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(f))
+	var Town: GDScript = load("res://scenes/dynamic_farm/parcel_town.gd")
+	var backdrop := ColorRect.new()
+	backdrop.color = Color("C6CDC7")
+	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.add_child(backdrop)
+	var local := LocalStore.new(PARCEL, dir)
+	local.now_ms = func() -> int: return T0
+	var coop := {"id": 1, "type": "coop", "model": "chicken_yard", "x": 20, "y": 20, "width": 7, "depth": 5, "rotation": 1, "built_at": T0,
+		"animals": []}
+	local._save(ParcelFarm.normalize({"v": 1, "buildings": [coop], "house": null, "cleared": [], "tilled": [], "crops": {},
+		"bag": {"crop_carrot": 5, "crop_wheat": 5}, "welcomed_at": T0 - 86400000, "coins": 100, "sales": 3, "gathered": {},
+		"blueprints_claimed": {}, "energy": {"value": 200, "at": T0, "rested_on": null}, "drops": [], "drop_seq": 0, "level": 1,
+		"requests_done": 0}), 1)
+	var town: Control = Town.open(root, Town.CARPENTER, local, PARCEL, dir.path_join("met.json"))
+	town.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	await _frames(40)
+	town.upgrade()
+	await create_timer(2.0).timeout
+	await _shot("G1a_level_card")
+	if town.level_card != null: town.level_card.primary_pressed.emit()
+	await create_timer(0.6).timeout
+	await _shot("G1b_gift_toast")
+	report.gift = {"bag_animals": local.read().farm.get("bag_animals", {}), "coop": local.read().farm.buildings[0].animals,
+		"toast": town.toast.current_text()}
+	town.close()
+	backdrop.queue_free()
+	await _frames(4)
 
 ## The save: Lv3, a cottage, a coop with 4 hens, a barn with 2 cows and a full coop; two hens and a cow in the bag.
 func _save() -> Dictionary:

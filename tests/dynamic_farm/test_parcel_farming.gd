@@ -433,9 +433,11 @@ func _guide() -> void:
 	state.bag.crop_carrot = 5
 	state.coins = 100
 	_check(Guide.step(state, now) == "upgrade_hens" and Guide.map_step(state, now) == "upgrade_hens"
-		and Guide.text("upgrade_hens") == "Upgrade your farm at Washington Square. Your hen moves in at Lv2.",
-		"guide: Lv2's crops and coins, the coop empty -> Scott's upgrade, the hen moving in")
-	var chain := [[{"type": "upgrade_farm"}, "sow", "feed", now],
+		and Guide.text("upgrade_hens") == "Upgrade your farm at Washington Square. Lv2 gives you a hen.",
+		"guide: Lv2's crops and coins, the coop empty -> Scott's upgrade, Lv2 giving a hen")
+	# SEN-C-816: Lv2's hen goes into the bag; the empty coop asks for her from the Bag (its arrow on the Bag end), then feeding.
+	var chain := [[{"type": "upgrade_farm"}, "place_hen", "feed", now],
+		[{"type": "place_animal", "building": 3}, "sow", "feed", now],
 		[{"type": "sow", "cell": "10,10", "crop": "crop_carrot"}, "water_pail", "feed", now],
 		[{"type": "water", "cell": "10,10"}, "", "feed", now],
 		[{"type": "harvest", "cell": "10,10"}, "feed", "feed", now + 60000],
@@ -457,6 +459,14 @@ func _guide() -> void:
 	_check(placed.ok, "guide: the coop goes down beside a carrot in the bag")
 	if not placed.ok: return
 	var fed: Dictionary = placed.state
+	# SEN-C-816: the coop goes down empty; no hen anywhere, nothing to feed; a hen in the bag, drag her in.
+	_check(fed.buildings.back().animals == [] and Guide.step(fed, now) == "" and Guide.stage(fed, now) == "feed",
+		"guide: an empty coop and no hen -> no Feed line (got '%s')" % Guide.step(fed, now))
+	var hen_in_bag: Dictionary = fed.duplicate(true)
+	hen_in_bag.bag_animals = {"coop": ["hen_white"]}
+	_check(Guide.step(hen_in_bag, now) == "place_hen" and "place_hen" in Guide.PLACE_STEPS
+		and Guide.text("place_hen") == "Open your Bag and drag your hen into your coop.",
+		"guide: an empty coop and a hen in the bag -> drag her in from the Bag")
 	# SEN-C-775 (R15): hens open at farm Lv2; a Lv1 save's coop has its hen from before that.
 	fed.buildings.back().animals = ["hen_white"]
 	_check(Guide.step(fed, now) == "feed" and Guide.stage(fed, now) == "feed", "guide: a coop and a carrot in the bag -> Feed")
@@ -505,7 +515,7 @@ func _guide() -> void:
 	var early: Dictionary = materials.duplicate(true)
 	early.buildings = early.buildings.filter(func(b): return b.type != "coop")
 	_check(Guide.step(early, now) == "coop", "guide: materials for the upgrade but no coop yet -> the coop first (its blueprint kept)")
-	for key: String in ["build", "till", "sow", "well", "water", "water_pail", "harvest", "sell", "coop", "feed",
+	for key: String in ["build", "till", "sow", "well", "water", "water_pail", "harvest", "sell", "coop", "feed", "place_hen",
 			"buy_seeds", "egg", "sell_egg", "gather_upgrade", "upgrade", "upgrade_hens", "sell_for_coins", "earn_coins", "request", "barn_coins",
 			"barn_blueprint", "gather_barn", "barn", "feed_cows", "pen_coins", "pen_blueprint", "gather_pen",
 			"sheep_pen", "gather_herbs", "feed_sheep"]:
@@ -513,7 +523,7 @@ func _guide() -> void:
 	for key: String in ["sell", "buy_seeds", "sell_egg", "gather_upgrade", "upgrade", "upgrade_hens", "sell_for_coins", "earn_coins",
 			"request", "barn_coins", "barn_blueprint", "gather_barn", "pen_coins", "pen_blueprint", "gather_pen"]:
 		_check(not Guide.map_text(key).is_empty(), "guide: the map's line for " + key)
-	for key: String in ["build", "till", "sow", "well", "water", "water_pail", "harvest", "coop", "feed", "egg", "barn", "feed_cows",
+	for key: String in ["build", "till", "sow", "well", "water", "water_pail", "harvest", "coop", "feed", "place_hen", "egg", "barn", "feed_cows",
 			"sheep_pen", "gather_herbs", "feed_sheep", "blueprint", "pen_requests", ""]:
 		_check(Guide.map_text(key).is_empty(), "guide: no map line for '%s' (taught on the parcel, or gone)" % key)
 

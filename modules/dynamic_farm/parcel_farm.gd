@@ -1744,20 +1744,15 @@ static func bag_blueprints_to_claimed(rule_set: Dictionary, state: Dictionary) -
 		changed = true
 	return changed
 
-## SEN-C-776 (R25): empty livestock buildings get their starting animals (server settleEmptyHouses). SEN-C-775 (R15): only a
-## type whose animals are open (animals_open); the barn and pen bring none. SEN-C-816: a taken-down house's animals are in
-## the bag, not brought back; the starting animals count against the quota (_starter_animals).
-static func _settle_empty_houses(rule_set: Dictionary, next: Dictionary) -> void:
-	for b: Dictionary in next.buildings:
-		var rule := livestock_of(rule_set, b)
-		if not rule.is_empty() and b.get("animals") is Array and (b.animals as Array).is_empty():
-			b.animals = _starter_animals(rule_set, next, str(b.type), rule)
-
-## The starting animals a house of `type` gets when built or opened (SEN-C-775, SEN-C-776; none before it opens). SEN-C-816:
-## the quota is per player, so none when the player already has that kind in a house or the bag (the server's starterAnimals).
-static func _starter_animals(rule_set: Dictionary, next: Dictionary, type: String, rule: Dictionary) -> Array:
-	if not animals_open(rule_set, next, rule) or owned_animals(next, type) > 0: return []
-	return (rule.animals as Array).slice(0, house_cap(rule))
+## SEN-C-816 (design SEN-C-784 v5 §3, owner SEN-Q-1283 A; SEN-C-771 rule 5): the farm level that opens a kind
+## (livestock.open.level, the chickens' Lv2) gives its starting animals (livestock.animals; the barn and pen have none) into
+## the bag, not into a house; a house goes down empty. No more than the quota leaves. The server's giftAnimals.
+static func _gift_animals(rule_set: Dictionary, next: Dictionary) -> void:
+	for type: String in rule_set.get("buildings", {}):
+		var rule: Dictionary = rule_set.buildings[type].get("livestock", {})
+		if rule.is_empty() or not rule.get("open") is Dictionary or int(rule.open.level) != int(next.level): continue
+		var room := maxi(0, house_cap(rule) - owned_animals(next, type))
+		_to_bag(next, type, (rule.animals as Array).slice(0, room))
 
 ## Prices and refunds into the save (server farm.ts refundPrice), coins capped.
 static func _refund(next: Dictionary, price: Dictionary) -> void:
@@ -2423,8 +2418,8 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 						for item: String in up.get("gift", {}): next.bag[item] = int(next.bag.get(item, 0)) + int(up.gift[item])
 						# Energy was settled to now above, so the higher top fills from the upgrade on.
 						next.level = int(up.level)
-						# SEN-C-776 (R25), SEN-C-775 (R15): houses built before their animals opened get their starting animals.
-						_settle_empty_houses(rule_set, next)
+						# SEN-C-816: the level that opens a kind gives its starting animals into the bag.
+						_gift_animals(rule_set, next)
 			"accept_request", "deliver_request", "drop_request":
 				# At the Travel Post's board (the room keeps the drawer there); the server cannot tell where the player is.
 				var outcome := _request_command(rule_set, next, command, now)
@@ -2528,10 +2523,8 @@ static func _place(rule_set: Dictionary, next: Dictionary, command: Dictionary, 
 	for item: String in price.materials: _take(next.bag, item, int(price.materials[item]))
 	next.coins = int(next.coins) - int(price.coins)
 	if rule.has("sapling"): _take(next.bag, rule.blueprint, 1)
-	if rule.has("livestock"):
-		# SEN-C-776 (R25), SEN-C-775 (R15): before its animals open (farm and Ranching level) the house goes down empty;
-		# SEN-C-816: so too when the player already has that kind.
-		building.animals = _starter_animals(rule_set, next, type, rule.livestock)
+	# SEN-C-816 (SEN-C-771 rule 5): a house goes down empty; its animals come from the bag (farm Lv2's hen is there).
+	if rule.has("livestock"): building.animals = []
 	next.buildings.append(building)
 	next.house = home_of(next.buildings)
 	return {"code": "", "detail": {}}
