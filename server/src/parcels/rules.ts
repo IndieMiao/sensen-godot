@@ -35,7 +35,7 @@ import { parseRequestRules, type RequestRules } from './requests.js';
 import { parseSeedAidRules, type SeedAidRules } from './seed_aid.js';
 import { parseCoffeeRules, type CoffeeRules } from './coffee.js';
 import { parseKitchenRules, type KitchenRules } from './kitchen.js';
-import { parseFishingRules, type FishingRules } from './fishing.js';
+import { parseFishingRules, parseFishingSpots, type FishingRules } from './fishing.js';
 import { parseMapMini, type MapMiniRules } from './map_mini.js';
 import { parseRegrowRules, type RegrowRules } from './regrow.js';
 import { parsePizzaRules, type PizzaRules } from './pizza.js';
@@ -43,6 +43,7 @@ import { parseWardrobeRules, type WardrobeRules } from './wardrobe.js';
 import { parseSkillRules, SKILLS, type SkillId, type SkillRules } from './skills.js';
 import { parseLandRules, type LandRules } from './land.js';
 import { parseProcessingRules, type ProcessingRules } from './processing.js';
+import { parseNewPlotRules, type NewPlotRules } from './new_plots.js';
 
 /**
  * energy：播一格这种作物花的体力（C-148，照 P0 作物表：胡萝卜 3）。
@@ -295,6 +296,8 @@ export interface ParcelRules {
   land?: LandRules;
   /** SEN-C-777 加工建筑、配方、工作台、排队上限和自动喂料器（R18–R22、R37，见 processing.ts）；没有这一项等于不能加工。 */
   processing?: ProcessingRules;
+  /** SEN-C-779 第二、三块地：门槛、开垦区、价钱、特色产线、放弃退多少（R31–R35，见 new_plots.ts）；没有这一项等于不卖新地。 */
+  new_plots?: NewPlotRules;
 }
 
 export const RULES_FILE = 'dynamic_farm.json';
@@ -388,8 +391,10 @@ export function parseParcelRules(raw: unknown): ParcelRules {
   parsePizzaRules(r, fail);
   parseWardrobeRules(r, fail);
   parseSkillRules(r, fail);
+  parseFishingSpots(r, fail);
   parseLandRules(r, fail);
   parseProcessingRules(r, fail);
+  parseNewPlotRules(r, fail);
   return r;
 }
 

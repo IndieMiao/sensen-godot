@@ -168,6 +168,27 @@ for (const [name, enabled, isPg, makeStore] of makers) {
       expect((await app.inject({ method: 'GET', url: `/v1/users/${ada.user_id}/avatar`, headers: bearer(bob.token) })).statusCode).toBe(404);
     });
 
+    it('SEN-C-824: looks up an account player\'s avatar by player id (voice team faces); guests and accounts without one have none', async () => {
+      const ada = await register('ada@example.com');
+      const bob = await register('bob@example.com');
+      const guest = (await app.inject({ method: 'POST', url: '/v1/auth/anonymous', payload: { install_key: newInstallKey() } })).json();
+      const png = makePng(64, 64);
+      await put(ada.token, png);
+      const sha = createHash('sha256').update(png).digest('hex');
+      const shas = await store.playerAvatarShas([ada.player_id, bob.player_id, guest.player_id]);
+      expect([...shas]).toEqual([[ada.player_id, sha]]);
+      expect((await store.playerAvatarShas([])).size).toBe(0);
+      const got = await store.playerAvatar(ada.player_id);
+      expect(got?.sha256).toBe(sha);
+      expect(got?.png.equals(png)).toBe(true);
+      expect(await store.playerAvatar(bob.player_id)).toBeNull();
+      expect(await store.playerAvatar(guest.player_id)).toBeNull();
+      // A newer picture replaces the fingerprint.
+      const next = makePng(64, 64, [10, 20, 30, 255]);
+      await put(ada.token, next);
+      expect((await store.playerAvatarShas([ada.player_id])).get(ada.player_id)).toBe(createHash('sha256').update(next).digest('hex'));
+    });
+
     it('refuses other formats and oversized uploads and keeps the previous avatar', async () => {
       const ada = await register('ada@example.com');
       const first = makePng(64, 64);

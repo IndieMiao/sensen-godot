@@ -74,6 +74,9 @@ describe('dynamic_farm.json skills (SEN-C-754)', () => {
     expect(bad(r => { r.skills!.gather.tree = ['baking' as SkillId, 1]; })).toThrow(/gather/);
     expect(bad(r => { r.skills!.cooking.tiers.x = 1; })).toThrow(/tiers/);
     const { skills: _, ...none } = structuredClone(rules);
+    // SEN-C-796: the fishing spots go by Fishing level, so they need skills; without them the pier is one spot.
+    expect(() => parseParcelRules(none)).toThrow(/fishing\.spots/);
+    delete none.fishing!.spots;
     const plain = parseParcelRules(none);
     // Without skills nothing is counted and no level needs a skill.
     const s = welcomed();
@@ -277,7 +280,7 @@ describe('each action trains its own skill (R1, R2, R5)', () => {
 });
 
 describe('R6 the opening order', () => {
-  const SPOT: [number, number] = [14.23, 2.75];
+  const SPOT: [number, number] = [2.21, 6.3];   // SEN-C-796: on the Dock (Fishing 1)
   it('Fishing opens at farm Lv2: below it a cast is refused CONDITION_NOT_MET and nothing changes', () => {
     const s = { ...farm(1), bag: { rod_starter: 1 } };
     expect(applyFarmCommands(rules, s, [{ type: 'cast_line', bait: null, spot: SPOT }], T0, { parcel_id: PARCEL }))

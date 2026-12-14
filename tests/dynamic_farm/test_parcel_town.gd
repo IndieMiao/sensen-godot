@@ -78,7 +78,8 @@ func _clean() -> void:
 
 func _rules() -> void:
 	var eco: Dictionary = ParcelFarm.rules().economy
-	# SEN-C-777: the 37 processed goods' prices are test_processing.gd's; the rest as they were.
+	# SEN-C-777: the 37 processed goods' prices are test_processing.gd's (raisins 146 among them, shared with SEN-C-779's grape
+	# trellis line, C-777#9); the rest as they were.
 	var sold: Dictionary = eco.sell_prices.duplicate()
 	for id: String in ParcelFarm.rules().processing.recipes: sold.erase(id)
 	# SEN-C-775: the twelve batch-2 crops and the three fruits at C-748 final §6.
@@ -88,8 +89,9 @@ func _rules() -> void:
 		"crop_chili": 6, "crop_tea": 8, "crop_sunflower": 8, "crop_artichoke": 20, "fruit_lemon": 10, "fruit_apple": 15, "fruit_avocado": 40,
 		"wood": 2, "wild_herb": 1, "stone": 2, "egg": 20, "milk": 45, "wool": 30,
 		"fish_crucian": 3, "fish_carp": 4, "fish_mullet": 4, "fish_perch": 7, "fish_bass": 7, "fish_mackerel": 8, "fish_seabass": 14,
-		"fish_trout": 8, "fish_arctic_char": 9, "fish_koi": 13, "fish_catfish": 14, "fish_sturgeon": 28, "fish_eel": 30, "fish_salmon": 32},
-		"C-30#36 prices: carrot 12, wood 2, herb 1, stone 2; C-154 egg 20; C-181 milk 45; C-182 wool 30; C-231 the new crops (SEN-Q-342); C-232 the seven fish at P0's; C-309 the 0.4.8 crops (SEN-Q-468); C-310 seven more at P0's (SEN-Q-468)")
+		"fish_trout": 8, "fish_arctic_char": 9, "fish_koi": 13, "fish_catfish": 14, "fish_sturgeon": 28, "fish_eel": 30, "fish_salmon": 32,
+		"crab": 20},
+		"C-30#36 prices: carrot 12, wood 2, herb 1, stone 2; C-154 egg 20; C-181 milk 45; C-182 wool 30; C-231 the new crops (SEN-Q-342); C-232 the seven fish at P0's; C-309 the 0.4.8 crops (SEN-Q-468); C-310 seven more at P0's (SEN-Q-468); SEN-C-779 the lines' crab 20 and raisins 146 (SEN-C-815)")
 	# SEN-C-776 (R23–R26): the cottage, well and coop blueprints from the start; the barn's from Lv3, the pen's from Lv5,
 	# free at Scott's (their old prices are their first building's coins now).
 	_check(eco.blueprints == {"cottage": {"start": true, "min_level": 1}, "well": {"start": true, "min_level": 1},

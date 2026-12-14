@@ -9,6 +9,9 @@ extends RefCounted
 ##   accept(team, switch_)    → {ok: true, team} or {ok: false, code}
 ##   decline / leave / kick / block / report / age → {ok: true, …} or {ok: false, code}
 ##   voice(action, body)      → {ok, json}: PartyVoiceSession.join_team's grant requests (join / heartbeat / leave)
+##   picture(handle)          → {ok: true, png: PackedByteArray, sha256} or {ok: false, code}: a teammate's (or an inviting
+##                              team member's) avatar picture (SEN-C-824; NO_AVATAR, NOT_FOUND, NETWORK)
+## A member ({handle, name, avatar}) carries its avatar picture's sha256 as `avatar` ("" for none, or from an older server).
 ## A refusal's code is the server's (NOT_FOUND, NOT_LEADER, TEAM_FULL, IN_TEAM, NOT_ONLINE, NOT_AVAILABLE, TOO_FAST,
 ## VOICE_BANNED with `until`, AGE_GATE, TERMS_REQUIRED, …) or "NETWORK" when nothing came back.
 
@@ -56,6 +59,21 @@ func voice(action: String, body: Dictionary) -> Dictionary:
 	var r := await _call("POST", BASE + path, body)
 	return {"ok": r.ok, "json": r.json}
 
+## SEN-C-824: GET /v1/parcels/voice/team/avatar/<handle>.
+func picture(handle: String) -> Dictionary:
+	var r := await _call("GET", BASE + "/team/avatar/" + handle.uri_encode(), null)
+	var json: Dictionary = r.json if r.json is Dictionary else {}
+	if r.ok and json.get("png_base64") is String:
+		var png := Marshalls.base64_to_raw(str(json.png_base64))
+		if not png.is_empty(): return {"ok": true, "png": png, "sha256": str(json.get("sha256", ""))}
+	var code = json.get("code")
+	return {"ok": false, "code": str(code) if code is String and code != "" else "NETWORK"}
+
+## A member's avatar picture's sha256 from the server ({handle, name, avatar}), "" for none.
+static func _avatar(m: Dictionary) -> String:
+	var a = m.get("avatar")
+	return str(a) if a is String else ""
+
 func _post(path: String, body: Dictionary) -> Dictionary:
 	var r := await _call("POST", BASE + path, body)
 	if r.ok:
@@ -69,14 +87,14 @@ func _post(path: String, body: Dictionary) -> Dictionary:
 		if r.json is Dictionary and (r.json.get(k) is float or r.json.get(k) is int): refused[k] = int(r.json[k])
 	return refused
 
-## The server's team ({id, leader, members: [{handle, name}], max}), checked; {} for none (null, or not a team).
+## The server's team ({id, leader, members: [{handle, name, avatar}], max}), checked; {} for none (null, or not a team).
 static func read_team(json: Variant) -> Dictionary:
 	if not (json is Dictionary) or not (json.get("id") is String) or str(json.id) == "" or not (json.get("members") is Array):
 		return {}
 	var members: Array = []
 	for m in json.members:
 		if not (m is Dictionary) or not (m.get("handle") is String) or str(m.handle) == "": continue
-		members.append({"handle": str(m.handle), "name": str(m.name) if m.get("name") is String else ""})
+		members.append({"handle": str(m.handle), "name": str(m.name) if m.get("name") is String else "", "avatar": _avatar(m)})
 	if members.is_empty(): return {}
 	return {"id": str(json.id), "leader": str(json.get("leader", "")), "members": members,
 		"max": int(json.get("max", 8)) if (json.get("max") is float or json.get("max") is int) else 8}
@@ -88,7 +106,7 @@ static func read_invite(json: Variant) -> Dictionary:
 	if json.get("members") is Array:
 		for m in json.members:
 			if m is Dictionary and m.get("handle") is String:
-				members.append({"handle": str(m.handle), "name": str(m.name) if m.get("name") is String else ""})
+				members.append({"handle": str(m.handle), "name": str(m.name) if m.get("name") is String else "", "avatar": _avatar(m)})
 	var expires = json.get("expires")
 	return {"team": str(json.team), "from": str(json.from), "name": str(json.name) if json.get("name") is String else "",
 		"members": members, "expires": int(expires) if (expires is float or expires is int) else 0}

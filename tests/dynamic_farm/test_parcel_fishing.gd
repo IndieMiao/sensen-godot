@@ -8,6 +8,8 @@ extends SceneTree
 ## shared cases); here the count, a sure reel's floor and missing step limit, and `bites` read from an older save.
 ## C-310 (SEN-C-306 §5, SEN-Q-468): fourteen fish in four tiers, the fish that need a better rod or a bait, the tier rolls
 ## per rod and bait as the server's, and a cast never biting a fish it cannot catch.
+## SEN-C-796 (R40 / R50, C-748 final §12): the ten spots' table, where one stands deciding the spot, what a locked spot lacks, and
+## malformed spots refused as the server refuses them (the casts, catches and coins per cast are in the shared cases).
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_parcel_fishing.gd
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
@@ -15,8 +17,8 @@ const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.g
 ## Loaded at run time: it uses autoloads (Localization, Avatar), which a preload here would compile before (as test_crops.gd).
 var ParcelItems: GDScript
 const CASES := "res://tests/dynamic_farm/fixtures/fishing_cases.json"
-## C-297: a spot on the pier one fishes from (0.86 m from the water; the shared cases stand here too).
-const SPOT := [14.23, 2.75]
+## C-297: a spot on the pier one fishes from (the shared cases stand here too); SEN-C-796: on the Dock (Fishing 1).
+const SPOT := [2.21, 6.3]
 const PIER_SCENE := "res://scenes/aquatic_park/aquatic_park_pier.tscn"
 var checks := 0
 var failures := 0
@@ -42,6 +44,7 @@ func _run() -> void:
 	_newbie()
 	_hidden_line()
 	_pier()
+	_spots()
 	print("PARCEL_FISHING checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -240,7 +243,7 @@ func _hidden_line() -> void:
 	_check(Fishing.shown(saved.cast), "the saved cast has its tier and seed")
 	for at in [5000, bite - 1]:
 		var seen: Dictionary = Fishing.cast_view(saved, at)
-		_check(not seen.cast.has("rarity") and not seen.cast.has("seed") and seen.cast.size() == 6 and int(seen.cast.bite_at) == bite,
+		_check(not seen.cast.has("rarity") and not seen.cast.has("seed") and seen.cast.size() == 7 and seen.cast.site == "dock" and int(seen.cast.bite_at) == bite,
 			"at %d (bite %d) the client's cast has no tier and no seed (%s)" % [at, bite, JSON.stringify(seen.cast)])
 		_check(Fishing.shown(saved.cast) and int(saved.casts) == int(seen.casts), "… the save itself keeps them")
 		var read := Fishing.fishing_of(seen)
@@ -309,6 +312,34 @@ func _pier() -> void:
 	for spot in [[1], [1, 2, 3], ["1", 2], [1, 1e6]]:
 		_check(not Fishing.schema({"type": "cast_line", "bait": null, "spot": spot}), "spot %s is not well formed" % JSON.stringify(spot))
 	_check(Fishing.schema({"type": "cast_line", "bait": null, "spot": SPOT}) and Fishing.schema({"type": "cast_line", "bait": null}), "a spot, or none, is")
+
+func _spots() -> void:
+	var f: Dictionary = ParcelFarm.rules().fishing
+	var table := []
+	for sp: Dictionary in f.get("spots", []): table.append([sp.id, sp.fishing, sp.coins, sp.get("rod")])
+	_check(table == [["dock", 1, 1.0, null], ["spinner_point", 3, 1.05, null], ["mackerel_run", 5, 1.1, "rod_carbon"],
+		["deep_water", 7, 1.15, "rod_carbon"], ["night_rail", 9, 1.2, "rod_carbon"], ["reed_corner", 11, 1.25, "rod_carbon"],
+		["worm_bank", 13, 1.3, "rod_carbon"], ["deep_channel", 15, 1.35, "rod_carbon"], ["eel_rocks", 17, 1.4, "rod_carbon"],
+		["salmon_point", 19, 1.45, "rod_carbon"]], "SEN-C-796: ten spots at Fishing 1 … 19, ×1 … ×1.45, the Carbon Rod from Lv5")
+	# A point on the fishing edge in each spot (the shared cases' AT), the Dock's the shared SPOT.
+	var at := {"dock": [2.21, 6.3], "spinner_point": [-1.52, 5.75], "mackerel_run": [4.55, 2.74], "deep_water": [1.0, 0.93],
+		"night_rail": [8.43, 0.98], "reed_corner": [5.49, -2.14], "worm_bank": [12.27, 2.12], "deep_channel": [10.89, -2.77],
+		"eel_rocks": [16.22, 1.88], "salmon_point": [16.06, -2.49]}
+	for id in at:
+		_check(Fishing.spot_at(f, at[id]).id == id and Fishing.fishable_spot(f.pier, at[id][0], at[id][1]), "standing at %s is %s" % [JSON.stringify(at[id]), id])
+	_check(Fishing.spot_at(f, null).id == "dock" and Fishing.spot_at(f, [40.0, 40.0]).id == "dock", "no position, or outside every spot, is the Dock")
+	var deep := Fishing.spot_of(f, "deep_water")
+	_check(Fishing.spot_lack(f, deep, 6, "rod_carbon") == {"need": 7} and Fishing.spot_lack(f, deep, 7, "rod_reed") == {"rod": "rod_carbon"}
+		and Fishing.spot_lack(f, deep, 7, "rod_carbon").is_empty() and Fishing.spot_lack(f, Fishing.spot_of(f, "spinner_point"), 3, "rod_starter").is_empty(),
+		"Deep Water needs Fishing 7 and the Carbon Rod; Spinner Point any rod at 3")
+	var raw = JSON.parse_string(FileAccess.get_file_as_string(ParcelFarm.RULES_PATH))
+	var patches := [func(sp: Array): sp[0].fishing = 2, func(sp: Array): sp[3].fishing = 5, func(sp: Array): sp[1].id = "dock",
+		func(sp: Array): sp[2].coins = 0.9, func(sp: Array): sp[2].rod = "rod_gold", func(sp: Array): sp[2].zone = [[0, 0], [1, 1]],
+		func(sp: Array): sp[2].extra = 1]
+	for i in patches.size():
+		var bad: Dictionary = raw.duplicate(true)
+		patches[i].call(bad.fishing.spots)
+		_check(ParcelFarm.parse_rules(bad).is_empty(), "malformed spots (%d) are refused, as the server refuses them" % i)
 
 func _ints(v: Variant) -> Variant:
 	if v is float and v == floorf(v) and absf(v) < 9.0e15: return int(v)

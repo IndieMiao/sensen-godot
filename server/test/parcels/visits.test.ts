@@ -236,12 +236,15 @@ describe('只读视图：看得到建筑、田和作物，看不到背包、金�
     // 认领别人的地：409 PARCEL_TAKEN；放弃（正式配置）：403
     expect((await call(ben.token, 'POST', '/v1/parcels/claim', { dataset_version: DATASET, ...A })).json().code).toBe('PARCEL_TAKEN');
     expect((await call(ben.token, 'POST', '/v1/parcels/mine/abandon')).statusCode).toBe(403);
-    // 访客有了自己的地以后：命令只改自己的地，即使请求体里写的是别人的
+    // 访客有了自己的地以后：命令只改自己的地；请求体里写别人的地（SEN-C-779 起 parcel_id 指自己的哪块地）404，什么都不改
     expect((await call(ben.token, 'POST', '/v1/parcels/claim', { dataset_version: DATASET, ...B })).statusCode).toBe(201);
     await call(ben.token, 'POST', '/v1/parcels/mine/enter');
     const own = await mine(ben.token);
+    expect((await call(ben.token, 'POST', '/v1/parcels/mine/commands',
+      { base_version: own.farm_version, parcel_id: A.parcel_id, commands: [{ type: 'till', cell: '5,5' }] })).statusCode).toBe(404);
+    expect((await call(ben.token, 'POST', '/v1/parcels/mine/enter', { parcel_id: A.parcel_id })).statusCode).toBe(404);
     const res = await call(ben.token, 'POST', '/v1/parcels/mine/commands',
-      { base_version: own.farm_version, parcel_id: A.parcel_id, commands: [{ type: 'till', cell: '5,5' }] });
+      { base_version: own.farm_version, commands: [{ type: 'till', cell: '5,5' }] });
     expect(res.statusCode).toBe(200);
     expect(res.json().parcel.parcel_id).toBe(B.parcel_id);
     expect(await mine(ann.token)).toEqual(before);
@@ -589,6 +592,33 @@ describe('放弃地块（C-397）：送走这块地上的访客', () => {
     expect((await call(ann.token, 'POST', '/v1/parcels/mine/abandon', {})).json()).toMatchObject({ code: 'RESELECT_DISABLED' });
     expect((await view(ben.token)).statusCode).toBe(200);
     expect(b.json.some(m => m.t === 'departed')).toBe(false);
+  });
+});
+
+describe('第二块地（SEN-C-779）：能被拜访，放弃时只送走这块地上的人', () => {
+  it('访客拿到第二块地的视图、进它的房间；农场主放弃第二块地，这块地上的访客收到 VISIT_ENDED，第一块地上的照旧', async () => {
+    await real();
+    const ann = await account('Ann'), ben = await account('Ben'), cat = await account('Cat');
+    await ownerFarm(ann.token);
+    // 第二块地：农场 6 级、钱和木石够（直接写存储）。
+    const home = (await parcelStore.mine(ann.player))!;
+    await parcelStore.updateFarm(ann.player, home.farm_version, f => ({ ok: true, state: { ...f, level: 6, coins: 10_000, bag: { ...f.bag, wood: 50, stone: 50 } } }), clock);
+    const SECOND = { parcel_id: 'p-0001001', center: [-122.5100, 37.7000] };
+    expect((await call(ann.token, 'POST', '/v1/parcels/mine/plots', { dataset_version: DATASET, line: 'greenhouse', ...SECOND })).statusCode).toBe(201);
+    const room2 = farmRoomId('sf', SECOND.parcel_id);
+    const seen = await view(ben.token, SECOND.parcel_id);
+    expect(seen.statusCode).toBe(200);
+    expect(seen.json()).toMatchObject({ ok: true, room: room2, owner: { handle: publicPlayer(ann.player), name: 'Ann' }, parcel: { parcel_id: SECOND.parcel_id } });
+    expect(seen.json().parcel.farm).not.toHaveProperty('bag');
+    const a = await connect(ann.token), b = await connect(ben.token), c = await connect(cat.token);
+    expect(await join(a, room2)).toMatchObject({ t: 'joined', outpost: room2 });
+    expect(await join(b, room2)).toMatchObject({ t: 'joined', outpost: room2 });
+    expect(await join(c, ROOM_A)).toMatchObject({ t: 'joined', outpost: ROOM_A });
+    expect((await call(ann.token, 'POST', '/v1/parcels/mine/plots/abandon', { parcel_id: SECOND.parcel_id })).statusCode).toBe(200);
+    expect(await until(() => b.json.find(m => m.t === 'departed'))).toEqual({ t: 'departed', code: 'VISIT_ENDED' });
+    expect(await join(b, room2)).toEqual({ t: 'error', code: 'VISIT_UNAVAILABLE' });
+    expect(c.json.some(m => m.t === 'departed')).toBe(false);
+    expect((await view(cat.token)).statusCode).toBe(200);
   });
 });
 

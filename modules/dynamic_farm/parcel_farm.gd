@@ -105,6 +105,9 @@ extends RefCounted
 ## `farm_upgrades`: the 16-hour queue and the auto feeder's 16-hour trough) and the pier's fish traps; a processing building
 ## demolished gives its goods done, loses the item in hand and gives the rest's inputs back. A farm level's dish (Lv6's Lettuce
 ## Salad) counts in any quality.
+## SEN-C-779 (ParcelPlots): a bought second or third parcel (`bought`) has its whole land from the start and no expanding,
+## no cottage, no weeds and no tilled ground taken back; `collect_line` collects its line. The request board looks at the
+## player's other parcels too (`other_buildings`, filled by the server).
 const RULES_PATH := "res://assets/farm/data/dynamic_farm.json"
 const STATE_VERSION := 1
 const MAX_COORD := 1024
@@ -114,7 +117,8 @@ const COMMANDS := ["place_house", "place_building", "clear_obstacle", "till", "f
 	"gather", "feed", "buy_animal", "pick_up", "draw_water", "water", "upgrade_farm", "accept_request", "deliver_request", "drop_request",
 	"claim_seed_aid", "move_building", "save_layout", "cook", "cook_inputs", "collect_dish", "eat", "buy_kitchen_upgrade",
 	"cabinet_take", "visit_pier", "cast_line", "reel_line", "cancel_line", "clear_wild", "claim_coffee", "drink_coffee",
-	"expand_land", "fertilize", "pick_fruit", "process", "collect_goods", "craft", "buy_farm_upgrade", "set_trap", "collect_trap"]
+	"expand_land", "fertilize", "pick_fruit", "process", "collect_goods", "craft", "buy_farm_upgrade", "set_trap", "collect_trap",
+	"collect_line"]
 ## C-191 request commands: the request id is their one field.
 const REQUEST_COMMANDS := ["accept_request", "deliver_request", "drop_request"]
 ## Most request board slots (server requests.ts MAX_SLOTS).
@@ -167,6 +171,8 @@ const Skills = preload("res://modules/dynamic_farm/parcel_skills.gd")
 const Land = preload("res://modules/dynamic_farm/parcel_land.gd")
 ## SEN-C-777: processing, the workbench and the two upgrades (server processing.ts).
 const Processing = preload("res://modules/dynamic_farm/parcel_processing.gd")
+## SEN-C-779: the second and third parcel (server new_plots.ts).
+const Plots = preload("res://modules/dynamic_farm/parcel_plots.gd")
 ## SEN-C-776: the most coins a first building may ask (server rules.ts MAX_BUILDING_COINS).
 const MAX_BUILDING_COINS := 1000000
 ## SEN-C-776: a demolish's coins in demolish_returns (beside the items).
@@ -301,6 +307,10 @@ static func parse_rules(raw: Variant) -> Dictionary:
 	var land = Land.parse(raw.get("land"))
 	if land == null: return {}
 	parsed["land"] = land
+	# SEN-C-779: no `new_plots`, none sold ({}); out of the server's bounds (new_plots.ts), the rules are refused.
+	var plots = Plots.parse(raw.get("new_plots"), parsed.economy.sell_prices)
+	if plots == null: return {}
+	parsed["new_plots"] = plots
 	var has_fish: bool = raw.get("fishing") is Dictionary and raw.fishing.get("fish") is Dictionary
 	var levels = _parse_levels(raw.get("farm_levels", []), parsed.buildings, has_fish)
 	if levels == null: return {}
@@ -838,16 +848,22 @@ static func normalize(raw: Variant) -> Dictionary:
 	# SEN-C-777: the pier's fish traps, kept when one is set (server trapsOf).
 	var traps = Processing.traps_of(raw.get("traps"))
 	if traps is Array and (traps as Array).any(func(t): return t != null): state.traps = traps
+	# SEN-C-779: a bought parcel's record (as the server's boughtOf; malformed reads as the first parcel) and the building types
+	# on the player's other parcels (the server fills it; never saved).
+	var bought := Plots.bought_of(raw.get("bought"))
+	if not bought.is_empty(): state.bought = bought
+	if raw.get("other_buildings") is Array:
+		state.other_buildings = (raw.other_buildings as Array).filter(func(t): return _is_id(t))
 	# C-232: the pier's fishing, kept only when the save has it (as the server reads it, fishingOf).
 	if raw.has("fishing") and raw.fishing != null: state.fishing = Fishing.fishing_of(raw.fishing)
 	# SEN-C-778: the day's stall purchases, kept only when well formed (as the server's shopBoughtOf); bad counts dropped.
-	var bought = raw.get("shop_bought")
-	if bought is Dictionary and _is_day(bought.get("day")):
+	var shop = raw.get("shop_bought")
+	if shop is Dictionary and _is_day(shop.get("day")):
 		var counts := {}
-		if bought.get("counts") is Dictionary:
-			for id in bought.counts:
-				if id is String and whole_in(bought.counts[id], 1, 1 << 30): counts[id] = int(bought.counts[id])
-		state.shop_bought = {"day": bought.day, "counts": counts}
+		if shop.get("counts") is Dictionary:
+			for id in shop.counts:
+				if id is String and whole_in(shop.counts[id], 1, 1 << 30): counts[id] = int(shop.counts[id])
+		state.shop_bought = {"day": shop.day, "counts": counts}
 	# SEN-C-754: the skills' experience, kept only when the save has it (as the server reads it, skillsOf).
 	if raw.has("skills"): state.skills = Skills.skills_of(raw.skills)
 	# C-290: the drops yard clearing has given, per role, kept only when the save has them; malformed entries are dropped.
@@ -1386,7 +1402,8 @@ static func eligible_templates(rule_set: Dictionary, state: Dictionary, at: int)
 	for id: String in rule_set.requests.templates:
 		var t: Dictionary = rule_set.requests.templates[id]
 		var b = t.get("building")
-		if b != null and not buildings_of(state).any(func(x): return x is Dictionary and x.get("type") == b): continue
+		if b != null and not buildings_of(state).any(func(x): return x is Dictionary and x.get("type") == b) \
+				and not (state.get("other_buildings", []) as Array).has(b): continue
 		if t.has("habit") and not habit_met(state, t.habit, at): continue
 		out.append(id)
 	return out
@@ -1695,6 +1712,10 @@ static func demolish_refund(rule_set: Dictionary, type: String, standing: int) -
 		if v > 0: materials[item] = v
 	return {"coins": _half_up(float(back.coins) * refund), "materials": materials}
 
+## SEN-C-779: a bought second or third parcel (its save has `bought`).
+static func bought(state: Dictionary) -> bool:
+	return state.get("bought") is Dictionary and not (state.bought as Dictionary).is_empty()
+
 ## How many of `type` stand on the farm (this parcel).
 static func standing(state: Dictionary, type: String) -> int:
 	return buildings_of(state).filter(func(b: Dictionary): return str(b.get("type", "")) == type).size()
@@ -1710,8 +1731,10 @@ static func land_cap(rule_set: Dictionary, state: Dictionary, core := -1) -> int
 	if core >= 1 or not whole_in(state.get("land_cap"), 1, MAX_CELLS): return Land.cap(land, core)
 	return int(state.land_cap)
 
-## The parcel's land (cap as land_cap's); -1 when the rules have no land (no limit).
+## The parcel's land (cap as land_cap's); -1 when the rules have no land (no limit). SEN-C-779: a bought parcel's is its whole
+## land from the start.
 static func land_area(rule_set: Dictionary, state: Dictionary, core := -1) -> int:
+	if state.get("bought") is Dictionary and not (state.bought as Dictionary).is_empty(): return int(state.bought.cells)
 	var land: Dictionary = rule_set.get("land", {})
 	if land.is_empty(): return -1
 	return Land.area(land, land_cap(rule_set, state, core), Land.steps_of(state))
@@ -1732,6 +1755,8 @@ static func land_refusal(rule_set: Dictionary, state: Dictionary, need: int, cor
 ## Why `expand_land` is refused now ({code, detail}, code "" when it goes through), in the server's order.
 static func expand_refusal(rule_set: Dictionary, state: Dictionary, core := -1) -> Dictionary:
 	if rule_set.get("land", {}).is_empty(): return {"code": "NO_LAND_RULES", "detail": {}}
+	# SEN-C-779 (Q-1249 C): a bought parcel is whole from the start.
+	if bought(state): return {"code": "LAND_MAX", "detail": {"area": land_area(rule_set, state, core)}}
 	var offer := next_land(rule_set, state, core)
 	if offer.is_empty(): return {"code": "LAND_MAX", "detail": {"area": land_area(rule_set, state, core)}}
 	if farm_level(state) < int(offer.level): return {"code": "CONDITION_NOT_MET", "detail": {"level": farm_level(state), "min_level": int(offer.level)}}
@@ -1917,6 +1942,7 @@ static func building_cells(state: Dictionary) -> Dictionary:
 ## C-307: the yard's refresh and empty tilled soil settled to `now` on `state` (in place; the server's settleFarm);
 ## true when it changed. `claimed_at` (server ms, -1 unknown) only matters on the save's first settlement.
 static func settle_regrow(rule_set: Dictionary, state: Dictionary, now: int, parcel_id: String, claimed_at := -1) -> bool:
+	if bought(state): return false   # SEN-C-779 (R34): no weeds, no tilled ground taken back on a bought parcel
 	return Regrow.settle(rule_set, state, now, parcel_id, building_cells(state), claimed_at)
 
 ## All commands succeed or none do, like the server: {ok, state} or {ok:false, index, code, detail}.
@@ -1951,7 +1977,7 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 		elif command.type == "gather":
 			if not command.get("object") is String or str(command.object).length() > Gather.MAX_OBJECT_LENGTH:
 				return {"ok": false, "index": index, "code": "SCHEMA"}
-		elif command.type in ["upgrade_farm", "claim_seed_aid", "claim_coffee", "drink_coffee", "expand_land"]:
+		elif command.type in ["upgrade_farm", "claim_seed_aid", "claim_coffee", "drink_coffee", "expand_land", "collect_line"]:
 			pass
 		elif command.type in ["feed", "buy_animal", "pick_up", "pick_fruit"]:
 			if not whole_in(command.get("drop" if command.type == "pick_up" else "building"), 1, MAX_ID) \
@@ -2235,6 +2261,12 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 					detail = {"level": farm_level(next), "min_level": level}
 				else:
 					next.blueprints_claimed[blueprint] = now
+			"collect_line":
+				# SEN-C-779 (R33): the bought parcel's line, no Energy; the first parcel has none.
+				if not bought(next): failure = "NO_LINE"
+				elif Plots.collect(rule_set, next.bought, next.bag, now).is_empty():
+					failure = "LINE_NOT_READY"
+					detail = {"ready_at": int(Plots.ready(rule_set, next.bought, now).next_at)}
 			"expand_land":
 				# SEN-C-776 (R29–R31): the next land step at Scott's, in order, from its level; materials, then coins; no Energy.
 				var refusal := expand_refusal(rule_set, next, core)
@@ -2468,6 +2500,7 @@ static func _place(rule_set: Dictionary, next: Dictionary, command: Dictionary, 
 		if b.type == type: same += 1
 		id = maxi(id, int(b.id))
 	var most := building_max(rule_set, type, farm_level(next))   # C-152: wells 2 from Lv3, 3 from Lv5
+	if type == HOME_BUILDING and bought(next): most = 0   # SEN-C-779: home is the first parcel
 	if same >= most:
 		return {"code": "HOUSE_PLACED", "detail": {}} if old else {"code": "BUILDING_LIMIT", "detail": {"building": type, "max": most}}
 	if next.buildings.size() >= MAX_BUILDINGS: return {"code": "BUILDING_LIMIT", "detail": {"max": MAX_BUILDINGS}}

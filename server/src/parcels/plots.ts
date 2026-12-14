@@ -19,6 +19,10 @@
  * 地上的东西全部归第一块地，字段一个不丢。
  *
  * 只改存档结构：玩家看到的、玩到的和以前完全一样，一块地的玩家只有 plots 里一项。不做买地入口、跨地块搬动和 ×1.5 计价。
+ *
+ * SEN-C-779（第 6 批）：买来的第二、三块地接在 plots 后面（addPlot），放弃时整项去掉（dropPlot，第一块不能去掉）。
+ * 存档里没有要读写的那块地时 farmFor / saveFor 直接报错（PlotMissing），不再回落到第一块地。拼扁平农场时把别的地块上有的
+ * 建筑类型放进 other_buildings（委托板看所有地块），写回时丢掉。
  */
 import { HOME_BUILDING } from './rules.js';
 import { emptyFarm, homeOf, type BuildingState, type HouseState, type ParcelFarmState } from './farm.js';
@@ -29,7 +33,16 @@ export const MAX_PLOTS = 3;
 /** 存在地块上的字段（地上的东西）；其余字段都跟人走。house 是 buildings 的镜像，不存。 */
 export const PLOT_FIELDS = ['buildings', 'cleared', 'tilled', 'crops', 'gathered', 'drops', 'drop_seq', 'cleared_drops', 'yard', 'wild', 'regrow', 'idle',
   // SEN-C-776：这块地买了几块扩地、开垦区上限（land.ts）。
-  'land_steps', 'land_cap'] as const;
+  'land_steps', 'land_cap',
+  // SEN-C-779：买来的地（new_plots.ts）。
+  'bought'] as const;
+/** 拼扁平农场时临时加上的字段（别的地块上的建筑类型），写回时丢掉。 */
+const DERIVED = new Set<string>(['house', 'plots', 'other_buildings']);
+
+/** 存档里没有要读写的那块地（SEN-C-779：不再回落到第一块地）。 */
+export class PlotMissing extends Error {
+  constructor(readonly parcelId: string) { super(`farm save has no plot ${parcelId}`); }
+}
 export type PlotField = typeof PLOT_FIELDS[number];
 
 /** 存在地块上的一座建筑：parcel 是它所在地块的编号。 */
@@ -45,10 +58,9 @@ const isObject = (v: unknown): v is Record<string, unknown> => Boolean(v) && typ
 /** 是不是按块存的存档（有 plots 列表）。旧格式和不成形的都不是。 */
 export const isPlotSave = (raw: unknown): raw is FarmSave => isObject(raw) && Array.isArray(raw.plots);
 
-/** 这块地在 plots 里的位置：编号对上的那一项，对不上的按第一块；没有地为 -1。 */
+/** 这块地在 plots 里的位置：编号对上的那一项；没有为 -1。 */
 function plotIndex(save: FarmSave, parcelId: string): number {
-  const i = save.plots.findIndex(p => isObject(p) && p.parcel_id === parcelId);
-  return i >= 0 ? i : save.plots.length ? 0 : -1;
+  return save.plots.findIndex(p => isObject(p) && p.parcel_id === parcelId);
 }
 
 /** 扁平农场里的建筑：C-150 之前只有 house 的，按 farm.ts withBuildings 的读法当成 1 号小屋，位置、朝向、占地原样。 */
@@ -67,7 +79,7 @@ function plotOf(flat: Record<string, unknown>, parcelId: string): PlotState {
 
 /** 扁平农场里跟人走的部分（去掉地上的东西和 house）。 */
 function personOf(flat: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(flat).filter(([key]) => !PLOT_SET.has(key) && key !== 'house' && key !== 'plots').map(([k, v]) => [k, structuredClone(v)]));
+  return Object.fromEntries(Object.entries(flat).filter(([key]) => !PLOT_SET.has(key) && !DERIVED.has(key)).map(([k, v]) => [k, structuredClone(v)]));
 }
 
 /**
@@ -81,13 +93,14 @@ export function saveOf(raw: unknown, homeParcelId: string): FarmSave | null {
 }
 
 /**
- * 存档里一块地的扁平农场：人身上的东西加这块地上的东西，建筑去掉 parcel，house 按建筑重算。
- * 旧格式原样返回副本（它本来就是第一块地的扁平农场）；不成形的原样返回。存档里没有这块地时按第一块地读（只有一块地的玩家
- * 总是第一块），一块地都没有时地上是空的。不改入参。
+ * 存档里一块地的扁平农场：人身上的东西加这块地上的东西，建筑去掉 parcel，house 按建筑重算；别的地块上有建筑的，类型记进
+ * other_buildings。旧格式原样返回副本（它本来就是第一块地的扁平农场）；不成形的原样返回。一块地都没有时地上是空的；
+ * 有地但没有这块（SEN-C-779）抛 PlotMissing。不改入参。
  */
 export function farmFor(raw: unknown, parcelId: string): ParcelFarmState {
   if (!isPlotSave(raw)) return structuredClone(raw) as ParcelFarmState;
   const i = plotIndex(raw, parcelId);
+  if (i < 0 && raw.plots.length) throw new PlotMissing(parcelId);
   const plot: Record<string, unknown> = i >= 0 && isObject(raw.plots[i]) ? raw.plots[i] as unknown as Record<string, unknown> : plotOf(emptyFarm() as unknown as Record<string, unknown>, parcelId);
   const flat: Record<string, unknown> = personOf(raw as unknown as Record<string, unknown>);
   for (const key of PLOT_FIELDS) if (key !== 'buildings' && plot[key] !== undefined) flat[key] = structuredClone(plot[key]);
@@ -98,19 +111,25 @@ export function farmFor(raw: unknown, parcelId: string): ParcelFarmState {
   }) as BuildingState[];
   flat.buildings = buildings;
   flat.house = homeOf(buildings.filter(isObject));
+  const elsewhere = new Set<string>();
+  for (const [j, other] of raw.plots.entries())
+    if (j !== i && isObject(other) && Array.isArray(other.buildings))
+      for (const b of other.buildings) if (isObject(b) && typeof b.type === 'string') elsewhere.add(b.type);
+  if (elsewhere.size) flat.other_buildings = [...elsewhere].sort();
   return flat as unknown as ParcelFarmState;
 }
 
 /**
  * 把一块地的扁平农场写回存档：人身上的东西换成 flat 的，这块地上的东西换成 flat 的，别的地原样。prev 是写之前的存档
- * （旧格式、新格式或没有）；旧格式和没有的，写完只有这一块地。地块的位置和 farmFor 读的那一项相同。不改入参。
+ * （旧格式、新格式或没有）；旧格式和没有的，写完只有这一块地。地块的位置和 farmFor 读的那一项相同；有地但没有这块
+ * （SEN-C-779）抛 PlotMissing（新地由 addPlot 接上）。不改入参。
  */
 export function saveFor(prev: unknown, parcelId: string, flat: ParcelFarmState): FarmSave {
   const before = isPlotSave(prev) ? prev : null;
   const plots = before ? structuredClone(before.plots) : [];
   const i = before ? plotIndex(before, parcelId) : -1;
-  const id = i >= 0 && isObject(plots[i]) && typeof plots[i].parcel_id === 'string' ? plots[i].parcel_id : parcelId;
-  const plot = plotOf(flat as unknown as Record<string, unknown>, id);
+  if (i < 0 && plots.length) throw new PlotMissing(parcelId);
+  const plot = plotOf(flat as unknown as Record<string, unknown>, parcelId);
   if (i >= 0) plots[i] = plot;
   else plots.push(plot);
   return { ...personOf(flat as unknown as Record<string, unknown>), plots } as unknown as FarmSave;
@@ -133,14 +152,29 @@ export function plotBuildingCount(raw: unknown, homeParcelId: string, parcelId: 
 export type AddPlotOutcome = { ok: true; save: FarmSave } | { ok: false; code: 'PLOT_HELD' | 'PLOT_LIMIT' | 'SCHEMA' };
 
 /**
- * 给存档加一块空地（地上什么都没有，人身上的东西不动），接在 plots 末尾。已经有这块地 PLOT_HELD；已经持有 MAX_PLOTS 块
- * PLOT_LIMIT（第 4 块拒绝）；存档不成形 SCHEMA。买地的价钱、等级门槛和认领由第 6 批的接口先核对，再调用这里。不改入参。
+ * 给存档加一块空地（地上什么都没有，人身上的东西不动），接在 plots 末尾；land 是这块地一开始就有的地上的字段
+ * （SEN-C-779：买来的地的 bought）。已经有这块地 PLOT_HELD；已经持有 MAX_PLOTS 块 PLOT_LIMIT（第 4 块拒绝）；存档不成形 SCHEMA。
+ * 买地的价钱、等级门槛和认领由买地接口（store.ts buyPlot）先核对，再调用这里。不改入参。
  */
-export function addPlot(raw: unknown, homeParcelId: string, parcelId: string): AddPlotOutcome {
+export function addPlot(raw: unknown, homeParcelId: string, parcelId: string, land: Partial<Pick<ParcelFarmState, PlotField>> = {}): AddPlotOutcome {
   const save = saveOf(raw, homeParcelId);
   if (!save) return { ok: false, code: 'SCHEMA' };
   if (save.plots.some(p => p.parcel_id === parcelId)) return { ok: false, code: 'PLOT_HELD' };
   if (save.plots.length >= MAX_PLOTS) return { ok: false, code: 'PLOT_LIMIT' };
-  save.plots.push(plotOf(emptyFarm() as unknown as Record<string, unknown>, parcelId));
+  save.plots.push(plotOf({ ...emptyFarm(), ...structuredClone(land) } as unknown as Record<string, unknown>, parcelId));
   return { ok: true, save };
+}
+
+/**
+ * SEN-C-779：放弃一块买来的地，整项从 plots 去掉；人身上的东西换成 flat 的（flat 是这块地的扁平农场，退的钱和东西已经放进背包）。
+ * 第一块地不能去掉（HOME_PLOT），存档里没有这块地 PLOT_MISSING。不改入参。
+ */
+export function dropPlot(prev: unknown, homeParcelId: string, parcelId: string, flat: ParcelFarmState):
+  { ok: true; save: FarmSave } | { ok: false; code: 'HOME_PLOT' | 'PLOT_MISSING' | 'SCHEMA' } {
+  const save = saveOf(prev, homeParcelId);
+  if (!save) return { ok: false, code: 'SCHEMA' };
+  const i = plotIndex(save, parcelId);
+  if (i === 0) return { ok: false, code: 'HOME_PLOT' };
+  if (i < 0) return { ok: false, code: 'PLOT_MISSING' };
+  return { ok: true, save: { ...personOf(flat as unknown as Record<string, unknown>), plots: save.plots.filter((_, j) => j !== i) } as unknown as FarmSave };
 }

@@ -5,7 +5,8 @@ extends RefCounted
 ##   {ok, granted?, gift?, farm, farm_version, server_time} or
 ##   {ok:false, code, index, detail?, farm?, farm_version?, server_time?}.
 ## The server answers for the player's own parcel; a reply about another parcel is refused,
-## so the scene never shows one parcel's farm on another.
+## so the scene never shows one parcel's farm on another. SEN-C-779: every call names the parcel (`parcel_id`), so a
+## bought second or third parcel is read and written as itself; the first parcel the same way.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const ParcelCoins = preload("res://modules/dynamic_farm/parcel_coins.gd")
 const ParcelGeneration = preload("res://modules/dynamic_farm/parcel_generation.gd")
@@ -26,7 +27,7 @@ func _init(p_client: ApiClient, parcel_block_id: String, dataset_version: String
 ## claim opens on r6 files; cell progress restarts (Q-168). Opening a claim on its own dataset moves nothing.
 ## C-307: with `yard` set, the yard map goes too; the server keeps it for this dataset and settles the refresh.
 func enter() -> Dictionary:
-	var body := {"dataset_version": dataset}
+	var body := {"dataset_version": dataset, "parcel_id": block_id}
 	if not yard.is_empty(): body.yard = yard
 	var user := _user()
 	return _result(await _call("/parcels/mine/enter", body), true, user)
@@ -36,11 +37,11 @@ func enter() -> Dictionary:
 func read() -> Dictionary:
 	if client == null: return _result(ApiClient.Response.new(false, 0, {}, "offline"), false, "")
 	var user := _user()
-	return _result(await client.request("GET", "/parcels/mine"), false, user)
+	return _result(await client.request("GET", "/parcels/mine?parcel_id=%s" % block_id.uri_encode()), false, user)
 
 func send(base_version: int, commands: Array) -> Dictionary:
 	var user := _user()
-	return _result(await _call("/parcels/mine/commands", {"base_version": base_version, "commands": commands}), false, user)
+	return _result(await _call("/parcels/mine/commands", {"base_version": base_version, "parcel_id": block_id, "commands": commands}), false, user)
 
 func _call(path: String, body: Dictionary) -> ApiClient.Response:
 	if client == null: return ApiClient.Response.new(false, 0, {}, "offline")

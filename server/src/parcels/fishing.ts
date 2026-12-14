@@ -47,7 +47,19 @@
  * 按钓鱼等级开（SEN-C-775，R40，C-748 最终版第 12 节）：一条鱼要钓鱼等级到它的内容等级（skills.fishing.fish：码头三种 1 级、鲈鱼黑鲈 3 级……
  *   三文鱼 19 级）才钓得上，没到的和要的竿饵不在手上的一样不进这一竿的鱼池（FishGate，客户端同一套）；5 级起的新鱼（鲭鱼、鳟鱼、北极红点鲑、
  *   海鲈）要碳素竿（fish_needs）。竿和饵按钓鱼等级卖（goods.<物品>.fishing：亮片 3、碳素竿 5、苇竿 11、蚯蚓 13，SKILL_LOW）。
- *   钓点只在码头一处，“钓点等级”就是鱼的内容等级（衰减、每条的经验 skills.fishing.xp_by_level 都按它）。
+ *   （C-775 时钓点只在码头一处、钓点等级就是鱼的内容等级；SEN-C-796 起按下面的独立钓点算。）
+ *
+ * 独立钓点和每竿金币倍率（SEN-C-796，R40 / R50，C-748 最终版第 12 节的表）：码头沿边分成 fishing.spots 里的 10 个钓点，按钓鱼等级开
+ *   （1 码头、3、5……19，各钓点的新鱼是 skills.fishing.fish 里等级等于它的那几条）。站在哪个钓点由 cast_line 带的位置 spot 定：
+ *   落在哪个钓点的 zone（码头本地米的多边形）里就是哪个，都不在为第一个（码头）；没带位置也按码头。
+ *   - 门槛：钓鱼等级没到这个钓点的 fishing，或背包里最好的鱼竿差过它的 rod（5 级起要碳素竿，好竿也算），投竿拒绝 SPOT_LOCKED，不扣体力。
+ *   - 鱼：这个钓点和比它低的钓点的鱼（内容等级不超过钓点等级）里，这一竿的竿饵钓得到的那些（FishGate.top = 钓点等级）；
+ *     所以 4 档出现的权重照旧，码头只有 1 档鱼，越往高越多。
+ *   - 经验：钓上一条按钓点给 skills.fishing.xp_by_level[钓点等级]，内容等级就是钓点等级（衰减差 = 钓鱼等级 − 钓点等级，
+ *     按现在能去的最高钓点封顶，见 skills.ts contentLevels）。
+ *   - 每竿金币：钓上一条另给 售价 × (coins − 1) 金币（码头 ×1 不给，三文鱼钓点 ×1.45 给 0.45 倍售价），零头记在 fishing.carry，
+ *     攒满 1 金再给，所以长期正好是倍率；给了多少记在 last.coins。鱼照旧进背包按原价卖。
+ *   - 水里那一竿记下钓点 site，结算按它（中途升级、换竿不改这一竿）。没有 fishing.spots 的规则表照 C-775。
  *
  * 咬钩后自己收竿不退（C-260，所有者 SEN-Q-395 cancel_zero_always）：C-241 以后客户端咬钩时才看得到档次，新手期又全退，
  *   改过的客户端会“咬钩后看档次、不是稀有就收竿”。所以咬钩后的 cancel_line（点停止、收线中途切走或卡顿）和放过最晚时刻
@@ -57,6 +69,7 @@
  */
 import { onLanded, skillLevel } from './skills.js';
 import { blessed, dayKey, maxEnergy, nextTickIn, settleEnergy } from './energy.js';
+import { MAX_COINS } from './farm.js';
 import { hash32 } from './requests.js';
 import type { ParcelFarmState } from './farm.js';
 import type { ParcelRules } from './rules.js';
@@ -82,6 +95,11 @@ export interface GoodsRule { max_owned?: number; daily?: number; min_level?: num
 export interface FishGate { levels: Record<string, number>; top: number }
 /** 一种鱼的出现条件（C-310）：rod 是最差要哪根鱼竿（rods 里排在它后面的也行），bait 是要挂哪种饵；不满足就钓不到。 */
 export interface FishNeed { rod?: string; bait?: string }
+/**
+ * SEN-C-796：一个钓点。fishing 是要钓鱼几级（也是它的内容等级），coins 是每竿金币倍率（1 = 不加），rod 是最差要哪根鱼竿，
+ * zone 是码头本地米的多边形（站在里面就在这个钓点钓）。spots 按 fishing 从低到高排，第一个是 1 级的码头。
+ */
+export interface SpotRule { id: string; fishing: number; coins: number; rod?: string; zone: [number, number][] }
 export interface FishingRules {
   cast_energy: number;
   /** 咬钩后收线失败（脱钩、提竿晚过窗口）退的体力；咬钩前收线全退 cast_energy，咬钩后自己收竿退 0（C-260）。 */
@@ -106,6 +124,8 @@ export interface FishingRules {
   reel: ReelRules;
   /** C-297 码头就近钓鱼；没有这一项时不看站的位置。 */
   pier?: PierRules;
+  /** SEN-C-796 独立钓点；没有这一项时整个码头一个钓点（C-775）。 */
+  spots?: SpotRule[];
 }
 
 /**
@@ -124,6 +144,8 @@ export interface CastState {
   rarity: number; seed: number; bait: string | null; rod: string;
   /** C-297：投竿时站的位置 [x, z]（码头本地米）；C-297 以前的存档、不带位置的旧客户端没有。 */
   spot?: [number, number];
+  /** SEN-C-796：这一竿在哪个钓点（fishing.spots 的 id）；SEN-C-796 以前的存档、没有钓点的规则表没有。 */
+  site?: string;
 }
 export type CastResult = 'landed' | 'escaped' | 'cancelled';
 export interface FishingState {
@@ -134,8 +156,11 @@ export interface FishingState {
   landed_at: number | null;
   gifted_at: number | null;
   bought: { day: string | null; counts: Record<string, number> };
-  last: { result: CastResult; at: number; fish: string | null; refund: number } | null;
+  /** coins 是 SEN-C-796 每竿金币倍率另给的金币（没有时为 0）。 */
+  last: { result: CastResult; at: number; fish: string | null; refund: number; coins?: number } | null;
   bites: number;
+  /** SEN-C-796：每竿金币倍率还没给出去的零头（大于 0 小于 1，千分之一为单位）；没有零头时不写。 */
+  carry?: number;
 }
 
 /** 按键记录的时长最多比服务端算的“咬钩到现在”长这么多（时钟取整、请求排队的余量）。 */
@@ -212,6 +237,45 @@ export function parseFishingRules(r: ParcelRules, fail: (what: string) => never)
   if (p !== undefined && (!isMap(p) || !real(p.reach_m, 0.01, 100) || !real(p.tap_weight, 0, 100) || typeof p.require_spot !== 'boolean'
     || !isPolygon(p.walk_polygon) || !isPolygon(p.water_polygon)))
     fail('fishing.pier 不对');
+  if (f.spots !== undefined) {
+    if (!Array.isArray(f.spots) || !f.spots.length || f.spots.length > 99) fail('fishing.spots 不对');
+    const ids = new Set<string>();
+    let last = 0;
+    for (const sp of f.spots) {
+      if (!isMap(sp) || !isId(sp.id) || ids.has(sp.id) || !count(sp.fishing, last + 1, 99) || !real(sp.coins, 1, 10)
+        || (sp.rod !== undefined && !(typeof sp.rod === 'string' && rods.has(sp.rod))) || !isPolygon(sp.zone)
+        || Object.keys(sp).some(k => !['id', 'fishing', 'coins', 'rod', 'zone'].includes(k))) fail(`fishing.spots.${sp?.id} 不对`);
+      if (!ids.size && sp.fishing !== 1) fail('fishing.spots 第一个要是 1 级');
+      ids.add(sp.id);
+      last = sp.fishing;
+    }
+  }
+}
+
+/** SEN-C-796：钓点和技能表对得上（rules.ts 在 parseSkillRules 之后调用）：要有 skills，每个钓点至少一条新鱼，每条鱼的等级都有钓点。 */
+export function parseFishingSpots(r: ParcelRules, fail: (what: string) => never): void {
+  const spots = r.fishing?.spots;
+  if (!spots) return;
+  if (!r.skills) fail('fishing.spots 要有 skills');
+  const levels = new Set(spots.map(sp => sp.fishing));
+  for (const sp of spots)
+    if (!Object.values(r.skills.fishing.fish).includes(sp.fishing)) fail(`fishing.spots.${sp.id} 没有 ${sp.fishing} 级的鱼`);
+  for (const [fish, lv] of Object.entries(r.skills.fishing.fish))
+    if (Object.hasOwn(r.fishing!.fish, fish) && !levels.has(lv)) fail(`skills.fishing.fish.${fish} 的 ${lv} 级没有钓点`);
+}
+
+/** SEN-C-796：站在 (x, z) 是哪个钓点：第一个 zone 包含它的；都不在、没带位置为第一个（码头）。没有钓点的规则表为 undefined。 */
+export function spotAt(f: FishingRules, at: [number, number] | null | undefined): SpotRule | undefined {
+  if (!f.spots) return undefined;
+  if (at) for (const sp of f.spots) if (insidePolygon(at[0], at[1], sp.zone)) return sp;
+  return f.spots[0];
+}
+
+/** SEN-C-796：在这个钓点投竿差什么：钓鱼等级没到为 {need: 等级}，鱼竿差为 {rod}；都够为 null。 */
+export function spotLack(f: FishingRules, sp: SpotRule, level: number, rod: string): { need?: number; rod?: string } | null {
+  if (level < sp.fishing) return { need: sp.fishing };
+  if (sp.rod !== undefined && f.rods.findIndex(r => r.id === rod) < f.rods.findIndex(r => r.id === sp.rod)) return { rod: sp.rod };
+  return null;
 }
 
 /** 点 (x, z) 在多边形里（射线法，边上的点按哪一侧算由这条公式定；客户端 parcel_fishing.gd inside 一字不差）。 */
@@ -250,7 +314,8 @@ export function emptyFishing(): FishingState {
 const isCast = (v: unknown): v is CastState => {
   const c = v as CastState;
   return isMap(c) && Number.isFinite(c.at) && Number.isFinite(c.bite_at) && count(c.hook_ms, 0, 600_000) && count(c.rarity, 1, 9)
-    && count(c.seed, 0, 0xFFFFFFFF) && (c.bait === null || isId(c.bait)) && isId(c.rod) && (c.spot === undefined || isSpot(c.spot));
+    && count(c.seed, 0, 0xFFFFFFFF) && (c.bait === null || isId(c.bait)) && isId(c.rod) && (c.spot === undefined || isSpot(c.spot))
+    && (c.site === undefined || isId(c.site));
 };
 
 /**
@@ -272,8 +337,12 @@ export function fishingOf(raw: unknown): FishingState {
   }
   const l = raw.last as FishingState['last'];
   if (isMap(l) && ['landed', 'escaped', 'cancelled'].includes(l.result as string) && Number.isFinite(l.at)
-    && (l.fish === null || isId(l.fish)) && count(l.refund, 0, 10_000)) out.last = { result: l.result, at: l.at, fish: l.fish, refund: l.refund };
+    && (l.fish === null || isId(l.fish)) && count(l.refund, 0, 10_000)) {
+    out.last = { result: l.result, at: l.at, fish: l.fish, refund: l.refund };
+    if (count(l.coins, 1, 1_000_000)) out.last.coins = l.coins;
+  }
   out.bites = count(raw.bites, 0, 2 ** 31 - 1) ? raw.bites : Math.max(0, out.casts - (out.cast ? 1 : 0));
+  if (real(raw.carry, 0.001, 1) && raw.carry < 1) out.carry = Math.round(raw.carry * 1000) / 1000;
   return out;
 }
 
@@ -338,9 +407,14 @@ export function replayReel(f: FishingRules, seed: number, tier: ReelTier, inputs
 /** 没有服务端随机数时这一竿的种子：本块地、投竿时间、第几竿（客户端本地替身、共用用例用同一个算法）。正式服不用它（C-241）。 */
 export const castSeed = (parcel: string, now: number, casts: number): number => hash32(`${parcel}:${now}:${casts}`);
 
-/** SEN-C-775：这个存档现在的钓鱼门槛；没有技能规则为 undefined（不按等级挡）。 */
-export function fishGate(rules: ParcelRules, s: ParcelFarmState): FishGate | undefined {
-  return rules.skills ? { levels: rules.skills.fishing.fish, top: skillLevel(rules, s, 'fishing') } : undefined;
+/**
+ * SEN-C-775：这个存档现在的钓鱼门槛；没有技能规则为 undefined（不按等级挡）。
+ * SEN-C-796：在钓点 site（id）钓时，top 是那个钓点的等级（钓点和比它低的钓点的鱼）。
+ */
+export function fishGate(rules: ParcelRules, s: ParcelFarmState, site?: string): FishGate | undefined {
+  if (!rules.skills) return undefined;
+  const sp = site === undefined ? undefined : rules.fishing?.spots?.find(x => x.id === site);
+  return { levels: rules.skills.fishing.fish, top: sp ? sp.fishing : skillLevel(rules, s, 'fishing') };
 }
 
 /**
@@ -459,20 +533,36 @@ function settle(rules: ParcelRules, s: ParcelFarmState, fs: FishingState, now: n
   gaveUp = false): void {
   const f = rules.fishing!, c = fs.cast!;
   fs.cast = null;
-  let back = 0;
+  let back = 0, coins = 0;
   if (result === 'landed' && fish) {
     s.bag[fish] = (s.bag[fish] ?? 0) + 1;
     fs.caught[fish] = (fs.caught[fish] ?? 0) + 1;
     fs.landed_at = now;
-    // SEN-C-754：钓上一条给钓鱼经验。
-    onLanded(rules, s, fish);
+    // SEN-C-754：钓上一条给钓鱼经验；SEN-C-796：在钓点钓的按钓点的等级给，再按钓点的每竿金币倍率另给金币。
+    const sp = c.site === undefined ? undefined : f.spots?.find(x => x.id === c.site);
+    onLanded(rules, s, fish, sp?.fishing);
+    if (sp && sp.coins > 1) coins = spotCoins(rules, s, fs, fish, sp.coins);
   } else back = refund(rules, s, now, result === 'cancelled' ? f.cast_energy : gaveUp ? 0 : blessed(rules, s, now) ? f.cast_energy : f.refund_fail);
   if (result !== 'cancelled') fs.bites += 1;
   if (result !== 'cancelled' && c.bait && (s.bag[c.bait] ?? 0) > 0) {
     s.bag[c.bait] -= 1;
     if (s.bag[c.bait] <= 0) delete s.bag[c.bait];
   }
-  fs.last = { result, at: now, fish: result === 'landed' ? fish : null, refund: back };
+  fs.last = { result, at: now, fish: result === 'landed' ? fish : null, refund: back, ...(coins > 0 ? { coins } : {}) };
+}
+
+/**
+ * SEN-C-796 每竿金币：售价 × (倍率 − 1) 加上次的零头，整数部分给金币（金币到上限为止），零头留到下一条。返回给了多少。
+ * 先乘 1000 取整再算，客户端 parcel_fishing.gd 一字不差（浮点误差不会让两边差一金）。
+ */
+function spotCoins(rules: ParcelRules, s: ParcelFarmState, fs: FishingState, fish: string, mult: number): number {
+  const milli = Math.round((rules.economy.sell_prices[fish] ?? 0) * (mult - 1) * 1000) + Math.round((fs.carry ?? 0) * 1000);
+  const whole = Math.floor(milli / 1000);
+  if (milli > whole * 1000) fs.carry = (milli - whole * 1000) / 1000;
+  else delete fs.carry;
+  const paid = Math.max(0, Math.min(whole, MAX_COINS - s.coins));
+  s.coins += paid;
+  return paid;
 }
 
 /**
@@ -502,6 +592,13 @@ export function fishingCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: Fis
       }
       const rod = bestRod(f, s.bag);
       if (!rod) return fail('NO_ROD', { item: f.starter_rod });
+      // SEN-C-796：站的钓点要钓鱼到级、鱼竿够好（5 级起碳素竿）。
+      const site = spotAt(f, c.spot);
+      if (site) {
+        const level = skillLevel(rules, s, 'fishing');
+        const lack = spotLack(f, site, level, rod.id);
+        if (lack) return fail('SPOT_LOCKED', { spot: site.id, fishing: site.fishing, level, ...(site.rod ? { rod: site.rod } : {}), ...lack });
+      }
       if (c.bait !== null && (!Object.hasOwn(f.baits, c.bait) || !((s.bag[c.bait] ?? 0) > 0))) return fail('NO_BAIT', { item: c.bait });
       // 上一竿放过了最晚交结果的时刻还没交：算自己收竿（C-260，退 0、用掉它的饵），再看体力够不够这一竿。
       if (active) settle(rules, s, fs, now, 'escaped', null, true);
@@ -514,8 +611,9 @@ export function fishingCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: Fis
       fs.casts += 1;
       const wait = c.bait ? f.baits[c.bait].wait : 1;
       const bite = Math.round((f.bite_min_ms + (hash32(`${seed}:b`) % f.bite_spread_ms)) * wait);
-      fs.cast = { at: now, bite_at: now + bite, hook_ms: f.hook_window_ms + rod.hook_bonus_ms, rarity: rollRarity(f, seed, c.bait, rod.id, fishGate(rules, s)), seed,
-        bait: c.bait, rod: rod.id, ...(f.pier && c.spot ? { spot: c.spot } : {}) };
+      fs.cast = { at: now, bite_at: now + bite, hook_ms: f.hook_window_ms + rod.hook_bonus_ms,
+        rarity: rollRarity(f, seed, c.bait, rod.id, fishGate(rules, s, site?.id)), seed,
+        bait: c.bait, rod: rod.id, ...(f.pier && c.spot ? { spot: c.spot } : {}), ...(site ? { site: site.id } : {}) };
       break;
     }
     case 'reel_line': {
@@ -524,7 +622,7 @@ export function fishingCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: Fis
       // 前两口必上钩（P0 q(219)）：提竿窗口不过期，按键不重放，收上来就是这一档里按种子挑的鱼；只挡快过服务端时钟的记录。
       if (sureBite(f, fs)) {
         if (active.bite_at + c.hook_ms + c.inputs.length * f.reel.step_ms > now + REPLAY_SLACK_MS) return fail('REEL_INPUT', { reason: 'too_fast' });
-        settle(rules, s, fs, now, 'landed', pickFish(f, active.seed, active.rarity, active.rod, active.bait, fishGate(rules, s)));
+        settle(rules, s, fs, now, 'landed', pickFish(f, active.seed, active.rarity, active.rod, active.bait, fishGate(rules, s, active.site)));
         break;
       }
       // 过了最晚交结果的时刻，或提竿晚过窗口：没钩上，按脱钩算。报提竿晚过窗口时，服务端时钟也要过了那一刻（C-260）。
@@ -543,7 +641,7 @@ export function fishingCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: Fis
       const rod = f.rods.find(r => r.id === active.rod) ?? f.rods[0];
       const sim = replayReel(f, active.seed, reelTier(f, active.rarity, rod), c.inputs);
       if (!sim) return fail('REEL_INPUT', { reason: 'unfinished' });
-      settle(rules, s, fs, now, sim.outcome === 'caught' ? 'landed' : 'escaped', sim.outcome === 'caught' ? pickFish(f, active.seed, active.rarity, active.rod, active.bait, fishGate(rules, s)) : null);
+      settle(rules, s, fs, now, sim.outcome === 'caught' ? 'landed' : 'escaped', sim.outcome === 'caught' ? pickFish(f, active.seed, active.rarity, active.rod, active.bait, fishGate(rules, s, active.site)) : null);
       break;
     }
     case 'cancel_line': {

@@ -75,6 +75,9 @@ class Claims extends Node:
 	func has_home() -> bool: return not mine.is_empty()
 	func home_failed() -> bool: return false
 	func status(id: String) -> String: return "mine" if id == "p-home" else "none"
+	func bought(_id: String) -> bool: return false # SEN-C-779: no second parcel here
+	func plot_row(_id: String) -> Dictionary: return {}
+	func buyable(_id: String) -> bool: return false
 	func start() -> void: pass
 	func pause() -> void: pass
 class Router extends Node:

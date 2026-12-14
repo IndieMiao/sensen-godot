@@ -313,6 +313,14 @@ func _upgraded(router: Node, store: RefCounted) -> void:
 	var got: Dictionary = KitchenUi.collected(after, {"dish_herbal_tea": 1}, {"dish_corn_cake@perfect": 1})
 	_check(got == {"id": "dish_corn_cake@perfect", "where": "cabinet"} and KitchenUi.stash_line(after, got.id, got.where) == "Cabinet · Corn Cake ×2",
 		"a dish collected into the cabinet: Cabinet · Corn Cake ×2")
+	# SEN-C-797 (R2): a reply reaching a Cooking level with a gift says so in here too, as PM finalised it (SEN-C-797#11).
+	var table: Array = ParcelFarm.rules().skills.list.cooking.xp
+	room.farm.skills = {"xp": {"cooking": float(table[15])}, "firsts": []}
+	var cooked: Dictionary = room.farm.duplicate(true)
+	cooked.skills = {"xp": {"cooking": float(table[16])}, "firsts": []}
+	room.adopt({"farm": cooked, "farm_version": room.farm_version})
+	_check(await _wait_for(func(): return room._toast.current_text() == "Cooking Lv18 · +5 Egg, +5 Milk"),
+		"a Cooking level with a gift: Cooking Lv18 · +5 Egg, +5 Milk (%s)" % room._toast.current_text())
 	room.leave()
 	_check(await _wait_for(func(): return router.pops == 2, 5.0), "the door pops the upgraded room")
 

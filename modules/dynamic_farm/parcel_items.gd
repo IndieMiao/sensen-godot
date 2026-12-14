@@ -29,7 +29,7 @@ const NAMES := {"hoe_starter": "Starter Spade", "blueprint_cottage": "Cottage Bl
 	# SEN-C-754: goods the farm levels ask for that later batches make (C-748 §4); names until PM finalises them (C-45).
 	"beet_sugar": "Beet Sugar", "dish_lettuce_salad": "Lettuce Salad", "bread": "Bread", "lemon_jam": "Lemon Jam", "ketchup": "Ketchup",
 	"honey": "Honey", "cheese": "Cheese", "cotton_cloth": "Cotton Cloth", "duck_egg": "Duck Egg", "tea_cake": "Tea Cake",
-	"raisins": "Raisins", "goat_milk": "Goat Milk", "apple_juice": "Apple Juice", "guacamole": "Guacamole", "honey_cake": "Honey Cake",
+	"raisins": "Raisins", "crab": "Crab", "goat_milk": "Goat Milk", "apple_juice": "Apple Juice", "guacamole": "Guacamole", "honey_cake": "Honey Cake",
 	"alpaca_wool": "Alpaca Wool", "juice": "Fruit Juice",
 	# SEN-C-777 (batch 4, C-748 §8): the other processed goods, the workbench's tools, bait and traps, the ingots, the rare inputs later
 	# batches bring, and the processing buildings' blueprints; names until PM finalises them (C-45).
@@ -83,7 +83,9 @@ const ART := {"crop_carrot": "carrot", "seed_carrot": "seed_carrot", "wood": "wo
 	"seed_cabbage": "seed_cabbage", "seed_corn": "seed_corn", "seed_pumpkin": "seed_pumpkin", "egg": "egg", "milk": "milk", "wool": "wool",
 	"crop_pineapple": "pineapple", "crop_sweet_potato": "sweet_potato", "crop_strawberry": "strawberry", "crop_melon": "melon",
 	"seed_pineapple": "seed_pineapple", "seed_sweet_potato": "seed_sweet_potato", "seed_strawberry": "seed_strawberry",
-	"seed_melon": "seed_melon", "drink_coffee": "coffee"}
+	"seed_melon": "seed_melon", "drink_coffee": "coffee",
+	# SEN-C-779: the lines' crab and raisins (SEN-C-820 D-2240, design review V-2857).
+	"crab": "crab", "raisins": "raisins"}
 ## The bags' fixed lead: the tools first (C-151: the pail beside the hoe), then seeds and crops (C-231: the 0.4.7 crops in
 ## their level order; C-309: the 0.4.8 crops after them, likewise). The farm's bag and the cottage's both start with these (C-262).
 ## SEN-C-775: the batch-2 seeds and crops after them, in their Farming order.

@@ -10,7 +10,8 @@
  * - 接受：邀请还有效、发邀请的人还在队里而且还是好友、队没满、自己的检查再做一遍；已经在别的队里时要带 switch（客户端先问一句），
  *   服务端先让他退出原来的队。拒绝和过期不告诉邀请人。
  * - 退出、移出（队长）、转让队长（队长）：队长走了由进队最早的人接任；只剩 1 个人时队伍解散（刚建、还有邀请没答的队除外）。
- *   队伍变了全队收到 `{t:'team', id, leader, members, max}`；离开的人收到 `{t:'team', id: null, reason}`
+ *   队伍变了全队收到 `{t:'team', id, leader, members, max}`（members 每人 {handle, name, avatar}：avatar 是账号头像图的
+ *   sha256，没有为 null；图本身按句柄另取，只给同队的人和收到这支队邀请的人，SEN-C-824）；离开的人收到 `{t:'team', id: null, reason}`
  *   （left 自己退出、removed 被移出、away 后台超时、ended 队伍解散或因屏蔽离队）。
  * - 后台：社交连接断开后位置保留 away_grace_ms（3 分钟），回来时还在队里；超时自动离队。回前台不自动重连语音、不开麦（客户端）。
  * - 登出、改密、删号：立刻离队，收回语音证。
@@ -61,6 +62,8 @@ export const VOICE_PATHS = {
   report: '/v1/parcels/voice/team/report',
   /** POST {ok}：年龄页的答案（满 14 岁过了 / 没过）。 */
   age: '/v1/parcels/voice/age',
+  /** GET /:handle：一个队友（或收到的邀请里那支队的人）的头像图 {handle, png_base64, sha256}（SEN-C-824）。 */
+  avatar: '/v1/parcels/voice/team/avatar/:handle',
   /** POST {request_id} / {lease_id}：语音证（格式同 Journey 的 /v1/online/voice/*）。 */
   join: '/v1/parcels/voice/join',
   heartbeat: '/v1/parcels/voice/heartbeat',
@@ -144,6 +147,8 @@ export const isRefusal = (r: unknown): r is Refusal => !!r && typeof r === 'obje
 
 interface Team { id: string; leader: string; members: Map<string, number> /* 玩家 → 进队时间（Map 按进队先后） */ }
 interface Invite { team: string; from: string; to: string; expires: number }
+/** 队伍里的一个人：句柄、昵称、账号头像图的 sha256（SEN-C-824；游客或没有头像为 null）。 */
+export interface TeamMemberView { handle: string; name: string | null; avatar: string | null }
 
 export interface VoiceTeamDeps {
   friends: ParcelFriends;
@@ -264,11 +269,11 @@ export class VoiceTeams {
     return ids.length ? this.deps.safety.store.names(ids) : new Map();
   }
 
-  private async teamView(team: Team): Promise<{ id: string; leader: string; members: { handle: string; name: string | null }[]; max: number }> {
+  private async teamView(team: Team): Promise<{ id: string; leader: string; members: TeamMemberView[]; max: number }> {
     const ids = [...team.members.keys()];
-    const names = await this.names(ids);
-    return { id: team.id, leader: publicPlayer(team.leader), members: ids.map(p => ({ handle: publicPlayer(p), name: names.get(p) ?? null })),
-      max: this.teamMax };
+    const [names, avatars] = await Promise.all([this.names(ids), this.deps.store.playerAvatarShas(ids)]);
+    return { id: team.id, leader: publicPlayer(team.leader),
+      members: ids.map(p => ({ handle: publicPlayer(p), name: names.get(p) ?? null, avatar: avatars.get(p) ?? null })), max: this.teamMax };
   }
 
   /** 给全队（含刚变化的人）推当前队伍。 */
@@ -320,6 +325,22 @@ export class VoiceTeams {
     const view = await this.teamView(team);
     const names = await this.names([i.from]);
     return { team: i.team, from: publicPlayer(i.from), name: names.get(i.from) ?? null, members: view.members, expires: i.expires };
+  }
+
+  /**
+   * SEN-C-824：句柄对应的人的头像图。只给看得到这个人的：同一支队里的人，或收到这支队的邀请、还没过期的人（邀请卡上画着
+   * 队里的人）；对谁都看不到的句柄、和自己有屏蔽的人回 NOT_FOUND，没有头像回 NO_AVATAR。自己的也可以取。
+   */
+  async avatar(player: string, handle: string): Promise<Refusal | object> {
+    const now = this.deps.now();
+    const teams = [this.teamFor(player), ...[...this.invites.values()].filter(i => i.to === player && i.expires > now)
+      .map(i => this.teams.get(i.team) ?? null)];
+    let target: string | null = null;
+    for (const team of teams) if (team && !target) target = this.memberBy(team, handle);
+    if (!target || (target !== player && await this.blockedWithAny(player, [target]))) return refuse('NOT_FOUND', 404);
+    const picture = await this.deps.store.playerAvatar(target);
+    if (!picture) return refuse('NO_AVATAR', 404);
+    return { ok: true, handle, png_base64: picture.png.toString('base64'), sha256: picture.sha256 };
   }
 
   invite(player: string, handle: string): Promise<Refusal | object> {
@@ -608,7 +629,7 @@ export class VoiceTeams {
 /**
  * 挂上组队语音的接口。只认正式账号（游客和没登录回 401）。teams 为 null（DF_VOICE 不设）时 /v1/parcels/voice/* 一律回 503
  * VOICE_UNAVAILABLE，客户端不显示入口。拒绝时回 HTTP 错误码和 {ok: false, code, until? | version? | retry_after?}：
- * SCHEMA 400、NOT_FOUND 404、NOT_IN_TEAM 404、NOT_LEADER 403、VOICE_BANNED 403（带 until）、AGE_GATE 403、TERMS_REQUIRED 403
+ * SCHEMA 400、NOT_FOUND 404、NOT_IN_TEAM 404、NO_AVATAR 404（头像图，SEN-C-824）、NOT_LEADER 403、VOICE_BANNED 403（带 until）、AGE_GATE 403、TERMS_REQUIRED 403
  * （带 version）、TEAM_FULL / ALREADY_IN_TEAM / IN_TEAM / NOT_ONLINE / NOT_AVAILABLE 409、TOO_FAST 429（带 retry_after）、
  * REPORT_LIMIT 429；语音证另有 VOICE_NO_PARTY / VOICE_BUSY / VOICE_FULL / VOICE_EXPIRED 409、VOICE_UNAVAILABLE 503（同 Journey）。
  */
@@ -648,6 +669,14 @@ export function registerVoiceTeams(app: FastifyInstance, teams: VoiceTeams | nul
   app.post(VOICE_PATHS.leader, limit, byHandle((p, h) => teams.transfer(p, h)));
   app.post(VOICE_PATHS.block, limit, byHandle((p, h) => teams.block(p, h)));
   app.post(VOICE_PATHS.report, limit, byHandle((p, h, b) => typeof b.reason === 'string' ? teams.report(p, h, b.reason) : Promise.resolve(refuse('SCHEMA', 400))));
+  // 头像图：每个队员一张、按 sha256 换了才重取，限流比别的宽一些（8 人的队来回进出）。
+  app.get(VOICE_PATHS.avatar, { config: { rateLimit: { max: 240, timeWindow: '1 minute' } } }, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
+    const p = await account(req);
+    if (!p) return answer(reply, refuse('UNAUTHENTICATED', 401));
+    const handle = (req.params as Record<string, unknown> | undefined)?.handle;
+    return answer(reply, typeof handle === 'string' && HANDLE.test(handle) ? await teams.avatar(p.id, handle) : refuse('SCHEMA', 400));
+  });
   app.post(VOICE_PATHS.age, limit, withPlayer((p, b) => typeof b.ok === 'boolean' ? teams.answerAge(p.id, b.ok) : Promise.resolve(refuse('SCHEMA', 400))));
 
   // 语音证：请求体只收 request_id / lease_id（同 Journey），不收房间、身份或权限。

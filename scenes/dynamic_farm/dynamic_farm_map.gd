@@ -71,6 +71,9 @@ const Api := preload("res://modules/dynamic_farm/map/geo_api.gd")
 const Selection := preload("res://modules/dynamic_farm/map/selection_controller.gd")
 const CameraInput := preload("res://modules/dynamic_farm/map/geo_native_camera.gd")
 const Claims := preload("res://modules/dynamic_farm/map/claim_controller.gd")
+const ParcelPlots := preload("res://modules/dynamic_farm/parcel_plots.gd")
+## SEN-C-779: item names on the card; loaded when used (it reaches the P0 item tables, which need the autoloads).
+const ITEMS_PATH := "res://modules/dynamic_farm/parcel_items.gd"
 const ClaimApi := preload("res://modules/dynamic_farm/map/claim_api.gd")
 ## C-314: the claimed parcels' miniatures on the tilted map (parcel_miniatures.gd).
 const Miniatures := preload("res://modules/dynamic_farm/map/parcel_miniatures.gd")
@@ -195,6 +198,22 @@ const HOME_FAILED := "Could not load your home."
 const CLAIM_ASK := "Claim this parcel?"
 const CLAIM_NOTE := "You can only have one home."
 const CLAIMING := "Claiming…"
+## SEN-C-779 (LOCK-24 per SEN-Q-1231: the parcel card's lines): a bought parcel's line on its card, the buy key and its
+## dialog, the line's collect key, giving a bought parcel up. English first drafts; PM finalises them per SEN-C-45.
+const PLOT_LINE := "Your %s farm · %s"
+const BUY_KEY := "Buy as %s farm"
+const BUY_LEVEL := "Farm Lv%d needed"
+const BUY_ASK := "Buy as your %s farm?"
+const BUY_PRICE := "%d tiles · %s"
+const BUY_LINE := "%s · %d %s a day"
+const COLLECT_KEY := "Collect %d %s"
+const COLLECT_WAIT := "Next batch in %s"
+const COLLECTED := "+%d %s"
+const PLOT_GIVE_UP := "Give up this farm"
+const PLOT_GIVE_UP_ASK := "Give up your %s farm?"
+const PLOT_GIVE_UP_NOTE := "Crops are lost."
+const PLOT_GIVE_UP_KEY := "Give up"
+const NOT_NOW := "Not now"
 const PREVIEW_NOTE := "Explore and walk. Farming actions come later."
 const READY_TO_PREVIEW := "Ready to preview this farm."
 const CHOOSE_PREVIEW := "Choose a parcel to preview."
@@ -239,6 +258,13 @@ var _toasts: ToastLayer
 ## Tests: the visit's server answer (parcel_visit.gd `request`: (path) -> {ok, status, json}); unset, the server's.
 var visit_request := Callable()
 var _confirm: Control
+## SEN-C-779: the buy key and its dialog (made for the offer it shows), the line's collect key, giving a bought parcel up.
+var _buy_key: Button
+var _buy_dialog: Control
+var _collect_key: Button
+var _collecting := ""
+var _plot_give_up: Button
+var _plot_give_up_dialog: Control
 var _enter: Button
 var _reselect: Button
 var _account_button: Button # The account chip: the name, "Sign in", or • • • while checking
@@ -735,6 +761,13 @@ func _build_card() -> void:
 	_open.disabled = true; _open.pressed.connect(_preview); actions.add_child(_open)
 	_reselect = MapUi.link("Give up and choose again", UiTokens.COLOR_ACTION_DANGER); _reselect.name = "GiveUp"
 	_reselect.hide(); _reselect.pressed.connect(_abandon); actions.add_child(_reselect)
+	_buy_key = MapUi.command("", UiTokens.BUTTON_CMD_PRIMARY); _buy_key.name = "BuyPlot"
+	_buy_key.hide(); _buy_key.pressed.connect(_ask_buy); actions.add_child(_buy_key)
+	actions.move_child(_buy_key, 0)
+	_collect_key = MapUi.command("", UiTokens.BUTTON_CMD_SECONDARY); _collect_key.name = "CollectLine"
+	_collect_key.hide(); _collect_key.pressed.connect(_collect_line); actions.add_child(_collect_key)
+	_plot_give_up = MapUi.link(PLOT_GIVE_UP, UiTokens.COLOR_ACTION_DANGER); _plot_give_up.name = "GiveUpPlot"
+	_plot_give_up.hide(); _plot_give_up.pressed.connect(_ask_plot_give_up); actions.add_child(_plot_give_up)
 
 static func _gap(height: float) -> Control:
 	var gap := Control.new(); gap.custom_minimum_size.y = height; gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -859,7 +892,8 @@ func _render() -> void:
 	_visit_key.visible = visitable; _visit_key.disabled = not idle or not _visit_asking.is_empty()
 	_visit_key.text = BUSY_DOTS if _visit_asking == id and not id.is_empty() else Visit.VISIT_FARM
 	_open.visible = state != "mine" and not visitable
-	_reselect.visible = state == "mine" and _claims.can_give_up(); _reselect.disabled = not idle
+	_reselect.visible = state == "mine" and _claims.can_give_up() and not _claims.bought(id); _reselect.disabled = not idle
+	_render_plot_keys(id, state, idle)
 	_home.visible = _claims.has_home() and not _place_card_open()
 	_home.disabled = _selector.manifest.is_empty() or _opening or _traveling()
 	_locate.disabled = _home.disabled
@@ -875,12 +909,137 @@ func _render() -> void:
 	_render_feedback(id)
 	_place_locate.call_deferred()
 
+## SEN-C-779: the bought parcel's keys (collect its line, give it up) and the buy key on a free parcel outside the starter zone
+## (from the server's offer; greyed below its farm level).
+func _render_plot_keys(id: String, state: String, idle: bool) -> void:
+	var buyable: bool = state == "none" and _own_farm_entry() and _claims.buyable(id)
+	if buyable: _claims.read_offer(id)
+	var read: Dictionary = _claims.offers.get(id, {}) if buyable else {}
+	var offer: Dictionary = read.get("offer", {})
+	_buy_key.visible = not offer.is_empty() and not _confirm.visible
+	if not offer.is_empty():
+		var short := int(read.get("level", 0)) < int(offer.min_level)
+		_buy_key.text = (BUY_LEVEL % int(offer.min_level)) if short else (BUY_KEY % ordinal(int(offer.nth) + 1))
+		_buy_key.disabled = short or not idle
+	var row: Dictionary = _claims.plot_row(id)
+	var bought: bool = state == "mine" and _claims.bought(id) and _own_farm_entry()
+	var line: Dictionary = row.get("line", {}) if row.get("line") is Dictionary else {}
+	_collect_key.visible = bought and not line.is_empty()
+	if _collect_key.visible:
+		var wait := int(line.get("ready_at", 0)) - farm_now()
+		_collect_key.text = BUSY_DOTS if _collecting == id else (COLLECT_KEY % [int(line.get("per_day", 0)) * maxi(1, int(line.get("batches", 1))),
+			load(ITEMS_PATH).name_of(str(line.get("item", "")))]
+			if wait <= 0 else COLLECT_WAIT % wait_text(wait))
+		_collect_key.disabled = wait > 0 or not idle or not _collecting.is_empty()
+	_plot_give_up.visible = bought; _plot_give_up.disabled = not idle
+
+## "2nd", "3rd" (the player's parcels: the first is home).
+static func ordinal(n: int) -> String:
+	return "%d%s" % [n, {1: "st", 2: "nd", 3: "rd"}.get(n, "th")]
+
+## A line's name on the card and in the buy dialog.
+static func line_name(id: String) -> String:
+	return ParcelPlots.LINE_NAMES.get(id, id.capitalize())
+
+## The offer's land and price: "200 cells · 5,000 Coins · 40 Timber · 40 Stone".
+static func price_line(offer: Dictionary) -> String:
+	var parts := ["%s Coins" % grouped(int(offer.coins))] if int(offer.get("coins", 0)) > 0 else []
+	for item: String in offer.get("items", {}): parts.append("%d %s" % [int(offer.items[item]), load(ITEMS_PATH).name_of(item)])
+	return BUY_PRICE % [int(offer.cells), " · ".join(parts)]
+
+## 5000 → "5,000".
+static func grouped(n: int) -> String:
+	var digits := str(n)
+	var out := ""
+	for i in digits.length():
+		if i > 0 and (digits.length() - i) % 3 == 0: out += ","
+		out += digits[i]
+	return out
+
+## What a collection brought, from the bag before and after it (C-779#133: what the server gave, not the day's estimate):
+## "+20 Crab".
+static func collected_line(before: Variant, after: Variant, item: String) -> String:
+	var had := int((before as Dictionary).get("bag", {}).get(item, 0)) if before is Dictionary else 0
+	var has := int((after as Dictionary).get("bag", {}).get(item, 0)) if after is Dictionary else 0
+	return COLLECTED % [has - had, load(ITEMS_PATH).name_of(item)] if has > had else ""
+
+## A give-up's refund: "+1,000 Coins · 8 Timber · 8 Stone" ("" when nothing came back).
+static func refund_line(refund: Dictionary) -> String:
+	var parts := ["%s Coins" % grouped(int(refund.coins))] if int(refund.get("coins", 0)) > 0 else []
+	var items: Dictionary = refund.get("items", {}) if refund.get("items") is Dictionary else {}
+	for item: String in items: parts.append("%d %s" % [int(items[item]), load(ITEMS_PATH).name_of(item)])
+	return "+" + " · ".join(parts) if not parts.is_empty() else ""
+
+## Hours and minutes (or minutes) until the line's next batch.
+static func wait_text(ms: int) -> String:
+	var minutes := int(ceil(ms / 60000.0))
+	return "%dh %dm" % [minutes / 60, minutes % 60] if minutes >= 60 else "%dm" % minutes
+
+func _ask_buy() -> void:
+	var id := str(_selector.selection.get("block_id", ""))
+	var offer: Dictionary = _claims.offers.get(id, {}).get("offer", {})
+	if offer.is_empty() or _claims.busy: return
+	if _buy_dialog != null: _buy_dialog.queue_free()
+	var keys := []
+	for line: String in offer.get("lines", {}):
+		var l: Dictionary = offer.lines[line]
+		keys.append([BUY_LINE % [line_name(line), int(l.per_day), load(ITEMS_PATH).name_of(str(l.item))], UiTokens.BUTTON_CMD_PRIMARY, _buy.bind(line)])
+	keys.append([NOT_NOW, UiTokens.BUTTON_CMD_SECONDARY, _cancel_buy])
+	_buy_dialog = _dialog("BuyPlotConfirm", BUY_ASK % ordinal(int(offer.nth) + 1), price_line(offer), UiArt.hero("parcel"), keys, _cancel_buy)
+	_show_dialog(_buy_dialog); _render()
+
+func _cancel_buy() -> void:
+	if _buy_dialog != null: _buy_dialog.hide()
+	_render()
+
+func _buy(line: String) -> void:
+	_cancel_buy()
+	await _claims.buy_plot(_selector.selection, line)
+
+func _ask_plot_give_up() -> void:
+	var id := str(_selector.selection.get("block_id", ""))
+	if not _claims.bought(id): return
+	if _plot_give_up_dialog != null: _plot_give_up_dialog.queue_free()
+	_plot_give_up_dialog = _dialog("GiveUpPlotConfirm", PLOT_GIVE_UP_ASK % ordinal(int(_claims.plot_row(id).nth) + 1), PLOT_GIVE_UP_NOTE, null,
+		[[PLOT_GIVE_UP_KEY, UiTokens.BUTTON_CMD_DESTRUCTIVE, _plot_give_up_now.bind(id)], [NOT_NOW, UiTokens.BUTTON_CMD_SECONDARY, _cancel_plot_give_up]],
+		_cancel_plot_give_up)
+	_show_dialog(_plot_give_up_dialog); _render()
+
+func _cancel_plot_give_up() -> void:
+	if _plot_give_up_dialog != null: _plot_give_up_dialog.hide()
+	_render()
+
+func _plot_give_up_now(id: String) -> void:
+	_cancel_plot_give_up()
+	_claims.refunded = {}
+	await _claims.abandon_plot(id)
+	if _claims == null: return
+	# What came back, as a result line (C-779#124): "+1,000 Coins · 8 Timber · 8 Stone".
+	if not _claims.refunded.is_empty(): show_toast(refund_line(_claims.refunded))
+	_claims.start() # the refund went into the home's save
+
+## SEN-C-779: collects the bought parcel's line through its own save (the parcel scene's store), then reads the parcels again.
+func _collect_line() -> void:
+	var id := str(_selector.selection.get("block_id", ""))
+	var row: Dictionary = _claims.plot_row(id)
+	if row.is_empty() or not _collecting.is_empty(): return
+	_collecting = id; _render()
+	var store := _farm_store(id, str(row.get("dataset_version", _selector.manifest.get("dataset_version", ""))))
+	var read: Dictionary = await store.read()
+	var r: Dictionary = await store.send(int(read.get("farm_version", -1)), [{"type": "collect_line"}]) if read.get("ok") == true else read
+	_collecting = ""
+	if not is_inside_tree() or _claims == null: return
+	var line: Dictionary = row.get("line", {})
+	if r.get("ok") == true: show_toast(collected_line(read.get("farm"), r.get("farm"), str(line.get("item", ""))))
+	_claims.start()
+	_render()
+
 ## The card for the selected parcel (or the list of overlapping ones): name, counts, whose it is and the next step.
 func _render_card(id: String, state: String) -> void:
-	var claiming: bool = _claims.busy and _claims.message == CLAIMING
+	var claiming: bool = _claims.busy and _claims.message in [CLAIMING, Claims.BUYING]
 	_card.visible = (not id.is_empty() or _choices.visible) and not claiming and not _travel_card
 	var mine := state == "mine"
-	_card_tag.text = HOME_TAG if mine else PARCEL_TAG
+	_card_tag.text = HOME_TAG if mine and not _claims.bought(id) else PARCEL_TAG
 	_card_hero.texture = UiArt.hero("home" if mine else "parcel")
 	for node in [_card_name, _card_cells, _card_land]: node.visible = not id.is_empty()
 	_guide.text = guide_line() if mine else ""
@@ -890,15 +1049,22 @@ func _render_card(id: String, state: String) -> void:
 	var p: Dictionary = _selector.selection
 	_card_name.text = str(p.name)
 	_card_cells.text = CELLS_LINE % [p.core_cell_count, p.extension_cell_count]
-	_card_land.text = land_line(int(p.core_cell_count))
-	_card_land.visible = not _card_land.text.is_empty()
 	var line := ""
 	var color := UiTokens.COLOR_ACTION_DISABLED_INK
-	if mine: line = "Your home"; color = UiPalette.primary()
+	var row: Dictionary = _claims.plot_row(id)
+	var offer: Dictionary = _claims.offers.get(id, {}).get("offer", {})
+	# SEN-C-779: a second or third parcel (bought, or offered to buy) is open whole: its land is its cells.
+	var whole := int(row.get("cells", 0)) if mine and _claims.bought(id) else int(offer.get("cells", 0)) if state == "none" else 0
+	_card_land.text = LAND_LINE % whole if whole > 0 else land_line(int(p.core_cell_count))
+	_card_land.visible = not _card_land.text.is_empty()
+	if mine and _claims.bought(id):
+		line = PLOT_LINE % [ordinal(int(row.nth) + 1), line_name(str(row.get("line", {}).get("id", "")))]; color = UiPalette.primary()
+	elif mine: line = "Your home"; color = UiPalette.primary()
 	elif state == "other":
 		var owner: String = _claims.owner_name(id)
 		line = ("Claimed by %s" % owner) if not owner.is_empty() else Claims.NO_NAME
 		color = UiTokens.COLOR_BADGE_UNREAD
+	elif state == "none" and _claims.has_home() and not offer.is_empty(): line = price_line(offer)
 	elif state == "none" and _claims.has_home(): line = "You already have a home."
 	elif _claims.signed_out: line = "Sign in to claim a home."
 	elif state == "none" and not _claims.in_zone(id): line = Claims.OUTSIDE_ZONE
@@ -919,8 +1085,8 @@ func _render_feedback(id: String) -> void:
 	_set_hint(hint_line())
 	var note: String = _claims.message
 	_claim_toast.visible = not note.is_empty()
-	if note == CLAIMING:
-		_claim_note.text = "• • •  " + CLAIMING
+	if note == CLAIMING or note == Claims.BUYING:
+		_claim_note.text = "• • •  " + note
 		_claim_note.theme_type_variation = UiTokens.STYLE_TYPE_LABEL_ON_DARK
 		_claim_toast.add_theme_stylebox_override("panel", MapUi.hint_box())
 	elif not note.is_empty():
@@ -1301,11 +1467,13 @@ func _enter_farm() -> void:
 	if _selector != null and not _opening and not _traveling():
 		_entering = str(_selector.selection.get("block_id", "")); _visit_view = {}
 		var mine: bool = _claims != null and _claims.status(_entering) == "mine"
+		# SEN-C-779: a bought parcel opens on the release its own claim is on; the trip home is the first parcel's only.
+		var bought: bool = mine and _claims.bought(_entering)
 		_preload_farm_view()
-		_selector.open_farm(_home_release() if mine else "")
+		_selector.open_farm(_selector.home_release(str(_claims.plot_row(_entering).get("dataset_version", ""))) if bought else _home_release() if mine else "")
 		_settle_unread()
 		# C-188: the avatar walks home meanwhile (or stays there) and the iris closes on it once the farm is read.
-		if mine and _selector.busy and _travel != null and _own_farm_entry() and _travel.depart(MapTravel.HOME, _card):
+		if mine and not bought and _selector.busy and _travel != null and _own_farm_entry() and _travel.depart(MapTravel.HOME, _card):
 			_travel.hold = true; _preload_scene(HOST); _render()
 
 ## C-391: visits are offered signed in (the server's account), in a package that enters one's own farm.

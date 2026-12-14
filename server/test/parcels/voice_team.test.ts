@@ -9,7 +9,8 @@
  */
 import type { FastifyInstance } from 'fastify';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { crc32, deflateSync } from 'node:zlib';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
@@ -109,6 +110,19 @@ async function real(opts: { voice?: DfVoiceConfig | null; media?: Media | null; 
     ...(opts.voiceRevokeWaitMs === undefined ? {} : { voiceRevokeWaitMs: opts.voiceRevokeWaitMs }) });
   return listen(app);
 }
+/** 一张 w×h 的单色 RGBA PNG（账号头像图，SEN-C-824）。 */
+function png(w: number, rgba: number[]): Buffer {
+  const chunk = (type: string, data: Buffer) => {
+    const head = Buffer.alloc(8); head.writeUInt32BE(data.length, 0); head.write(type, 4, 'latin1');
+    const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])), 0);
+    return Buffer.concat([head, data, crc]);
+  };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(w, 4); ihdr[8] = 8; ihdr[9] = 6;
+  const raw = Buffer.alloc(w * (1 + w * 4));
+  for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) for (let c = 0; c < 4; c++) raw[y * (1 + w * 4) + 1 + x * 4 + c] = rgba[c]!;
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 let network = 0;
 interface Who { token: string; player: string; handle: string }
 /** 注册账号；默认同意聊天条款、年龄页答“过”。 */
@@ -126,7 +140,7 @@ async function befriend(a: Who, b: Who) {
   expect(await friendStore.request(a.player, b.player, clock, DEFAULT_FRIEND_LIMITS)).toBe('requested');
   expect(await friendStore.accept(b.player, a.player, clock, DEFAULT_FRIEND_LIMITS)).toBe('friends');
 }
-const call = (who: Who | undefined, method: 'GET' | 'POST' | 'DELETE', url: string, payload?: object) =>
+const call = (who: Who | undefined, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: object) =>
   app!.inject({ method, url, ...(payload ? { payload } : {}), headers: who ? { authorization: `Bearer ${who.token}` } : {} });
 const post = async (who: Who, url: string, payload: object = {}) => { const r = await call(who, 'POST', url, payload); return { status: r.statusCode, ...r.json() }; };
 let requests = 0;
@@ -214,17 +228,62 @@ describe('组队：只能邀请符合规则的人，队伍变化经社交连接�
     expect(invited).toMatchObject({ status: 200, ok: true, team: { leader: ann.handle, members: [{ handle: ann.handle, name: 'Ann' }], max: 8 } });
     const id = invited.team.id;
     expect(await until(() => last(b, 'team_invite'))).toEqual({ t: 'team_invite', team: id, from: ann.handle, name: 'Ann',
-      members: [{ handle: ann.handle, name: 'Ann' }], expires: clock + 60_000 });
+      members: [{ handle: ann.handle, name: 'Ann', avatar: null }], expires: clock + 60_000 });
     expect(await until(() => last(a, 'team'))).toMatchObject({ id, leader: ann.handle });
     expect((await post(ben, VOICE_PATHS.accept, { team: id })).team.members.map((m: { name: string }) => m.name)).toEqual(['Ann', 'Ben']);
     for (const cl of [a, b]) expect(await until(() => last(cl, 'team')?.members.length === 2 ? last(cl, 'team') : undefined))
-      .toEqual({ t: 'team', id, leader: ann.handle, members: [{ handle: ann.handle, name: 'Ann' }, { handle: ben.handle, name: 'Ben' }], max: 8 });
+      .toEqual({ t: 'team', id, leader: ann.handle, members: [{ handle: ann.handle, name: 'Ann', avatar: null }, { handle: ben.handle, name: 'Ben', avatar: null }], max: 8 });
     // Cat 是队长的好友、和 Ben 不是好友，也能进
     await post(ann, VOICE_PATHS.invite, { handle: cat.handle });
     expect(await until(() => last(c, 'team_invite'))).toMatchObject({ members: [{ name: 'Ann' }, { name: 'Ben' }] });
     expect((await post(cat, VOICE_PATHS.accept, { team: id })).team.members).toHaveLength(3);
     expect((await call(ben, 'GET', VOICE_PATHS.team)).json()).toMatchObject({ ok: true, available: true, max: 8, age_ok: true, age_gate: true,
       voice_banned_until: null, invites: [], team: { id, leader: ann.handle } });
+  });
+
+  it('SEN-C-824：队员带头像图的 sha256（没有为 null）；同队的人、收到这支队邀请的人能按句柄取图，别人取不到', async () => {
+    const port = await real();
+    const ann = await account('Ann'), ben = await account('Ben'), cat = await account('Cat'), dan = await account('Dan');
+    await befriend(ann, ben); await befriend(ann, cat); await befriend(dan, ben);
+    const annPng = png(64, [220, 120, 80, 255]), benPng = png(64, [80, 140, 220, 255]);
+    for (const [who, pic] of [[ann, annPng], [ben, benPng]] as const)
+      expect((await call(who, 'PUT', '/v1/users/me/avatar', { png_base64: pic.toString('base64') })).statusCode).toBe(200);
+    const a = await social(port, ann.token), b = await social(port, ben.token);
+    await social(port, cat.token); await social(port, dan.token);
+    const id = (await post(ann, VOICE_PATHS.invite, { handle: ben.handle })).team.id;
+    expect(await until(() => last(b, 'team_invite'))).toMatchObject({ members: [{ handle: ann.handle, avatar: sha(annPng) }] });
+    const avatar = async (who: Who, handle: string) => {
+      const r = await call(who, 'GET', VOICE_PATHS.avatar.replace(':handle', handle));
+      return { status: r.statusCode, cache: r.headers['cache-control'], ...r.json() };
+    };
+    // 收到邀请、还没进队：能看邀请卡上的人
+    const got = await avatar(ben, ann.handle);
+    expect(got).toMatchObject({ status: 200, ok: true, handle: ann.handle, sha256: sha(annPng), cache: 'no-store' });
+    expect(Buffer.from(got.png_base64, 'base64').equals(annPng)).toBe(true);
+    await post(ben, VOICE_PATHS.accept, { team: id });
+    await post(ann, VOICE_PATHS.invite, { handle: cat.handle });
+    await post(cat, VOICE_PATHS.accept, { team: id });
+    const view = (await call(cat, 'GET', VOICE_PATHS.team)).json().team;
+    expect(view.members).toEqual([{ handle: ann.handle, name: 'Ann', avatar: sha(annPng) }, { handle: ben.handle, name: 'Ben', avatar: sha(benPng) },
+      { handle: cat.handle, name: 'Cat', avatar: null }]);
+    expect(await until(() => last(a, 'team')?.members.length === 3 ? last(a, 'team') : undefined))
+      .toMatchObject({ members: [{ avatar: sha(annPng) }, { avatar: sha(benPng) }, { avatar: null }] });
+    // 队友之间（Cat 和 Ben 不是好友）
+    expect(Buffer.from((await avatar(cat, ben.handle)).png_base64, 'base64').equals(benPng)).toBe(true);
+    expect(await avatar(ann, cat.handle)).toMatchObject({ status: 404, ok: false, code: 'NO_AVATAR' });
+    expect((await avatar(ann, ann.handle)).sha256).toBe(sha(annPng));
+    // 不在队里、也没收到邀请：Ben 的好友 Dan 也取不到；句柄不对、没登录
+    expect(await avatar(dan, ben.handle)).toMatchObject({ status: 404, code: 'NOT_FOUND' });
+    expect(await avatar(ann, dan.handle)).toMatchObject({ status: 404, code: 'NOT_FOUND' });
+    expect(await avatar(ann, 'not-a-handle')).toMatchObject({ status: 400, code: 'SCHEMA' });
+    expect((await call(undefined, 'GET', VOICE_PATHS.avatar.replace(':handle', ann.handle))).statusCode).toBe(401);
+    // 换了头像：队伍里的 sha256 跟着变
+    const newer = png(64, [10, 200, 90, 255]);
+    await call(ben, 'PUT', '/v1/users/me/avatar', { png_base64: newer.toString('base64') });
+    expect((await call(ann, 'GET', VOICE_PATHS.team)).json().team.members[1].avatar).toBe(sha(newer));
+    // 离队之后取不到
+    await post(ben, VOICE_PATHS.leave);
+    expect(await avatar(ann, ben.handle)).toMatchObject({ status: 404, code: 'NOT_FOUND' });
   });
 
   it('拒绝：不是好友、不是队长、对方不在线、没过年龄门、没同意条款、对方不能用语音、队满、同一人 60 秒内再邀', async () => {
