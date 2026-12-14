@@ -22,6 +22,8 @@
  *   在码头 set_trap 一格：扣 1 个鱼饵（traps.bait），这一刻就定下它的 fish 条鱼（钓鱼等级到了、不要竿饵的鱼里，每条按服务端随机数
  *   均匀挑），seconds（8 小时）后 collect_trap 收进背包；每条给钓鱼 traps.xp（4），内容等级按能挑到的鱼里最高的（R3“鱼笼按你现在能去的
  *   最高钓点”）。钓鱼农场 2 级开。存档 traps（跟人走，鱼笼在码头）：每格一项 {set_at, fish}，空格为 null。
+ *   SEN-C-857：正式服的“服务端随机数”是存档钥匙的掷数 trap:<第几次放鱼笼>:<第几条>（farm.ts、rolls.ts，存档 trap_sets 数第几次），
+ *   整批失败后重发同一批得到同样的鱼。
  * 客户端 modules/dynamic_farm/parcel_processing.gd 照同一套算；共用用例 tests/dynamic_farm/fixtures/processing_cases.json。
  */
 import type { BuildingState, ParcelFarmState } from './farm.js';
@@ -444,7 +446,7 @@ const take = (bag: Record<string, number>, item: string, n: number): void => {
 };
 
 /**
- * 码头鱼笼的一条命令（就地改 s）。seed 给第 i 条鱼掷 0 到 2^32-1 的数（服务端的随机来源，见 farm.ts）。“人在码头”由客户端限定。
+ * 码头鱼笼的一条命令（就地改 s）。seed 给第 i 条鱼掷 0 到 2^32-1 的数（正式服是存档钥匙的掷数，见 farm.ts）。“人在码头”由客户端限定。
  * set_trap：钓鱼没开 CONDITION_NOT_MET、没有这一格 NO_TRAP {trap, owned}、这格放着 TRAP_SET {ready_at}、没鱼饵 NO_BAIT {item}、没鱼可捕
  * NO_FISH；collect_trap：TRAP_EMPTY、NOT_READY {ready_at}。客户端 parcel_processing.gd trap_command 同序。
  */
