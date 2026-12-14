@@ -58,7 +58,8 @@ export const BASE_ACTIONS = 16;
 /**
  * 房间表里的场景种类，和它在 P0 房间服务里的 role（驿站用 P0 室内据点的 post，码头是自己的 pier）。
  * 以后的多人空间只在这里登记一处（SEN-C-827）：编号格式 `df-<种类>:…`、房间表校验、P0 role 都从这张表来，
- * 频道不写就开，不用再一处处加。农场拜访的房间（`df-farm:…`）不在表里，按地块现开（visits.ts，C-390），频道看 `online.farm.chat`。
+ * 频道不写就开，不用再一处处加。新空间要的是这里一行加房间表 `online.rooms` 一行；role 必须是 p0/online/rooms.ts 的 OutpostRole
+ * （比如矿井要映射到已有的 role，或先在 OutpostRole 里加一个），编译时由 satisfies 检查。农场拜访的房间（`df-farm:…`）不在表里，按地块现开（visits.ts，C-390），频道看 `online.farm.chat`。
  */
 export const ROOM_KINDS = { pier: 'pier', post: 'post' } as const satisfies Record<string, OutpostRole>;
 export type RoomKind = keyof typeof ROOM_KINDS;
@@ -167,7 +168,8 @@ export function parcelOnlineFromEnv(env: Record<string, string | undefined>): bo
  */
 export function roomChannels(config: ParcelOnlineConfig, friendsOn: boolean): ParcelOnlineConfig {
   if (friendsOn) return config;
-  return { ...config, rooms: config.rooms.map(r => ({ ...r, chat: false })), ...(config.farm ? { farm: { ...config.farm, chat: false } } : {}) };
+  // 没写 farm 时农场按 DEFAULT_FARM_ROOM（默认带频道），所以关的时候总要写上 farm 并关掉，不靠它在不在（SEN-C-827 V-2909）
+  return { ...config, rooms: config.rooms.map(r => ({ ...r, chat: false })), farm: { ...(config.farm ?? DEFAULT_FARM_ROOM), chat: false } };
 }
 
 /**
