@@ -28,6 +28,8 @@ extends P0FishingPanel
 ## again with a tap on the water. A Stop (X, Back) closes as before, without a line.
 ## It extends P0FishingPanel for its look only: the gauge kept off the player's box (player_rect, set by the pier each
 ## frame) and the Hook key's pop; nothing of the P0 runtime (rt stays null).
+## SEN-C-796: a cast at a locked fishing spot is refused `Fishing Lv7 needed` / `Carbon Rod needed`; a catch at a spot with
+## coins per cast says them after the fish (`Got Salmon ×1 · +14 coins`, last.coins).
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
@@ -61,6 +63,10 @@ const LINES := {
 	"no_bait": "That bait has run out.",
 	"unreachable": "Couldn't reach the server. Tap Cast to retry.",
 	"unreachable_after": "Couldn't reach the server.",
+	# SEN-C-796: a locked fishing spot (the C-775 `Fishing Lv5 needed` form) and a catch's coins per cast; copy for PM (C-45).
+	"spot_level": "Fishing Lv%d needed",
+	"spot_rod": "%s needed",
+	"spot_coins": "%s · +%d coins",
 }
 ## C-347: how long a settled cast stays before the panel stows (P0's on_catch): the landed fish's arc (1.25 s), the
 ## ripples of one that got away, a line in before the bite.
@@ -264,6 +270,10 @@ func _refusal(result: Dictionary) -> String:
 		"NO_ROD": return LINES.no_rod
 		"NO_BAIT": return LINES.no_bait
 		"CONDITION_NOT_MET": return LINES.locked % int(result.get("detail", {}).get("min_level", 2))
+		"SPOT_LOCKED":
+			var d: Dictionary = result.get("detail", {})
+			if d.has("need"): return LINES.spot_level % int(d.need)
+			return LINES.spot_rod % ParcelItems.name_of(str(d.get("rod", "")))
 		"NETWORK": return LINES.unreachable
 	return FishingPanel.error_text(str(result.get("code", "")))
 
@@ -451,7 +461,9 @@ func _settled(result: Dictionary) -> void:
 				var tier := int(ParcelFarm.rules().fishing.fish.get(fish, 1))
 				_last = {"outcome": "caught", "fish_id": fish, "tier": tier}
 				model["outcome"] = "caught"
-				_outcome = {"text": caught_text(gains(_bag_before, _bag(), fish)), "icon": ParcelItems.icon_of(fish), "fish": fish, "refusal": ""}
+				var text := caught_text(gains(_bag_before, _bag(), fish))
+				if int(last.get("coins", 0)) > 0: text = LINES.spot_coins % [text, int(last.coins)]   # SEN-C-796: the spot's coins
+				_outcome = {"text": text, "icon": ParcelItems.icon_of(fish), "fish": fish, "refusal": ""}
 			"cancelled":
 				_last = {"outcome": "cancelled"}
 				_outcome.text = LINES.stopped

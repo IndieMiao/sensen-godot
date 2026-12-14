@@ -214,6 +214,12 @@ static func _content_levels(rule_set: Dictionary, state: Dictionary, id: String)
 				if need.has("rod") and not _obtainable(rule_set, state, str(need.rod)): continue
 				if need.has("bait") and not _obtainable(rule_set, state, str(need.bait)): continue
 				out.append(int(k.fishing.fish[fish]))
+			# SEN-C-796: with spots, the spots one can go to (their rod in reach) whose own fish one of the above is.
+			if f.has("spots"):
+				var reach := []
+				for sp: Dictionary in f.spots:
+					if (not sp.has("rod") or _obtainable(rule_set, state, str(sp.rod))) and out.has(int(sp.fishing)): reach.append(int(sp.fishing))
+				out = reach
 		"cooking":
 			var bought: Dictionary = state.get("kitchen", {}).get("upgrades", {}) if state.get("kitchen") is Dictionary else {}
 			var tiers := {}
@@ -291,10 +297,11 @@ static func on_clear(rule_set: Dictionary, state: Dictionary, role: Variant, ene
 	var c = rule_set.get("skills", {}).get("clear", {}).get(role)
 	if c != null: earn(rule_set, state, c[0], float(energy), int(c[1]))
 
-static func on_landed(rule_set: Dictionary, state: Dictionary, fish: String) -> void:
+## SEN-C-796: `spot` is the Fishing level of the spot it was caught at (its experience and content level); 0 for none, the fish's level.
+static func on_landed(rule_set: Dictionary, state: Dictionary, fish: String, spot := 0) -> void:
 	var k: Dictionary = rule_set.get("skills", {})
 	if k.is_empty(): return
-	var content := int(k.fishing.fish.get(fish, 1))
+	var content := spot if spot > 0 else int(k.fishing.fish.get(fish, 1))
 	earn(rule_set, state, "fishing", float(k.fishing.get("xp_by_level", {}).get(str(content), k.fishing.xp)), content)
 
 ## A dish out of the pot (its recipe's `tier`); `day` the player day.

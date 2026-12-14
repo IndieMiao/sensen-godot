@@ -26,6 +26,9 @@ extends SceneTree
 ## floats over their head (the catch's "Got Pond Crucian ×1" with the fish, a missed bite's or a lost reel's failure line);
 ## a tap on the water right then casts nothing, one after RECAST_GUARD_MS casts again. A Stop closes without a line.
 ## C-382: a tap on the water before the spots are worked out is held, frames going on, and casts once they are in.
+## SEN-C-796: these cases are the whole edge as one spot (a Fishing 1 save fishes anywhere), so they run on the rules
+## without `fishing.spots` (ONE_SPOT_RULES, as server/test/parcels/fishing.test.ts does); the ten spots are
+## test_parcel_pier_spots.gd's.
 ## C-604: a computer's keyboard: Space is the thumb button (pressed in the hook phase, let go it hooks the first sure
 ## bite), the arrow keys walk on the deck and stop when let go, Esc is Back to the map.
 ## The late, early-refused and lost answers (C-275, C-278, C-279) are in test_parcel_pier_retries.gd, on this file's helpers.
@@ -299,8 +302,22 @@ func _slow_frames() -> void:
 		root.add_child(frames)
 		print("slow frames: +%d ms each" % slow)
 
+## SEN-C-796: the shipped rules less `fishing.spots`, written here for RulesSource to read as the bundled ones.
+const ONE_SPOT_RULES := "user://c796_one_spot_rules.json"
+
+func _one_spot_rules() -> void:
+	var raw = JSON.parse_string(FileAccess.get_file_as_string(ParcelFarm.RULES_PATH))
+	raw.fishing.erase("spots")
+	var file := FileAccess.open(ONE_SPOT_RULES, FileAccess.WRITE)
+	file.store_string(JSON.stringify(raw))
+	file.close()
+	ParcelFarm.RulesSource.reset()
+	ParcelFarm.RulesSource.bundled_path = ONE_SPOT_RULES
+	_check(ParcelFarm.rules().has("fishing") and not ParcelFarm.rules().fishing.has("spots"), "SEN-C-796: these cases run with the pier as one spot")
+
 func _run() -> void:
 	_clean()
+	_one_spot_rules()
 	ParcelCoins.forget()
 	_start = Time.get_ticks_msec()
 	Pier = load("res://scenes/dynamic_farm/parcel_pier.gd")
@@ -1058,6 +1075,8 @@ func _two_spots(pier: Node3D) -> Array:
 
 func _finish(router: Node, real_router: Node) -> void:
 	RouterFixture.restore(root, router, real_router)
+	ParcelFarm.RulesSource.reset()   # SEN-C-796: back to the shipped rules
+	DirAccess.remove_absolute(ONE_SPOT_RULES)
 	if not kit_visits.is_empty():
 		print("%s kit visits: %s" % [summary, ",".join(kit_visits)])
 		_check(kit_visits[0] == "cold", "C-381: the file's first pier is cold, on its own kit record, whatever ran before (%s)"
