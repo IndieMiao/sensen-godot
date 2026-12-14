@@ -55,6 +55,7 @@ const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const Skills = preload("res://modules/dynamic_farm/parcel_skills.gd")
+const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
 const Processing = preload("res://modules/dynamic_farm/parcel_processing.gd")
 const ROW_H := 58.0
 ## C-232: up to this many shelf rows stand open; more scroll in a shelf ROWS_SHOWN rows high (the half row says it scrolls).
@@ -332,7 +333,7 @@ func select(id: String) -> void:
 ## The selected stack's card, as P0's counter_sell: `12 each`, Sell (one) and Sell All · N coins; SEN-C-831: an input good only Sell.
 func spec(id: String) -> Dictionary:
 	var count := int(farm.get("bag", {}).get(id, 0))
-	var each := int(prices.get(id, 0))
+	var each := sell_each(id)
 	var out := {id = id, title = ParcelItems.name_of(id), icon = ParcelItems.icon_of(id), quantity = count,
 		info = false, facts = ["%d each" % each], buttons = []}
 	if count > 0 and each > 0:
@@ -340,6 +341,13 @@ func spec(id: String) -> Dictionary:
 			{id = &"sell_all", label = "Sell All · %d coins" % (count * each), kind = &"primary", sends = true, payload = {count = count}}]
 		if Processing.is_material(ParcelFarm.rules(), id): out.buttons.resize(1)
 	return out
+
+## Coins Jasmine pays for one `id`: the price list's, SEN-C-830 with the rise of a price-raising tool in the bag (the gold bell
+## collar's Milk +15%, the server's sellPrice); 0 when she does not buy it.
+func sell_each(id: String) -> int:
+	var each := int(prices.get(id, 0))
+	var percent := Kitchen.sell_bonus_percent(ParcelFarm.rules(), id, farm.get("bag", {}))
+	return roundi(float(each) * (100 + percent) / 100.0) if each > 0 and percent > 0 else each
 
 ## The shelf's row for an item, null when Jasmine does not sell it.
 func row_of(id: String) -> UiShopRow:

@@ -95,9 +95,9 @@ export function spendEnergy(rules: ParcelRules, s: ParcelFarmState, now: number,
 /**
  * 一条命令的体力价：播种看作物，外围采集看这类物件的 energy（C-236：树 3、石 2、花 2，一个物件只结算一次；没写的类和
  * 认不出的编号用 costs.gather），清院子杂物看报上来的那一类的 energy（C-290；没报、没配的用 costs.clear_obstacle），
- * 清障碍、开垦、打水、喂动物看 costs，其余 0。
+ * 清障碍、开垦、打水、喂动物看 costs，其余 0。bag 是这条命令执行前的背包（喂料桶看它，SEN-C-830）。
  */
-export function energyCost(rules: ParcelRules, c: FarmCommand): number {
+export function energyCost(rules: ParcelRules, c: FarmCommand, bag: Record<string, number> = {}): number {
   if (c.type === 'sow') return rules.crops[c.crop]?.energy ?? 0;
   if (c.type === 'clear_obstacle') {
     const drop = clearDropOf(rules, c.role);
@@ -114,9 +114,19 @@ export function energyCost(rules: ParcelRules, c: FarmCommand): number {
     const own = o ? gatherSourceOf(rules, o.model)?.energy : undefined;
     if (own !== undefined) return own;
   }
-  // SEN-C-775（R16）：往饲料槽里一次加几份，每份照 costs.feed。
-  if (c.type === 'feed') return (rules.energy.costs.feed ?? 0) * (c.count ?? 1);
+  // SEN-C-775（R16）：往饲料槽里一次加几份，每份照 costs.feed。SEN-C-830：有喂料桶时见 feedEnergy。
+  if (c.type === 'feed') return feedEnergy(rules, c.count ?? 1, bag);
   return Object.hasOwn(rules.energy.costs, c.type) ? rules.energy.costs[c.type] : 0;
+}
+
+/**
+ * 往饲料槽里加 n 份的体力（SEN-C-775 R16 每份 costs.feed）。SEN-C-830（R20“喂料桶一次喂同一棚的 3 只”）：背包里有喂料桶
+ * （processing.feeding.item）时每 portions 份只花一份的体力，向上取整（加 1 份照旧 1 份的价）。
+ */
+export function feedEnergy(rules: ParcelRules, n: number, bag: Record<string, number> = {}): number {
+  const each = rules.energy.costs.feed ?? 0;
+  const tool = rules.processing?.feeding;
+  return tool && (bag[tool.item] ?? 0) > 0 ? each * Math.ceil(n / tool.portions) : each * n;
 }
 
 /** 玩家日：当地时间（utc_offset_hours）退回 rollover_hour 小时后的日期，YYYY-MM-DD。 */

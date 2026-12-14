@@ -1236,7 +1236,9 @@ func _energy_space() -> void:
 ## C-151: the watering rules (owner SEN-C-137#6, #15), the one-off grant and old saves.
 func _watering() -> void:
 	var rules := ParcelFarm.rules()
-	_check(rules.watering == {"well": "well", "pail": "pail", "pail_uses": 3, "big": {"item": "big_can", "uses": 6}}, "watering: the well fills a pail of 3 (SEN-C-777: 6 with the big watering can)")
+	_check(rules.watering == {"well": "well", "pail": "pail", "pail_uses": 3, "big": {"item": "big_can", "uses": 6},
+		"sprinkler": {"item": "sprinkler", "uses": 12}, "pump": {"item": "water_pump"}},
+		"watering: the well fills a pail of 3 (SEN-C-777: 6 with the big watering can; SEN-C-830: 12 with the sprinkler, the pump)")
 	_check(rules.grants == {"watering": {"pail": 1}}, "watering: every farm gets a pail (SEN-C-776: the well's blueprint is kept from the start)")
 	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(ParcelFarm.RULES_PATH))
 	for broken: Array in [["watering", null], ["watering", {"well": "castle", "pail": "pail", "pail_uses": 3}],
