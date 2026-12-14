@@ -83,6 +83,21 @@ export type AbandonPlotOutcome =
   | { kind: 'home_plot' }
   | { kind: 'no_parcel' };
 
+/**
+ * SEN-C-805 重选起步地：move 在锁住第一块地那一行之后调用，拿到它（扁平农场），返回要搬到新地块的扁平农场；没有机会时返回 null
+ * （存储层只管搬，机会由调用方按 repick.ts 判定）。
+ */
+export type RepickMove = (home: OwnedParcel) => ParcelFarmState | null;
+export type RepickOutcome =
+  /** 搬好了：parcel 是新的第一块地，gone 是原来那块（已回到没人占）。 */
+  | { kind: 'moved'; parcel: OwnedParcel; gone: OwnedParcel }
+  /** 要换的就是现在的第一块地（如搬完后网络重试），原样返回，不动。 */
+  | { kind: 'already_mine'; parcel: OwnedParcel }
+  /** 没有重选机会（move 返回 null），或者有买来的地。 */
+  | { kind: 'unavailable'; parcel: OwnedParcel }
+  | { kind: 'parcel_taken' }
+  | { kind: 'no_parcel' };
+
 /** bbox 与客户端 GeoJSON 一致：[west, south, east, north]。 */
 export type OwnerQuery = { ids: string[] } | { bbox: [number, number, number, number]; limit: number };
 
@@ -117,6 +132,12 @@ export interface ParcelStore {
    * 已经是自己的 already_mine；已经 MAX_PLOTS 块 rejected PLOT_LIMIT（不调用 buy）。
    */
   buyPlot(playerId: string, claim: ParcelClaim, buy: PlotBuy, now: number): Promise<BuyPlotOutcome>;
+  /**
+   * SEN-C-805 清档后的一次免费重选起步地：锁住第一块地那一行；claim 就是它时 already_mine；玩家有买来的地（归属行 kind = 'plot'）或 move
+   * 返回 null 时 unavailable；新地块已有人 parcel_taken。否则在同一个事务里删掉原来那一行、插入新地块的第一块地那一行（存档是 move 返回的，
+   * 认领和更新时间是 now，版本号是原来的加一），整笔要么都成，要么都不成。
+   */
+  repick(playerId: string, claim: ParcelClaim, move: RepickMove, now: number): Promise<RepickOutcome>;
   /** SEN-C-779 放弃一块买来的地：锁住第一块地那一行，按 settle 退钱，去掉存档里这块地、删掉它的归属行。第一块地 home_plot。 */
   abandonPlot(playerId: string, parcelId: string, settle: PlotSettle, now: number): Promise<AbandonPlotOutcome>;
   /**
@@ -324,6 +345,22 @@ export class MemoryParcelStore implements ParcelStore {
     this.rows.delete(keyOf(row));
     home.farm_version += 1; home.updated_at = now;
     return { kind: 'abandoned', parcel: this.view(home)!, gone: gone ?? { ...structuredClone(row), farm: emptyFarm() } as unknown as OwnedParcel };
+  }
+
+  async repick(playerId: string, claim: ParcelClaim, move: RepickMove, now: number): Promise<RepickOutcome> {
+    const home = this.byPlayer(playerId);
+    if (!home) return { kind: 'no_parcel' };
+    const homeView = this.view(home)!;
+    if (sameParcel(home, claim)) return { kind: 'already_mine', parcel: homeView };
+    if ([...this.rows.values()].some(r => r.player_id === playerId && r.kind === 'plot')) return { kind: 'unavailable', parcel: homeView };
+    const farm = move(structuredClone(homeView));
+    if (!farm) return { kind: 'unavailable', parcel: homeView };
+    if (this.rows.has(keyOf(claim))) return { kind: 'parcel_taken' };
+    this.rows.delete(keyOf(home));
+    const row: StoredRow = { ...structuredClone(claim), player_id: playerId, kind: 'free', claimed_at: now, farm_version: home.farm_version + 1,
+      farm: saveFor(null, claim.parcel_id, farm), updated_at: now };
+    this.rows.set(keyOf(claim), row);
+    return { kind: 'moved', parcel: this.view(row)!, gone: homeView };
   }
 
   /** 与 PostgreSQL 的级联一致：认领行和 parcel_reclaims 里这个玩家的行都删掉。 */

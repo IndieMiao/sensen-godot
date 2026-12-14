@@ -81,6 +81,7 @@ func _run() -> void:
 	await _first_home_flow()
 	await _map_card()
 	await _second_parcel_card()
+	await _repick_flow()
 	await _account_restore()
 	await _account_kept_on_server_errors()
 	await _account_row()
@@ -588,6 +589,117 @@ func _second_parcel_card() -> void:
 		and page.PLOT_GIVE_UP_NOTE == "Crops are lost.", "the give-up dialog says only 'Crops are lost.'; what came back is reported after (C-779#124)")
 	ProjectSettings.set_setting(OWN_FARM, false)
 	page.queue_free(); selector.queue_free(); page._claims.queue_free()
+	await process_frame
+
+## SEN-C-805: after the farm wipe an old player moves their home once, for free, to a free starter-zone house, or keeps it;
+## a new player has no such choice and claims as before. Against the stand-in server: client logic only.
+func _repick_flow() -> void:
+	var server := FakeServer.new()
+	var ids := _free_ids(server, 5)
+	server.zone = _zone([ids[0], ids[1], ids[2], ids[3]])
+	var center := [-122.45, 37.73]
+	var api_a := ClaimApi.new(server.client("fake-a"))
+	check((await api_a.claim(ids[0], center)).ok, "Ash had a home before the wipe")
+	server.repick["fake-a"] = true
+	check((await api_a.mine()).repick == true, "the home read says the free re-pick is open")
+	var outside: Dictionary = await api_a.repick(ids[4], center)
+	check(not outside.ok and outside.code == "OUTSIDE_STARTER_ZONE", "a re-pick outside the starter zone is refused as a claim is")
+	# The map page, as _map_card builds it.
+	ProjectSettings.set_setting(OWN_FARM, true)
+	var page = load("res://scenes/dynamic_farm/dynamic_farm_map.tscn").instantiate()
+	root.add_child(page)
+	var selector := Selector.new(); root.add_child(selector)
+	page._selector = selector; page._camera = CameraInput.new(); page.add_child(page._camera)
+	page._framed = true; page._area_generation = selector.generation
+	var native := Native.new()
+	page._claims = controller(server, "fake-a", native); page._claims.changed.connect(page._render); page._claims.claimed.connect(page._celebrate)
+	await page._claims.start(); page._render(); await process_frame
+	check(page._claims.repick and page._repick_dialog.visible, "an old player with the re-pick open is asked once as the map frames the home")
+	var keys: Array = page._repick_dialog.find_children("*", "Button", true, false).map(func(b): return b.text)
+	check(keys == [page.REPICK_GO, page.REPICK_KEEP] and _says(page._repick_dialog, page.REPICK_TITLE), "the question offers 'Move home' and 'Stay here' (%s)" % [keys])
+	# The copy PM finalised in SEN-C-805#6 (SEN-C-45, LOCK-23).
+	check([page.REPICK_TITLE, page.REPICK_LINE, page.REPICK_GO, page.REPICK_KEEP, page.PICK_NEW, page.MOVE_KEY, page.MOVE_ASK, page.MOVE_NOTE,
+		Claims.MOVING, Claims.REPICK_GONE, Claims.MOVE_FAILED, Claims.KEEP_FAILED] == ["Move your home?", "Free, one time only.", "Move home", "Stay here",
+		"Tap a house to move there.", "Move here", "Move here?", "Only once.", "Moving…", "You can't move again.", "Couldn't move. Try again.",
+		"Couldn't save. Try again."], "the re-pick's copy is PM's final (SEN-C-805#6)")
+	page._close_repick(); page._render()
+	check(not page._repick_dialog.visible and page._claims.repick, "a tap outside closes it and keeps the choice")
+	page._render()
+	check(not page._repick_dialog.visible, "it is asked once a map visit")
+	# The home's card: Enter my farm asks first (entering keeps the home), and has the same key.
+	selector.selection = Fixture.metadata(ids[0]); selector.selection.block_id = ids[0]
+	page._render(); await process_frame
+	check(page._repick_key.visible and page._repick_key.text == page.REPICK_GO and page._enter.visible, "the home's card has 'Move home' beside Enter my farm")
+	var opened: int = selector.opened
+	page._enter.pressed.emit(); await process_frame
+	check(page._repick_dialog.visible and selector.opened == opened, "Enter my farm asks the question first and does not open the farm yet")
+	page._start_repick(); await process_frame
+	check(page._claims.repicking and not page._repick_dialog.visible and page._repick_key.text == page.REPICK_KEEP, "Move home: picking, the key now reads 'Stay here'")
+	selector.selection = {}
+	page._render()
+	check(page._message.text == page.PICK_NEW, "nothing selected: '%s'" % page._message.text)
+	# Another player's, outside the zone: no move.
+	selector.selection = Fixture.metadata(ids[4]); selector.selection.block_id = ids[4]
+	page._claims.owners[ids[4]] = {"owner": "none", "nickname": ""}
+	page._render(); await process_frame
+	check(not page._claim.visible and not page._buy_key.visible and page._details.text == Claims.OUTSIDE_ZONE, "a parcel outside the starter zone cannot be moved to (and is not offered to buy)")
+	server.claims[ids[1]] = {"player": "fake-b", "center": center}
+	selector.selection = Fixture.metadata(ids[1]); selector.selection.block_id = ids[1]
+	page._render(); await process_frame
+	await _until(func(): return page._claims.status(ids[1]) == "other")
+	page._render()
+	check(not page._claim.visible and page._details.text.begins_with("Claimed by"), "someone else's house cannot be moved to")
+	selector.selection = Fixture.metadata(ids[2]); selector.selection.block_id = ids[2]
+	page._render(); await process_frame
+	await _until(func(): return page._claims.status(ids[2]) == "none")
+	page._render()
+	check(page._claim.visible and page._claim.text == page.MOVE_KEY and page._details.text == page.NOT_CLAIMED, "a free starter-zone house offers 'Move here'")
+	page._claim.pressed.emit()
+	check(page._move_confirm.visible and not page._confirm.visible and _says(page._move_confirm, page.MOVE_ASK) and _says(page._move_confirm, page.MOVE_NOTE),
+		"moving asks 'Move here?' and says 'Only once.'")
+	page._claim_selection()
+	await _until(func(): return not page._claims.busy)
+	page._render(); await process_frame
+	check(page._claims.status(ids[2]) == "mine" and page._claims.status(ids[0]) == "none" and str(page._claims.mine.parcel_id) == ids[2],
+		"moved: the new house is the home, the old one is free again")
+	check(native.states.has(ids[2]) and native.states[ids[2]].own and not native.states.has(ids[0]), "the map paints the new home green and the old one plain")
+	check(page._celebration.visible and not page._claims.repick and not page._claims.repicking and not page._repick_key.visible, "the move is celebrated and the choice is gone")
+	page._close_celebration()
+	check((await api_a.repick(ids[3], center)).code == "REPICK_UNAVAILABLE", "only once: the server refuses a second move")
+	await page._claims.start()
+	check(not page._claims.repick, "read again, the home has no re-pick")
+	page.queue_free(); selector.queue_free(); page._claims.queue_free()
+	await process_frame
+	# Bea keeps her home from Enter my farm; the farm then opens.
+	var page2 = load("res://scenes/dynamic_farm/dynamic_farm_map.tscn").instantiate()
+	root.add_child(page2)
+	var selector2 := Selector.new(); root.add_child(selector2)
+	page2._selector = selector2; page2._camera = CameraInput.new(); page2.add_child(page2._camera)
+	page2._framed = true; page2._area_generation = selector2.generation; page2._repick_asked = true
+	server.repick["fake-b"] = true
+	page2._claims = controller(server, "fake-b", Native.new()); page2._claims.changed.connect(page2._render)
+	await page2._claims.start()
+	selector2.selection = Fixture.metadata(ids[1]); selector2.selection.block_id = ids[1]
+	page2._render(); await process_frame
+	page2._enter.pressed.emit(); await process_frame
+	check(page2._repick_dialog.visible and selector2.opened == 0, "Bea: Enter my farm asks first")
+	await page2._keep_home(); await process_frame
+	check(not page2._claims.repick and not server.repick.has("fake-b") and selector2.opened == 1 and page2._entering == ids[1],
+		"Stay here: the server forgets the re-pick and the farm opens")
+	check(not page2._repick_key.visible, "kept: the home's card no longer offers a new home")
+	page2.queue_free(); selector2.queue_free(); page2._claims.queue_free()
+	await process_frame
+	# A new player: no question, first come, first served as before.
+	var c := controller(server, "fake-b", Native.new())
+	server.claims.erase(ids[1])
+	await c.start()
+	check(not c.has_home() and not c.repick and not c.movable(ids[3]), "a new player has no re-pick")
+	c.start_repick()
+	check(not c.repicking, "and cannot start one")
+	await c.claim({"block_id": ids[0], "center": center})
+	check(c.has_home() and str(c.mine.parcel_id) == ids[0], "the house the old player left is anyone's, first come, first served")
+	ProjectSettings.set_setting(OWN_FARM, false)
+	c.queue_free()
 	await process_frame
 
 func _free_ids(server: RefCounted, count: int) -> Array:

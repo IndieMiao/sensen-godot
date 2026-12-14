@@ -14,6 +14,8 @@ var level := 6
 ## C-130 starter zone as the server would publish it ({} = switched off): claims by a player without a parcel
 ## outside `zone.parcel_ids` are refused with 403 OUTSIDE_STARTER_ZONE, as on the server.
 var zone := {}
+## SEN-C-805: players who still have the one free re-pick of their first parcel after the farm wipe.
+var repick := {}
 ## C-312 `mini` per claimed parcel ({tier, buildings}), sent with area reads as the server does; none by default.
 var minis := {}
 var _seeded := {}
@@ -40,7 +42,13 @@ func handle(method: String, url: String, headers: PackedStringArray, body: Strin
 	var data = JSON.parse_string(body) if not body.is_empty() else {}
 	if not data is Dictionary: return _reply(400, {"code": "SCHEMA"})
 	match [method, path]:
-		["GET", "/parcels/mine"]: return _reply(200, {"parcel": _parcel(_mine(player)), "plots": _plots(player)})
+		["GET", "/parcels/mine"]:
+			return _reply(200, {"parcel": _parcel(_mine(player)), "plots": _plots(player), "repick": repick.has(player) and _plots(player).size() == 1})
+		["POST", "/parcels/mine/repick"]: return _repick(player, data)
+		["POST", "/parcels/mine/repick/decline"]:
+			if _mine(player).is_empty(): return _reply(404, {"code": "NO_PARCEL"})
+			repick.erase(player)
+			return _reply(200, {"parcel": _parcel(_mine(player)), "repick": false})
 		["GET", "/parcels/mine/plots/offer"]: return _offer(player, str(query.get("parcel_id", "")))
 		["POST", "/parcels/mine/plots"]:
 			var id := str(data.get("parcel_id", ""))
@@ -80,6 +88,24 @@ func _claim(player: String, data: Dictionary) -> ApiClient.Response:
 	if claims.has(id): return _reply(409, {"code": "PARCEL_TAKEN"})
 	claims[id] = {"player": player, "center": data.center}
 	return _reply(201, {"parcel": _parcel(id)})
+
+## SEN-C-805: the server's re-pick: the claim's checks, then the first parcel moves and the old one is free again.
+func _repick(player: String, data: Dictionary) -> ApiClient.Response:
+	var id = data.get("parcel_id")
+	if data.get("dataset_version") != dataset or not Contract.valid_id(id) or not data.get("center") is Array:
+		return _reply(400, {"code": "SCHEMA"})
+	_seed(id)
+	var mine := _mine(player)
+	if mine.is_empty(): return _reply(404, {"code": "NO_PARCEL"})
+	if mine == id: return _reply(200, {"parcel": _parcel(id), "plots": _plots(player)})
+	if not zone.is_empty() and not id in zone.get("parcel_ids", []):
+		return _reply(403, {"code": "OUTSIDE_STARTER_ZONE", "starter_zone": zone.get("id", "")})
+	if not repick.has(player) or _plots(player).size() != 1: return _reply(409, {"code": "REPICK_UNAVAILABLE", "parcel": _parcel(mine)})
+	if claims.has(id): return _reply(409, {"code": "PARCEL_TAKEN"})
+	claims.erase(mine)
+	repick.erase(player)
+	claims[id] = {"player": player, "center": data.center}
+	return _reply(201, {"parcel": _parcel(id), "plots": _plots(player)})
 
 func _owners(player: String, query: Dictionary) -> ApiClient.Response:
 	if query.get("dataset_version") != dataset: return _reply(422, {"code": "UNKNOWN_DATASET"})
