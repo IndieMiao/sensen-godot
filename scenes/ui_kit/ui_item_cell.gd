@@ -156,6 +156,13 @@ var clues: Array = []: set = set_clues
 ## the stove reaches. Kitchen/Cell State=mightHave (1726:32864) is the hidden look with this ring; a clued page keeps
 ## its lit slot under it.
 var might_have := false: set = set_might_have
+## SEN-C-818 (design SEN-C-799 v4 §2.1; LOCK-15 reconsidered on SEN-Q-1290, dynamic farm only): INVENTORY, how many of the
+## stack are locked — the lock pill (ui_lock_pill.gd) over the cell's top left; 0 hides it.
+var locked := 0: set = set_locked
+const LockPill := preload("res://scenes/ui_kit/ui_lock_pill.gd")
+## Where the lock pill's top left sits on an INVENTORY cell (design SEN-C-799 v4 S1).
+const LOCK_PILL_AT := Vector2(-4, -4)
+var _lock_pill: PanelContainer
 
 ## Milliseconds for the arbiter; tests inject a fake clock.
 var clock := Callable(Time, &"get_ticks_msec")
@@ -228,6 +235,15 @@ func set_clues(v: Array) -> void:
 	_build_family()
 	_refresh()
 func set_might_have(v: bool) -> void: might_have = v; _refresh()
+func set_locked(v: int) -> void:
+	locked = maxi(0, v)
+	if locked > 0 and _lock_pill == null and density == Density.INVENTORY:
+		_lock_pill = LockPill.new()
+		_lock_pill.position = LOCK_PILL_AT
+		add_child(_lock_pill)
+	if _lock_pill != null: _lock_pill.count = locked
+## SEN-C-818: the lock pill's text ("" when there is none).
+func lock_text() -> String: return _lock_pill.text() if _lock_pill != null and _lock_pill.visible else ""
 
 static func family_icon(family: String) -> Texture2D: return FAMILY_ICONS.get(family, null)
 

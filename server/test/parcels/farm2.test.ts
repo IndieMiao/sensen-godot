@@ -4,6 +4,7 @@
  * 老的作物、养殖、钓鱼用例在 farm.test.ts、livestock_buy.test.ts、fishing.test.ts 里按新数改过；这里是第 2 批的规则表初值和新命令，
  * 客户端用同一份 orchard_cases.json（tests/dynamic_farm/test_orchard.gd）。
  */
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -12,10 +13,13 @@ import { applyFarmCommands, emptyFarm, fertilizerBonus, parseFarmCommands, sapli
   type ParcelFarmState } from '../../src/parcels/farm.js';
 import { dayIndex, energyCost } from '../../src/parcels/energy.js';
 import { loadParcelRules, parseParcelRules, troughCap, type ParcelRules } from '../../src/parcels/rules.js';
+import { keyedRoll } from '../../src/parcels/rolls.js';
 import { onLanded, skillsOf, type SkillId } from '../../src/parcels/skills.js';
 
 const rules = loadParcelRules(DEFAULT_CONTENT_DIR);
 const T0 = Date.UTC(2026, 11, 14, 4);
+/** SEN-C-848：一把固定的 32 字节掷数钥匙（rolls.ts），按编号取。 */
+const FERT_KEY = (n: number) => createHash('sha256').update(`fertilizer-key-${n}`).digest('hex');
 const HOUR = 3_600_000;
 const welcomed = (): ParcelFarmState => welcome(rules, emptyFarm(), T0)!;
 const xpAt = (id: SkillId, level: number) => level <= 1 ? 0 : rules.skills!.list[id].xp[level - 2];
@@ -43,7 +47,8 @@ describe('dynamic_farm.json batch 2 (SEN-C-775)', () => {
       expect(rules.economy.buy_prices[id]).toBe(seed);
       expect(rules.economy.sell_prices[crop]).toBe(price);
     }
-    expect(Object.keys(rules.crops)).toHaveLength(22);
+    // SEN-C-780 (R41, C-748 §6 / §12): the golden pumpkin is the 23rd, sown with a gold seed (rare.test.ts).
+    expect(Object.keys(rules.crops)).toHaveLength(23);
     expect(rules.fertilizer).toEqual({ coins: 5, bonus_percent: 25, farming: 6 });
   });
 
@@ -148,22 +153,54 @@ describe('fertilizer, fruit trees and saplings (SEN-C-775, R14)', () => {
     expect(fertilizerBonus(rules, '1,1', { crop: 'crop_sunflower', planted_at: T0, ripe_at: T0 })).toBe(0);
   });
 
-  it('C-775#48: the fertilizer\'s share is thrown by the server when it is spread, and the throw decides the harvest', () => {
+  it('C-775#48 / SEN-C-848: the fertilizer\'s share is thrown by the server\'s key when it is spread, and the throw decides the harvest', () => {
     const s = { ...at(6, { farming: 6 }, 20), tilled: ['1,1', '2,1'], crops: {
       '1,1': { crop: 'crop_carrot', planted_at: T0, ripe_at: T0 + 60_000, watered_at: T0 },
       '2,1': { crop: 'crop_carrot', planted_at: T0, ripe_at: T0 + 60_000, watered_at: T0 } } };
-    const throws = [107, 342];   // 7 and 42 out of 100: under and over a carrot's 25
-    const out = applyFarmCommands(rules, s, [{ type: 'fertilize', cell: '1,1' }, { type: 'fertilize', cell: '2,1' }], T0,
-      { parcel_id: 'p-1', fertilizer_seed: () => throws.shift()! });
+    // The throw is HMAC(key, fertilizer:<parcel>:<cell>:<planted_at>) % 100 (rolls.ts): pick a key giving one under and one over a carrot's 25.
+    const throwOf = (key: string, cell: string) => keyedRoll(key, `fertilizer:p-1:${cell}:${T0}`) % 100;
+    const key = Array.from({ length: 200 }, (_, n) => FERT_KEY(n)).find(k => throwOf(k, '1,1') < 25 && throwOf(k, '2,1') >= 25)!;
+    const keyed = { ...s, roll_key: key };
+    const out = applyFarmCommands(rules, keyed, [{ type: 'fertilize', cell: '1,1' }, { type: 'fertilize', cell: '2,1' }], T0,
+      { parcel_id: 'p-1', keyed_rolls: true });
     if (!out.ok) throw new Error(out.code);
-    expect(out.state.crops['1,1']).toMatchObject({ fertilized: true, fertilizer_roll: 7 });
-    expect(out.state.crops['2,1']).toMatchObject({ fertilized: true, fertilizer_roll: 42 });
+    expect(out.state.crops['1,1']).toMatchObject({ fertilized: true, fertilizer_roll: throwOf(key, '1,1') });
+    expect(out.state.crops['2,1']).toMatchObject({ fertilized: true, fertilizer_roll: throwOf(key, '2,1') });
     const picked = run(out.state, [{ type: 'harvest', cell: '1,1' }, { type: 'harvest', cell: '2,1' }], T0 + 60_000);
     expect(picked.bag.crop_carrot).toBe(3);
+    // The same crop on the same save throws the same whenever it is spread and in whatever order; another key throws otherwise.
+    const later = applyFarmCommands(rules, keyed, [{ type: 'fertilize', cell: '2,1' }, { type: 'fertilize', cell: '1,1' }], T0 + 45_000,
+      { parcel_id: 'p-1', keyed_rolls: true });
+    expect(later.ok && [later.state.crops['1,1'].fertilizer_roll, later.state.crops['2,1'].fertilizer_roll])
+      .toEqual([throwOf(key, '1,1'), throwOf(key, '2,1')]);
+    expect(new Set(Array.from({ length: 30 }, (_, n) => throwOf(FERT_KEY(n), '1,1'))).size).toBeGreaterThan(10);
+    // On the live server a save without its key yet is refused (the route writes the key first) and nothing changes.
+    expect(applyFarmCommands(rules, s, [{ type: 'fertilize', cell: '1,1' }], T0, { parcel_id: 'p-1', keyed_rolls: true }))
+      .toEqual({ ok: false, index: 0, code: 'NO_ROLL_KEY' });
     // Without a server source (the local stand-in) the throw also takes the spreading time, so the cell and planting alone do not tell it.
     const a = run(s, [{ type: 'fertilize', cell: '1,1' }], T0).crops['1,1'].fertilizer_roll;
     const b = run(s, [{ type: 'fertilize', cell: '1,1' }], T0 + 1).crops['1,1'].fertilizer_roll;
     expect([a, b].every(n => Number.isInteger(n) && n! >= 0 && n! < 100)).toBe(true);
+  });
+
+  it('SEN-C-848 (V-2962 probe): [fertilize, harvest, sell one more than the yield] resent again and again lands the same each time', () => {
+    // The sell succeeds only when the fertilizer's share gave a carrot, so a refused batch, unwritten, used to be a free reroll (each
+    // request threw anew). Now the throw is the save key's and the crop's: 40 resends over 40 s, one answer, for each of 40 keys.
+    const batch: FarmCommand[] = [{ type: 'fertilize', cell: '1,1' }, { type: 'harvest', cell: '1,1' }, { type: 'sell', item: 'crop_carrot', count: 2 }];
+    let landed = 0;
+    for (let k = 0; k < 40; k++) {
+      const s0 = { ...at(6, { farming: 6 }, 20), tilled: ['1,1'], roll_key: FERT_KEY(k),
+        crops: { '1,1': { crop: 'crop_carrot', planted_at: T0 - 120_000, ripe_at: T0 - 60_000, watered_at: T0 - 120_000 } } };
+      const frozen = structuredClone(s0);
+      const answers = new Set(Array.from({ length: 40 }, (_, i) =>
+        JSON.stringify(applyFarmCommands(rules, s0, batch, T0 + i * 1000, { parcel_id: 'p-1', keyed_rolls: true }).ok)));
+      expect(answers.size, `key ${k}`).toBe(1);
+      expect(s0).toEqual(frozen);
+      if ([...answers][0] === 'true') landed += 1;
+    }
+    // A carrot's share is 25 %: about a quarter of the keys land, never all or none.
+    expect(landed).toBeGreaterThan(2);
+    expect(landed).toBeLessThan(22);
   });
 
   it('C-775#48: a sapling (the level\'s gift too) goes down only from its Farming level', () => {

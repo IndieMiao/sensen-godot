@@ -84,6 +84,7 @@ const Portraits = preload("res://modules/p0/p0_keeper_portraits.gd")
 const ShopPanel = preload("res://scenes/dynamic_farm/shop_panel.gd")
 const LandSheet = preload("res://scenes/dynamic_farm/land_sheet.gd")
 const ProcessingCopy = preload("res://modules/dynamic_farm/processing_copy.gd")
+const LockCard = preload("res://scenes/dynamic_farm/lock_card.gd")
 const MARKET := "market"
 ## SEN-C-777: the most blueprint keys Scott's greeting shows at once (offered_blueprints).
 const TAKE_KEYS := 2
@@ -136,6 +137,8 @@ var busy := false
 var stack: ModalStack
 var card: UiNpcCard
 var counter: Counter
+## SEN-C-818: the lock card over the counter (lock_card.gd), else null.
+var lock_card: Control
 var upgrade_sheet: Upgrade
 var kitchen_sheet: KitchenUpgrades
 var animals_sheet: AnimalsSheet
@@ -553,6 +556,8 @@ func open_counter() -> void:
 	counter.close_requested.connect(func(): stack.close_drawer())
 	counter.sell_requested.connect(sell)
 	counter.buy_requested.connect(buy)
+	counter.lock_requested.connect(open_lock)   # SEN-C-818
+	counter.unlock_requested.connect(unlock)
 	_open_panel(counter)
 
 ## SEN-C-684: a buy / sell panel over the greeting, in the stack's drawer layer (Back, close and the toast as for a
@@ -635,7 +640,8 @@ func animal_picture(kind: String) -> Texture2D:
 	return _thumbs.animal(kind, 1.0)   # framed to its bounds: the scale does not show
 
 ## SEN-C-601: `buy_animal` for house `building` at the rules' price (the server's own; none is sent). Every Buy is still
-## until the answer (SEN-C-599#45 ①), which redraws the sheet. Bought: `Chicken added` with its picture. Refused because
+## until the answer (SEN-C-599#45 ①), which redraws the sheet. Bought: `Chicken added to Bag` (SEN-C-825: a batch of two
+## `2 Chickens added to Bag`) with its picture. Refused because
 ## the save changed (the server's refusal, or a version conflict whose save now refuses the row): no toast, the save read
 ## back so the row's grey key says why (②). Else `Couldn't buy. Try again.`.
 func buy_animal(building: int) -> Dictionary:
@@ -664,8 +670,9 @@ func buy_animal(building: int) -> Dictionary:
 			if int(b.id) == building:
 				var waiting: Array = farm.get("bag_animals", {}).get(str(b.type), [])
 				if not waiting.is_empty(): kind = str(waiting[-1])
-		toast.show_toast(AnimalsSheet.added(str(entry.get("en", "")), can_auto_translate()), ToastLayer.Severity.SUCCESS, "", 0.0,
-			animal_picture(kind) if kind != "" else null)
+		# SEN-C-825: the whole batch went in (`2 Chickens added to Bag`), as many as the model's next Buy had.
+		toast.show_toast(AnimalsSheet.added(str(entry.get("en", "")), can_auto_translate(), int(entry.get("batch", 1))),
+			ToastLayer.Severity.SUCCESS, "", 0.0, animal_picture(kind) if kind != "" else null)
 	elif not str(result.get("code", "")) in AnimalsSheet.CONDITION_CODES and _animal_refusal(building) == "":
 		# Only when the row could still be bought (a lost connection, a server error, or a save that moved on with
 		# nothing this row needs changed). A save read back that now refuses it (409 VERSION_CONFLICT carries the
@@ -814,6 +821,38 @@ func close_level_card(sheet = null) -> void:
 		after.call()
 	if m != null and is_instance_valid(m): UiMotion.panel_out(m, layer.get_node_or_null(^"Scrim") as CanvasItem, layer.queue_free)
 	else: layer.queue_free()
+
+## SEN-C-818 (design SEN-C-799 v4 §2.1 S4): a long press on a counter cell opens the bag's lock card over the panel; it saves at
+## once (send_quiet), the answer redraws the cell's pill and the card, a toast says what was saved.
+func open_lock(id: String) -> void:
+	if counter == null or not is_instance_valid(counter) or lock_card != null or busy: return
+	lock_card = LockCard.new(id, ParcelItems.name_of(id), ParcelItems.icon_of(id), int(farm.get("bag", {}).get(id, 0)), ParcelFarm.locked(farm, id),
+		ParcelFarm.lock_max(ParcelFarm.rules()), send_quiet)
+	lock_card.saved.connect(_lock_saved)
+	var card := lock_card
+	lock_card.closed.connect(func(): if lock_card == card: lock_card = null)
+	counter.add_child(lock_card)   # over the panel (the panel is the screen's size)
+	_place_toast()
+
+## SEN-C-818 (V-2829 ①): the counter card's Unlock unlocks at once (0 saved); the keys go back to Sell · Sell All.
+func unlock(id: String) -> Dictionary:
+	if busy: return {}
+	var result := await send_quiet({"type": "set_lock", "item": id, "count": 0})
+	if result.get("ok", false): _lock_saved(id, 0)
+	elif is_inside_tree(): toast.show_toast(LockCard.COPY.failed, ToastLayer.Severity.REFUSED)
+	return result
+
+func _lock_saved(id: String, count: int) -> void:
+	var text: String = LockCard.COPY.locked_toast % [ParcelItems.name_of(id), count] if count > 0 else LockCard.COPY.unlocked_toast % ParcelItems.name_of(id)
+	toast.show_toast(text, ToastLayer.Severity.SUCCESS, "", 0.0, ParcelItems.icon_of(id))
+
+## One command whose caller says how it went (the lock card's `Couldn't save`): the reply's farm adopted either way, no toast.
+func send_quiet(command: Dictionary) -> Dictionary:
+	busy = true
+	var result: Dictionary = await store.send(farm_version, [command])
+	busy = false
+	if is_inside_tree(): _adopt(result)
+	return result
 
 func sell(item: String, count: int) -> Dictionary:
 	if busy or count <= 0: return {}
@@ -975,6 +1014,7 @@ func _met() -> Dictionary:
 func _on_layer_closed(layer: int, _content: Control) -> void:
 	if layer == ModalStack.Layer.DRAWER:
 		counter = null
+		lock_card = null   # SEN-C-818: it went with the counter
 		upgrade_sheet = null
 		kitchen_sheet = null
 		animals_sheet = null
@@ -997,6 +1037,7 @@ func close() -> void:
 ## Back: a board sheet goes back a page (BOARD-3 to its request, the others to the list), else the top layer closes;
 ## false when nothing was open.
 func step_back() -> bool:
+	if lock_card != null and is_instance_valid(lock_card) and lock_card.back(): return true   # SEN-C-818
 	if level_card != null:
 		close_level_card(upgrade_sheet)
 		return true

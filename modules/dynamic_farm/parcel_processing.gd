@@ -28,6 +28,7 @@ extends RefCounted
 ##   (with the person): {set_at, fish} or null a slot.
 ## Shared cases: tests/dynamic_farm/fixtures/processing_cases.json.
 const Skills = preload("res://modules/dynamic_farm/parcel_skills.gd")
+const Rare = preload("res://modules/dynamic_farm/parcel_rare.gd")
 ## hash32 (the server's) without loading the farm.
 const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
 const SKILLS := ["cooking", "crafting"]
@@ -296,6 +297,8 @@ static func _can_make(rules: Dictionary, state: Dictionary, id: String, depth: i
 static func _sourced(rules: Dictionary, state: Dictionary, item: String, depth: int, memo: Dictionary) -> bool:
 	if rules.processing.recipes.has(item): return depth < 8 and _can_make(rules, state, item, depth + 1, memo)
 	if rules.get("crops", {}).has(item):
+		# SEN-C-780: a crop sown with a rare material (the golden pumpkin's gold seed) is no source: the seed only drops now and then.
+		if Rare.is_rare(rules, str(rules.crops[item].seed)): return false
 		return Skills.level(rules, state, "farming") >= int(rules.get("skills", {}).get("farming", {}).get(item, 1))
 	for type: String in rules.get("buildings", {}):
 		var b: Dictionary = rules.buildings[type]

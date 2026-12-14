@@ -2,6 +2,7 @@
  * SEN-C-795（R17 每栋单独升，所有者 SEN-Q-1231“每栋建筑单独升级”、SEN-Q-1254 选 A；SEN-C-771 第 2 版细则 1–3、6、8，第 3.2 节）：
  * 鸡舍、牛棚、羊圈每座各有等级，升哪座付哪座，价钱不随座数涨、不加占地；新盖的从一级起；一座住几只看这座的等级；加成只给这座里的；
  * 拆掉时这座升级花的也退 1/5。SEN-C-816：买到的动物进背包（名额按人算，buy.max），一座住几只管的是从背包放进棚（place_animal）。
+ * SEN-C-825：按批买（R15），每次升级多住的正好是下一批。
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -49,6 +50,8 @@ function farmWith(type: Pen, n: number, level = 15): ParcelFarmState {
   }
   s.coins = 0;
   s.bag = {};
+  // SEN-C-825: a second house's buy is a whole batch (the 2nd–3rd hens …); only the one placed is kept.
+  delete s.bag_animals;
   return s;
 }
 /** 够付 type 从 from 级升到 to 级的金币和木石。 */
@@ -203,6 +206,35 @@ describe('SEN-C-795 a building holds what its level allows', () => {
       // The other one is still Lv1: full at Lv1's capacity.
       s = run({ ...s, bag_animals: { [type]: Array(houseCapacity(l, 1) + 1).fill(look) } }, Array(houseCapacity(l, 1)).fill(place(2)));
       full(s, 2, houseCapacity(l, 1));
+    });
+  }
+
+  for (const type of ['coop', 'barn', 'sheep_pen'] as const) {
+    it(`SEN-C-825 ${type}: a full house's next batch (R15) is bought whole into the bag; each upgrade's extra room takes exactly the next batch`, () => {
+      const l = rules.buildings[type].livestock!;
+      const look = l.buy!.animals?.[0] ?? l.animals[0];
+      let s = farmWith(type, 1);
+      s = run({ ...s, bag_animals: { [type]: Array(houseCapacity(l, 1) - 1).fill(look) } }, Array(houseCapacity(l, 1) - 1).fill(place(1)));
+      let paid = 0;
+      for (const level of [2, 3]) {
+        const before = houseCapacity(l, level - 1);
+        expect(s.buildings[0].animals).toHaveLength(before);
+        const batch = l.buy!.batches.find(b => b.to > before)!;
+        // A full house does not stop the purchase (SEN-C-784 §3): the whole batch waits in the bag.
+        s = run({ ...s, coins: batch.coins, bag: { [l.feed]: batch.feed } }, [{ type: 'buy_animal', building: 1 }]);
+        paid += batch.coins;
+        expect([s.coins, s.bag[l.feed]]).toEqual([0, undefined]);
+        expect(s.bag_animals![type]).toHaveLength(batch.to - before);
+        expect(applyFarmCommands(rules, s, [place(1)], T0)).toEqual({ ok: false, index: 0, code: 'HOUSE_FULL', detail: { building: 1, max: before } });
+        // The upgrade's room is the batch: all of it goes in, the house full again at its new level.
+        s = run(fund(s, type, level - 1, level), [up(1), ...Array(batch.to - before).fill(place(1))]);
+        expect(s.buildings[0].animals).toHaveLength(houseCapacity(l, level));
+        expect(s.bag_animals).toBeUndefined();
+      }
+      // The batches past Lv1 sum to R15's: hens 720 + 1,000, cows 1,000 + 1,200, sheep 1,600 + 2,000.
+      expect(paid).toBe({ coop: 1720, barn: 2200, sheep_pen: 3600 }[type]);
+      expect(applyFarmCommands(rules, { ...s, coins: 100_000, bag: { [l.feed]: 999 } }, [{ type: 'buy_animal', building: 1 }], T0))
+        .toMatchObject({ ok: false, code: 'ANIMAL_LIMIT', detail: { building: 1, max: l.buy!.max } });
     });
   }
 });
