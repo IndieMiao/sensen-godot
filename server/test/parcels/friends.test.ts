@@ -393,7 +393,10 @@ describe('好友开关 PARCEL_FRIENDS（SEN-C-551）', () => {
   });
 
   it('启动日志的 room_chat（SEN-C-654）：好友开关关着为 off；开着且房间表有频道为 on；房间不开或不是房间写入方为 off', () => {
-    const noChat: ParcelOnlineConfig = { ...config, rooms: config.rooms.map(r => ({ ...r, chat: false })) };
+    // SEN-C-827：正式房间表里码头、驿站、农场都开着频道；全写 false 才算没有
+    const noChat: ParcelOnlineConfig = { ...config, rooms: config.rooms.map(r => ({ ...r, chat: false })), farm: { ...DEFAULT_FARM_ROOM, chat: false } };
+    expect(config.farm?.chat).toBe(true);
+    expect(roomChatLog({ ...config, rooms: config.rooms.map(r => ({ ...r, chat: false })) }, true, true)).toBe('on');
     expect(roomChatLog(config, false, true)).toBe('off');
     expect(roomChatLog(config, true, true)).toBe('on');
     expect(roomChatLog(noChat, true, true)).toBe('off');
