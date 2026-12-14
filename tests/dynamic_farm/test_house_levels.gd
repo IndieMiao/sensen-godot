@@ -83,7 +83,7 @@ func _cases() -> void:
 		var r := ParcelFarm.apply(rules, farm, c.commands, int(c.now))
 		var got := {"ok": true, "buildings": r.state.buildings, "drops": r.state.drops, "coins": r.state.coins, "bag": r.state.bag} if r.ok \
 			else {"ok": false, "index": r.index, "code": r.code, "detail": r.get("detail", {})}
-		if r.ok and r.state.has("stored_animals"): got.stored_animals = r.state.stored_animals
+		if r.ok and r.state.has("bag_animals"): got.bag_animals = r.state.bag_animals
 		var want := JSON.stringify(_ints(c.expect), "", true)
 		_check(JSON.stringify(_ints(got), "", true) == want, "house level case '%s': %s, server %s" % [c.name, JSON.stringify(_ints(got)), want])
 		_check(JSON.stringify(farm, "", true) == frozen, "house level case '%s': the input save is untouched" % c.name)
@@ -142,12 +142,12 @@ func _models() -> void:
 	cards = Book.upgrade_entries_for(rules, farm, name_of, icon_of)
 	_check(cards.map(func(e): return [e.id, e.count, e.reason]) == [["coop@2", 1, ""], ["coop@3", 1, ""]], "page: a Lv1 and a Lv2 coop: both cards, each 1: %s" % [cards])
 	_check(Arrange.pickable(rules, farm, "coop", 2) == [1] and Arrange.pickable(rules, farm, "coop", 3) == [2], "pick: Lv2 picks the Lv1 coop, Lv3 the Lv2 one")
-	# The Animals sheet buys for the highest level with room: the full Lv1 coop is passed over for the Lv2 one (3/10).
+	# SEN-C-816: the Animals sheet counts every hen (both coops) over the player's quota, buy.max (9/14), not one coop's room.
 	var row: Dictionary = Sheet.model(rules, farm)[0]
-	_check(row.building == 2 and row.count == 3 and row.max == 10, "animals: the Lv2 coop's 3/10: %s" % row)
-	farm.buildings[1].animals = range(10).map(func(_i): return "hen_white")
+	_check(row.building == 1 and row.count == 9 and row.max == 14 and row.reason != "Max reached", "animals: 9/14 whatever the coops hold: %s" % row)
+	farm.buildings[1].animals = range(8).map(func(_i): return "hen_white")
 	row = Sheet.model(rules, farm)[0]
-	_check(row.building == 2 and row.count == 10 and row.max == 10 and row.reason == "Coop full", "animals: both full: the Lv2 one, `Coop full`: %s" % row)
+	_check(row.count == 14 and row.max == 14 and row.reason == "Max reached", "animals: 14 hens: `Max reached`: %s" % row)
 
 ## The Blueprints page's Coop Lv2 card, the pick mode with only the Lv1 coops marked, the card and Upgrade in the scene.
 func _flow() -> void:

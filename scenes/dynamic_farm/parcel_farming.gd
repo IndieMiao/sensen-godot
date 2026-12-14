@@ -57,6 +57,8 @@ const Scenery = preload("res://modules/dynamic_farm/farm_scenery.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const BagSeen = preload("res://modules/dynamic_farm/parcel_bag_seen.gd")
 const BagPages = preload("res://modules/dynamic_farm/parcel_bag_pages.gd")
+## SEN-C-816 (design SEN-C-784 v5, owner SEN-Q-1283): the Items page's Animals page.
+const AnimalsPage = preload("res://scenes/dynamic_farm/bag_animals_page.gd")
 const Gather = preload("res://modules/dynamic_farm/parcel_gather.gd")
 const Guide = preload("res://modules/dynamic_farm/parcel_guide.gd")
 const GatherFx = preload("res://modules/dynamic_farm/gather_fx.gd")
@@ -325,6 +327,11 @@ var bag_tab := ""
 var _sub_tabs: UiSubTabs
 var bag_page := ""
 var _bag_cats := {}
+## SEN-C-816: the Animals page while it shows (null otherwise) and the scroll holding it in the slots' place; how many
+## animal kinds came into the bag since it was last opened (on the Bag end's disc with the blueprints).
+var animals_page: Control
+var _animals_box: ScrollContainer
+var animals_new := 0
 var blueprint_page: Control
 ## C-302 (D2): blueprints that can be placed now (the scene's count), on the Bag end's disc and the Blueprints tab's dot.
 var blueprints_ready := 0
@@ -1542,6 +1549,8 @@ func send(command: Dictionary, hold_s := 0.0, announce := true, extra: Array = [
 		_toast.show_toast(REFUSALS[POUR_REFUSALS[result.code]], ToastLayer.Severity.REFUSED)
 	elif result.get("code") in ["NO_LAND", "OUTSIDE_LAND"]:
 		_toast.show_toast(land_toast(str(result.code), farm), ToastLayer.Severity.REFUSED)
+	elif command.type in ["place_animal", "stow_animal"]:
+		pass   # SEN-C-816: the Animals page's own lines (_place_animal, _stow_animal)
 	elif command.type in ["process", "collect_goods", "craft"]:
 		# SEN-C-777 (copy SEN-C-777#26): a workshop's refusal the panel did not foresee.
 		_toast.show_toast(ProcessingCopy.FAILED, ToastLayer.Severity.REFUSED)
@@ -1813,7 +1822,9 @@ func _adopt(result: Dictionary) -> void:
 	if not visiting and not farm.is_empty() and _toast != null:
 		for up: Dictionary in Skills.level_ups(rules, farm, next, item_names()):
 			_toast.show_toast(Skills.level_up_line(up, item_name), ToastLayer.Severity.SUCCESS)
+	var animals_were = farm.get("bag_animals")
 	farm = next
+	if farm.get("bag_animals") != animals_were: _refresh_bag_disc()   # SEN-C-816: new animals light the Bag end
 	farm_version = int(result.get("farm_version", farm_version))
 	_sync_land()
 	_drop_cleared()
@@ -2159,6 +2170,9 @@ func _draw_bag() -> void:
 	# C-246: while an object is being gathered the key keeps its tool (`_refresh_key`); a reply does not swap it.
 	if not swinging: _keys.tool_icon = _key_badge()
 	if _bag != null and _slots != null: _draw_bag_slots(ids)
+	# SEN-C-816: a new save redraws the Animals page, unless an animal is in hand or its command is out (that answer does).
+	if animals_page != null and is_instance_valid(animals_page) and animals_page.pending.is_empty() and animals_page.lifted.is_empty():
+		animals_page.refresh(animals_model())
 
 ## C-302 (SEN-C-294 R3 / D3, owner SEN-Q-462): the quick bar's middle slots, at most its slot count: the tools the bag
 ## holds (the hoe, the pail) first, then the feeds it holds (every livestock rule's feed: carrot, corn, wild herb) in the
@@ -2456,9 +2470,11 @@ func open_bag(focus := "", tab := "", page := "") -> void:
 		_bag.set_tabs(_tabs)
 	# SEN-C-641 (C-640 §2, §4): the Items page's second row on top of its body, outside the scrolling slots (on a short
 	# screen it stays with the band); the Seeds end opens it on Seeds, anything else on All.
-	bag_page = page if BagPages.PAGES.has(page) else BagPages.page_for(_bag_cats, focus)
+	# SEN-C-816 (C-784 §2): animals new in the bag open it on Animals (new blueprints still first, a focus still its page).
+	bag_page = page if BagPages.PAGES.has(page) else BagPages.page_for(_bag_cats, focus, animals_new > 0)
 	_sub_tabs = UiSubTabs.new(BagPages.PAGES)
 	_sub_tabs.selected = BagPages.PAGES.find(bag_page)
+	_sub_tabs.bleed = UiModalPanel.SCROLL_BLEED   # SEN-C-816 (V-2958): a scrolling row shows to the panel's edges
 	_sub_tabs.tab_selected.connect(func(i: int): show_bag_page(BagPages.PAGES[i]))
 	_bag.body.add_child(_sub_tabs)
 	_slots = GridContainer.new()
@@ -2481,12 +2497,14 @@ func open_bag(focus := "", tab := "", page := "") -> void:
 	_ui.move_child(_toast, -1)
 	bag_selected = ""
 	bag_fresh = _take_bag_fresh()   # C-185 P-01: the items new since the bag was last opened carry a dot this time
+	_refresh_bag_disc()
 	_draw_bag()
 	_refresh_tab_dot()
 	show_bag_tab(tab)
 	if focus != "" and bag_tab == TAB_ITEMS: select_bag_item(focus)
 	_bag.open()
-	_bag.stagger(_slots.get_children() if bag_tab == TAB_ITEMS else blueprint_page.get("cards") if blueprint_page != null else [])   # M-06
+	_bag.stagger((_slots.get_children() if animals_page == null else [animals_page]) if bag_tab == TAB_ITEMS \
+		else blueprint_page.get("cards") if blueprint_page != null else [])   # M-06
 	UiMotion.bar_shown(_bar, false, _bar.position.y)
 	_refresh_tip()
 
@@ -2504,6 +2522,7 @@ func show_bag_tab(tab: String) -> void:
 		bag_selected = ""
 		_show_selected()
 	_eat.visible = _eat.visible and items
+	_show_animals(items and bag_page == BagPages.ANIMALS)
 	if blueprint_page != null:
 		blueprint_page.queue_free()
 		blueprint_page = null
@@ -2516,10 +2535,18 @@ func show_bag_tab(tab: String) -> void:
 ## SEN-C-641 (C-640 §2.1, §4): shows the Items page's `page` (BagPages.PAGES) in this opening: only the slots change
 ## (All's rows, so the panel, the band and the row stay put), back at their top, fading in as on opening (M-06). The item
 ## picked stays picked while the page shows it, else it is let go (its name line and Eat key with it).
+## SEN-C-816: Animals shows the Animals page in the slots' place (their box's height), the item picked let go.
 func show_bag_page(page: String) -> void:
 	if _bag == null or _slots == null or not BagPages.PAGES.has(page): return
 	bag_page = page
 	if _sub_tabs != null: _sub_tabs.selected = BagPages.PAGES.find(page)
+	if page == BagPages.ANIMALS:
+		bag_selected = ""
+		_show_selected()
+		_show_animals(true)
+		_bag.stagger_items([animals_page])
+		return
+	_show_animals(false)
 	_draw_bag_slots(bag_ids())
 	_bag.scroll_to_top()
 	if bag_selected != "": _bag.reveal(_bag_slots[bag_selected])
@@ -2556,6 +2583,9 @@ func close_bag(fade := false) -> bool:
 	_picked_name = null
 	_eat = null
 	bag_selected = ""
+	animals_page = null
+	_animals_box = null
+	_refresh_bag_disc()
 	_place_bar()
 	if not farm.is_empty() and not held:
 		var rest := _bar.position.y
@@ -3289,7 +3319,7 @@ func land_pending() -> void:
 ## (none at 0; it pops when the number changes) and the Blueprints tab's dot.
 func set_blueprints_ready(n: int) -> void:
 	blueprints_ready = maxi(0, n)
-	if _bar != null: _bar.blueprints = blueprints_ready
+	_refresh_bag_disc()
 	_refresh_tab_dot()
 	_lower_blueprints_seen()
 
@@ -3352,5 +3382,91 @@ func _write_blueprints_seen(counts: Dictionary) -> void:
 
 ## The items whose count grew since the bag was last opened here, on the farm or in the cottage (BagSeen, C-358: one rule
 ## and one record for both bags), and records the counts now; the dots stay for this opening.
+## SEN-C-816: the bag's animals by kind are in the same record (`animal:coop`), their slots' dots and the landing page.
 func _take_bag_fresh() -> Dictionary:
-	return BagSeen.take_fresh(bag_seen_path, str(_data.get("block_id", "")), farm.get("bag", {}))
+	return BagSeen.take_fresh(bag_seen_path, str(_data.get("block_id", "")), AnimalsPage.seen_counts(farm.get("bag", {}), farm.get("bag_animals", {})))
+
+# ------------------------------------------------------------------ animals in the bag (SEN-C-816)
+
+## SEN-C-816 (C-784 A0): the Bag end's blue disc counts the animal kinds new in the bag with the blueprints that can be
+## placed (C-302); none while the bag is open (it has just been seen).
+func _refresh_bag_disc() -> void:
+	animals_new = 0
+	if _bag == null and not farm.is_empty() and not visiting:
+		var counts := AnimalsPage.seen_counts({}, farm.get("bag_animals", {}))
+		if not counts.is_empty(): animals_new = AnimalsPage.fresh_kinds(BagSeen.peek_fresh(bag_seen_path, str(_data.get("block_id", "")), counts)).size()
+	if _bar != null: _bar.blueprints = blueprints_ready + animals_new
+
+## What the Animals page shows for the save now (AnimalsPage.model_of): the bag's animals, this parcel's houses.
+func animals_model() -> Dictionary:
+	return AnimalsPage.model_of(rules, farm.get("bag_animals", {}), ParcelFarm.buildings_of(farm), not visiting,
+		AnimalsPage.fresh_kinds(bag_fresh))
+
+## Shows (`on`) or takes away the Animals page in the item slots' place, as high as their box (All's rows: the panel,
+## its band and the tabs stay where they are); the slots' box shows again when it goes.
+func _show_animals(on: bool) -> void:
+	if _bag == null: return
+	if not on:
+		if _animals_box != null: _animals_box.queue_free()
+		_animals_box = null
+		animals_page = null
+		_bag.scroll_box().visible = bag_tab == TAB_ITEMS
+		return
+	if _animals_box == null:
+		var h := _bag.scroll_height()   # All's rows, or less where the panel gives way on a short screen
+		animals_page = AnimalsPage.new(animals_model(), animal_picture, house_picture)
+		animals_page.place_requested.connect(_place_animal)
+		animals_page.stow_requested.connect(_stow_animal)
+		_animals_box = AnimalsPage.holder(animals_page, h)
+		_bag.body.add_child(_animals_box)
+		_bag.body.move_child(_animals_box, _bag.scroll_box().get_index() + 1)
+	_bag.scroll_box().visible = false
+	if _eat != null: _eat.visible = false
+
+## An animal's picture (the scene's BlueprintThumbs), null without the scene.
+func animal_picture(look: String) -> Texture2D:
+	return _body.animal_picture(look) if _body != null and _body.has_method("animal_picture") else null
+
+## A house's picture (the blueprint book's), null without the scene.
+func house_picture(type: String) -> Texture2D:
+	return _body.house_picture(type) if _body != null and _body.has_method("house_picture") else null
+
+## C-784 B5: once an animal has been placed or taken back, the new-animal dots have been seen (the items' stay).
+func _animals_seen() -> void:
+	for id: String in bag_fresh.keys():
+		if id.begins_with(AnimalsPage.SEEN_PREFIX): bag_fresh.erase(id)
+
+## The page let an animal of `kind` go on house `building` (C-784 §4): one place_animal; `Chicken placed in Coop`, or
+## (a failed send) `Couldn't place. Try again.` with the animal back; a refusal from a changed save says nothing.
+func _place_animal(kind: String, building: int) -> void:
+	var looks: Array = farm.get("bag_animals", {}).get(kind, [])
+	var icon := animal_picture(str(looks[0])) if not looks.is_empty() else null
+	await _animal_command({"type": "place_animal", "building": building}, AnimalsPage.placed_line(kind), AnimalsPage.COPY.place_failed, icon)
+
+## The page took one of house `building`'s animals back (C-784 §5): one stow_animal; `Chicken moved to Bag · +1 Egg`
+## (what it had laid comes along), or `Couldn't move. Try again.`.
+func _stow_animal(building: int) -> void:
+	var house := {}
+	for b: Dictionary in ParcelFarm.buildings_of(farm):
+		if int(b.get("id", 0)) == building: house = b
+	var herd: Array = house.get("animals", [])
+	var kind := str(house.get("type", ""))
+	var icon := animal_picture(str(herd.back())) if not herd.is_empty() else null
+	await _animal_command({"type": "stow_animal", "building": building}, "", AnimalsPage.COPY.move_failed, icon, kind)
+
+func _animal_command(command: Dictionary, done: String, failed: String, icon: Texture2D, stowed := "") -> void:
+	while busy and is_inside_tree(): await get_tree().process_frame
+	if not is_inside_tree(): return
+	var result := await send(command, 0.0, false)
+	if not is_inside_tree(): return
+	var page := animals_page
+	var stale: bool = str(result.get("code", "")) in AnimalsPage.STALE_CODES
+	if result.get("ok", false):
+		var line := done if stowed == "" else AnimalsPage.moved_line(stowed, result.get("gains", {}), item_name)
+		_toast.show_toast(line, ToastLayer.Severity.SUCCESS, "", 0.0, icon)
+		_animals_seen()
+	elif not stale:
+		_toast.show_toast(failed, ToastLayer.Severity.REFUSED)
+	if page != null and is_instance_valid(page):
+		if result.get("ok", false) or stale: page.refresh(animals_model())
+		else: page.fail()

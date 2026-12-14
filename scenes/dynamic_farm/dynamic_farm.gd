@@ -900,12 +900,23 @@ func place_from_book(type: String) -> void:
 		_book_scroll = at
 		_book_page = items_page
 
-## The book's picture of a type (BlueprintThumbs), made on first use.
-func _thumb(type: String) -> Texture2D:
+## SEN-C-816: the bag's Animals page's pictures: a house's (the book's) and an animal's (as Scott's Animals sheet draws it).
+func house_picture(type: String) -> Texture2D:
+	return _thumb(type)
+
+func animal_picture(look: String) -> Texture2D:
+	_thumb_node()
+	return _thumbs.animal(look, 1.0)   # framed to its bounds: the scale does not show
+
+func _thumb_node() -> void:
 	if _thumbs == null:
 		_thumbs = Thumbs.new()
 		_thumbs.name = "BlueprintThumbs"
 		add_child(_thumbs)
+
+## The book's picture of a type (BlueprintThumbs), made on first use.
+func _thumb(type: String) -> Texture2D:
+	_thumb_node()
 	return _thumbs.texture(type, Building.base_of(ParcelFarm.rules().buildings[type]), _walk.cell_m)
 
 ## C-181: the first material the type's `materials` (the barn's 20 Timber, 10 Stone) still lacks, as P0's `Need N more

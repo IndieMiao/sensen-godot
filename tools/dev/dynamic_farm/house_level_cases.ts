@@ -1,7 +1,8 @@
 /**
  * SEN-C-795: writes tests/dynamic_farm/fixtures/house_level_cases.json, the shared cases of a livestock building's own level (R17 per
  * building, owner SEN-Q-1231 / SEN-Q-1254 A; SEN-C-771 v2 rules 1–3, 6, 8): `upgrade_building` on one building, its level's
- * capacity for `buy_animal`, the level's bonus on `feed` and a fifth of its upgrades back on a demolish (SEN-C-800's `save_layout`). Every `expect` is the
+ * capacity for `place_animal` (SEN-C-816: bought animals wait in the bag; the quota is the player's, buy.max), the level's bonus
+ * on `feed` and a fifth of its upgrades back on a demolish (SEN-C-800's `save_layout`). Every `expect` is the
  * server's (server/src/parcels/farm.ts on the shipped rules, assets/farm/data/dynamic_farm.json); server/test/parcels/house_levels.test.ts
  * and tests/dynamic_farm/test_house_levels.gd both check them. Rerun after the rules change and review the diff.
  *
@@ -36,7 +37,9 @@ function farm(buildings: unknown[], bag: Record<string, number>, coins: number, 
   } as unknown as ParcelFarmState;
 }
 const up = (building: number): FarmCommand => ({ type: 'upgrade_building', building });
-const buy = (building: number): FarmCommand => ({ type: 'buy_animal', building });
+const place = (building: number): FarmCommand => ({ type: 'place_animal', building });
+/** `f` with animals of each kind waiting in the bag (SEN-C-816). */
+const inBag = (f: ParcelFarmState, animals: Record<string, string[]>): ParcelFarmState => ({ ...f, bag_animals: animals });
 
 const cases: { name: string; farm: ParcelFarmState; commands: FarmCommand[]; now: number }[] = [
   { name: 'a Lv1 coop goes to Lv2 for 2,400 coins, 30 Timber and 20 Stone; the other coop stays Lv1',
@@ -54,15 +57,15 @@ const cases: { name: string; farm: ParcelFarmState; commands: FarmCommand[]; now
   { name: 'a cottage has no levels: NOT_UPGRADABLE',
     farm: farm([{ id: 1, type: 'cottage', model: 'cottage', x: 2, y: 2, width: 3, depth: 3, rotation: 0, built_at: T0 - HOUR }], {}, 99_999),
     commands: [up(1)], now: T0 },
-  { name: 'a Lv1 coop with 6 hens is full: ANIMAL_LIMIT max 6',
-    farm: farm([coop(1, 2, hens(6))], { crop_carrot: 99 }, 9999), commands: [buy(1)], now: T0 },
-  { name: 'a Lv2 coop takes a 7th hen at 165 coins and 5 carrots',
-    farm: farm([coop(1, 2, hens(6), 2)], { crop_carrot: 99 }, 9999), commands: [buy(1)], now: T0 },
-  { name: 'a Lv2 coop is full at 10: ANIMAL_LIMIT max 10',
-    farm: farm([coop(1, 2, hens(10), 2)], { crop_carrot: 99 }, 9999), commands: [buy(1)], now: T0 },
+  { name: 'a Lv1 coop with 6 hens is full: HOUSE_FULL max 6',
+    farm: inBag(farm([coop(1, 2, hens(6))], {}, 0), { coop: ['hen_brown'] }), commands: [place(1)], now: T0 },
+  { name: 'a Lv2 coop takes a 7th hen from the bag',
+    farm: inBag(farm([coop(1, 2, hens(6), 2)], {}, 0), { coop: ['hen_brown', 'hen_white'] }), commands: [place(1)], now: T0 },
+  { name: 'a Lv2 coop is full at 10: HOUSE_FULL max 10',
+    farm: inBag(farm([coop(1, 2, hens(10), 2)], {}, 0), { coop: ['hen_brown'] }), commands: [place(1)], now: T0 },
   { name: 'a Lv3 barn takes a 7th cow; a Lv2 pen a 9th sheep',
-    farm: farm([barn(1, Array(6).fill('cow'), 3), pen(2, Array(8).fill('sheep'), 2)], { crop_corn: 99, wild_herb: 99 }, 9999),
-    commands: [buy(1), buy(2)], now: T0 },
+    farm: inBag(farm([barn(1, Array(6).fill('cow'), 3), pen(2, Array(8).fill('sheep'), 2)], {}, 0), { barn: ['cow'], sheep_pen: ['sheep'] }),
+    commands: [place(1), place(2)], now: T0 },
   { name: 'feeding a Lv1, a Lv2 and a Lv3 coop 20 meals each: the extra eggs only in the upgraded ones',
     farm: farm([coop(1, 2, hens(1)), coop(2, 12, hens(1), 2), coop(3, 22, hens(1), 3)], { crop_carrot: 60 }, 0),
     commands: [1, 2, 3].map(id => ({ type: 'feed', building: id, count: 20 }) as FarmCommand), now: T0 },
@@ -76,18 +79,17 @@ const cases: { name: string; farm: ParcelFarmState; commands: FarmCommand[]; now
     farm: { ...farm([coop(1, 2, hens(1))], { wood: 30, stone: 20, crop_carrot: 30 }, 2400),
       drops: [{ id: 1, item: 'egg', amount: 1, building: 1, animal: 0, spot: 0, ready_at: T0 + 1_800_000 }], drop_seq: 1 } as ParcelFarmState,
     commands: [up(1), { type: 'feed', building: 1, count: 19 }], now: T0 },
-  { name: 'V-2873: a Lv3 coop\'s 14 hens kept (a dataset rebase): a coop built again is Lv1 and takes 6, the other 8 stay kept',
+  { name: 'SEN-C-816: a Lv3 coop\'s 14 hens kept (SEN-C-600 stored_animals) are read into the bag; a coop built again is Lv1 and goes down empty',
     farm: { ...farm([], { wood: 8, stone: 4 }, 0), stored_animals: { coop: [hens(14)] } } as ParcelFarmState,
     commands: [{ type: 'place_building', building: 'coop', x: 2, y: 4, rotation: 0 }], now: T0 },
-  { name: 'V-2873: a second coop then takes 6 more, the last 2 still kept',
-    farm: { ...farm([coop(1, 2, hens(6))], { wood: 10, stone: 5 }, 0), stored_animals: { coop: [hens(8)] } } as ParcelFarmState,
-    commands: [{ type: 'place_building', building: 'coop', x: 12, y: 4, rotation: 0 }], now: T0 },
+  { name: 'SEN-C-816: from 14 hens in the bag a new Lv1 coop takes 6, the other 8 wait there',
+    farm: inBag(farm([coop(1, 2, [])], {}, 0), { coop: hens(14) }), commands: [1, 2, 3, 4, 5, 6].map(() => place(1)), now: T0 },
 ];
 
 const out = cases.map(c => {
   const r = applyFarmCommands(rules, structuredClone(c.farm), c.commands, c.now);
   const expect = r.ok ? { ok: true, buildings: r.state.buildings, drops: r.state.drops, coins: r.state.coins, bag: r.state.bag,
-    ...(r.state.stored_animals ? { stored_animals: r.state.stored_animals } : {}) }
+    ...(r.state.bag_animals ? { bag_animals: r.state.bag_animals } : {}) }
     : { ok: false, index: r.index, code: r.code, detail: r.detail ?? {} };
   return { ...c, expect };
 });

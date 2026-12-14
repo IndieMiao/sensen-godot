@@ -5,7 +5,7 @@ extends SceneTree
 ## (fixtures/arrange_cases.json, also run by server/test/parcels/farm.test.ts) and the draft's reads. Then the real scene
 ## on the local save: the book's Arrange key (only while a building stands) starts the mode — the farming UI away (key,
 ## quick bar, phone), one marker per building, one `Done`; one finger pans, two pinch. A coop with hens: `Coop · Lv 1`,
-## `3 Hens`, Demolish greyed `Has animals` (until SEN-C-784); the cottage: Move only. The empty coop with an egg laid and
+## `3 Hens`, Demolish asks with `3 Hens` coming into the bag (SEN-C-816); the cottage: Move only. The empty coop with an egg laid and
 ## one on its way: Demolish asks (`Demolish Coop?`, a fifth of building it again and the laid egg back, `1 Egg on its way
 ## will be lost`); demolished it shrinks away in the draft only, its place dashed with a restore marker that brings it back.
 ## The well moved (its own preview; a finger off it pans; Cancel leaves it) into the demolished coop's place: the amber dot,
@@ -17,7 +17,8 @@ extends SceneTree
 ## (`Changes not saved` once back). C-247 (V-779): an egg laid with the card up shows on it at once; the Energy countdown
 ## goes on under the Move preview. C-254 (V-798): a building panned up to the top bar keeps its marker just under the bar
 ## (LOCK-06 as it was), still tappable, and loses it once up behind the bar.
-## The farm is Lv2 (its coops have hens: R25) with Timber and Stone for two coops and the well.
+## The farm is Lv2 (hens open: R25; a coop goes down empty, SEN-C-816, its hens set in the save) with Timber and Stone for two
+## coops and the well.
 ## Run in the private preview project (README), optionally with `-- <farm.json>`.
 const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
@@ -73,8 +74,13 @@ func _cases() -> void:
 	var home := {"id": 1, "type": "cottage", "model": "cottage", "x": 40, "y": 40, "width": 3, "depth": 3, "rotation": 0, "built_at": 0}
 	var state := {"buildings": [coop, home], "drops": [{"id": 1, "item": "egg", "amount": 1, "building": 2, "animal": 0, "spot": 1, "ready_at": 1000},
 		{"id": 2, "item": "egg", "amount": 1, "building": 2, "animal": 1, "spot": 2, "ready_at": 5000}]}
-	_check(ParcelFarm.demolish_refusal(rules, coop) == {"code": "HAS_ANIMALS", "detail": {"building": 2, "animals": 3}},
-		"SEN-C-800: a coop with hens is not demolished yet (SEN-C-784)")
+	_check(ParcelFarm.demolish_refusal(rules, coop).code == "", "SEN-C-816: a coop with hens can be demolished (C-800's HAS_ANIMALS gone)")
+	var standing := ParcelFarm.empty_state()
+	standing.buildings = [coop.duplicate(true), home.duplicate(true)]
+	standing.house = ParcelFarm.home_of(standing.buildings)
+	var with_hens := ParcelFarm.apply(rules, standing, [{"type": "save_layout", "moves": [], "demolish": [2]}], 2000)
+	_check(with_hens.ok and with_hens.state.get("bag_animals", {}) == {"coop": ["hen_white", "hen_brown", "hen_white"]},
+		"demolished, its three hens go into the bag (%s)" % [with_hens.get("state", {}).get("bag_animals", with_hens.get("code"))])
 	_check(ParcelFarm.demolish_refusal(rules, coop.merged({"animals": []}, true)).code == "", "an empty coop can be")
 	_check(ParcelFarm.demolish_refusal(rules, home).code == "CANNOT_DEMOLISH", "the cottage never")
 	_check(ParcelFarm.demolish_returns(rules, state, 2, 2000) == {"wood": 2, "stone": 1, "egg": 1},
@@ -140,7 +146,7 @@ func _close() -> void:
 func _seed(store: RefCounted, bag: Dictionary) -> Dictionary:
 	var now := int(Time.get_unix_time_from_system() * 1000.0)
 	var seeded := ParcelFarm.empty_state()
-	seeded.level = 2   # SEN-C-776 (R25): the coop gets its hen from Lv2
+	seeded.level = 2   # SEN-C-776 (R25): hens open at Lv2
 	seeded.welcomed_at = now - 86400000
 	seeded.grants = {"watering": now}
 	seeded.bag = bag
@@ -361,17 +367,20 @@ func _arrange() -> void:
 	scene._zoom = zoom_was
 	scene._place_camera()
 	await process_frame
-	# The coop with hens: its level, facts and a grey Demolish (SEN-C-784 not yet).
+	# The coop with hens: its level, facts and Demolish, whose question lists the hens coming into the bag (SEN-C-816).
 	arrange.select(hens_coop)
 	await process_frame
 	var title: Label = arrange.card.find_child("Name", true, false)
 	_check(title != null and title.text == "Coop · Lv 1" and arrange.facts == ["3 Hens"],
 		"the hens' coop: %s, %s" % [title.text if title != null else "?", arrange.facts])
 	_check(arrange.card.find_child("Store", true, false) == null and arrange.demolish_key != null and arrange.demolish_key.label == "Demolish"
-		and arrange.demolish_key.reason == "Has animals" and arrange.move_key != null, "no Store; Demolish greyed `Has animals`; Move")
+		and arrange.demolish_key.reason == "" and arrange.move_key != null, "no Store; Demolish (no `Has animals` any more); Move")
 	arrange.demolish_key.pressed.emit()
 	await process_frame
-	_check(arrange.asking == "" and not arrange.has_changes(), "the grey Demolish asks nothing")
+	var hens_row: Node = arrange.card.find_child("Animals", true, false) if arrange.card != null else null
+	_check(arrange.asking == "demolish" and arrange.returns.has("3 Hens") and hens_row != null,
+		"its question lists `3 Hens` coming into the bag (%s)" % [arrange.returns])
+	_check(arrange.back() and arrange.asking == "" and not arrange.has_changes(), "Back from the question: nothing demolished")
 	# The cottage: Move only.
 	var home := _id_of("cottage")
 	arrange.tap(arrange.markers[home].position + Vector2(22, 22))
