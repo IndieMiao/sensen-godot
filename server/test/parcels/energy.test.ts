@@ -88,10 +88,10 @@ describe('C-148 each action costs its Energy', () => {
     s = run(s, [{ type: 'water', cell: '3,3' }]);
     expect(energy(s)).toBe(188);
     // 60 s after watering the carrot is ripe; less than 4 min, so no point has come back yet.
-    // SEN-C-754: the coop's blueprint waits for farm Lv2 (Ranching, R6).
-    s = run({ ...s, level: 2 }, [{ type: 'harvest', cell: '3,3' }, { type: 'sell', item: 'crop_carrot', count: 1 }, { type: 'claim_blueprint', blueprint: 'coop' }], T0 + MIN);
+    // SEN-C-776: Scott's blueprints come free at their level (the barn's at Lv3) and cost no Energy either.
+    s = run({ ...s, level: 3 }, [{ type: 'harvest', cell: '3,3' }, { type: 'sell', item: 'crop_carrot', count: 1 }, { type: 'claim_blueprint', blueprint: 'barn' }], T0 + MIN);
     expect(energy(s)).toBe(188);
-    expect(s.bag).toMatchObject({ blueprint_coop: 1, wood: 2 });
+    expect(s.blueprints_claimed).toMatchObject({ barn: T0 + MIN });
   });
 
   it('a batch pays for every command in it', () => {

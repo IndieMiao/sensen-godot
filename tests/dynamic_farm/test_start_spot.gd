@@ -225,7 +225,11 @@ func _scene(raw: Dictionary) -> void:
 	seeded.welcomed_at = now - 86400000
 	seeded.grants = {"watering": now}
 	seeded.level = 3
-	seeded.bag = {"hoe_starter": 1, "pail": 1, "blueprint_coop": 1, "blueprint_sheep_pen": 1, "wood": 15, "stone": 15}
+	# SEN-C-776: the coop's blueprint from the start, the pen's claimed at Scott's (kept for good); the pen's first one also
+	# asks 1,200 coins.
+	seeded.blueprints_claimed = {"sheep_pen": now}
+	seeded.coins = 1200
+	seeded.bag = {"hoe_starter": 1, "pail": 1, "wood": 15, "stone": 15}
 	store._save(seeded, 2)
 	var farming := await _open(raw, store)
 	var first := {}

@@ -36,6 +36,7 @@ import { parseRegrowRules, type RegrowRules } from './regrow.js';
 import { parsePizzaRules, type PizzaRules } from './pizza.js';
 import { parseWardrobeRules, type WardrobeRules } from './wardrobe.js';
 import { parseSkillRules, SKILLS, type SkillId, type SkillRules } from './skills.js';
+import { parseLandRules, type LandRules } from './land.js';
 
 /**
  * energy：播一格这种作物花的体力（C-148，照 P0 作物表：胡萝卜 3）。
@@ -64,12 +65,17 @@ export interface GatherSource { item: string; amount: number; max_objects: numbe
  */
 export interface ClearDrop { item: string; amount: number; energy: number; max_objects: number }
 /**
- * 一种可摆放的建筑（C-150）：模型名、放下要扣的蓝图、未转向时的占地（宽沿格 x、深沿格 y）和一块地上最多几栋。
+ * 一种可摆放的建筑（C-150）：模型名、蓝图编号、未转向时的占地（宽沿格 x、深沿格 y）和一块地上最多几栋。
  * 转 90°/270° 时宽深互换。客户端按同一个类型编号取模型和碰撞（modules/dynamic_farm/farm_building.gd）。
+ * SEN-C-776（R23、R24）：蓝图是“领过一直能建”的清单（economy.blueprints、存档 blueprints_claimed），不再是背包里放一次少一张的物品；
+ * blueprint 只是蓝图的名字和图（客户端），旧存档背包里剩的蓝图读档时记成领过（farm.ts bagBlueprintsToClaimed）。max 可选，不写不限（只受
+ * MAX_BUILDINGS 和地限制），小屋写 1。
  */
 export interface BuildingRule {
-  model: string; blueprint: string; width: number; depth: number; max: number;
-  /** 放下时除蓝图外还要扣的材料（C-154，可选，默认不扣）：物品编号 → 个数。 */
+  model: string; blueprint: string; width: number; depth: number; max?: number;
+  /** SEN-C-776（R27、建筑图谱）：盖第一座要的金币（可选，默认 0）；同一块地上再盖按 economy.repeat 涨（blueprints.ts buildingPrice）。 */
+  coins?: number;
+  /** 放下时要扣的材料（C-154，可选，默认不扣）：物品编号 → 个数；同一块地上再盖按 economy.repeat 涨。 */
   materials?: Record<string, number>;
   /** 养殖建筑（C-154 鸡场）：里面的动物、喂什么、产什么、多久产、地上最多留几个。没有就是普通建筑。 */
   livestock?: LivestockRule;
@@ -140,12 +146,21 @@ export interface FarmLevelRule {
 /** 农场升级要交的“任意一种鱼”（SEN-C-754，最终版第 4 节“要交的‘鱼’是任意鱼”）。 */
 export const FISH_ANY = '@fish';
 /**
- * 一次性领取的蓝图：卖成功过至少 min_sales 次后可领，只发一次。
- * coins（C-181，可选，默认 0）：领的时候要花的金币，即在 Scott 处花金币买（牛棚 600，SEN-Q-282；羊圈以后照用）；金币不够整批拒绝。
- * min_level（C-192，可选，默认 1）：农场到这一级才能买（牛棚 2 级，SEN-Q-282）；不到整批拒绝。
- * min_requests（C-182，可选，默认 0）：累计交过这么多张委托单（存档 requests_done）才能买（羊圈 15 单，SEN-Q-282）；不到整批拒绝。
+ * 一种建筑的蓝图（SEN-C-776，R23–R26，最终版第 9 节）：键是建筑类型。start 为 true 的开局就有（小屋、井、鸡舍，R23、R25），
+ * 不用领、不记存档；其余农场到 min_level 级（可选，默认 1）在 Scott 处免费领一次（claim_blueprint），记进存档 blueprints_claimed，
+ * 领过一直能建。不再卖钱、不看卖过几次和交过几单（C-58、C-181、C-182 的 min_sales、coins、min_requests 去掉；售价并进第一座的价钱）。
  */
-export interface BlueprintRule { item: string; amount: number; min_sales: number; min_level?: number; min_requests?: number; coins?: number }
+export interface BlueprintRule { min_level?: number; start?: boolean }
+/**
+ * SEN-C-776（R28，所有者 SEN-Q-1201、SEN-Q-1231“1.5x 改为1.25x”）：同一块地上同一种建筑每多一座，金币和材料都 × mult（四舍五入，
+ * .5 进一）；exempt 里的类型（井、小屋）不涨。没有这一项等于不涨。
+ */
+export interface RepeatRule { mult: number; exempt: string[] }
+/**
+ * SEN-C-776（所有者 SEN-Q-1245 细则 8“拆掉退1/5 原价和材料 进背包”）：拆掉一座退“把它盖回来要的金币和材料”的 refund（四舍五入）。
+ * “原价”按哪个价在 SEN-Q-1254 待批，这里按推荐 A（再盖回来的价）。没有这一项等于不退。
+ */
+export interface DemolishRule { refund: number }
 export interface EconomyRules {
   /** 能卖的物品与单价（金币）；不在表里的不能卖。 */
   sell_prices: Record<string, number>;
@@ -167,6 +182,10 @@ export interface EconomyRules {
     require_position?: boolean;
   };
   blueprints: Record<string, BlueprintRule>;
+  /** SEN-C-776：同一块地上同种建筑再盖的倍率（R28）。 */
+  repeat?: RepeatRule;
+  /** SEN-C-776：拆掉退多少（SEN-Q-1245 细则 8）。 */
+  demolish?: DemolishRule;
   /** C-290：清理院子杂物的掉落，键是核心区障碍物的 role；没有这一项（或没有这一类）等于清了不给东西、按 energy.costs.clear_obstacle 收体力。 */
   clear_drops?: Record<string, ClearDrop>;
 }
@@ -217,6 +236,8 @@ export interface ParcelRules {
   wardrobe?: WardrobeRules;
   /** SEN-C-754 9 个技能、经验和衰减、开放顺序（见 skills.ts）；没有这一项等于没有技能。 */
   skills?: SkillRules;
+  /** SEN-C-776 开垦区和扩地（R29–R31，见 land.ts）；没有这一项等于不限能用的地。 */
+  land?: LandRules;
 }
 
 export const RULES_FILE = 'dynamic_farm.json';
@@ -224,6 +245,8 @@ export const RULES_FILE = 'dynamic_farm.json';
 export const HOME_BUILDING = 'cottage';
 /** 一块地上所有建筑合计最多几栋；单类的 max 也不超过它。 */
 export const MAX_BUILDINGS = 64;
+/** SEN-C-776：一座建筑第一座最多要多少金币。 */
+export const MAX_BUILDING_COINS = 1_000_000;
 /** 农场最高能配到几级（C-152 先做到 5 级）。 */
 export const MAX_FARM_LEVEL = 99;
 /** 建筑一边最多几格。 */
@@ -255,7 +278,8 @@ export function parseParcelRules(raw: unknown): ParcelRules {
   if (!r.buildings || typeof r.buildings !== 'object' || Array.isArray(r.buildings)) fail('buildings 缺失');
   for (const [id, b] of Object.entries(r.buildings)) {
     if (!isId(id) || !b || !isId(b.model) || !isId(b.blueprint) || !count(b.width, 1, MAX_BUILDING_SIDE) || !count(b.depth, 1, MAX_BUILDING_SIDE)
-      || !count(b.max, 1, MAX_BUILDINGS)) fail(`buildings.${id} 不对`);
+      || (b.max !== undefined && !count(b.max, 1, MAX_BUILDINGS)) || (b.coins !== undefined && !count(b.coins, 0, MAX_BUILDING_COINS)))
+      fail(`buildings.${id} 不对`);
     if (b.materials !== undefined) {
       if (!b.materials || typeof b.materials !== 'object' || Array.isArray(b.materials)) fail(`buildings.${id}.materials 不对`);
       for (const [item, n] of Object.entries(b.materials)) if (!isId(item) || !count(n, 1, 999)) fail(`buildings.${id}.materials.${item} 不对`);
@@ -280,7 +304,7 @@ export function parseParcelRules(raw: unknown): ParcelRules {
   }
   parseBuildingGrants(r, fail);
   parseFarmLevels(r, fail);
-  parseEconomy(r.economy, fail);
+  parseEconomy(r.economy, fail, r.buildings);
   parseRequestRules(r, fail);
   parseSeedAidRules(r, fail);
   parseCoffeeRules(r, fail);
@@ -291,6 +315,7 @@ export function parseParcelRules(raw: unknown): ParcelRules {
   parsePizzaRules(r, fail);
   parseWardrobeRules(r, fail);
   parseSkillRules(r, fail);
+  parseLandRules(r, fail);
   return r;
 }
 
@@ -369,7 +394,7 @@ function parseFarmLevels(r: ParcelRules, fail: (what: string) => never): void {
     if (!isMap(v)) fail(`${where} 不对`);
     for (const [id, n] of Object.entries(v as Record<string, unknown>)) if (!isId(id) || !count(n, 1, 999)) fail(`${where}.${id} 不对`);
   };
-  const most: Record<string, number> = Object.fromEntries(Object.entries(r.buildings).map(([id, b]) => [id, b.max]));
+  const most: Record<string, number> = Object.fromEntries(Object.entries(r.buildings).map(([id, b]) => [id, b.max ?? MAX_BUILDINGS]));
   for (const [i, l] of r.farm_levels.entries()) {
     const where = `farm_levels[${i}]`;
     if (!isMap(l) || l.level !== i + 2 || !count(l.coins, 0, 100_000)) fail(`${where} 不对`);
@@ -395,7 +420,7 @@ function parseFarmLevels(r: ParcelRules, fail: (what: string) => never): void {
 }
 
 /** 价格、采集、蓝图条件的边界：卖出和买入单价 1–100000，蓝图售价 0–100000（不写为 0），刷新 1 秒–30 天，每次 1–99 个，模型名不跨类重复；采一个物件 0–1000 体力、1–20 下（C-236）。 */
-function parseEconomy(e: EconomyRules | undefined, fail: (what: string) => never): void {
+function parseEconomy(e: EconomyRules | undefined, fail: (what: string) => never, buildings: Record<string, BuildingRule>): void {
   if (!e || typeof e !== 'object') fail('economy 缺失');
   const isMap = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
   if (!isMap(e!.sell_prices) || !Object.keys(e!.sell_prices).length) fail('economy.sell_prices 不能为空');
@@ -427,11 +452,16 @@ function parseEconomy(e: EconomyRules | undefined, fail: (what: string) => never
         fail(`economy.clear_drops.${role} 不对`);
   }
   if (!isMap(e!.blueprints)) fail('economy.blueprints 缺失');
+  // SEN-C-776：每种建筑一张，键是建筑类型；开局就有的不写等级。
   for (const [id, b] of Object.entries(e!.blueprints))
-    if (!isId(id) || !isMap(b) || !isId(b.item) || !count(b.amount, 1, 99) || !count(b.min_sales, 0, 1000)
-      || (b.coins !== undefined && !count(b.coins, 0, 100_000))
-      || (b.min_level !== undefined && !count(b.min_level, 1, MAX_FARM_LEVEL))
-      || (b.min_requests !== undefined && !count(b.min_requests, 0, 100_000))) fail(`economy.blueprints.${id} 不对`);
+    if (!Object.hasOwn(buildings, id) || !isMap(b) || (b.start !== undefined && typeof b.start !== 'boolean')
+      || (b.min_level !== undefined && (!count(b.min_level, 1, MAX_FARM_LEVEL) || b.start))) fail(`economy.blueprints.${id} 不对`);
+  const rep = e!.repeat;
+  if (rep !== undefined && (!isMap(rep) || typeof rep.mult !== 'number' || !Number.isFinite(rep.mult) || rep.mult < 1 || rep.mult > 4
+    || !Array.isArray(rep.exempt) || !rep.exempt.every(t => Object.hasOwn(buildings, t)))) fail('economy.repeat 不对');
+  const dem = e!.demolish;
+  if (dem !== undefined && (!isMap(dem) || typeof dem.refund !== 'number' || !Number.isFinite(dem.refund) || dem.refund < 0 || dem.refund > 1))
+    fail('economy.demolish 不对');
 }
 
 /**
@@ -449,9 +479,12 @@ export function nextFarmLevel(rules: ParcelRules, level: number): FarmLevelRule 
   return rules.farm_levels.find(l => l.level === level + 1) ?? null;
 }
 
-/** level 级时这类建筑最多几栋：buildings.<类>.max，到了某一级的 buildings 写了它就按那一级的（C-152：井 1 级 1 口、3 级 2 口、5 级 3 口）。 */
+/**
+ * level 级时这类建筑最多几栋：buildings.<类>.max（不写为 MAX_BUILDINGS），到了某一级的 buildings 写了它就按那一级的
+ * （C-152 的井 1/2/3 口，SEN-C-776 R23 起井不再随等级，规则里不写）。
+ */
 export function buildingMax(rules: ParcelRules, type: string, level: number): number {
-  let most = rules.buildings[type].max;
+  let most = rules.buildings[type].max ?? MAX_BUILDINGS;
   for (const l of rules.farm_levels) if (l.level <= level && l.buildings && Object.hasOwn(l.buildings, type)) most = l.buildings[type];
   return most;
 }

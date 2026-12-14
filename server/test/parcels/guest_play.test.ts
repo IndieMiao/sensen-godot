@@ -29,8 +29,8 @@ if (process.env.CI === '1' && !DSN) throw new Error('CI 下必须设置 TEST_DAT
 const content = loadContent(DEFAULT_CONTENT_DIR);
 const CV = contentVersion(DEFAULT_CONTENT_DIR);
 const ROOT = path.resolve(DEFAULT_CONTENT_DIR, '..', '..', '..');
-/** SEN-C-754（R6）：鸡舍蓝图要农场 2 级；这里走 1 级农场卖一次就领的老流程，规则里改回 1 级（开放等级在 skills.test.ts 里测）。 */
-const rules = (() => { const r = loadParcelRules(DEFAULT_CONTENT_DIR); r.economy.blueprints.coop.min_level = 1; return r; })();
+/** SEN-C-776：牛棚蓝图要农场 3 级；这里走 1 级农场在 Scott 那里领蓝图的老流程，规则里改回 1 级（蓝图等级在 farm.test.ts 里测）。 */
+const rules = (() => { const r = loadParcelRules(DEFAULT_CONTENT_DIR); r.economy.blueprints.barn = { min_level: 1 }; return r; })();
 const DATASET = 'sf-dynamic-farm-20261118-r4';
 const T0 = Date.UTC(2026, 10, 25, 4);
 const A = { parcel_id: 'p-3512001', center: [-122.4194, 37.7749] };
@@ -115,10 +115,11 @@ for (const [name, enabled, makeStores] of makers) {
       expect((await command(app, g.token, 2, [{ type: 'harvest', cell: '1,1' }, { type: 'harvest', cell: '2,1' }])).statusCode).toBe(200);
       // Market (sell) and carpenter (claim_blueprint) go through the same parcel save.
       expect((await command(app, g.token, 3, [{ type: 'sell', item: 'crop_carrot', count: 2 }])).statusCode).toBe(200);
-      expect((await command(app, g.token, 4, [{ type: 'claim_blueprint', blueprint: 'coop' }])).statusCode).toBe(200);
+      expect((await command(app, g.token, 4, [{ type: 'claim_blueprint', blueprint: 'barn' }])).statusCode).toBe(200);
+      // SEN-C-776: the claimed blueprint is noted, not an item; the gift's Timber and Stone less the well's.
       expect(await mine(app, g.token)).toMatchObject({ parcel_id: A.parcel_id, farm_version: 5, farm: {
-        house: { model: 'cottage' }, cleared: ['2,2'], tilled: ['1,1', '2,1'], coins: 24, sales: 1,
-        bag: { hoe_starter: 1, seed_carrot: 1, blueprint_coop: 1, pail: 1 } } });
+        house: { model: 'cottage' }, cleared: ['2,2'], tilled: ['1,1', '2,1'], coins: 24, sales: 1, blueprints_claimed: { barn: T0 + 60_000 },
+        bag: { hoe_starter: 1, seed_carrot: 1, pail: 1, wood: 8, stone: 4 } } });
       // The same installation signing in again is the same player with the same parcel.
       const again = await install(app, g.key);
       expect(again.player).toBe(g.player);

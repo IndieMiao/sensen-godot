@@ -23,7 +23,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "wood": 10,
+     "stone": 8
     },
     "welcomed_at": 1797192000000,
     "coins": 0,
@@ -84,7 +85,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
+     "wood": 10,
+     "stone": 8,
      "crop_carrot": 1
     }
    }
@@ -117,7 +119,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "wood": 10,
+     "stone": 8
     },
     "welcomed_at": 1797192000000,
     "coins": 0,
@@ -182,7 +185,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
+     "wood": 10,
+     "stone": 8,
      "crop_carrot": 2
     }
    }
@@ -215,7 +219,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "wood": 10,
+     "stone": 8
     },
     "welcomed_at": 1797192000000,
     "coins": 0,
@@ -280,7 +285,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
+     "wood": 10,
+     "stone": 8,
      "crop_wheat": 4
     }
    }
@@ -306,7 +312,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "wood": 10,
+     "stone": 8
     },
     "welcomed_at": 1797192000000,
     "coins": 0,
@@ -375,7 +382,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
+     "wood": 10,
+     "stone": 8,
      "crop_carrot": 1
     }
    }
@@ -408,7 +416,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "wood": 10,
+     "stone": 8
     },
     "welcomed_at": 1797192000000,
     "coins": 0,
@@ -483,7 +492,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
+     "wood": 10,
+     "stone": 8,
      "crop_carrot": 1,
      "crop_pineapple": 1
     }
@@ -510,7 +520,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "wood": 10,
+     "stone": 8
     },
     "welcomed_at": 1797192000000,
     "coins": 0,
@@ -579,7 +590,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
+     "wood": 10,
+     "stone": 8,
      "crop_pumpkin": 1
     }
    }
@@ -605,7 +617,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
+     "wood": 10,
+     "stone": 8,
      "seed_pineapple": 1
     },
     "welcomed_at": 1797192000000,
@@ -675,7 +688,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
+     "wood": 10,
+     "stone": 8,
      "seed_pineapple": 1,
      "crop_pumpkin": 1
     }
@@ -693,7 +707,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "wood": 10,
+     "stone": 8
     },
     "welcomed_at": 1797192000000,
     "coins": 0,
@@ -768,7 +783,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
+     "wood": 10,
+     "stone": 8,
      "milk": 1
     }
    }
@@ -794,7 +810,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "wood": 10,
+     "stone": 8
     },
     "welcomed_at": 1797192000000,
     "coins": 0,
@@ -861,7 +878,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
+     "wood": 10,
+     "stone": 8,
      "crop_melon": 1
     }
    }
@@ -878,7 +896,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "wood": 10,
+     "stone": 8
     },
     "welcomed_at": 1797192000000,
     "coins": 0,
@@ -946,10 +965,9 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
-     "wood": 2,
-     "wild_herb": 1,
-     "stone": 1
+     "wood": 12,
+     "stone": 9,
+     "wild_herb": 1
     }
    }
   },
@@ -965,7 +983,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "wood": 10,
+     "stone": 8
     },
     "welcomed_at": 1797192000000,
     "coins": 0,
@@ -1030,8 +1049,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
-     "wood": 2
+     "wood": 12,
+     "stone": 8
     }
    }
   },
@@ -1047,7 +1066,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "wood": 10,
+     "stone": 8
     },
     "welcomed_at": 1797192000000,
     "coins": 0,
@@ -1127,10 +1147,9 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
-     "wild_herb": 1,
-     "wood": 3,
-     "stone": 1
+     "wood": 13,
+     "stone": 9,
+     "wild_herb": 1
     }
    }
   },
@@ -1146,7 +1165,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "wood": 10,
+     "stone": 8
     },
     "welcomed_at": 1797192000000,
     "coins": 0,
@@ -1222,9 +1242,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
-     "wood": 2,
-     "stone": 1
+     "wood": 12,
+     "stone": 9
     }
    }
   },
@@ -1240,7 +1259,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "wood": 10,
+     "stone": 8
     },
     "welcomed_at": 1797192000000,
     "coins": 0,
@@ -1305,8 +1325,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
-     "stone": 1
+     "wood": 10,
+     "stone": 9
     }
    }
   },
@@ -1322,7 +1342,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "wood": 10,
+     "stone": 8
     },
     "welcomed_at": 1797192000000,
     "coins": 0,
@@ -1391,7 +1412,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
+     "wood": 10,
+     "stone": 8,
      "egg": 1
     }
    }
@@ -1408,7 +1430,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "wood": 10,
+     "stone": 8
     },
     "welcomed_at": 1797192000000,
     "coins": 0,
@@ -1477,7 +1500,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
+     "wood": 10,
+     "stone": 8,
      "milk": 1
     }
    }
@@ -1503,7 +1527,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
+     "wood": 10,
+     "stone": 8,
      "crop_carrot": 5,
      "crop_wheat": 5
     },
@@ -1569,7 +1594,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
+     "wood": 10,
+     "stone": 8,
      "crop_carrot": 1
     }
    }
@@ -1595,7 +1621,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
+     "wood": 10,
+     "stone": 8,
      "egg": 6,
      "fish_carp": 3
     },
@@ -1699,7 +1726,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
+     "wood": 10,
+     "stone": 8,
      "egg": 6,
      "fish_carp": 3
     },
@@ -1781,9 +1809,9 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
-     "crop_corn": 9,
-     "blueprint_well": 1
+     "wood": 10,
+     "stone": 8,
+     "crop_corn": 9
     }
    }
   },
@@ -1808,7 +1836,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "wood": 10,
+     "stone": 8
     },
     "welcomed_at": 1797192000000,
     "coins": 0,
@@ -1879,7 +1908,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
+     "wood": 10,
+     "stone": 8,
      "crop_carrot": 1
     }
    }
@@ -1896,7 +1926,8 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
+     "wood": 10,
+     "stone": 8,
      "rod_starter": 1
     },
     "welcomed_at": 1797192000000,

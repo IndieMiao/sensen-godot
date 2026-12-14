@@ -255,6 +255,8 @@ describe('farm commands with the server yard (C-354)', () => {
         { type: 'move_building', building: 1, x: 10, y: 10, rotation: 0 }, { type: 'till', cell: '10,10' },
         { type: 'gather', object: `${g.parcel_id}:${rules.economy.gather.recipe_version}:x:10,10:0`, at: [10, 10] },
         { type: 'clear_obstacle', cell: '10,10', role: 'weed' },
+        // SEN-C-776：扩地按这块地的核心格算，也要几何。
+        { type: 'expand_land' },
       ];
       expect(new Set(spatial.map(c => c.type))).toEqual(new Set(SPATIAL_COMMANDS));
       for (const c of spatial) expect(apply(farm(), [c], r4), c.type).toMatchObject({ ok: false, index: 0, code: 'DATASET_RETIRED' });

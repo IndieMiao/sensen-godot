@@ -1,5 +1,5 @@
 {
- "_note": "SEN-C-628: the same Coffee cases (claim at Jasmine, drink from the bag) for server/test/parcels/coffee.test.ts and tests/dynamic_farm/test_parcel_farming.gd; parcel p-3512001. Regenerate only from the server rules.",
+ "_note": "SEN-C-628: the same Coffee cases (claim at Jasmine, drink from the bag) for server/test/parcels/coffee.test.ts and tests/dynamic_farm/test_parcel_farming.gd; parcel p-3512001. Regenerate only from the server rules. SEN-C-776: the cottage blueprint is no bag item any more (inputs without it).",
  "parcel_id": "p-3512001",
  "cases": [
   {
@@ -22,8 +22,7 @@
     "crops": {},
     "bag": {
      "hoe_starter": 1,
-     "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "seed_carrot": 3
     },
     "welcomed_at": 1794772800000,
     "coins": 0,
@@ -47,7 +46,6 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
      "drink_coffee": 1
     },
     "energy": {
@@ -78,8 +76,7 @@
     "crops": {},
     "bag": {
      "hoe_starter": 1,
-     "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "seed_carrot": 3
     },
     "welcomed_at": 1794772800000,
     "coins": 0,
@@ -104,7 +101,6 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
      "drink_coffee": 1
     },
     "energy": {
@@ -135,8 +131,7 @@
     "crops": {},
     "bag": {
      "hoe_starter": 1,
-     "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "seed_carrot": 3
     },
     "welcomed_at": 1794772800000,
     "coins": 0,
@@ -189,7 +184,6 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
      "drink_coffee": 1
     },
     "welcomed_at": 1794772800000,
@@ -243,7 +237,6 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
      "drink_coffee": 1
     },
     "welcomed_at": 1794772800000,
@@ -297,7 +290,6 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
      "drink_coffee": 1
     },
     "welcomed_at": 1794772800000,
@@ -349,8 +341,7 @@
     "crops": {},
     "bag": {
      "hoe_starter": 1,
-     "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "seed_carrot": 3
     },
     "welcomed_at": 1794772800000,
     "coins": 0,
@@ -376,8 +367,7 @@
     "ok": true,
     "bag": {
      "hoe_starter": 1,
-     "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "seed_carrot": 3
     },
     "energy": {
      "value": 110,
@@ -407,8 +397,7 @@
     "crops": {},
     "bag": {
      "hoe_starter": 1,
-     "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "seed_carrot": 3
     },
     "welcomed_at": 1794772800000,
     "coins": 0,
@@ -465,8 +454,7 @@
     "crops": {},
     "bag": {
      "hoe_starter": 1,
-     "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "seed_carrot": 3
     },
     "welcomed_at": 1794772800000,
     "coins": 0,
@@ -490,7 +478,6 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
      "drink_coffee": 1
     },
     "energy": {
@@ -522,7 +509,6 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
      "drink_coffee": 1
     },
     "welcomed_at": 1794772800000,
@@ -547,8 +533,7 @@
     "ok": true,
     "bag": {
      "hoe_starter": 1,
-     "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "seed_carrot": 3
     },
     "energy": {
      "value": 160,
@@ -579,7 +564,6 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
      "drink_coffee": 1
     },
     "welcomed_at": 1794772800000,
@@ -630,8 +614,7 @@
     "crops": {},
     "bag": {
      "hoe_starter": 1,
-     "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "seed_carrot": 3
     },
     "welcomed_at": 1794772800000,
     "coins": 0,
@@ -679,8 +662,7 @@
     "crops": {},
     "bag": {
      "hoe_starter": 1,
-     "seed_carrot": 3,
-     "blueprint_cottage": 1
+     "seed_carrot": 3
     },
     "welcomed_at": 1794772800000,
     "coins": 0,
@@ -705,7 +687,6 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "blueprint_cottage": 1,
      "drink_coffee": 1
     },
     "energy": {

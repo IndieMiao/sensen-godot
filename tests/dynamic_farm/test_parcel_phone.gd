@@ -65,37 +65,39 @@ const COOP := {"model": "chicken_yard", "x": 20, "y": 20, "width": 7, "depth": 5
 const EGG := {"id": 1, "item": "egg", "amount": 1, "building": 2, "animal": 0, "spot": 0, "ready_at": 0}
 const BARN := {"model": "cow_barn", "x": 30, "y": 20, "width": 11, "depth": 6, "rotation": 0, "built_at": 0, "id": 3, "type": "barn"}
 const PEN := {"model": "sheep_pen", "x": 30, "y": 30, "width": 6, "depth": 6, "rotation": 0, "built_at": 0, "id": 4, "type": "sheep_pen"}
+const WELL := {"model": "well", "x": 40, "y": 40, "width": 1, "depth": 1, "rotation": 0, "built_at": 0, "id": 5, "type": "well"}
 const WOOL := {"id": 2, "item": "wool", "amount": 1, "building": 4, "animal": 0, "spot": 0, "ready_at": 0}
 
 func _task_progress() -> void:
-	_check(Tasks.TASKS.size() == 14 and Tasks.keys() == ["build", "till", "sow", "harvest", "sell", "blueprint", "coop", "feed",
-		"sell_egg", "upgrade", "request", "barn", "sheep_pen", "feed_sheep"], "fourteen tasks in the guide's order (C-175, C-190)")
+	# SEN-C-776 (final plan §9 R23–R26): no Scott's-blueprint row; the well after the cottage; the upgrade before the hens.
+	_check(Tasks.TASKS.size() == 14 and Tasks.keys() == ["build", "well", "till", "sow", "harvest", "sell", "coop", "upgrade", "feed",
+		"sell_egg", "request", "barn", "sheep_pen", "feed_sheep"], "fourteen tasks in the guide's order (C-175, C-190, SEN-C-776)")
 	_check(Tasks.done_count({}, NOW) == 0 and Tasks.current({}, NOW) == "", "no save: nothing done, no current task")
-	var claimed := {"buildings": [HOUSE], "sales": 1, "blueprints_claimed": {"coop": NOW}}
-	var with_coop: Dictionary = claimed.merged({"buildings": [HOUSE, COOP]}, true)
+	var sold := {"buildings": [HOUSE, WELL], "sales": 1}
+	var with_coop: Dictionary = sold.merged({"buildings": [HOUSE, WELL, COOP]}, true)
+	var lv2: Dictionary = with_coop.merged({"level": 2}, true)
 	var cases := [
-		["a blueprint, no house: Build", {"bag": {"blueprint_cottage": 1, "seed_carrot": 3, "hoe_starter": 1}}, 0],
-		["a house and seeds: Till", {"buildings": [HOUSE], "bag": {"seed_carrot": 3, "hoe_starter": 1}}, 1],
-		["tilled soil: Sow", {"buildings": [HOUSE], "tilled": ["7,7"], "bag": {"seed_carrot": 3}}, 2],
-		["a carrot growing: Harvest waits", {"buildings": [HOUSE], "tilled": ["7,7"], "crops": {"7,7": {"crop": "crop_carrot", "planted_at": NOW, "ripe_at": NOW + 60000}}}, 3],
-		["a ripe carrot: Harvest", {"buildings": [HOUSE], "tilled": ["7,7"], "crops": {"7,7": {"crop": "crop_carrot", "planted_at": NOW - 90000, "ripe_at": NOW - 30000}}}, 3],
-		["a carrot in the bag: Sell", {"buildings": [HOUSE], "bag": {"crop_carrot": 1}}, 4],
-		["sold: Scott's blueprint", {"buildings": [HOUSE], "sales": 1, "coins": 12}, 5],
-		["the blueprint taken: the coop", claimed.merged({"bag": {"blueprint_coop": 1}}, true), 6],
-		["a coop: feed a hen", with_coop.merged({"bag": {"seed_carrot": 1}}, true), 7],
-		["a hen fed: sell an egg", with_coop.merged({"drop_seq": 1, "drops": [EGG]}, true), 8],
-		["an egg in the bag: sell it", with_coop.merged({"drop_seq": 1, "bag": {"egg": 1}}, true), 8],
-		["the egg sold: upgrade", with_coop.merged({"drop_seq": 1}, true), 9],
-		["upgraded: deliver a request", with_coop.merged({"drop_seq": 1, "level": 2}, true), 10],
-		["a request delivered: the barn", with_coop.merged({"drop_seq": 1, "level": 2, "requests_done": 1}, true), 11],
-		["the barn's blueprint bought: still the barn", with_coop.merged({"drop_seq": 1, "level": 2, "requests_done": 1,
-			"blueprints_claimed": {"coop": NOW, "barn": NOW}, "bag": {"blueprint_barn": 1}}, true), 11],
-		["a barn: the sheep pen", with_coop.merged({"drop_seq": 1, "level": 2, "requests_done": 1,
-			"buildings": [HOUSE, COOP, BARN]}, true), 12],
-		["a sheep pen: feed the sheep", with_coop.merged({"drop_seq": 1, "level": 3, "requests_done": 15,
-			"buildings": [HOUSE, COOP, BARN, PEN]}, true), 13],
-		["the sheep fed: all done", with_coop.merged({"drop_seq": 2, "level": 3, "requests_done": 15,
-			"buildings": [HOUSE, COOP, BARN, PEN], "drops": [WOOL]}, true), 14],
+		["no house: Build", {"bag": {"seed_carrot": 3, "hoe_starter": 1, "wood": 10, "stone": 8}}, 0],
+		["a house, no well: the well", {"buildings": [HOUSE], "bag": {"seed_carrot": 3, "hoe_starter": 1}}, 1],
+		["a house and a well: Till", {"buildings": [HOUSE, WELL], "bag": {"seed_carrot": 3, "hoe_starter": 1}}, 2],
+		["tilled soil: Sow", {"buildings": [HOUSE, WELL], "tilled": ["7,7"], "bag": {"seed_carrot": 3}}, 3],
+		["a carrot growing: Harvest waits", {"buildings": [HOUSE, WELL], "tilled": ["7,7"], "crops": {"7,7": {"crop": "crop_carrot", "planted_at": NOW, "ripe_at": NOW + 60000}}}, 4],
+		["a ripe carrot: Harvest", {"buildings": [HOUSE, WELL], "tilled": ["7,7"], "crops": {"7,7": {"crop": "crop_carrot", "planted_at": NOW - 90000, "ripe_at": NOW - 30000}}}, 4],
+		["a carrot in the bag: Sell", {"buildings": [HOUSE, WELL], "bag": {"crop_carrot": 1}}, 5],
+		["sold: the coop", sold.merged({"coins": 12}, true), 6],
+		["a coop at Lv1: upgrade", with_coop, 7],
+		["upgraded: feed a hen", lv2.merged({"bag": {"seed_carrot": 1}}, true), 8],
+		["a hen fed: sell an egg", lv2.merged({"drop_seq": 1, "drops": [EGG]}, true), 9],
+		["an egg in the bag: sell it", lv2.merged({"drop_seq": 1, "bag": {"egg": 1}}, true), 9],
+		["the egg sold: deliver a request", lv2.merged({"drop_seq": 1}, true), 10],
+		["a request delivered: the barn", lv2.merged({"drop_seq": 1, "requests_done": 1}, true), 11],
+		["the barn's blueprint taken: still the barn", lv2.merged({"drop_seq": 1, "level": 3, "requests_done": 1,
+			"blueprints_claimed": {"barn": NOW}}, true), 11],
+		["a barn: the sheep pen", lv2.merged({"drop_seq": 1, "requests_done": 1, "buildings": [HOUSE, WELL, COOP, BARN]}, true), 12],
+		["a sheep pen: feed the sheep", lv2.merged({"drop_seq": 1, "level": 5, "requests_done": 15,
+			"buildings": [HOUSE, WELL, COOP, BARN, PEN]}, true), 13],
+		["the sheep fed: all done", lv2.merged({"drop_seq": 2, "level": 5, "requests_done": 15,
+			"buildings": [HOUSE, WELL, COOP, BARN, PEN], "drops": [WOOL]}, true), 14],
 	]
 	for c: Array in cases:
 		var f := _farm(c[1])
@@ -107,38 +109,38 @@ func _task_progress() -> void:
 		_check(states == want, c[0] + ": row states follow the count")
 	_check(Tasks.current(_farm(cases[17][1]), NOW) == "", "all done: no current task")
 	# Wool sold leaves nothing in the save: the device that saw every row done keeps them done.
-	var sold := _farm(cases[16][1])
-	_check(Tasks.done_count(sold, NOW, 14) == 14 and Tasks.current(sold, NOW, 14) == "", "the wool sold after all rows: still all done")
-	_check(Tasks.done_count(sold, NOW, 13) == 13, "the sheep not yet fed on this device: Feed the sheep")
+	var wool_sold := _farm(cases[16][1])
+	_check(Tasks.done_count(wool_sold, NOW, 14) == 14 and Tasks.current(wool_sold, NOW, 14) == "", "the wool sold after all rows: still all done")
+	_check(Tasks.done_count(wool_sold, NOW, 13) == 13, "the sheep not yet fed on this device: Feed the sheep")
 	# Feeding again after selling the first egg: the guide asks about the new egg, the rows do not go back.
-	var again := _farm(with_coop.merged({"drop_seq": 2, "drops": [EGG]}, true))
-	_check(Tasks.done_count(again, NOW) == 8, "fed again, nothing seen further on this device: Sell an egg")
-	_check(Tasks.done_count(again, NOW, 9) == 9 and Tasks.current(again, NOW, 9) == "upgrade"
-		and Tasks.rows(again, NOW, 9)[8].state == "done", "fed again after the upgrade row: still the upgrade")
-	_check(Tasks.done_count(again, NOW, 8) == 8, "the first egg is still to sell")
-	_check(Tasks.done_count(_farm(cases[8][1]), NOW, 9) == 7, "only Sell an egg keeps what the device saw")
-	# Upgraded before feeding the hens: the coop rows still wait; an upgraded farm with eggs stays done.
-	_check(Tasks.done_count(_farm(with_coop.merged({"level": 2}, true)), NOW) == 7, "upgraded, coop never fed: Feed a hen")
-	_check(Tasks.done_count(_farm(with_coop.merged({"level": 2, "drop_seq": 3, "drops": [EGG]}, true)), NOW) == 10,
-		"upgraded with an egg on the ground: on to the request")
-	_check(Tasks.rows({}, NOW)[0].state == "current" and Tasks.rows({}, NOW)[0].group == "GET STARTED"
-		and Tasks.rows({}, NOW)[4].group == "TOWN" and Tasks.rows({}, NOW)[6].group == "YOUR FARM"
+	var again := _farm(lv2.merged({"drop_seq": 2, "drops": [EGG]}, true))
+	_check(Tasks.done_count(again, NOW) == 9, "fed again, nothing seen further on this device: Sell an egg")
+	_check(Tasks.done_count(again, NOW, 10) == 10 and Tasks.current(again, NOW, 10) == "request"
+		and Tasks.rows(again, NOW, 10)[9].state == "done", "fed again after the egg row: still the request")
+	_check(Tasks.done_count(again, NOW, 9) == 9, "the first egg is still to sell")
+	_check(Tasks.done_count(_farm(cases[9][1]), NOW, 10) == 8, "only Sell an egg keeps what the device saw")
+	# Past Lv2 an egg on the ground is no longer the first egg's row.
+	_check(Tasks.done_count(_farm(lv2.merged({"level": 3, "drop_seq": 3, "drops": [EGG]}, true)), NOW) == 10,
+		"Lv3 with an egg on the ground: on to the request")
+	_check(Tasks.rows({}, NOW)[0].state == "current" and Tasks.rows({}, NOW)[0].group == "GET STARTED" and Tasks.rows({}, NOW)[1].group == "GET STARTED"
+		and Tasks.rows({}, NOW)[5].group == "TOWN" and Tasks.rows({}, NOW)[6].group == "YOUR FARM"
 		and Tasks.rows({}, NOW)[10].group == "REQUESTS & ANIMALS" and Tasks.rows({}, NOW)[13].group == "REQUESTS & ANIMALS",
 		"groups: GET STARTED, TOWN, YOUR FARM, then REQUESTS & ANIMALS")
-	_check(Tasks.title("sell") == "Sell to Jasmine" and Tasks.title("blueprint") == "Take Scott's blueprint", "design copy")
+	_check(Tasks.title("sell") == "Sell to Jasmine" and Tasks.title("well") == "Build the Well" and Tasks.title("blueprint") == "", "design copy")
 	_check(Tasks.title("coop") == "Build the Coop" and Tasks.title("upgrade") == "Upgrade your farm", "C-175 rows")
 	_check(Tasks.title("request") == "Deliver a request" and Tasks.title("barn") == "Build the Barn"
 		and Tasks.title("sheep_pen") == "Build the Sheep Pen" and Tasks.title("feed_sheep") == "Feed the sheep", "C-190 rows")
-	# C-151's well and water asks have no row: the carrot sown dry waits on Harvest, as one growing does.
+	# SEN-C-776 (R25): the well right after the cottage, from the welcome gift's Timber and Stone; a carrot sown dry waits on
+	# Harvest, as one growing does.
 	var rules := ParcelFarm.rules()
 	var state: Dictionary = ParcelFarm.grant(rules, ParcelFarm.welcome(rules, ParcelFarm.empty_state(), NOW), NOW).state
 	var steps := [[{"type": "place_house", "x": 4, "y": 4, "rotation": 0}, 1],
-		[{"type": "clear_obstacle", "cell": "9,10"}, 1],
-		[{"type": "till", "cell": "10,10"}, 2],
-		[{"type": "sow", "cell": "10,10", "crop": "crop_carrot"}, 3],
-		[{"type": "place_building", "building": "well", "x": 30, "y": 30, "rotation": 0}, 3],
-		[{"type": "draw_water", "building": 2}, 3],
-		[{"type": "water", "cell": "10,10"}, 3]]
+		[{"type": "place_building", "building": "well", "x": 30, "y": 30, "rotation": 0}, 2],
+		[{"type": "clear_obstacle", "cell": "9,10"}, 2],
+		[{"type": "till", "cell": "10,10"}, 3],
+		[{"type": "sow", "cell": "10,10", "crop": "crop_carrot"}, 4],
+		[{"type": "draw_water", "building": 2}, 4],
+		[{"type": "water", "cell": "10,10"}, 4]]
 	for pair: Array in steps:
 		var result := ParcelFarm.apply(rules, state, [pair[0]], NOW)
 		_check(result.ok, "watering walk: %s applies" % pair[0].type)
@@ -147,7 +149,7 @@ func _task_progress() -> void:
 		_check(Tasks.done_count(state, NOW) == pair[1] and Tasks.current(state, NOW) == Tasks.TASKS[pair[1]].key,
 			"watering walk: after %s, %d done (got %d)" % [pair[0].type, pair[1], Tasks.done_count(state, NOW)])
 	# A farm past the first carrot with a dry one: the rows stay where the save says, the device's count kept.
-	var veteran := _farm(with_coop.merged({"sales": 2, "bag": {"wood": 1, "blueprint_well": 1}, "gathered": {"x": NOW, "y": NOW},
+	var veteran := _farm(with_coop.merged({"buildings": [HOUSE, COOP], "sales": 2, "bag": {"wood": 1}, "gathered": {"x": NOW, "y": NOW},
 		"tilled": ["7,7"], "crops": {"7,7": {"crop": "crop_carrot", "planted_at": NOW, "ripe_at": ParcelFarm.NEVER, "watered_at": null}}}, true))
 	_check(preload("res://modules/dynamic_farm/parcel_guide.gd").step(veteran, NOW) == "well"
 		and Tasks.done_count(veteran, NOW, 9) == 7 and Tasks.done_count(veteran, NOW) == 7,
@@ -243,7 +245,7 @@ func _pages() -> void:
 	var phone = Phone.new()
 	var holder := _host(phone)
 	phone.place(Vector2(346, 700))
-	var bag := _farm({"buildings": [HOUSE], "tilled": ["7,7"], "bag": {"seed_carrot": 3}})
+	var bag := _farm({"buildings": [HOUSE, WELL], "tilled": ["7,7"], "bag": {"seed_carrot": 3}})
 	phone.refresh(Tasks.rows(bag, NOW))
 	phone.show_tab(Phone.TASKS_TAB)
 	await process_frame
@@ -386,8 +388,9 @@ func _scene() -> void:
 	saved = JSON.parse_string(FileAccess.get_file_as_string(farming.phone_seen_path))
 	_check(int(saved[raw.block_id].get("reached", 0)) == 1, "the rows counted done are kept on the device")
 	await create_timer(UiTaskDropDown.DONE_STAY_S + 0.6).timeout
-	_check(drop.showing and drop.rows[1].title == "Till your yard" and drop.rows[1].state == UiTaskRow.State.CURRENT,
-		"a second later the rows show Till as current")
+	# SEN-C-776 (R25): the well comes right after the cottage.
+	_check(drop.showing and drop.rows[1].title == "Build the Well" and drop.rows[1].state == UiTaskRow.State.CURRENT,
+		"a second later the rows show the Well as current")
 	# More… opens the phone on Tasks.
 	drop.more.pressed.emit()
 	await create_timer(0.4).timeout
@@ -399,8 +402,8 @@ func _scene() -> void:
 	_check(absf(frame.end.x - (farming._ui.size.x - farming.PHONE_RIGHT)) < 1.0, "the phone sits 14 in from the right")
 	_check(frame.position.y >= UiTokens.SIZE_SCREEN_SAFE_INSET - 0.5, "the phone stays on screen")
 	_check(phone.tab_count() == 3 and phone.tab(1).get("count") == 0, "three tabs; no inbox count in the dynamic farm")
-	var till: UiTaskRow = phone.page.find_child("Task_till", true, false)
-	_check(till != null and till.state == UiTaskRow.State.CURRENT and till.tappable, "the phone's current row is Till")
+	var well: UiTaskRow = phone.page.find_child("Task_well", true, false)
+	_check(well != null and well.state == UiTaskRow.State.CURRENT and well.tappable, "the phone's current row is the Well")
 	phone.tab_selected.emit(Phone.INBOX_TAB)
 	await create_timer(0.3).timeout
 	_check("No parcels" in _texts(phone.page), "Inbox: No parcels")
@@ -417,9 +420,9 @@ func _scene() -> void:
 	_check(not farming._tip.visible, "the tip was closed by a tap")
 	farming.open_phone()
 	await create_timer(0.4).timeout
-	(farming.phone.page.find_child("Task_till", true, false) as UiTaskRow).pressed.emit()
+	(farming.phone.page.find_child("Task_well", true, false) as UiTaskRow).pressed.emit()
 	await process_frame
-	_check(farming.phone == null and farming._tip.visible and farming._tip.tip == preload("res://modules/dynamic_farm/parcel_guide.gd").text("till"),
+	_check(farming.phone == null and farming._tip.visible and farming._tip.tip == preload("res://modules/dynamic_farm/parcel_guide.gd").text("well"),
 		"tapping the current task closes the phone and shows its tip")
 	# The profile (C-108) over an open phone: the phone goes; Back closes the profile.
 	farming.open_phone()
@@ -433,14 +436,14 @@ func _scene() -> void:
 	_check(not button.visible and not farming.phone_button.visible and not drop.showing, "placement hides the task and phone buttons")
 	farming.held = false
 	await _close()
-	# Reopen on a save with the cottage built: Till was seen in the drop-down, so no dot.
+	# Reopen on a save with the cottage built: the Well was seen in the drop-down, so no dot.
 	var file := FileAccess.open(dir.path_join(raw.block_id.validate_filename() + ".json"), FileAccess.WRITE)
 	file.store_string(JSON.stringify({"block_id": raw.block_id, "farm_version": 1, "farm": next}))
 	file.close()
 	farming = await _open()
-	_check(farming._seen() == "till" and farming._reached() == 1, "reopening reads the seen task and the rows done")
-	_check(Tasks.current(farming.farm, farming.server_now()) == "till" and not farming.task_button.badge,
-		"the cottage stands, Till already seen: no dot")
+	_check(farming._seen() == "well" and farming._reached() == 1, "reopening reads the seen task and the rows done")
+	_check(Tasks.current(farming.farm, farming.server_now()) == "well" and not farming.task_button.badge,
+		"the cottage stands, the Well already seen: no dot")
 	# Rows kept from before the parcel was reset do not hold a later Sell an egg done.
 	farming.tasks_reached = 7
 	farming._refresh_tasks()
@@ -452,8 +455,8 @@ func _scene() -> void:
 	key.seen_path = farming.phone_seen_path
 	root.add_child(key)
 	key.show_save(raw.block_id, farming.farm, farming.server_now())
-	_check(key.button.visible and not key.button.badge and key.seen_task == "till" and key.tasks_reached == 1,
-		"a key elsewhere reads the farm's record: Till seen, no dot")
+	_check(key.button.visible and not key.button.badge and key.seen_task == "well" and key.tasks_reached == 1,
+		"a key elsewhere reads the farm's record: the Well seen, no dot")
 	PhoneSeen.write(farming.phone_seen_path, raw.block_id, "", 1)
 	farming.reload()
 	await _until(func() -> bool: return farming.task_button.badge, 5.0)
