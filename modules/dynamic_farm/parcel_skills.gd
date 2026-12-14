@@ -20,6 +20,9 @@ extends RefCounted
 ## SEN-C-797: the shipped gifts sit on the levels C-748 §5 opens nothing at (the list SEN-C-797#6, the owner's SEN-Q-1300);
 ## a level that opens something or gives a gift says so once (level_ups, level_up_line).
 
+## SEN-C-780 (R41): the hooks below are also the rare materials' tries (ParcelRare.roll, the decay's content level); `parcel`
+## names the parcel for the roll's hash, as the server without a random source.
+const Rare = preload("res://modules/dynamic_farm/parcel_rare.gd")
 const SKILLS := ["farming", "ranching", "foraging", "fishing", "cooking", "pizza", "crafting", "mining", "smelting"]
 ## Player-visible names (LOCK-23 English), as on SEN-C-754#22 until PM finalises them (SEN-C-45).
 const NAMES := {"farming": "Farming", "ranching": "Ranching", "foraging": "Foraging", "fishing": "Fishing", "cooking": "Cooking",
@@ -297,29 +300,38 @@ static func earn(rule_set: Dictionary, state: Dictionary, id: String, base: floa
 			amount += float(k.first_xp)
 	_add(rule_set, state, id, amount)
 
-static func on_harvest(rule_set: Dictionary, state: Dictionary, crop: String) -> void:
+static func on_harvest(rule_set: Dictionary, state: Dictionary, crop: String, parcel := "") -> void:
 	var k: Dictionary = rule_set.get("skills", {})
 	if k.is_empty() or not rule_set.crops.has(crop): return
 	earn(rule_set, state, "farming", float(rule_set.crops[crop].energy), int(k.farming.get(crop, 1)), crop)
+	Rare.roll(rule_set, state, "farming", int(k.farming.get(crop, 1)), 1, parcel)
 
 ## SEN-C-775: `fruits` picked off a tree of `type` (Farming, `fruit.xp` each); the first of its fruit 10 more.
-static func on_fruit(rule_set: Dictionary, state: Dictionary, type: String, fruits: int) -> void:
+## SEN-C-780: a try a fruit.
+static func on_fruit(rule_set: Dictionary, state: Dictionary, type: String, fruits: int, parcel := "") -> void:
 	var f = rule_set.get("buildings", {}).get(type, {}).get("fruit")
 	if not rule_set.get("skills", {}).is_empty() and f is Dictionary:
 		earn(rule_set, state, "farming", float(f.xp) * fruits, int(f.farming), str(f.item))
+		Rare.roll(rule_set, state, "farming", int(f.farming), fruits, parcel)
 
-static func on_pick_up(rule_set: Dictionary, state: Dictionary, item: String) -> void:
+static func on_pick_up(rule_set: Dictionary, state: Dictionary, item: String, parcel := "") -> void:
 	var p = rule_set.get("skills", {}).get("products", {}).get(item)
-	if p != null: earn(rule_set, state, "ranching", float(p[1]), int(p[0]))
+	if p == null: return
+	earn(rule_set, state, "ranching", float(p[1]), int(p[0]))
+	Rare.roll(rule_set, state, "ranching", int(p[0]), 1, parcel)
 
-static func on_gather(rule_set: Dictionary, state: Dictionary, kind: String, energy: int) -> void:
+static func on_gather(rule_set: Dictionary, state: Dictionary, kind: String, energy: int, parcel := "") -> void:
 	var g = rule_set.get("skills", {}).get("gather", {}).get(kind)
-	if g != null: earn(rule_set, state, g[0], float(energy), int(g[1]))
+	if g == null: return
+	earn(rule_set, state, g[0], float(energy), int(g[1]))
+	Rare.roll(rule_set, state, str(g[0]), int(g[1]), 1, parcel)
 
-static func on_clear(rule_set: Dictionary, state: Dictionary, role: Variant, energy: int) -> void:
+static func on_clear(rule_set: Dictionary, state: Dictionary, role: Variant, energy: int, parcel := "") -> void:
 	if not role is String: return
 	var c = rule_set.get("skills", {}).get("clear", {}).get(role)
-	if c != null: earn(rule_set, state, c[0], float(energy), int(c[1]))
+	if c == null: return
+	earn(rule_set, state, c[0], float(energy), int(c[1]))
+	Rare.roll(rule_set, state, str(c[0]), int(c[1]), 1, parcel)
 
 ## SEN-C-796: `spot` is the Fishing level of the spot it was caught at (its experience and content level); 0 for none, the fish's level.
 static func on_landed(rule_set: Dictionary, state: Dictionary, fish: String, spot := 0) -> void:

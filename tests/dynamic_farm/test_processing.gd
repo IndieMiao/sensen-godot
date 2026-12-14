@@ -171,8 +171,9 @@ func _bag_and_names() -> void:
 	_check(ParcelItems.name_of("pumpkin_pie") == "Pumpkin Pie" and KitchenCopy.dish_name("pumpkin_pie") == "Pumpkin Pie Slice"
 		and ParcelItems.name_of("blueprint_tea_house") == "Tea Stall Blueprint" and ProcessingCopy.FILL == "Fill Queue"
 		and ProcessingCopy.MADE % [1, "Copper Sickle"] == "+1 Copper Sickle", "copy: Pumpkin Pie / Pumpkin Pie Slice, Tea Stall, Fill Queue, +1")
-	_check((cats.Goods as Array).size() == 37 and (cats.Goods as Array).has("wheat_flour") and (cats.Goods as Array).has("alpaca_blanket"),
-		"bag: the Goods page holds the 37 goods")
+	# SEN-C-780: and the three the workbench makes from rare materials for selling (test_rare.gd).
+	_check((cats.Goods as Array).size() == 40 and (cats.Goods as Array).has("wheat_flour") and (cats.Goods as Array).has("alpaca_blanket"),
+		"bag: the Goods page holds the 37 goods and the 3 rare ones")
 	_check((cats.tools as Array).has("sickle") and (cats.tools as Array).has("fish_trap") and not (cats.tools as Array).has("bait_pea"),
 		"bag: tools and fish traps lead All, bait does not")
 	_check((cats.Materials as Array).has("copper_ingot") and (cats.Materials as Array).has("iron_ingot"), "bag: ingots are materials")
@@ -215,12 +216,20 @@ func _own_art() -> void:
 	for key: String in rules.processing.crafts:
 		var item := Processing.craft_item(key, rules.processing.crafts[key])
 		if not ids.has(item): ids.append(item)
-	_check(ids.size() == 50, "items: 37 goods and 13 makes (%d)" % ids.size())
+	# SEN-C-780's rare makes (amber lamp, bell chime, pearl hairpin) have no item art yet: they keep their ICONS stand-in.
+	var drawn := 0
 	for id: String in ids:
 		var t: Texture2D = ParcelItems.icon_of(id)
-		_check(t != null and t.resource_path == "res://assets/ui/v3/items/icon_item_%s.png" % id and t.get_size() == Vector2(128, 128),
-			"items: %s shows its own item art (%s)" % [id, t.resource_path if t != null else "none"])
+		var own := "res://assets/ui/v3/items/icon_item_%s.png" % id
+		if ResourceLoader.exists(own):
+			drawn += 1
+			_check(t != null and t.resource_path == own and t.get_size() == Vector2(128, 128),
+				"items: %s shows its own item art (%s)" % [id, t.resource_path if t != null else "none"])
+		else:
+			_check(t != null and ParcelItems.ICONS.has(id) and ParcelItems.own_art(id) == null and t.resource_path != own,
+				"items: %s without its own art keeps its stand-in (%s)" % [id, t.resource_path if t != null else "none"])
 		_check(KitchenCopy.item_icon(id) == t, "items: %s the same in the kitchen" % id)
+	_check(drawn == 50, "items: SEN-C-832's 37 goods and 13 makes show their own art (%d of %d)" % [drawn, ids.size()])
 	for recipe in ["lettuce_salad", "pea_soup", "beet_soup"]:
 		var t: Texture2D = KitchenCopy.dish_icon(recipe)
 		_check(t != null and t.resource_path == "res://assets/ui/v3/items/icon_item_dish_%s.png" % recipe and t.get_size() == Vector2(256, 256),

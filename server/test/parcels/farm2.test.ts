@@ -43,7 +43,8 @@ describe('dynamic_farm.json batch 2 (SEN-C-775)', () => {
       expect(rules.economy.buy_prices[id]).toBe(seed);
       expect(rules.economy.sell_prices[crop]).toBe(price);
     }
-    expect(Object.keys(rules.crops)).toHaveLength(22);
+    // SEN-C-780 (R41, C-748 §6 / §12): the golden pumpkin is the 23rd, sown with a gold seed (rare.test.ts).
+    expect(Object.keys(rules.crops)).toHaveLength(23);
     expect(rules.fertilizer).toEqual({ coins: 5, bonus_percent: 25, farming: 6 });
   });
 

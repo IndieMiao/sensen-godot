@@ -26,6 +26,7 @@
  */
 import type { BuildingState, ParcelFarmState } from './farm.js';
 import { earn, openRefusal, skillLevel, skillShort, skillsOf, SKILLS, type SkillId } from './skills.js';
+import { isRare } from './rare.js';
 import type { ParcelRules } from './rules.js';
 
 /** 加工记哪个技能（R1：食品加工归烹饪，织布、工作台归制造）。 */
@@ -248,7 +249,8 @@ export function makeableGoods(rules: ParcelRules, s: ParcelFarmState): string[] 
   const memo = new Map<string, boolean>();
   const sourced = (item: string, depth: number): boolean => {
     if (Object.hasOwn(p.recipes, item)) return depth < 8 && can(item, depth + 1);
-    if (Object.hasOwn(rules.crops, item)) return skillLevel(rules, s, 'farming') >= (rules.skills?.farming[item] ?? 1);
+    // SEN-C-780：拿稀有材料当种子的作物（金南瓜）不算有来源：金种子只靠低概率掉，委托不能指望它。
+    if (Object.hasOwn(rules.crops, item)) return !isRare(rules, rules.crops[item].seed) && skillLevel(rules, s, 'farming') >= (rules.skills?.farming[item] ?? 1);
     return Object.entries(rules.buildings).some(([type, b]) => (b.fruit?.item === item || b.livestock?.product === item) && builtAnywhere(s, type));
   };
   const can = (id: string, depth: number): boolean => {

@@ -801,6 +801,7 @@ func gather_stands(index: int) -> Dictionary:
 func refusal_line(action: Dictionary) -> String:
 	if action.refusal == REGROWING: return "%s · %s" % ["Regrowing", P0Logic.key_ready(float(action.ready_in_ms))]
 	if action.refusal == Space.NOT_RIPE: return "%s · %s" % ["Growing", P0Logic.key_ready(float(action.ripe_in_ms))]
+	if action.refusal == Space.FARMING_LOW: return ProcessingCopy.SKILL_NEEDED % [Skills.NAMES.farming, int(action.need)]
 	return str(action.get("refusal_text", REFUSALS.get(action.refusal, "That didn't work.")))
 
 ## The gatherable whose bounds the ray meets first, or -1.
@@ -950,7 +951,8 @@ func _refresh_key() -> void:
 		_key.cost = str(current.key_text) if refused else _price()
 	else:
 		_key.verb = verb_label(current)
-		_key.cost = REFUSALS.get(current.refusal, _price())
+		# SEN-C-780: a gold seed below the golden pumpkin's level says the level (`Farming Lv11 needed`).
+		_key.cost = ProcessingCopy.SKILL_NEEDED % [Skills.NAMES.farming, int(current.need)] if current.refusal == Space.FARMING_LOW else REFUSALS.get(current.refusal, _price())
 	var badge := _key_badge()
 	if _keys.tool_icon != badge: _keys.tool_icon = badge
 	_key.state = UiSceneAction.State.UNAVAILABLE if refused else UiSceneAction.State.INSUFFICIENT if key_short \

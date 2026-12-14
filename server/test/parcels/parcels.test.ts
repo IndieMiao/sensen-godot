@@ -757,6 +757,26 @@ for (const [name, enabled, makeStores] of makers) {
       expect((await command(app, ada, v + 2, [{ type: 'buy', item: 'wood', count: 1, shop: 'Home Stall' }])).json().code).toBe('SCHEMA');
     });
 
+    it('SEN-C-780 (V-2962) over HTTP: entering salts the rare rolls once, the salt stays in the save and never reaches the client', async () => {
+      const reg = await app.inject({ method: 'POST', url: '/v1/auth/email/register',
+        payload: { email: 'ada@example.com', password: 'correct horse', display_name: 'Ada' } });
+      const { token: ada, player_id } = reg.json();
+      await claim(app, ada, A);
+      const first = await enter(app, ada);
+      expect(first.json().parcel.farm.rare).toEqual({ since: {}, rolls: 0 });
+      const salt = withEconomy((await stores.parcels.mine(player_id))!.farm).rare!.salt;
+      expect(Number.isInteger(salt)).toBe(true);
+      // Entering again writes nothing (the salt is there) and keeps the same salt.
+      const version = (await mine(app, ada)).farm_version;
+      expect((await enter(app, ada)).json().parcel.farm_version).toBe(version);
+      expect(withEconomy((await stores.parcels.mine(player_id))!.farm).rare!.salt).toBe(salt);
+      // A command's answer hides it too.
+      const res = await command(app, ada, version, [{ type: 'till', cell: '1,1' }]);
+      expect(res.statusCode).toBe(200);
+      expect(res.json().parcel.farm.rare).toEqual({ since: {}, rolls: 0 });
+      expect(JSON.stringify(res.json())).not.toContain('salt');
+    });
+
     it('C-152 / SEN-C-754 upgrade_farm: short of the goods or coins is refused and the save stays; paid, the farm is Lv2 with 15 more max Energy', async () => {
       const reg = await app.inject({ method: 'POST', url: '/v1/auth/email/register',
         payload: { email: 'ada@example.com', password: 'correct horse', display_name: 'Ada' } });
@@ -1583,7 +1603,9 @@ describe.skipIf(!DSN)('PgStore: dynamic farm parcels across processes and restar
       expect((await enter(app, ada)).json()).toMatchObject({ granted: false, gift: WATERING, parcel: { farm_version: 5 } });
       const bag = { hoe_starter: 1, seed_carrot: 2, crop_carrot: 1, ...WATERING };
       const entered = { ...legacy, buildings, bag, coins: 0, sales: 0, gathered: {}, blueprints_claimed: {}, drops: [], drop_seq: 0, pail_water: 0,
-        grants: { watering: clock, barn_corn: clock }, level: 1, board: emptyBoard(), requests_done: 0, seed_aid_day: null, kitchen: emptyKitchen(), ...regrow };
+        grants: { watering: clock, barn_corn: clock }, level: 1, board: emptyBoard(), requests_done: 0, seed_aid_day: null, kitchen: emptyKitchen(), ...regrow,
+        // SEN-C-780 (V-2962): the entry also salts the rare rolls (kept in the save, never shown).
+        rare: { since: {}, rolls: 0, salt: expect.any(Number) } };
       // SEN-C-752: the first write stores the old save by parcel: everything on the ground goes to the first parcel, nothing is lost.
       const first = (await pool!.query('SELECT farm_state FROM parcel_claims WHERE parcel_id = $1', [A.parcel_id])).rows[0].farm_state as FarmSave;
       expect(farmFor(first, A.parcel_id)).toEqual(entered);
@@ -1609,7 +1631,9 @@ describe.skipIf(!DSN)('PgStore: dynamic farm parcels across processes and restar
       const results = await Promise.all(Array.from({ length: 10 }, (_, i) => enterAs(i % 2 ? two : one, ada, R6)));
       expect(results.map(r => r.statusCode)).toEqual(Array(10).fill(200));
       const row = await pool!.query('SELECT dataset_version, farm_version, farm_state FROM parcel_claims WHERE parcel_id = $1', [A.parcel_id]);
-      expect(row.rows[0]).toEqual({ dataset_version: R6, farm_version: 5, farm_state: saveFor(null, A.parcel_id, rebased(before) as unknown as ParcelFarmState) });
+      // SEN-C-780: the save keeps the rare rolls' salt from the first entry (the client's view never shows it).
+      const want = { ...saveFor(null, A.parcel_id, rebased(before) as unknown as ParcelFarmState), rare: { since: {}, rolls: 0, salt: expect.any(Number) } };
+      expect(row.rows[0]).toEqual({ dataset_version: R6, farm_version: 5, farm_state: want });
     } finally { await one.close(); await two.close(); await other.end(); }
   });
 

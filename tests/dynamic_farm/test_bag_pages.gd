@@ -91,13 +91,15 @@ func _sorting() -> void:
 		"sickle_2", "sprinkler", "copper_sickle", "water_pump", "gold_bell_collar", "rod_pearl", "gold_sickle"], "tools: hoe, pail, every rod (%s)" % [cats.tools])
 	var seeds: Array = cats.Seeds.duplicate()
 	seeds.sort()
-	# SEN-C-775 (R12, R13): 22 crops; a fruit tree's sapling is its blueprint (the Blueprints page).
-	_check(seeds.size() == 22 and seeds.has("seed_carrot") and seeds.has("seed_melon") and seeds.has("seed_artichoke")
-		and seeds.all(func(id): return id.begins_with("seed_")), "Seeds: every crop's seed (%s)" % [seeds])
+	# SEN-C-775 (R12, R13): 22 crops; a fruit tree's sapling is its blueprint (the Blueprints page). SEN-C-780: and the golden
+	# pumpkin's gold seed (a rare material, on Seeds as its crop's seed).
+	_check(seeds.size() == 23 and seeds.has("seed_carrot") and seeds.has("seed_melon") and seeds.has("seed_artichoke") and seeds.has("gold_seed")
+		and seeds.all(func(id): return id.begins_with("seed_") or id == "gold_seed"), "Seeds: every crop's seed (%s)" % [seeds])
 	var materials: Array = cats.Materials.duplicate()
 	materials.sort()
-	# SEN-C-777: the ingots the workbench takes, sold at Jasmine's.
-	_check(materials == ["copper_ingot", "iron_ingot", "stone", "wild_herb", "wood"], "Materials: Timber, Stone, Wild Herb, the ingots (%s)" % [materials])
+	# SEN-C-777: the ingots the workbench takes, sold at Jasmine's. SEN-C-780: the rare materials but the gold seed (on Seeds).
+	_check(materials == ["amber", "copper_ingot", "gem_rough", "iron_ingot", "lucky_bell", "pearl", "stone", "wild_herb", "wood"],
+		"Materials: Timber, Stone, Wild Herb, the ingots, the rare materials (%s)" % [materials])
 	_check(cats.Fish.size() == 14 and cats.Fish.has("fish_crucian") and cats.Fish.has("fish_salmon")
 		and cats.Fish.all(func(id): return id.begins_with("fish_")), "Fish: the pier's 14 fish (%s)" % [cats.Fish])
 	for id in ["bait_worm", "drink_coffee", "crop_carrot", "egg", "dish_carrot_cake"]:

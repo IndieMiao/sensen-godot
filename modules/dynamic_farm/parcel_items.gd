@@ -19,6 +19,7 @@ extends RefCounted
 ## SEN-Q-990): named `Starter Spade` here (PM, SEN-C-45), over P0's `Starter Hoe`, and drawn from C-635's Spade.glb.
 ## SEN-C-775 (batch 2): the twelve new crops and their seeds, the three fruits and their saplings, named plainly until PM
 ## finalises them (C-45); their icons are P0's nearest crop art (ICONS) until item art comes, the rest P0's sprout.
+## SEN-C-780 (batch 7): the five rare materials, the golden pumpkin and the amber lamp, bell chime and pearl hairpin likewise.
 ## SEN-C-852: the processed goods, the workbench's makes and the dishes show their own item art where it is in the build
 ## (own_art, SEN-C-832); ICONS' stand-ins only where it is not.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
@@ -45,7 +46,11 @@ const NAMES := {"hoe_starter": "Starter Spade", "blueprint_cottage": "Cottage Bl
 	"sickle": "Wide Sickle", "sickle_2": "Wide Sickle II", "copper_sickle": "Copper Sickle", "gold_sickle": "Gold Sickle", "seed_bag": "Seed Bag",
 	"big_can": "Big Watering Can", "feed_bucket": "Feed Bucket", "sprinkler": "Sprinkler", "water_pump": "Water Pump", "fish_trap": "Fish Trap",
 	"gold_bell_collar": "Gold Bell Collar", "rod_pearl": "Pearl Rod", "bait_pea": "Pea Bait", "copper_ingot": "Copper Ingot",
-	"iron_ingot": "Iron Ingot", "golden_pumpkin": "Golden Pumpkin", "lucky_bell": "Lucky Bell", "pearl": "Pearl", "gold_seed": "Gold Seed",
+	"iron_ingot": "Iron Ingot", "lucky_bell": "Lucky Bell", "pearl": "Pearl", "gold_seed": "Gold Seed",
+	# SEN-C-780 (batch 7, C-748 §12): the other rare materials, the golden pumpkin and what the workbench makes from them again and
+	# again; names until PM finalises them (C-45).
+	"amber": "Amber", "gem_rough": "Rough Gem", "crop_golden_pumpkin": "Golden Pumpkin", "amber_lamp": "Amber Lamp",
+	"bell_chime": "Bell Chime", "pearl_hairpin": "Pearl Hairpin",
 	"blueprint_mill": "Mill Blueprint", "blueprint_workbench": "Workbench Blueprint", "blueprint_oven": "Oven Blueprint",
 	"blueprint_jam_pot": "Jam Pot Blueprint", "blueprint_dairy": "Dairy Blueprint", "blueprint_loom": "Loom Blueprint",
 	"blueprint_tea_house": "Tea Stall Blueprint", "blueprint_press": "Press Blueprint",
@@ -76,13 +81,16 @@ const ICONS := {"blueprint_cottage": "recipe_card", "blueprint_coop": "recipe_ca
 	"copper_sickle": "hoe", "gold_sickle": "hoe", "seed_bag": "sow", "big_can": "water", "feed_bucket": "pot", "sprinkler": "facility_sprinkler",
 	"water_pump": "water", "fish_trap": "trap_fish", "gold_bell_collar": "bell", "rod_pearl": "rod", "bait_pea": "worm",
 	"copper_ingot": "copper_ore", "iron_ingot": "iron_ore", "dish_lettuce_salad": "dish_radish_salad",
+	# SEN-C-780: P0's nearest art until the rare materials' own item art (another card).
+	"gold_seed": "seed_pumpkin", "pearl": "quartz", "amber": "drop_t2_glow_spore", "lucky_bell": "bell", "gem_rough": "geode",
+	"amber_lamp": "deco_lantern", "bell_chime": "bell", "pearl_hairpin": "quartz",
 	"blueprint_mill": "recipe_card", "blueprint_workbench": "recipe_card", "blueprint_oven": "recipe_card", "blueprint_jam_pot": "recipe_card",
 	"blueprint_dairy": "recipe_card", "blueprint_loom": "recipe_card", "blueprint_tea_house": "recipe_card", "blueprint_press": "recipe_card"}
 ## Parcel item → UiArt item art. The till tool is the spade (C-649: icon_item_spade, rendered from Spade.glb by
 ## tools/ui/render_item_icon.gd); the wild herb (picked from the flowers) is the chamomile.
 const ART := {"crop_carrot": "carrot", "seed_carrot": "seed_carrot", "wood": "wood", "stone": "stone",
 	"wild_herb": "chamomile", "hoe_starter": "spade", "crop_wheat": "wheat", "crop_potato": "potato", "crop_cabbage": "cabbage",
-	"crop_corn": "corn", "crop_pumpkin": "pumpkin", "seed_wheat": "seed_wheat", "seed_potato": "seed_potato",
+	"crop_corn": "corn", "crop_pumpkin": "pumpkin", "crop_golden_pumpkin": "pumpkin", "seed_wheat": "seed_wheat", "seed_potato": "seed_potato",
 	"seed_cabbage": "seed_cabbage", "seed_corn": "seed_corn", "seed_pumpkin": "seed_pumpkin", "egg": "egg", "milk": "milk", "wool": "wool",
 	"crop_pineapple": "pineapple", "crop_sweet_potato": "sweet_potato", "crop_strawberry": "strawberry", "crop_melon": "melon",
 	"seed_pineapple": "seed_pineapple", "seed_sweet_potato": "seed_sweet_potato", "seed_strawberry": "seed_strawberry",
