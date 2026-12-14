@@ -10,7 +10,7 @@
  */
 import type pg from 'pg';
 import { emptyFarm, type FarmOutcome, type ParcelFarmState } from './farm.js';
-import { addPlot, dropPlot, farmFor, MAX_PLOTS, plotIds, PlotMissing, saveFor } from './plots.js';
+import { addPlot, dropPlot, farmFor, isPlotSave, MAX_PLOTS, plotIds, PlotMissing, saveFor } from './plots.js';
 import { plotStub, sameParcel, type AbandonPlotOutcome, type BuyPlotOutcome, type ClaimOutcome, type EnterChange, type EnterOutcome, type FarmUpdateOutcome,
   type OwnedParcel, type OwnerQuery, type ParcelClaim, type ParcelStore, type PlotBuy, type PlotSettle, type ReclaimedParcel } from './store.js';
 
@@ -35,7 +35,9 @@ function rowToParcel(r: Record<string, unknown>, home?: HomeRow | null, strict =
   };
   if (r.kind !== 'plot') return { ...base, farm: farmFor(r.farm_state, base.parcel_id) };
   try {
-    if (home) return { ...base, farm_version: home.farm_version, farm: farmFor(home.farm_state, base.parcel_id), home_parcel_id: home.parcel_id };
+    // 第一块地的存档还是扁平的旧格式（没有 plots）时没有这块地。
+    if (home && isPlotSave(home.farm_state))
+      return { ...base, farm_version: home.farm_version, farm: farmFor(home.farm_state, base.parcel_id), home_parcel_id: home.parcel_id };
   } catch (e) {
     if (!(e instanceof PlotMissing)) throw e;
   }

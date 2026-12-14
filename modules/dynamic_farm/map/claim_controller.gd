@@ -19,6 +19,8 @@ const ITEMS_PATH := "res://modules/dynamic_farm/parcel_items.gd"
 const NO_NAME := "Claimed"
 ## SEN-C-779: the toast while a parcel is being bought.
 const BUYING := "Buying…"
+## SEN-C-779: an offer the network lost is asked again after this long (the card redraws far more often).
+const OFFER_RETRY_MS := 10000
 const OUTSIDE_ZONE := "Not in the starter area."
 ## The zone marker (its own native layer): UI v3 primary green dashed edge, the cream panel tone washing the map
 ## outside it.
@@ -321,16 +323,19 @@ func bought(id: String) -> bool:
 func buyable(id: String) -> bool:
 	return mine_known and has_home() and status(id) == "none" and (zone.is_empty() or not zone.parcel_ids.has(id))
 
-## SEN-C-779: reads the server's offer for `id` once (again after a buy or give-up), while it is buyable.
+## SEN-C-779: reads the server's offer for `id` once (again after a buy or give-up), while it is buyable. A read the network
+## lost is asked again after OFFER_RETRY_MS, not on every redraw.
 func read_offer(id: String) -> void:
-	if busy or not buyable(id) or offers.has(id) or _reading_offer == id: return
+	if busy or not buyable(id) or _reading_offer == id: return
+	if offers.has(id) and not (offers[id].has("retry_at") and Time.get_ticks_msec() >= int(offers[id].retry_at)): return
 	_reading_offer = id
 	var epoch := _epoch
 	var r: Dictionary = await api.plot_offer(id)
 	if epoch != _epoch: return
 	_reading_offer = ""
 	if r.ok: offers[id] = {"offer": r.json.offer, "level": int(r.json.get("level", 1))}
-	elif r.code != "NETWORK" and r.code != "OFFLINE": offers[id] = {"code": r.code}
+	elif r.code == "NETWORK" or r.code == "OFFLINE": offers[id] = {"code": r.code, "retry_at": Time.get_ticks_msec() + OFFER_RETRY_MS}
+	else: offers[id] = {"code": r.code}
 	if r.code == "PARCEL_TAKEN": refresh([id])
 	changed.emit()
 

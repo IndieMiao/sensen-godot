@@ -87,10 +87,11 @@ static func ready(rule_set: Dictionary, b: Dictionary, now: int) -> Dictionary:
 ## again from now; else on by whole days.
 static func collect(rule_set: Dictionary, b: Dictionary, bag: Dictionary, now: int) -> Dictionary:
 	var batches := int(ready(rule_set, b, now).batches)
-	if batches <= 0: return {}
+	var each := per_day(rule_set, int(b.nth), int(b.cells), str(b.line)) if batches > 0 else 0
+	if each <= 0: return {}
 	var plots: Dictionary = rule_set.new_plots
 	var item: String = plots.lines[b.line].item
-	var n := batches * per_day(rule_set, int(b.nth), int(b.cells), str(b.line))
+	var n := batches * each
 	bag[item] = int(bag.get(item, 0)) + n
 	b.line_at = now if batches >= int(plots.line_batches) else int(b.line_at) + batches * DAY_MS
 	return {item: n}

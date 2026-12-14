@@ -10,7 +10,7 @@
  */
 import { emptyFarm, type FarmOutcome, type ParcelFarmState } from './farm.js';
 import type { MiniSource } from './map_mini.js';
-import { addPlot, dropPlot, farmFor, MAX_PLOTS, plotIds, PlotMissing, saveFor } from './plots.js';
+import { addPlot, dropPlot, farmFor, isPlotSave, MAX_PLOTS, plotIds, PlotMissing, saveFor } from './plots.js';
 
 /** 本版不分层，所有认领都在第 0 层；列先留着，分层时不改存档结构。 */
 export const DEFAULT_LAYER = 0;
@@ -158,7 +158,8 @@ type StoredRow = Omit<OwnedParcel, 'farm' | 'home_parcel_id'> & { farm: unknown;
 function ownedOf(row: StoredRow, home: StoredRow | undefined): OwnedParcel | null {
   const { kind, farm, ...rest } = structuredClone(row);
   if (kind === 'free') return { ...rest, farm: farmFor(farm, row.parcel_id) };
-  if (!home) return null;
+  // 第一块地的存档还是扁平的旧格式（没有 plots）时没有这块地。
+  if (!home || !isPlotSave(home.farm)) return null;
   try {
     return { ...rest, farm_version: home.farm_version, farm: farmFor(home.farm, row.parcel_id), home_parcel_id: home.parcel_id };
   } catch (e) {

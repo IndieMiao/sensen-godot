@@ -106,9 +106,11 @@ export function plotCells(p: NewPlotRules, coreCount: number): number {
 /** 按格数同比例（四舍五入）。 */
 const scaled = (p: NewPlotRules, n: number, cells: number): number => Math.round(n * cells / p.ref_cells);
 
-/** 这块地每天出多少（R33）：货值按格数同比例，除以这种东西的售价，四舍五入、至少 1 个。 */
+/** 这块地每天出多少（R33）：货值按格数同比例，除以这种东西的售价，四舍五入、至少 1 个；规则里没有这一档或这条产线为 0。 */
 export function linePerDay(rules: ParcelRules, nth: number, cells: number, line: string): number {
   const p = rules.new_plots!;
+  // 规则里已经没有这一档或这条产线（改过规则）：不产。
+  if (!(nth >= 1 && nth <= p.line_value.length) || !Object.hasOwn(p.lines, line)) return 0;
   const value = p.line_value[nth - 1] * cells / p.ref_cells;
   return Math.max(1, Math.round(value / rules.economy.sell_prices[p.lines[line].item]));
 }
@@ -149,9 +151,10 @@ export function lineReady(rules: ParcelRules, b: BoughtPlot, now: number): { bat
  */
 export function collectLine(rules: ParcelRules, b: BoughtPlot, bag: Record<string, number>, now: number): Record<string, number> | null {
   const { batches } = lineReady(rules, b, now);
-  if (batches <= 0) return null;
+  const perDay = batches > 0 ? linePerDay(rules, b.nth, b.cells, b.line) : 0;
+  if (perDay <= 0) return null;
   const item = rules.new_plots!.lines[b.line].item;
-  const n = batches * linePerDay(rules, b.nth, b.cells, b.line);
+  const n = batches * perDay;
   bag[item] = (bag[item] ?? 0) + n;
   b.line_at = batches >= rules.new_plots!.line_batches ? now : b.line_at + batches * DAY_MS;
   return { [item]: n };
