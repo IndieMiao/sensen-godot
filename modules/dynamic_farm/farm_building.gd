@@ -69,8 +69,19 @@ const KINDS := {
 ## ground level, in metres at their own size (no `scale`, the workbench's ×2 is the chest stand-in's only).
 const PROCESSING_DIR := "res://assets/dynamic_farm/processing/%s.tscn"
 ## Per type, the walls of its own model (as `profile`, in that model's frame), used while the scene stands; a type
-## without an entry keeps its stand-in's walls.
-const SCENE_PROFILES := {}
+## without an entry keeps its stand-in's walls. As the stand-ins', a hair inside each model's bounds below 0.9 m (measured on
+## SEN-C-832's scenes, x × z: mill 2.14 × 2.14, workbench 1.42 × 1.22, oven 1.86 × 1.91, jam pot 2.18 × 2.16, dairy 2.26 × 2.05,
+## loom 2.27 × 2.21, tea stall 2.06 × 2.04, press 2.26 × 2.05).
+const SCENE_PROFILES := {
+	"mill": {"solid": true, "shape": "box", "center_xz_m": [0.0, 0.05], "size_xz_m": [2.05, 2.05], "height_m": 1.1},
+	"workbench": {"solid": true, "shape": "box", "center_xz_m": [0.0, 0.03], "size_xz_m": [1.35, 1.15], "height_m": 0.9},
+	"oven": {"solid": true, "shape": "box", "center_xz_m": [0.04, 0.15], "size_xz_m": [1.8, 1.85], "height_m": 1.1},
+	"jam_pot": {"solid": true, "shape": "box", "center_xz_m": [0.0, 0.07], "size_xz_m": [2.1, 2.1], "height_m": 1.1},
+	"dairy": {"solid": true, "shape": "box", "center_xz_m": [0.0, 0.0], "size_xz_m": [2.2, 2.0], "height_m": 1.1},
+	"loom": {"solid": true, "shape": "box", "center_xz_m": [0.0, 0.03], "size_xz_m": [2.2, 2.15], "height_m": 1.1},
+	"tea_house": {"solid": true, "shape": "box", "center_xz_m": [0.02, 0.01], "size_xz_m": [2.0, 1.95], "height_m": 1.1},
+	"press": {"solid": true, "shape": "box", "center_xz_m": [0.0, 0.0], "size_xz_m": [2.2, 2.0], "height_m": 1.1},
+}
 const HOME := ParcelFarm.HOME_BUILDING
 const OUTSIDE := "Outside your yard"
 ## SEN-C-793 (R29): a footprint cell in the core but outside the land's rectangles (ParcelSpace.in_land); copy finalised by PM (SEN-C-793#22).

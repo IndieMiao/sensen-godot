@@ -201,6 +201,11 @@ func _own_art() -> void:
 			"art: %s stands as its scene at its own size" % type)
 		_check(not seen.has(Building.scene(type)), "art: %s shares no model" % type)
 		seen[Building.scene(type)] = type
+		var walls = Building.profile(type)
+		var half := Vector2(rules.buildings[type].width, rules.buildings[type].depth) * 0.8 * 0.5
+		_check(walls == Building.SCENE_PROFILES.get(type) and walls is Dictionary
+			and absf(walls.center_xz_m[0]) + walls.size_xz_m[0] * 0.5 <= half.x and absf(walls.center_xz_m[1]) + walls.size_xz_m[1] * 0.5 <= half.y,
+			"art: %s's walls are its own model's, inside its footprint" % type)
 		if model != null: model.free()
 	_check(Building.scene("press") != Building.scene("dairy"), "art: the press and the dairy apart")
 	_check(Building.scene("cottage") == "" and Building.scene("no_such") == "", "art: other types keep their art")
