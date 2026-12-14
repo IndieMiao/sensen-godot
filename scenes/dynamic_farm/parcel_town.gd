@@ -88,7 +88,7 @@ const CARPENTER := "carpenter"
 ## C-191: the Request Board, a facility rather than a keeper.
 const BOARD := "board"
 ## SEN-C-778: the unmanned stalls, by their rules id (`economy.shops`), and their name tags (LOCK-17's `Home Stall`;
-## `Tackle Stall` a draft for PM's C-45 final).
+## `Tackle Stall` as PM finalised it on SEN-C-778#6, C-45).
 const HOME_STALL := "home_stall"
 const TACKLE_STALL := "tackle_stall"
 const STALLS := {HOME_STALL: "Home Stall", TACKLE_STALL: "Tackle Stall"}

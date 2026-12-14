@@ -11,7 +11,7 @@ extends "res://scenes/dynamic_farm/stall_key.gd"
 ## footprint (the plain stand-in pier) has no stall.
 
 const ID := "tackle_stall"
-## `Tackle Stall`: a draft for PM's C-45 final.
+## `Tackle Stall`, as PM finalised it on SEN-C-778#6 (C-45).
 const NAME := "Tackle Stall"
 const ICON := "res://assets/p0/icons/rod.svg"
 const MODEL := "res://assets/rooms/market_plaza/stall_fish.glb"
