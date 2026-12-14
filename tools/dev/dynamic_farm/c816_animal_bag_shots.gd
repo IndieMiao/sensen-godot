@@ -293,6 +293,22 @@ func _frames_v5() -> void:
 	await _shot("P3_houses_page2")
 	page.turn_house_page(0)
 	await _frames(30)
+	# L1 / L2 (SEN-C-795 levels, V-2925): the full coop at Lv2 with 9 hens goes first (`Lv 2 · 9/10`), the Lv1 coop and the
+	# barn after it; opened: `‹  Coop · Lv 2`, `9/10`.
+	page.refresh(_levels())
+	await _frames(6)
+	await _shot("L1_levels")
+	report.levels = page.model.houses.map(func(h): return [int(h.id), int(h.level), int(h.have), int(h.cap)])
+	page.down(_at(page.house_slots[4]))
+	page.up(_at(page.house_slots[4]))
+	await _frames(10)
+	await _shot("L2_lv2_open")
+	report.lv2_caption = [page.lower.find_child("Caption", true, false).text, page.lower.find_child("Count", true, false).text]
+	page.down(_at(page._back))
+	page.up(_at(page._back))
+	await _frames(10)
+	page.refresh(farming.animals_model())
+	await _frames(6)
 	# D3 / D4: off the own farm; nothing at all (the page's own models).
 	var away: Dictionary = page.model.duplicate(true)
 	away.away = true
@@ -306,6 +322,15 @@ func _frames_v5() -> void:
 	farming.close_bag()
 	await _frames(30)
 
+## The page's model for the farm with its full coop (id 4) at Lv2 holding 9 hens (only the page reads it).
+func _levels() -> Dictionary:
+	var buildings: Array = ParcelFarm.buildings_of(farming.farm).duplicate(true)
+	for b: Dictionary in buildings:
+		if int(b.id) == 4:
+			b.level = 2
+			b.animals = ["hen_white", "hen_brown", "hen_white", "hen_brown", "hen_white", "hen_brown", "hen_white", "hen_brown", "hen_white"]
+	return farming.animals_page.get_script().model_of(farming.rules, farming.farm.get("bag_animals", {}), buildings, true)
+
 func _without_barn(m: Dictionary) -> Dictionary:
 	var n := m.duplicate(true)
 	n.houses = (n.houses as Array).filter(func(h): return h.type != "barn")
@@ -314,7 +339,7 @@ func _without_barn(m: Dictionary) -> Dictionary:
 func _many(m: Dictionary) -> Dictionary:
 	var n := m.duplicate(true)
 	for i in 6: n.houses.append({"id": 40 + i, "type": ["coop", "barn", "coop"][i % 3], "name": ["Coop", "Barn", "Coop"][i % 3],
-		"have": 1 + i % 3, "cap": [6, 4, 6][i % 3], "rows": []})
+		"level": 1, "have": 1 + i % 3, "cap": [6, 4, 6][i % 3], "rows": []})
 	return n
 
 func _open() -> void:

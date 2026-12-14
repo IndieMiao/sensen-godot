@@ -5,9 +5,10 @@ extends VBoxContainer
 ## 3 × 2 to a page, their heights fixed:
 ##   In Bag        the bag's animals, one slot per kind (`x2`), the picture the one that goes out next (first in, first
 ##                 out), the new-thing dot on a kind that came in since the bag was last opened (`fresh`);
-##   On this farm  the animal houses of the parcel the player stands on, one slot per house with `4/6` under it (grey
-##                 when full); a tap opens one: the block then holds its residents by kind (`‹  Coop`, `10/10` on the
-##                 right) and `‹` goes back to the list.
+##   On this farm  the animal houses of the parcel the player stands on, one slot per house with its level and count
+##                 under it (`Lv 1 · 4/6`, grey when full; SEN-C-795's levels, written as its `Coop · Lv 1`), a kind's
+##                 houses highest level first, then as built; a tap opens one: the block then holds its residents by
+##                 kind (`‹  Coop · Lv 2`, `10/10` on the right) and `‹` goes back to the list.
 ## Each block always has its page dots under it (one page: one dot); past six, a sideways swipe over the block (more
 ## than 8 px across) or a tap on a dot turns its page, the other block staying where it is.
 ## Placing: press an animal and move it (more than 8 px, up or down) or hold it 450 ms (LOCK-12's lift) and it lifts:
@@ -33,7 +34,8 @@ signal stow_requested(building: int)
 
 ## Player-visible words (SEN-C-784 §9 drafts; PM finalises them per SEN-C-45), in English (LOCK-23).
 const COPY := {"in_bag": "In Bag", "on_farm": "On this farm", "none": "No animals", "no_houses": "No animal houses",
-	"away": "Only on your farm", "full": "Full", "needed": "%s needed", "count": "%d/%d", "open": "‹  %s",
+	"away": "Only on your farm", "full": "Full", "needed": "%s needed", "count": "%d/%d", "house_line": "Lv %d · %d/%d",
+	"open": "‹  %s · Lv %d",
 	"placed": "%s placed in %s", "moved": "%s moved to Bag", "gain": "+%d %s", "place_failed": "Couldn't place. Try again.",
 	"move_failed": "Couldn't move. Try again."}
 ## The server's refusals that say the save is not what the page showed (a house filled or gone, the animal gone; C-784
@@ -125,9 +127,10 @@ func _init(model_ := {}, pictures_ := Callable(), house_pictures_ := Callable())
 	_build()
 
 ## What the page shows for a save (pure; tests read it): {away, bag: [{kind, name, look, n, fresh}], houses: [{id, type,
-## name, have, cap, rows: [{kind, name, look, n}]}]}. `bag_animals` is the save's (type -> looks, the first goes out
+## name, level, have, cap, rows: [{kind, name, look, n}]}]}. `bag_animals` is the save's (type -> looks, the first goes out
 ## first), `buildings` this parcel's, `own` whether the player stands on their own farm, `fresh` the kinds new since the
-## bag was last opened (kind -> true). A house's places are what its own level holds (SEN-C-795, ParcelFarm.house_capacity).
+## bag was last opened (kind -> true). A house's places are what its own level holds (SEN-C-795, ParcelFarm.house_capacity);
+## a kind's houses go highest level first, then in the order they were built (C-784 §2).
 static func model_of(rules: Dictionary, bag_animals: Dictionary, buildings: Array, own: bool, fresh := {}) -> Dictionary:
 	var bag := []
 	var houses := []
@@ -139,13 +142,20 @@ static func model_of(rules: Dictionary, bag_animals: Dictionary, buildings: Arra
 		for k: Dictionary in KINDS:
 			var rule: Dictionary = rules.get("buildings", {}).get(k.type, {}).get("livestock", {})
 			if rule.is_empty(): continue
+			var kind_houses := []
 			for b: Dictionary in buildings:
 				if str(b.get("type", "")) != k.type or not b.get("animals") is Array: continue
 				var herd: Array = b.animals
 				var rows := []
 				if not herd.is_empty(): rows.append({"kind": k.type, "name": k.name, "look": str(herd.back()), "n": herd.size()})
-				houses.append({"id": int(b.get("id", 0)), "type": k.type, "name": k.house, "have": herd.size(),
-					"cap": ParcelFarm.house_capacity(rule, ParcelFarm.house_level(rule, b)), "rows": rows})
+				var level := ParcelFarm.house_level(rule, b)
+				kind_houses.append({"id": int(b.get("id", 0)), "type": k.type, "name": k.house, "level": level, "have": herd.size(),
+					"cap": ParcelFarm.house_capacity(rule, level), "rows": rows, "built": kind_houses.size()})
+			kind_houses.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+				return int(a.level) > int(b.level) or (int(a.level) == int(b.level) and int(a.built) < int(b.built)))
+			for h: Dictionary in kind_houses:
+				h.erase("built")
+				houses.append(h)
 	return {"away": not own, "bag": bag, "houses": houses}
 
 ## The bag's counts as the seen record keeps them (BagSeen): the items, and each animal kind as `animal:<type>`.
@@ -404,7 +414,7 @@ func _fill_lower() -> void:
 		return
 	var house := _house(open_house)
 	if not house.is_empty():
-		var head := _caption(lower, COPY.open % str(house.name), COPY.count % [int(house.have), int(house.cap)],
+		var head := _caption(lower, COPY.open % [str(house.name), int(house.get("level", 1))], COPY.count % [int(house.have), int(house.cap)],
 			int(house.have) >= int(house.cap))
 		_back = head.get_node("Caption")
 		_lower_pager = _pager(lower, true)
@@ -459,7 +469,7 @@ func _house_grid(page: int) -> GridContainer:
 			icon.size = Vector2.ONE * HOUSE_ICON
 			icon.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_KEEP_SIZE)
 		var full := int(h.have) >= int(h.cap)
-		var line := COPY.count % [int(h.have), int(h.cap)]
+		var line := COPY.house_line % [int(h.get("level", 1)), int(h.have), int(h.cap)]
 		var tone := UiTokens.COLOR_DISABLED_INK if full else UiTokens.COLOR_TEXT_SECONDARY
 		if placing:
 			var why := reason(h, str(hand.kind))

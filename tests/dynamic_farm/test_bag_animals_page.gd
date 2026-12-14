@@ -45,6 +45,7 @@ func _run() -> void:
 	_model()
 	_reasons()
 	await _layout()
+	await _levels()
 	await _drag_place()
 	await _hold_and_tap()
 	await _take_back()
@@ -102,11 +103,15 @@ func _model() -> void:
 	_check(m.houses.map(func(h): return h.id) == [1, 5, 4], "houses: coops (as built), then the barn; no well")
 	_check(m.houses[0].rows[0].look == "hen_brown" and m.houses[0].have == 2 and m.houses[0].cap == 6, "a house's last in shows, its places")
 	_check(m.houses[1].rows.is_empty() and m.houses[2].cap == 4, "an empty coop has no rows; the barn holds 4")
-	# SEN-C-795: a house's places are what its own level holds (a Lv1 coop 6, a Lv2 one 10).
+	# SEN-C-795: a house's places are what its own level holds (a Lv1 coop 6, a Lv2 one 10); a kind's houses highest level
+	# first, then as built (C-784 §2, V-2925).
 	var lv2 := _building(7, "coop", ["hen_white"])
 	lv2.level = 2
-	var levels: Dictionary = Page.model_of(ParcelFarm.rules(), {}, [_building(6, "coop", []), lv2], true)
-	_check(levels.houses.map(func(h): return h.cap) == [6, 10], "places by the house's level: Lv1 6, Lv2 10 (%s)" % [levels.houses.map(func(h): return h.cap)])
+	var lv3 := _building(9, "coop", [])
+	lv3.level = 3
+	var levels: Dictionary = Page.model_of(ParcelFarm.rules(), {}, [_building(6, "coop", []), lv2, _building(3, "barn", []), _building(8, "coop", []), lv3], true)
+	var got: Array = levels.houses.map(func(h): return [h.id, h.level, h.cap])
+	_check(got == [[9, 3, 14], [7, 2, 10], [6, 1, 6], [8, 1, 6], [3, 1, 4]], "by level, then as built; places by level (%s)" % [got])
 	var away: Dictionary = Page.model_of(_rules(), {"coop": ["hen_white"]}, [_building(1, "coop", [])], false)
 	_check(away.away and away.houses.is_empty() and away.bag.size() == 1, "away: the bag, no houses")
 
@@ -153,13 +158,27 @@ func _close(page: Control) -> void:
 
 func _at(c: Control) -> Vector2: return c.get_global_rect().get_center()
 
+## SEN-C-795's levels on the page (V-2925): a Lv2 coop first with `Lv 2 · 9/10`, opened `‹  Coop · Lv 2` and `9/10`.
+func _levels() -> void:
+	var lv2 := _building(5, "coop", ["hen_white", "hen_brown", "hen_white", "hen_brown", "hen_white", "hen_brown", "hen_white", "hen_brown", "hen_white"])
+	lv2.level = 2
+	var page: Control = await _open(Page.model_of(ParcelFarm.rules(), {"coop": ["hen_brown"]}, [_building(1, "coop", ["hen_white"]), lv2], true))
+	var lines: Array = page.model.houses.map(func(h): return (page.house_slots[int(h.id)].get_parent().get_node("Line") as Label).text)
+	_check(page.model.houses.map(func(h): return h.id) == [5, 1] and lines == ["Lv 2 · 9/10", "Lv 1 · 1/6"], "the Lv2 coop first: %s" % [lines])
+	page.down(_at(page.house_slots[5]))
+	page.up(_at(page.house_slots[5]))
+	await _frames(1)
+	_check((page.lower.find_child("Caption", true, false) as Label).text == "‹  Coop · Lv 2" and (page.lower.find_child("Count", true, false) as Label).text == "9/10",
+		"opened: `‹  Coop · Lv 2`, `9/10`")
+	await _close(page)
+
 func _layout() -> void:
 	var page: Control = await _open(_home())
 	var full := [page.upper.size.y, page.lower.size.y]
 	_check(page.bag_slots.size() == 2 and page.house_slots.size() == 3, "two kinds in the bag, three houses")
 	_check(page.bag_slots.coop.item.qty == 2 and page.bag_slots.coop.is_new, "`x2`, the new dot")
 	var line: Label = page.house_slots[1].get_parent().get_node("Line")
-	_check(line.text == "4/6", "a house says `4/6`")
+	_check(line.text == "Lv 1 · 4/6", "a house says its level and count, `Lv 1 · 4/6` (%s)" % line.text)
 	_check((page.house_slots[3].get_parent().get_node("Line") as Label).get_theme_color(&"font_color") == UiTokens.COLOR_DISABLED_INK, "a full house's line is grey")
 	page.refresh({"away": false, "bag": [], "houses": [_home().houses[0]]})
 	await _frames(2)
@@ -177,7 +196,7 @@ func _drag_place() -> void:
 	await _frames(1)
 	_check(page.bag_slots.coop.item.qty == 1, "its count down by one while in hand")
 	_check(page.house_slots[1].state == UiBagSlot.State.SELECTED, "the coop with room rings")
-	_check(page.house_slots[2].modulate.a < 0.5 and (page.house_slots[2].get_parent().get_node("Line") as Label).text == "2/4", "the barn fades, its line kept")
+	_check(page.house_slots[2].modulate.a < 0.5 and (page.house_slots[2].get_parent().get_node("Line") as Label).text == "Lv 1 · 2/4", "the barn fades, its line kept")
 	_check((page.house_slots[3].get_parent().get_node("Line") as Label).text == "Full", "the full coop: Full")
 	_check(page.foot_chip == null, "no `Coop needed` (this parcel has coops)")
 	page.move(_at(page.house_slots[2]))
@@ -242,7 +261,7 @@ func _hold_and_tap() -> void:
 	page.up(_at(page.house_slots[2]))
 	await _frames(1)
 	_check(page.open_house == 2 and page.resident_slots.has("barn"), "a tap on the barn opens it")
-	_check((page.lower.find_child("Caption", true, false) as Label).text == "‹  Barn" and (page.lower.find_child("Count", true, false) as Label).text == "2/4", "`‹  Barn`, `2/4`")
+	_check((page.lower.find_child("Caption", true, false) as Label).text == "‹  Barn · Lv 1" and (page.lower.find_child("Count", true, false) as Label).text == "2/4", "`‹  Barn · Lv 1`, `2/4`")
 	page.down(_at(page.lower.find_child("Caption", true, false)))
 	page.up(_at(page.lower.find_child("Caption", true, false)))
 	await _frames(1)
@@ -400,8 +419,8 @@ func _on_the_farm() -> void:
 	_check(saved.buildings[1].animals == ["hen_white", "hen_brown"] and saved.get("bag_animals", {}) == {"coop": ["hen_white"]},
 		"placed: the brown hen (first in) is in the coop, saved (%s / %s)" % [saved.buildings[1].animals, saved.get("bag_animals")])
 	_check(farming._toast.current_text() == "Chicken placed in Coop", "`Chicken placed in Coop` (%s)" % farming._toast.current_text())
-	_check(page.pending.is_empty() and page.bag_slots.coop.item.qty == 1 and page.house_slots[coop].get_parent().get_node("Line").text == "2/6",
-		"the page follows the save: x1, 2/6")
+	_check(page.pending.is_empty() and page.bag_slots.coop.item.qty == 1 and page.house_slots[coop].get_parent().get_node("Line").text == "Lv 1 · 2/6",
+		"the page follows the save: x1, Lv 1 · 2/6")
 	# A failed send: the hen back in the bag, a line to try again.
 	store.refuse = true
 	from = _at(page.bag_slots.coop)

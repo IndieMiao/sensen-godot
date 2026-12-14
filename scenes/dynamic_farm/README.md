@@ -426,7 +426,8 @@ draws a yard again when its herd grows (`parcel_livestock.gd`). Tests: `test_ani
 A bought animal goes into the bag (`bag_animals` in the save, per house type, first in first out; `Chicken added to Bag`).
 Scott's count is every one of the kind, in its houses on every parcel (`other_animals` from the server) and in the bag, over
 the quota (`livestock.buy.max`; `Max reached`), the price by that count; a full house no longer stops a purchase. A house
-takes what its own level holds (SEN-C-795: a Lv1 coop 6, `4/6` under its slot). The bag's Items page has a fifth tab, `Animals`
+takes what its own level holds (SEN-C-795: a Lv1 coop 6, `Lv 1 · 4/6` under its slot; a kind's houses highest level first,
+then as built; opened, `‹  Coop · Lv 2`). The bag's Items page has a fifth tab, `Animals`
 (`bag_animals_page.gd`, in the farm's and the cottage's bag): `In Bag` over `On this farm`, 3 × 2 round slots a page with
 page dots; drag (or tap, then tap) an animal onto a house to place it (`place_animal`), open a house and drag one up into
 `In Bag` to take it back (`stow_animal`: what it laid comes along, its meal in progress is lost). A demolished house's
