@@ -26,6 +26,7 @@ import { emptyBoard, settleBoard } from '../../src/parcels/requests.js';
 import { dayKey } from '../../src/parcels/energy.js';
 import { periodOf, periodStart } from '../../src/parcels/regrow.js';
 import { keyedRoll } from '../../src/parcels/rolls.js';
+import { trapPool } from '../../src/parcels/processing.js';
 import type { StarterZones } from '../../src/parcels/starter_zone.js';
 import { castSeed, initialReel, pickFish, reelTier, stepReel } from '../../src/parcels/fishing.js';
 import { emptyKitchen } from '../../src/parcels/kitchen.js';
@@ -862,6 +863,43 @@ for (const [name, enabled, makeStores] of makers) {
       const landed = await command(app, ada, v + 2, batch);
       expect(landed.statusCode).toBe(200);
       expect(landed.json().parcel.farm.crops['1,1']).toBeUndefined();
+    });
+
+    it('SEN-C-857 (probe) over HTTP: a fish trap set on the same save, after a refused batch and resent 20 times, gets the same fish', async () => {
+      // Before this card each request drew the trap's fish anew (a crypto random number): the same save, set again after a refused batch,
+      // got other fish. Now they are the save key's throws for its n-th trap set (trap:<n>:<which>): the same save always gets the same.
+      const reg = await app.inject({ method: 'POST', url: '/v1/auth/email/register',
+        payload: { email: 'ada@example.com', password: 'correct horse', display_name: 'Ada' } });
+      const { token: ada, player_id } = reg.json();
+      await claim(app, ada, A);
+      await enter(app, ada);
+      const saved = (await stores.parcels.mine(player_id))!.farm;
+      const key = saved.roll_key!;
+      const pool = trapPool(rules, withEconomy(saved));
+      expect(pool.length).toBeGreaterThanOrEqual(3);
+      const expected = [0, 1, 2].map(i => pool[keyedRoll(key, `trap:0:${i}`) % pool.length]);
+      const answers = new Set<string>();
+      let last: Record<string, unknown> = {};
+      for (let i = 0; i < 20; i++) {
+        clock += 1000;
+        const v = (await mine(app, ada)).farm_version;
+        // The same save every time: one trap, one pea bait, no trap set yet.
+        expect((await stores.parcels.updateFarm(player_id, v, () => ({ ok: true, state: { ...saved, bag: { ...saved.bag, fish_trap: 1, bait_pea: 1 } } }),
+          clock)).kind).toBe('applied');
+        const refused = await command(app, ada, v + 1, [{ type: 'set_trap', trap: 0 }, { type: 'sell', item: 'crop_carrot', count: 99 }]);
+        expect([refused.statusCode, refused.json().code, refused.json().index]).toEqual([422, 'NOT_ENOUGH', 1]);
+        expect(refused.json().parcel.farm).not.toHaveProperty('traps');
+        clock += 1000;
+        const landed = await command(app, ada, v + 1, [{ type: 'set_trap', trap: 0 }]);
+        expect(landed.statusCode).toBe(200);
+        expect(landed.json().parcel.farm.bag).toMatchObject({ fish_trap: 1 });
+        expect(landed.json().parcel.farm.bag).not.toHaveProperty('bait_pea');
+        answers.add(JSON.stringify(landed.json().parcel.farm.traps[0].fish));
+        last = landed.json().parcel.farm;
+      }
+      expect([...answers]).toEqual([JSON.stringify(expected)]);
+      expect(last.trap_sets).toBe(1);
+      expect(JSON.stringify((await mine(app, ada)).farm)).not.toContain(key);
     });
 
     it('C-152 / SEN-C-754 upgrade_farm: short of the goods or coins is refused and the save stays; paid, the farm is Lv2 with 15 more max Energy', async () => {

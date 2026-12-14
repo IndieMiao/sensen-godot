@@ -221,6 +221,9 @@ export const MAX_SELL_COUNT = 999;
 export const MAX_LOCK_COUNT = 99_999;
 /** 命令里建筑、掉落物编号的上限。 */
 export const MAX_ID = 2 ** 31 - 1;
+/** SEN-C-857：存档按钥匙放过几次鱼笼（trap_sets）；没有或不成形按 0。 */
+export const trapSetsOf = (s: { trap_sets?: unknown }): number =>
+  Number.isInteger(s.trap_sets) && (s.trap_sets as number) >= 0 && (s.trap_sets as number) <= MAX_ID ? s.trap_sets as number : 0;
 /** 一条买入命令最多买的个数（C-149）。 */
 export const MAX_BUY_COUNT = 999;
 /** SEN-C-775：一条 feed 最多往饲料槽加几份（一栋最多 MAX_GROUND_DROPS 份）。 */
@@ -370,6 +373,11 @@ export interface ParcelFarmState {
   farm_upgrades?: Record<string, number>;
   /** SEN-C-777（R20）：码头上的鱼笼格（processing.ts），每格 {set_at, fish} 或 null；跟人走。没放过的存档没有这一项。 */
   traps?: (TrapState | null)[];
+  /**
+   * SEN-C-857：正式服按钥匙放过几次鱼笼（鱼笼的鱼的掷数标签 trap:<次数>:<第几条>，farm.ts、rolls.ts）；跟人走。只增不减；
+   * 本地替身、共用用例和没放过的存档没有这一项（按 0 读）。
+   */
+  trap_sets?: number;
   /** SEN-C-780（R41）：每种稀有材料从上次掉起没掉的次数、一共掷过几次（rare.ts）；跟人走。没掷过的存档没有这一项。 */
   rare?: RareState;
   /**
@@ -626,6 +634,8 @@ export function withEconomy(state: ParcelFarmState): ParcelFarmState {
   if (s.rare !== undefined) s.rare = rareOf(s.rare);
   // SEN-C-848：有就要是 64 个十六进制字符，不成形的丢掉（按没有读）；没有就不补。
   if (s.roll_key !== undefined && !rollKeyOf(s)) delete s.roll_key;
+  // SEN-C-857：有就要是非负整数，不成形的丢掉（按 0 读）；没有就不补。
+  if (s.trap_sets !== undefined && trapSetsOf(s) !== s.trap_sets) delete s.trap_sets;
   for (const b of s.buildings) {
     if (b.jobs === undefined) continue;
     const jobs = jobsOf(b.jobs);
@@ -1900,11 +1910,16 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         break;
       }
       case 'process': case 'collect_goods': case 'craft': case 'buy_farm_upgrade': case 'set_trap': case 'collect_trap': {
-        // SEN-C-777：在加工建筑、工作台前（客户端限定），买升级在 Scott 处，鱼笼在码头（客户端限定）；都不花体力（R5）。鱼笼的鱼用服务端的
-        // 随机来源（cast_seed，同投竿）；没有时（本地替身、共用用例）按地块、格子、放下的时刻和第几条算。
-        const refusal = processingCommand(rules, s, c, now, i => ctx?.cast_seed ? ctx.cast_seed()
-          : hash32(`${ctx?.parcel_id ?? ''}:trap:${'trap' in c ? c.trap : 0}:${now}:${i}`));
+        // SEN-C-777：在加工建筑、工作台前（客户端限定），买升级在 Scott 处，鱼笼在码头（客户端限定）；都不花体力（R5）。
+        // SEN-C-857：鱼笼的鱼在放下时定。正式服按存档的钥匙掷，标签 trap:<这份存档第几次放鱼笼>:<第几条>（rolls.ts），整批失败后重发
+        // 还是同一个序号、同样的鱼；还没有钥匙的放鱼笼拒绝（NO_ROLL_KEY，路由先写钥匙，正常到不了）。不按放下的时刻：那是这次请求的
+        // 服务端时间，每次重发都不同。没有钥匙的本地替身、共用用例照旧按地块、格子、放下的时刻和第几条算（cast_seed 给了就用它）。
+        if (ctx?.keyed_rolls && !key && c.type === 'set_trap') return fail('NO_ROLL_KEY');
+        const sets = trapSetsOf(s);
+        const refusal = processingCommand(rules, s, c, now, key ? i => keyedRoll(key, `trap:${sets}:${i}`)
+          : i => ctx?.cast_seed ? ctx.cast_seed() : hash32(`${ctx?.parcel_id ?? ''}:trap:${'trap' in c ? c.trap : 0}:${now}:${i}`));
         if (refusal) return fail(refusal.code, refusal.detail);
+        if (key && c.type === 'set_trap') s.trap_sets = sets + 1;
         break;
       }
       case 'save_outfit': {
