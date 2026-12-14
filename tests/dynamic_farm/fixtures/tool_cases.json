@@ -2477,6 +2477,215 @@
      "item": "sprinkler"
     }
    }
+  },
+  {
+   "name": "the pearl rod made: 4 pearls and 20 Timber, its record kept",
+   "farm": {
+    "v": 1,
+    "buildings": [
+     {
+      "id": 2,
+      "type": "well",
+      "model": "well",
+      "x": 30,
+      "y": 30,
+      "width": 1,
+      "depth": 1,
+      "rotation": 0,
+      "built_at": 1795402800000
+     },
+     {
+      "id": 4,
+      "type": "workbench",
+      "model": "workbench",
+      "x": 8,
+      "y": 0,
+      "width": 2,
+      "depth": 2,
+      "rotation": 0,
+      "built_at": 1795402800000
+     },
+     {
+      "id": 8,
+      "type": "coop",
+      "model": "chicken_yard",
+      "x": 20,
+      "y": 20,
+      "width": 7,
+      "depth": 5,
+      "rotation": 0,
+      "built_at": 1795402800000,
+      "animals": [
+       "hen_white"
+      ]
+     }
+    ],
+    "house": null,
+    "cleared": [],
+    "tilled": [],
+    "crops": {},
+    "bag": {
+     "hoe_starter": 1,
+     "pail": 1,
+     "wood": 20,
+     "pearl": 4
+    },
+    "welcomed_at": 1792814400000,
+    "coins": 0,
+    "sales": 3,
+    "gathered": {},
+    "blueprints_claimed": {},
+    "energy": {
+     "value": 200,
+     "at": 1795406400000,
+     "rested_on": null
+    },
+    "drops": [],
+    "drop_seq": 0,
+    "pail_water": 0,
+    "grants": {
+     "watering": 1795402800000,
+     "barn_corn": 1795402800000
+    },
+    "level": 8,
+    "requests_done": 0,
+    "skills": {
+     "xp": {
+      "crafting": 1200,
+      "ranching": 900
+     },
+     "firsts": []
+    }
+   },
+   "commands": [
+    {
+     "type": "craft",
+     "building": 4,
+     "craft": "rod_pearl",
+     "count": 1
+    }
+   ],
+   "now": 1795406400000,
+   "expect": {
+    "ok": true,
+    "bag": {
+     "hoe_starter": 1,
+     "pail": 1,
+     "rod_pearl": 1
+    },
+    "coins": 0,
+    "energy": 200,
+    "pail_water": 0,
+    "crops": {},
+    "drops": 0,
+    "skills": {
+     "xp": {
+      "ranching": 900,
+      "crafting": 1560
+     },
+     "firsts": [
+      "craft:rod_pearl"
+     ]
+    }
+   }
+  },
+  {
+   "name": "the pearl rod made and gone: not made again",
+   "farm": {
+    "v": 1,
+    "buildings": [
+     {
+      "id": 2,
+      "type": "well",
+      "model": "well",
+      "x": 30,
+      "y": 30,
+      "width": 1,
+      "depth": 1,
+      "rotation": 0,
+      "built_at": 1795402800000
+     },
+     {
+      "id": 4,
+      "type": "workbench",
+      "model": "workbench",
+      "x": 8,
+      "y": 0,
+      "width": 2,
+      "depth": 2,
+      "rotation": 0,
+      "built_at": 1795402800000
+     },
+     {
+      "id": 8,
+      "type": "coop",
+      "model": "chicken_yard",
+      "x": 20,
+      "y": 20,
+      "width": 7,
+      "depth": 5,
+      "rotation": 0,
+      "built_at": 1795402800000,
+      "animals": [
+       "hen_white"
+      ]
+     }
+    ],
+    "house": null,
+    "cleared": [],
+    "tilled": [],
+    "crops": {},
+    "bag": {
+     "hoe_starter": 1,
+     "pail": 1,
+     "wood": 20,
+     "pearl": 4
+    },
+    "welcomed_at": 1792814400000,
+    "coins": 0,
+    "sales": 3,
+    "gathered": {},
+    "blueprints_claimed": {},
+    "energy": {
+     "value": 200,
+     "at": 1795406400000,
+     "rested_on": null
+    },
+    "drops": [],
+    "drop_seq": 0,
+    "pail_water": 0,
+    "grants": {
+     "watering": 1795402800000,
+     "barn_corn": 1795402800000
+    },
+    "level": 8,
+    "requests_done": 0,
+    "skills": {
+     "xp": {
+      "crafting": 1200
+     },
+     "firsts": [
+      "craft:rod_pearl"
+     ]
+    }
+   },
+   "commands": [
+    {
+     "type": "craft",
+     "building": 4,
+     "craft": "rod_pearl",
+     "count": 1
+    }
+   ],
+   "now": 1795406400000,
+   "expect": {
+    "ok": false,
+    "index": 0,
+    "code": "ALREADY_OWNED",
+    "detail": {
+     "item": "rod_pearl"
+    }
+   }
   }
  ]
 }

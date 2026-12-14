@@ -69,6 +69,10 @@
  *
  * 稀有材料（SEN-C-780，R41，见 rare.ts）：在钓点咬钩后结算的一竿（上鱼、脱钩、自己收竿都算，咬钩前收线不算）按钓点等级掷珍珠，
  *   夜钓（9 级）起才掉；掷数按存档里服务端定的盐（FarmContext.rare_salted，客户端看不到盐），所以投竿时客户端看不出这一竿掉不掉。
+ *
+ * 珍珠钓竿（SEN-C-846，R20“每竿金币 +30%”，做法 SEN-Q-1401 推荐 A）：背包里有 coin_bonus 的那件东西（rod_pearl）时，钓上一条的
+ *   每竿金币倍率是钓点倍率 × (1 + percent%)（码头 ×1.3、夜钓 ×1.56、三文鱼钓点 ×1.885），照上面另给 售价 × (倍率 − 1)、零头攒着；
+ *   没有钓点的规则表按 ×1 算。它不是抛的那根竿（不在 rods 里），脱钩、收竿、鱼笼不给。
  */
 import { onLanded, skillLevel } from './skills.js';
 import { rollRare, type RareRoll } from './rare.js';
@@ -130,6 +134,8 @@ export interface FishingRules {
   pier?: PierRules;
   /** SEN-C-796 独立钓点；没有这一项时整个码头一个钓点（C-775）。 */
   spots?: SpotRule[];
+  /** SEN-C-846（R20 珍珠钓竿“每竿金币 +30%”）：背包里有 item 时钓上一条的每竿金币倍率再乘 (1 + percent%)（castCoins）。 */
+  coin_bonus?: { item: string; percent: number }[];
 }
 
 /**
@@ -228,6 +234,8 @@ export function parseFishingRules(r: ParcelRules, fail: (what: string) => never)
       || (g.max_owned !== undefined && !count(g.max_owned, 1, 999)) || (g.daily !== undefined && !count(g.daily, 1, 999))
       || (g.min_level !== undefined && !count(g.min_level, 1, 99)) || (g.fishing !== undefined && !count(g.fishing, 1, 99)))
       fail(`fishing.goods.${id} 不对`);
+  if (f.coin_bonus !== undefined && (!Array.isArray(f.coin_bonus)
+    || !f.coin_bonus.every(b => isMap(b) && isId(b.item) && !rods.has(b.item) && count(b.percent, 1, 1000)))) fail('fishing.coin_bonus 不对');
   const q = f.reel;
   if (!isMap(q) || !count(q.step_ms, 10, 1000) || !count(q.max_steps, 1, 10_000) || !real(q.bar_acceleration, 0, 100)
     || !real(q.bar_max_speed, 0, 100) || !real(q.initial_progress, 0.01, 0.99) || !real(q.max_band, 0.01, 1) || !real(q.min_loss, 0, 100)
@@ -542,10 +550,11 @@ function settle(rules: ParcelRules, s: ParcelFarmState, fs: FishingState, now: n
     s.bag[fish] = (s.bag[fish] ?? 0) + 1;
     fs.caught[fish] = (fs.caught[fish] ?? 0) + 1;
     fs.landed_at = now;
-    // SEN-C-754：钓上一条给钓鱼经验；SEN-C-796：在钓点钓的按钓点的等级给，再按钓点的每竿金币倍率另给金币。
+    // SEN-C-754：钓上一条给钓鱼经验；SEN-C-796：在钓点钓的按钓点的等级给，再按钓点的每竿金币倍率另给金币；SEN-C-846：珍珠钓竿再乘。
     const sp = c.site === undefined ? undefined : f.spots?.find(x => x.id === c.site);
     onLanded(rules, s, fish, sp?.fishing);
-    if (sp && sp.coins > 1) coins = spotCoins(rules, s, fs, fish, sp.coins);
+    const mult = castCoins(f, s.bag, sp?.coins ?? 1);
+    if (mult > 1) coins = spotCoins(rules, s, fs, fish, mult);
   } else back = refund(rules, s, now, result === 'cancelled' ? f.cast_energy : gaveUp ? 0 : blessed(rules, s, now) ? f.cast_energy : f.refund_fail);
   if (result !== 'cancelled') fs.bites += 1;
   // SEN-C-780（R41）：在钓点咬钩后结算的一竿（上鱼、脱钩、自己收竿）是“抛一竿”，按钓点等级掷珍珠；咬钩前收线全退体力，不算。
@@ -556,6 +565,16 @@ function settle(rules: ParcelRules, s: ParcelFarmState, fs: FishingState, now: n
     if (s.bag[c.bait] <= 0) delete s.bag[c.bait];
   }
   fs.last = { result, at: now, fish: result === 'landed' ? fish : null, refund: back, ...(coins > 0 ? { coins } : {}) };
+}
+
+/**
+ * SEN-C-846：钓上一条的每竿金币倍率：钓点倍率 spot 乘上背包里有的 coin_bonus 东西的 (1 + percent%)（几样都有时百分比加起来）；
+ * 都没有时就是 spot。客户端 parcel_fishing.gd cast_coins 一字不差（同样先乘后除，浮点结果逐位相同）。
+ */
+export function castCoins(f: FishingRules, bag: Record<string, number>, spot: number): number {
+  let percent = 0;
+  for (const b of f.coin_bonus ?? []) if ((bag[b.item] ?? 0) > 0) percent += b.percent;
+  return percent > 0 ? spot * (100 + percent) / 100 : spot;
 }
 
 /**
