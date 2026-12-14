@@ -192,7 +192,11 @@ KEPT = {"item_pickup": ("res://assets/audio/gather/item_pickup.wav", REFERENCE_D
 # SEN-C-814: background tracks, made with ElevenLabs (SEN-C-811) and kept as they are (OGG, imported to loop); Music
 # (modules/audio/music.gd) plays a set's rows <set>_01, _02… in turn on the Music bus. volume_db is what
 # tools/audio/music_check.py works out for the file (it checks the two agree); a new track is a file and a line here.
-MUSIC = {"bgm_farm_01": ("res://assets/audio/music/bgm_farm_01.ogg", -9.3)}
+# SEN-C-821 (owner's choice SEN-Q-1297): G, H and I from SEN-C-811 (attachment-9362/9363/9364) as delivered, 02–04.
+MUSIC = {"bgm_farm_01": ("res://assets/audio/music/bgm_farm_01.ogg", -9.3),
+         "bgm_farm_02": ("res://assets/audio/music/bgm_farm_02.ogg", -9.3),
+         "bgm_farm_03": ("res://assets/audio/music/bgm_farm_03.ogg", -9.3),
+         "bgm_farm_04": ("res://assets/audio/music/bgm_farm_04.ogg", -9.3)}
 AUDITION = {"levelup_a": sfx_levelup, "levelup_b": levelup_b, "levelup_c": levelup_c}
 
 

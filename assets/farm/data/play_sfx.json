@@ -58,6 +58,27 @@
    "loop": true,
    "music": true
   },
+  "bgm_farm_02": {
+   "path": "res://assets/audio/music/bgm_farm_02.ogg",
+   "volume_db": -9.3,
+   "pitch_jitter": 0.0,
+   "loop": true,
+   "music": true
+  },
+  "bgm_farm_03": {
+   "path": "res://assets/audio/music/bgm_farm_03.ogg",
+   "volume_db": -9.3,
+   "pitch_jitter": 0.0,
+   "loop": true,
+   "music": true
+  },
+  "bgm_farm_04": {
+   "path": "res://assets/audio/music/bgm_farm_04.ogg",
+   "volume_db": -9.3,
+   "pitch_jitter": 0.0,
+   "loop": true,
+   "music": true
+  },
   "sfx_fish_bite": {
    "path": "res://assets/audio/fish/sfx_fish_bite.wav",
    "volume_db": -3.4,
