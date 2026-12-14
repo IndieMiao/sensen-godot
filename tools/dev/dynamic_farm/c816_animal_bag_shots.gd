@@ -354,7 +354,7 @@ func _row_frames() -> void:
 	await _open()
 	var row: UiSubTabs = farming._sub_tabs   # built with the bag
 	var note := func(name: String): report[name] = {"page": farming.bag_page, "scroll_x": row.scroll_x, "max": row.max_scroll(),
-		"fades": [row.get_node("FadeLeft").visible, row.get_node("FadeRight").visible],
+		"fades": [row.get_node("Strip/FadeLeft").visible, row.get_node("Strip/FadeRight").visible],
 		"parts": range(row.count()).map(func(i): return _r(row.tab(i).get_global_rect()))}
 	await _shot("R1_row_animals")
 	note.call("R1")

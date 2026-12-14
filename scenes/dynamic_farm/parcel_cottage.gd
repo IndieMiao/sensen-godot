@@ -598,6 +598,7 @@ func open_bag(focus := "", tab := TAB_ITEMS, page := "") -> void:
 	bag_page = page if BagPages.PAGES.has(page) else BagPages.page_for(_bag_cats, focus, animals_new)
 	_sub_tabs = UiSubTabs.new(BagPages.PAGES)
 	_sub_tabs.selected = BagPages.PAGES.find(bag_page)
+	_sub_tabs.bleed = UiModalPanel.SCROLL_BLEED   # SEN-C-816 (V-2958): a scrolling row shows to the panel's edges
 	_sub_tabs.tab_selected.connect(func(i: int): show_bag_page(BagPages.PAGES[i]))
 	_bag.body.add_child(_sub_tabs)
 	var grid := GridContainer.new()

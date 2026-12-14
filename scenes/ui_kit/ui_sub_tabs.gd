@@ -16,6 +16,9 @@ extends Container
 ## SIZE_TOUCH_MIN) are wider than the row, the row scrolls sideways (scrolls): a drag past TAP_SLOP moves it with the
 ## finger and the part it began on does not fire; an edge with parts past it fades (FADE, the panel's paper); setting
 ## `selected` brings that part into view at once. Where they fit, the row is laid out as above.
+## SEN-C-816 (V-2958, SEN-Q-1350's "the right edge fades: there is more"): a scrolling row's clip reaches `bleed` past its
+## sides (the caller's panel padding, as UiModalPanel.scrolling's); at rest its first part starts at the row's own left,
+## so at the start the part past the right edge shows a piece of its title under the fade instead of bare paper.
 
 signal tab_selected(index: int)
 
@@ -28,6 +31,8 @@ const PART_PAD := 12.0
 const FADE := 24.0
 
 var scroll_x := 0.0: set = set_scroll_x
+## How far a scrolling row shows past its sides (its clip, _strip); 0 where the parts fit.
+var bleed := 0.0: set = set_bleed
 
 var selected := 0: set = set_selected
 var _parts: Array[Button] = []
@@ -38,11 +43,16 @@ var _dragged := false
 var _reveal := true
 var _fade_left: TextureRect
 var _fade_right: TextureRect
+var _strip: Control   # the parts and the fades, clipped (bleed past the row's sides while it scrolls)
 
 func _init(titles: Array = []) -> void:
 	name = "SubTabs"
 	mouse_filter = Control.MOUSE_FILTER_PASS   # the parts pass a drag on to the row (_gui_input)
-	clip_contents = true
+	_strip = Control.new()
+	_strip.name = "Strip"
+	_strip.clip_contents = true
+	_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_strip)
 	var th := UiKit.theme()
 	_font = th.get_font(&"font", UiTokens.STYLE_TYPE_LABEL)
 	_fs = th.get_font_size(&"font_size", UiTokens.STYLE_TYPE_LABEL)
@@ -52,7 +62,7 @@ func _init(titles: Array = []) -> void:
 		part.name = "SubTab_%s" % str(titles[i])
 		part.pressed.connect(func(): if i != selected and not _dragged: tab_selected.emit(i))
 		_parts.append(part)
-		add_child(part)
+		_strip.add_child(part)
 	_fade_left = _fade(true)
 	_fade_right = _fade(false)
 	set_selected(0)
@@ -69,9 +79,22 @@ func set_scroll_x(v: float) -> void:
 	scroll_x = clampf(v, 0.0, max_scroll())
 	queue_sort()
 
+func set_bleed(v: float) -> void:
+	bleed = maxf(0.0, v)
+	_reveal = true
+	queue_sort()
+
+## How far the parts show past the row's sides now: `bleed` while it scrolls, else 0.
+func reach() -> float: return bleed if scrolls() else 0.0
+
 ## The part at `index` (its `text` is the title), or null.
 func tab(index: int) -> Button: return _parts[index] if index >= 0 and index < _parts.size() else null
 func count() -> int: return _parts.size()
+
+## The part at `index`'s rect in the row's own coordinates, after the scroll (past 0 or size.x: in the bleed or hidden).
+func shown(index: int) -> Rect2:
+	var t := tab(index)
+	return Rect2(t.position + _strip.position, t.size) if t != null else Rect2()
 
 ## A title's width in the row's type.
 func text_w(title: String) -> float:
@@ -165,18 +188,22 @@ func _notification(what: int) -> void:
 			# the selected part clear of the fades where it can be (none past the first and the last part)
 			var r := rects[selected]
 			var at := scroll_x
-			if at > r.position.x - FADE: at = r.position.x - FADE
-			if at < r.end.x + FADE - size.x: at = r.end.x + FADE - size.x
+			if at > r.position.x + reach() - FADE: at = r.position.x + reach() - FADE
+			if at < r.end.x - reach() + FADE - size.x: at = r.end.x - reach() + FADE - size.x
 			scroll_x = at   # clamped
 		scroll_x = scroll_x
+		var b := reach()
+		_strip.position = Vector2(-b, 0.0)
+		_strip.size = Vector2(size.x + 2.0 * b, size.y)
 		for i in _parts.size():
-			fit_child_in_rect(_parts[i], Rect2(rects[i].position - Vector2(scroll_x, 0.0), rects[i].size))
+			_parts[i].position = rects[i].position + Vector2(b - scroll_x, 0.0)
+			_parts[i].size = rects[i].size
 			# the title's middle where the even share puts it, from the part's own left
 			_parts[i].mid = drawn[i].get_center().x - rects[i].position.x
 			_parts[i].share = drawn[i].size.x
 		var fade_h := maxf(0.0, size.y - HAIRLINE)
 		_fade_left.position = Vector2.ZERO
-		_fade_right.position = Vector2(size.x - FADE, 0.0)
+		_fade_right.position = Vector2(_strip.size.x - FADE, 0.0)
 		for f in [_fade_left, _fade_right]: (f as TextureRect).size = Vector2(FADE, fade_h)
 		_fade_left.visible = scroll_x > 0.5
 		_fade_right.visible = scroll_x < max_scroll() - 0.5
@@ -216,7 +243,7 @@ func _fade(left: bool) -> TextureRect:
 	r.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	r.visible = false
-	add_child(r)
+	_strip.add_child(r)
 	return r
 
 func _draw() -> void:

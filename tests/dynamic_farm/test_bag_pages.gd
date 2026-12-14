@@ -34,6 +34,8 @@ const BAG := {"hoe_starter": 1, "pail": 1, "rod_starter": 1, "bait_worm": 8, "se
 	"wild_herb": 6, "fish_crucian": 2, "fish_bass": 1, "fish_trout": 1, "dish_carrot_cake": 1, "drink_coffee": 1,
 	"blueprint_barn": 1, "blueprint_well": 1}
 const FISH_HELD := ["fish_crucian", "fish_bass", "fish_trout"]
+## V-2958: the least of a title past a fading edge that shows under the fade.
+const PEEK := 12.0
 
 var checks := 0
 var failures := 0
@@ -186,10 +188,15 @@ func _farm() -> void:
 	for i in 6: _check(is_equal_approx(row.tab(i).size.x, maxf(UiTokens.SIZE_TOUCH_MIN, row.text_w(row.tab(i).text) + 2 * row.PART_PAD))
 		and is_equal_approx(row.tab(i).mid, row.tab(i).size.x * 0.5), "%s at its own width, its title in the middle (%s)" % [row.tab(i).text, row.tab(i).size])
 	for i in 5: _check(is_equal_approx(row.tab(i).position.x + row.tab(i).size.x, row.tab(i + 1).position.x), "%s next to %s" % [row.tab(i).text, row.tab(i + 1).text])
-	var fade_l: Control = row.get_node("FadeLeft")
-	var fade_r: Control = row.get_node("FadeRight")
-	_check(fade_r.visible and not fade_l.visible and row.tab(5).position.x + row.tab(5).size.x > row.size.x,
-		"at the start: the right edge fades, Animals past it (%s)" % [row.tab(5).get_rect()])
+	var fade_l: Control = row.get_node("Strip/FadeLeft")
+	var fade_r: Control = row.get_node("Strip/FadeRight")
+	_check(fade_r.visible and not fade_l.visible and row.shown(5).end.x > row.size.x + row.reach(),
+		"at the start: the right edge fades, Animals past it (%s)" % [row.shown(5)])
+	# V-2958: the row shows to the panel's edges (bleed) with All at the body's left, so the right fade lies over at least
+	# PEEK of a title (Q-1350's "there is more"), not bare paper.
+	_check(is_equal_approx(row.reach(), UiModalPanel.SCROLL_BLEED) and is_zero_approx(row.shown(0).position.x),
+		"the row reaches %s past its sides, All at the body's left (%s)" % [row.reach(), row.shown(0)])
+	_check(_under_fade(row, false) >= PEEK - 0.01, "at the start: %s of a title under the right fade (≥ %d)" % [_under_fade(row, false), PEEK])
 	# A drag past the slop, begun on Materials (through the viewport: the part passes it on to the row), moves the row
 	# with the finger; Materials does not fire on release.
 	var at := row.get_global_transform_with_canvas() * row.tab(2).get_rect().get_center()
@@ -203,7 +210,7 @@ func _farm() -> void:
 		move.button_mask = MOUSE_BUTTON_MASK_LEFT
 		root.push_input(move, true)
 		await _frames(1)
-	_check(is_equal_approx(row.scroll_x, 24.0) and row.tab(0).position.x < 0.0 and fade_l.visible and fade_r.visible,
+	_check(is_equal_approx(row.scroll_x, 24.0) and row.shown(0).position.x < 0.0 and fade_l.visible and fade_r.visible,
 		"four 8 steps, past the 12 slop from the second: the row moved 24 with the finger, both edges fading (%s)" % row.scroll_x)
 	_mouse(at + Vector2(-32.0, 0.0), false)
 	await _frames(2)
@@ -211,7 +218,7 @@ func _farm() -> void:
 	row.scroll_x = 0.0
 	await _frames(2)
 	var drawn := row.parts_for(row.size.x)
-	for i in 6: _check(is_equal_approx(row.tab(i).position.x + row.tab(i).mid, drawn[i].get_center().x),
+	for i in 6: _check(is_equal_approx(row.shown(i).position.x + row.tab(i).mid, drawn[i].get_center().x),
 		"%s's title at its part's middle (%s)" % [row.tab(i).text, drawn[i]])
 	_check(farming._picked_name.text == "", "All: nothing picked, no line")
 
@@ -232,9 +239,10 @@ func _farm() -> void:
 	row.tab(BagPages.PAGES.find(BagPages.ANIMALS)).pressed.emit()
 	await _frames(4)
 	# SEN-Q-1350: the row scrolls to the end, Animals in sight; the left edge fades, the right does not.
-	var animals_part := row.tab(5).get_rect()
-	_check(is_equal_approx(row.scroll_x, row.max_scroll()) and animals_part.position.x >= 0.0 and animals_part.end.x <= row.size.x + 0.01
-		and row.get_node("FadeLeft").visible and not row.get_node("FadeRight").visible, "Animals: the row at its end, Animals in sight (%s, %s)" % [row.scroll_x, animals_part])
+	var animals_part := row.shown(5)
+	_check(is_equal_approx(row.scroll_x, row.max_scroll()) and animals_part.position.x >= 0.0 and is_equal_approx(animals_part.end.x, row.size.x)
+		and fade_l.visible and not fade_r.visible, "Animals: the row at its end, Animals in sight at the body's right (%s, %s)" % [row.scroll_x, animals_part])
+	_check(_under_fade(row, true) >= PEEK - 0.01, "at the end: %s of a title under the left fade (≥ %d)" % [_under_fade(row, true), PEEK])
 	_check(farming.bag_page == BagPages.ANIMALS and farming.animals_page != null and farming.animals_page.is_visible_in_tree()
 		and not bag.scroll_box().visible, "Animals: its page in the slots' place")
 	await _wait_still(bag)
@@ -468,6 +476,16 @@ func _ringed(farming: Node) -> Array:
 	for slot: UiBagSlot in farming._slots.get_children():
 		if slot.state == UiBagSlot.State.SELECTED: out.append(str(slot.item.get("id", "")))
 	return out
+
+## The most of one title (in the row's coordinates) lying under the row's left or right fade.
+func _under_fade(row: UiSubTabs, left: bool) -> float:
+	var from := -row.reach() if left else row.size.x + row.reach() - row.FADE
+	var most := 0.0
+	for i in row.count():
+		var a: float = row.shown(i).position.x + row.tab(i).mid - row.text_w(row.tab(i).text) * 0.5
+		var b: float = a + row.text_w(row.tab(i).text)
+		most = maxf(most, minf(b, from + row.FADE) - maxf(a, from))
+	return most
 
 ## A left press (down) or release at `at` in the viewport, through the viewport's input.
 func _mouse(at: Vector2, down: bool) -> void:
