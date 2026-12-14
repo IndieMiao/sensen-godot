@@ -230,6 +230,15 @@ func _run() -> void:
 	await _frames()
 	_check(chat.mode() == "bar" and chat.bar.visible and not chat.chip.visible and not chat.unread and chat.feed_lines().size() == 1,
 		"unfolded: the row back, the line in the screen, the dot gone")
+	# the safety layer freed while typing (a room swapped under the chat): typing ends, the layer is built again
+	chat.start_typing()
+	await _frames(3)
+	var gone: Control = chat.typing_layer
+	_check(chat.typing and gone.get_parent() == safety, "typing over the room")
+	safety.free()
+	await _frames(2)
+	_check(not chat.typing and is_instance_valid(chat.typing_layer) and chat.typing_layer != null and chat.bar.visible and is_instance_valid(chat.toast),
+		"its safety layer freed while typing: typing ended, the layer built again, the row back")
 	row.free()
 	hud.free()
 	o.free()

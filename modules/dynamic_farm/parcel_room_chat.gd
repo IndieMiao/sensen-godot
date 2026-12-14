@@ -496,6 +496,7 @@ func _ask_terms_again() -> void:
 
 ## A toast in the chat's place: over the typing strip while typing, else the room's own (the safety layer's).
 func say(text: String, severity := ToastLayer.Severity.INFO) -> void:
+	_keep_typing_nodes()
 	if typing and toast.is_inside_tree():
 		toast.anchor_above(strip, ToastLayer.WIDTH, true)
 		toast.show_toast(text, severity)
@@ -562,7 +563,21 @@ func start_typing() -> void:
 	if not ok or not open or not is_inside_tree() or not is_instance_valid(safety): return
 	_show_typing()
 
+## The typing layer and the toasts go into the safety layer while typing: a safety layer freed meanwhile (a room swapped
+## under the chat) took them along; they are built again and typing counts as ended.
+func _keep_typing_nodes() -> void:
+	if not is_instance_valid(typing_layer):
+		typing = false
+		menu = {}
+		_typing_rows = {}
+		_typing_keys = []
+		_build_typing()
+	if not is_instance_valid(toast):
+		toast = ToastLayer.new()
+		toast.name = "ChatToasts"
+
 func _show_typing() -> void:
+	_keep_typing_nodes()
 	if typing or not is_instance_valid(safety): return
 	typing = true
 	unread = false
@@ -588,6 +603,7 @@ func _show_typing() -> void:
 ## Typing ends (a tap on the scene, Back, Esc, a bite, a page over the room): the keyboard goes down, the words stay in
 ## `draft` till the player leaves the space.
 func end_typing() -> void:
+	_keep_typing_nodes()
 	if not typing: return
 	typing = false
 	close_menu()
@@ -792,6 +808,7 @@ func _restyle_field() -> void:
 ## The typing screen's lines again (a line in, an answer, the roster, a mute): rows kept while their line is as it was
 ## (a busy room adds one every second or two), held at the latest when it was there.
 func _refresh_typing() -> void:
+	_keep_typing_nodes()
 	if not typing: return
 	var is_muted := muted()
 	field.visible = not is_muted
@@ -1297,6 +1314,9 @@ func _process(dt: float) -> void:
 		# the mute over, or its day changed (`tomorrow 22:57` at midnight: `22:57`)
 		if muted_until != 0 and (not muted() or pill_text.text.replace("\n", " ") != pill_muted_text()): _refresh_bar()
 		_sync_mic()
+	if typing and not is_instance_valid(typing_layer):
+		_keep_typing_nodes()
+		_refresh_bar()
 	if typing:
 		var wait := waiting_s()
 		if wait != _wait:
