@@ -13,60 +13,12 @@ const OFF := Color("EE8A5B")
 
 static var _art := {}
 static func art(id: String) -> Texture2D:
-	if not _art.has(id): _art[id] = load(PIECES % id) if ResourceLoader.exists(PIECES % id) else placeholder(id)
+	if not _art.has(id): _art[id] = load(PIECES % id) if ResourceLoader.exists(PIECES % id) else null
 	return _art[id]
 
-## SEN-C-781: what art() has kept (the placeholders it drew among them) goes with the shift page, not held by this
-## static to the engine's exit; the next art() loads or draws it again.
+## Drop the shift's cached artwork when its page closes.
 static func release() -> void:
 	_art.clear()
-
-## SEN-C-781 (C-748 final §0: the second batch's ingredients and the shop looks are drawn by an art card later; the play
-## first): a placeholder for an ingredient, its tray, its spoon or brush, or a shop look, by its id and colour. Only these;
-## any other id without art is null as before.
-const PLACEHOLDERS := {"bacon": Color("C9524A"), "shrimp": Color("F2A285"), "basil": Color("3F8F45"), "parmesan": Color("F0E2B0"),
-	"arugula": Color("5E9C3D"), "burrata": Color("F7F3E6"), "balsamic": Color("3E2119"), "truffle": Color("5B4636"),
-	"cheese_crust": Color("EFC25A"), "pesto": Color("6F9A38")}
-const LOOK_PLACEHOLDERS := {"neon_sign": Color("FF5FA2"), "patio": Color("4FA3D9"), "stone_oven": Color("8C8378"),
-	"menu_board": Color("2F3B33"), "critic_award": Color("E8B93A")}
-static func placeholder(id: String) -> Texture2D:
-	var look := id.trim_prefix("look_")
-	if id.begins_with("look_") and LOOK_PLACEHOLDERS.has(look): return _disc(LOOK_PLACEHOLDERS[look], "look")
-	var base := id.trim_prefix("well_").trim_suffix("_spoon").trim_suffix("_brush")
-	if not PLACEHOLDERS.has(base): return null
-	var shape := "well" if id.begins_with("well_") else "ring" if base == "cheese_crust" else "strip" if base == "bacon" else "disc"
-	return _disc(PLACEHOLDERS[base], shape)
-
-## A 144² picture: a disc of `color` with a darker rim and a light on it; a strip (bacon), a ring (the crust), on a tray's
-## wooden well, or on a shop look's paper square.
-static func _disc(color: Color, shape: String) -> Texture2D:
-	const N := 144
-	var img := Image.create(N, N, false, Image.FORMAT_RGBA8)
-	img.fill(Color(0, 0, 0, 0))
-	var c := Vector2(N, N) * 0.5
-	for y in N:
-		for x in N:
-			var p := Vector2(x + 0.5, y + 0.5)
-			var d := p.distance_to(c) / (N * 0.5)
-			var out := Color(0, 0, 0, 0)
-			match shape:
-				"well", "look":
-					var back := Color("C99A62") if shape == "well" else UiTokens.COLOR_SURFACE_PAPER
-					if absf(p.x - c.x) < N * 0.47 and absf(p.y - c.y) < N * 0.47: out = back
-					if d < 0.62: out = color.darkened(0.25)
-					if d < 0.55: out = color
-				"ring":
-					if d < 0.92 and d > 0.7: out = color if d < 0.86 else color.darkened(0.25)
-				"strip":
-					if absf(p.y - c.y) < N * 0.16 and absf(p.x - c.x) < N * 0.44:
-						out = color if absf(p.y - c.y) < N * 0.12 else color.darkened(0.25)
-						if absf(p.y - c.y + N * 0.03) < N * 0.025: out = Color("F3D9C4")
-				_:
-					if d < 0.84: out = color.darkened(0.25)
-					if d < 0.76: out = color
-			if out.a > 0.0 and shape != "strip" and p.distance_to(c - Vector2(N, N) * 0.16) < N * 0.12: out = out.lerp(Color.WHITE, 0.3)
-			img.set_pixel(x, y, out)
-	return ImageTexture.create_from_image(img)
 
 ## The art's object for an ingredient: its tray (well), and the tool shown when it is picked.
 static func well_of(kind: String, id: String) -> Texture2D:

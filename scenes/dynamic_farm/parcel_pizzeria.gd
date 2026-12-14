@@ -13,9 +13,7 @@ extends "res://scenes/dynamic_farm/parcel_outpost.gd"
 ## greeting's Short shift key opens the same page with `short` (its Open shop takes the short shift's Energy).
 ## Alone: the pizzeria has no room on the server yet (parcels/online.ts knows `df-pier` and `df-post` only), so no
 ## other players, people pill, Block / Report or seat; the player's own emotes stay as in the post's offline room.
-## SEN-C-781 (C-748 final §13): the shop looks the recipe codex earned (a neon sign, patio seats, a stone oven, a menu
-## board, the critic's award; no numbers on them) stand in the room as placeholders (LOOKS: simple shapes in their
-## colours) until the art card draws them; read from the save on the way in and again when the shift page closes.
+## SEN-C-781 / C-808: the recipe codex's five decorative rewards. Read on entry and when the shift closes.
 signal work_requested
 
 const Greeting := preload("res://scenes/dynamic_farm/pizzeria_greeting.gd")
@@ -30,14 +28,14 @@ const WORK_SCENE := "res://scenes/dynamic_farm/pizza_shift.tscn"
 ## The outpost's id here (P0Outpost.outpost; not a P0 outpost, no runtime reads it).
 const PIZZERIA_ID := "df_north_beach_pizzeria"
 const Shop := preload("res://modules/dynamic_farm/pizza_shop.gd")
-## SEN-C-781: each shop look's placeholder in the art's metres: [shape, size, where, colour] (box or cylinder; a cylinder's
-## size is radius, height, the patio's two seats side by side).
+## Shop fittings in the room's metres. The sign and plaque are surface-mounted. Floor pivots rest on the
+## boards. Two instances of the same bistro chair share a mesh. All five are visual only.
 const LOOKS := {
-	"neon_sign": ["box", Vector3(0.7, 0.16, 0.03), Vector3(-0.84, 1.75, -0.98), Color("FF5FA2")],
-	"patio": ["cylinder", Vector3(0.16, 0.42, 0.0), Vector3(0.95, 0.21, 1.25), Color("4FA3D9")],
-	"stone_oven": ["box", Vector3(0.5, 0.6, 0.45), Vector3(-1.3, 0.3, 1.3), Color("8C8378")],
-	"menu_board": ["box", Vector3(0.36, 0.5, 0.04), Vector3(0.45, 0.55, 1.75), Color("2F3B33")],
-	"critic_award": ["box", Vector3(0.22, 0.28, 0.02), Vector3(0.1, 1.45, -0.98), Color("E8B93A")],
+	"neon_sign": [preload("res://assets/rooms/north_beach_pizzeria/looks/neon_sign.glb"), Vector3(-1.46, 2.804, -1.85)],
+	"patio": [preload("res://assets/rooms/north_beach_pizzeria/looks/patio.glb"), Vector3(1.94, 0.03, 2.04)],
+	"stone_oven": [preload("res://assets/rooms/north_beach_pizzeria/looks/stone_oven.glb"), Vector3(-2.34, 0.03, 1.9)],
+	"menu_board": [preload("res://assets/rooms/north_beach_pizzeria/looks/menu_board.glb"), Vector3(1.08, 0.03, 0.83)],
+	"critic_award": [preload("res://assets/rooms/north_beach_pizzeria/looks/critic_award.glb"), Vector3(-2.32, 1.99, -1.597)],
 }
 
 func setup(args: Dictionary) -> void:
@@ -77,7 +75,7 @@ func show_looks() -> void:
 	if not is_inside_tree() or not r.get("farm") is Dictionary: return
 	place_looks(Shop.looks_earned(Shop.rules(), r.farm))
 
-## The placeholders for `earned` (look ids) under the art's `Looks` node; the others taken away.
+## The displays for `earned` (look ids) under the art's `Looks` node; the others taken away.
 func place_looks(earned: Array) -> void:
 	if art == null: return
 	var holder := art.get_node_or_null(^"Looks") as Node3D
@@ -92,29 +90,14 @@ func place_looks(earned: Array) -> void:
 		var spec: Array = LOOKS[id]
 		var node := Node3D.new()
 		node.name = str(id)
-		node.position = spec[2]
+		node.position = spec[1]
 		holder.add_child(node)
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = spec[3]
-		if id == "neon_sign":
-			mat.emission_enabled = true
-			mat.emission = spec[3]
-			mat.emission_energy_multiplier = 1.5
-		for k in (2 if id == "patio" else 1):
-			var mesh := MeshInstance3D.new()
-			if spec[0] == "cylinder":
-				var c := CylinderMesh.new()
-				c.top_radius = spec[1].x
-				c.bottom_radius = spec[1].x
-				c.height = spec[1].y
-				mesh.mesh = c
-			else:
-				var b := BoxMesh.new()
-				b.size = spec[1]
-				mesh.mesh = b
-			mesh.material_override = mat
-			mesh.position = Vector3(k * 0.45, 0, 0)
-			node.add_child(mesh)
+		var model: PackedScene = spec[0]
+		node.add_child(model.instantiate())
+		if id == "patio":
+			var second := model.instantiate() as Node3D
+			second.position.x = 0.68
+			node.add_child(second)
 
 ## SEN-C-623: no coins capsule here (SEN-Q-971 names six spaces; the pizzeria is not one of them).
 func shows_coins() -> bool: return false

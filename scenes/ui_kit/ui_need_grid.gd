@@ -20,6 +20,9 @@ const FIT_SLACK := 0.1
 var columns := COLUMNS
 ## The narrowest column (0: always `columns`).
 var min_column := 0.0
+## SEN-C-795: once one tile's name folds onto its own line, every tile's does (UiNeedTile.stack), so a card's tiles read
+## alike (`Coins` / `3000/2400` beside `Stone` / `30/20`). Off: each tile folds on its own, as before.
+var uniform := false
 var _height := 0.0
 
 func _init(tiles: Array = [], columns_ := 4) -> void:
@@ -49,6 +52,9 @@ func _sort() -> void:
 	if w <= 0.0: return
 	for t in all:
 		if t.has_method(&"fit_width"): t.fit_width(w)
+	if uniform and all.any(func(t): return t.has_method(&"stacked") and t.stacked()):
+		for t in all:
+			if t.has_method(&"stack"): t.stack()
 	var y := 0.0
 	for start in range(0, all.size(), n):
 		var line := all.slice(start, start + n)

@@ -18,9 +18,17 @@ extends VBoxContainer
 ## (from the start or claimed at Scott's), not bag items. A card's tiles are this parcel's price for one more (its coins
 ## as a Coins tile, then its materials; × 1.25 for each already standing here) and its paper's badge says how many stand
 ## on this parcel (`2 built`, none at 0). The parcel's land used up greys the key `Land full` (a gate before a gap).
+## SEN-C-795 (R17 per building, owner SEN-Q-1231 / SEN-Q-1254 A; SEN-C-771 v2 §8 entry 甲; LOCK-12 reconsidered for it, LOCK-10
+## reused): after the blueprints, one upgrade card per level a livestock building on this parcel can go up to (`Coop Lv2`, `Coop
+## Lv3` each its own card), shown from the farm level that level opens at: the paper with the building and how many here are at the
+## level under it (`2 at Lv1`), the level's effect (`Holds 10 · Egg +15%`), its price as NEED-TILE S and `Upgrade`, grey when
+## something is short (the amber tile shows it). Upgrade asks the host (`upgrade_requested`) to let the player pick which one. Copy
+## for PM (C-45).
 
 signal place_requested(type: String)
 signal arrange_requested
+## SEN-C-795: an upgrade card's Upgrade: pick a `type` building at `level` − 1 to take to `level`.
+signal upgrade_requested(type: String, level: int)
 
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Building = preload("res://modules/dynamic_farm/farm_building.gd")
@@ -31,6 +39,11 @@ const FARMING_NEEDED := "Farming Lv%d needed"
 ## SEN-C-776: the paper's badge (how many stand on this parcel) and the grey key when the land is used up; copy for PM (C-45).
 const BUILT := "%d built"
 const LAND_FULL := "Land full"
+## SEN-C-795: an upgrade card's name, its effect line, the paper's badge and its key; copy for PM (C-45).
+const UPGRADE_NAME := "%s Lv%d"
+const UPGRADE_EFFECT := "Holds %d · %s +%d%%"
+const UPGRADE_AT := "%d at Lv%d"
+const UPGRADE := "Upgrade"
 
 ## C-353: a card's grey key in the cottage (ParcelCottage's bag) for a blueprint that could be placed on the farm: no
 ## placement starts indoors.
@@ -60,6 +73,10 @@ var closing := false
 ## The entries shown (the host's book_entries()): [{type, name, count, materials: [{item, name, icon, have, need}],
 ## reason}], reason "" when it can be placed.
 var entries: Array = []
+## SEN-C-795: the upgrade cards shown (upgrade_entries_for), their cards and keys by id (`coop@2`).
+var upgrades: Array = []
+var upgrade_cards: Array[Control] = []
+var upgrade_keys := {}
 var scroll: TouchScrollContainer
 var cards: Array[Control] = []
 ## Each card's key, by type.
@@ -129,6 +146,42 @@ static func gap(rules: Dictionary, farm: Dictionary, type: String, name_of: Call
 	if coins > 0: return "Need %d more coins" % coins
 	return ""
 
+## SEN-C-795: the upgrade cards for the save `farm`: for each livestock type with `levels`, in the rules' order, each level from
+## Lv2 that the farm has reached (its `farm_level`) and that a building of the type standing here can go up to now (one stands at
+## the level under it), as {type, level, id ("coop@2"), name (`Coop Lv2`), effect (`Holds 10 · Egg +15%`), count (how many stand
+## at the level under it), materials: [{item, name, icon, have, need}] (coins first), reason ("" or UPGRADE when something is
+## short: the grey verb, the gap on the tiles)}. `name_of` / `icon_of` name and draw the items.
+static func upgrade_entries_for(rules: Dictionary, farm: Dictionary, name_of: Callable, icon_of: Callable) -> Array:
+	if farm.is_empty(): return []
+	var bag: Dictionary = farm.get("bag", {})
+	var level := ParcelFarm.farm_level(farm)
+	var out := []
+	for type: String in rules.get("buildings", {}):
+		var rule: Dictionary = rules.buildings[type].get("livestock", {})
+		var levels: Array = rule.get("levels", [])
+		if levels.is_empty() or Building.kind(type).is_empty(): continue
+		var at := {}
+		for b: Dictionary in ParcelFarm.buildings_of(farm):
+			if str(b.get("type", "")) != type: continue
+			var n := ParcelFarm.house_level(rule, b)
+			at[n] = int(at.get(n, 0)) + 1
+		for i in levels.size():
+			var to := i + 2
+			var step: Dictionary = levels[i]
+			if level < int(step.farm_level) or int(at.get(to - 1, 0)) < 1: continue
+			var materials := []
+			if int(step.coins) > 0:
+				materials.append({"item": ParcelFarm.COINS, "name": "Coins", "icon": UiArt.COIN, "have": int(farm.get("coins", 0)), "need": int(step.coins)})
+			for item: String in step.materials:
+				materials.append({"item": item, "name": name_of.call(item), "icon": icon_of.call(item), "have": int(bag.get(item, 0)),
+					"need": int(step.materials[item])})
+			var short := materials.any(func(m: Dictionary): return int(m.have) < int(m.need))
+			var house := str(Building.kind(type).name)
+			out.append({"type": type, "level": to, "id": "%s@%d" % [type, to], "name": UPGRADE_NAME % [house, to],
+				"effect": UPGRADE_EFFECT % [int(step.capacity), name_of.call(str(rule.product)), int(step.bonus_percent)],
+				"count": int(at.get(to - 1, 0)), "materials": materials, "reason": UPGRADE if short else ""})
+	return out
+
 ## The lowest farm level whose limit for `type` is at least `want`, or 0 when none is.
 static func level_allowing(rules: Dictionary, type: String, want: int) -> int:
 	var level := 1
@@ -150,14 +203,16 @@ static func indoors(entries_: Array) -> Array:
 	return out
 
 ## `thumbs`: type -> Texture2D (the building drawn once, BlueprintThumbs), or an empty Callable for none.
-## `arrange`: a building stands, so the Arrange key shows (C-229).
-func _init(entries_: Array = [], thumbs := Callable(), arrange := false) -> void:
+## `arrange`: a building stands, so the Arrange key shows (C-229). `upgrades_`: SEN-C-795's upgrade cards (upgrade_entries_for),
+## after the blueprints'.
+func _init(entries_: Array = [], thumbs := Callable(), arrange := false, upgrades_: Array = []) -> void:
 	name = "BlueprintBook"
 	theme = UiKit.theme()
 	add_theme_constant_override(&"separation", int(UiTokens.SPACE_S5))
 	entries = entries_
+	upgrades = upgrades_
 	_thumbs = thumbs
-	if entries.is_empty():
+	if entries.is_empty() and upgrades.is_empty():
 		var empty := UiKit.label(EMPTY, UiTokens.STYLE_BODY_B14, UiTokens.COLOR_TEXT_SECONDARY)
 		empty.name = "Empty"
 		empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -178,6 +233,10 @@ func _init(entries_: Array = [], thumbs := Callable(), arrange := false) -> void
 		var card := _card(entry)
 		_list.add_child(card)
 		cards.append(card)
+	for entry: Dictionary in upgrades:
+		var card := _card(entry)
+		_list.add_child(card)
+		upgrade_cards.append(card)
 	_add_arrange(arrange)
 	_fit_scroll()
 
@@ -253,7 +312,8 @@ func _ready() -> void:
 func _fit_scroll() -> void:
 	if scroll == null: return
 	# A card whose tiles fold their names grows past CARD.y, so the list's own height counts once laid out.
-	var want := maxf(entries.size() * CARD.y + maxi(entries.size() - 1, 0) * CARD_GAP, _list.get_combined_minimum_size().y)
+	var shown := entries.size() + upgrades.size()
+	var want := maxf(shown * CARD.y + maxi(shown - 1, 0) * CARD_GAP, _list.get_combined_minimum_size().y)
 	var screen := get_viewport().get_visible_rect().size.y if is_inside_tree() else 800.0
 	var chrome := UiTokens.SIZE_PANEL_HEADER_H + UiTokens.SIZE_PANEL_PAD_TOP + UiTokens.SPACE_S8
 	if arrange_key != null: chrome += ARRANGE_H + UiTokens.SPACE_S5
@@ -265,9 +325,16 @@ func card_of(type: String) -> Control:
 		if entries[i].type == type: return cards[i]
 	return null
 
+## SEN-C-795: the upgrade card `id` (`coop@2`), or null.
+func upgrade_card(id: String) -> Control:
+	for i in upgrades.size():
+		if upgrades[i].id == id: return upgrade_cards[i]
+	return null
+
 func _card(entry: Dictionary) -> Control:
+	var upgrade := entry.has("level")
 	var card := PanelContainer.new()
-	card.name = "Card_%s" % entry.type
+	card.name = ("Upgrade_%s_%d" % [entry.type, int(entry.level)]) if upgrade else "Card_%s" % entry.type
 	card.custom_minimum_size = CARD
 	var box := UiStyleBox.make(UiTokens.COLOR_SURFACE_RAISED, CARD_RADIUS, UiTokens.COLOR_BORDER, UiTokens.STROKE_DEFAULT)
 	card.add_theme_stylebox_override(&"panel", box.with_margins(CARD_PAD, CARD_PAD, 12.0, CARD_PAD))
@@ -293,7 +360,7 @@ func _card(entry: Dictionary) -> Control:
 	count.add_theme_stylebox_override(&"panel", UiClay.padded(UiClay.glass_dark(9.0), 6.0, 0.0))
 	count.custom_minimum_size.y = 18
 	count.visible = int(entry.count) > 0
-	var n := UiKit.label(BUILT % int(entry.count), UiTokens.STYLE_C11_XB, Color.WHITE)
+	var n := UiKit.label((UPGRADE_AT % [int(entry.count), int(entry.level) - 1]) if upgrade else BUILT % int(entry.count), UiTokens.STYLE_C11_XB, Color.WHITE)
 	n.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	count.add_child(n)
 	# Pinned to the paper's bottom-right corner, 4 in; it grows up and left to its own size.
@@ -313,6 +380,11 @@ func _card(entry: Dictionary) -> Control:
 	title.name = "Name"
 	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	col.add_child(title)
+	if upgrade:
+		var effect := UiKit.label(str(entry.effect), UiTokens.STYLE_CAPTION_B12, UiTokens.COLOR_TEXT_SECONDARY)
+		effect.name = "Effect"
+		effect.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		col.add_child(effect)
 	var tiles: Array = []
 	for m: Dictionary in entry.get("materials", []):
 		var tile := UiNeedTile.new(str(m.name), int(m.have), int(m.need), UiNeedTile.Size.S, m.get("icon"))
@@ -326,16 +398,21 @@ func _card(entry: Dictionary) -> Control:
 	gap.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(gap)
-	var key := UiCommandButton.new(PLACE, UiCommandButton.Kind.PRIMARY, true)
+	var key := UiCommandButton.new(UPGRADE if upgrade else PLACE, UiCommandButton.Kind.PRIMARY, true)
 	key.name = "Key"
 	key.custom_minimum_size.y = KEY_H
 	key.reason = str(entry.get("reason", ""))
 	key.fit_text = true
 	var type := str(entry.type)
-	key.activated.connect(func(): if not closing: place_requested.emit(type))
 	key.unavailable_pressed.connect(func(_r: String): _refused(key, tiles))
 	col.add_child(key)
-	keys[type] = key
+	if upgrade:
+		var to := int(entry.level)
+		key.activated.connect(func(): if not closing: upgrade_requested.emit(type, to))
+		upgrade_keys[str(entry.id)] = key
+	else:
+		key.activated.connect(func(): if not closing: place_requested.emit(type))
+		keys[type] = key
 	return card
 
 ## A grey key shakes (M-02) and the first short material's tile flashes amber; nothing is sent.

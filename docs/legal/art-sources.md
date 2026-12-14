@@ -475,3 +475,54 @@ cwebp -m 6 -sharp_yuv -q 85 -resize 468 1014 "$input_png" -o "$output_webp"
 | 文件 | 来源类别 | 作者或供应方 | 原件出处 | 授权依据 | 拍板或批准出处 | SHA-256 |
 |---|---|---|---|---|---|---|
 | `assets/pizzeria/service/animation/guest_crossing.res` | 自制 | 张择端·森 | attachment-4927 · `bake_guest.gd`（沿用 attachment-4913 的脚步、转向和待机姿态，仅调整入场与离场时码；复用项目骨架，不含第三方动作） | SEN-Q-687 | SEN-Q-779 / SEN-C-485#304、#311：恢复第一版步速，保留 SEN-Q-777 的走路姿态；非本版成片验收 | `93b19c6dd6413c912e08a985645e82775408aa7ec2ef16ff5744a10fb7d8d949` |
+
+### SEN-C-808 · 北滩披萨店第二批食材和店面奖励
+
+张择端·森自制。料盒和勺子复用第一批的 `assets/pizzeria/service/textures/mise_1.webp`（SEN-C-441）。店面图标由同批模型渲染。原件和逐件映射见 SEN-C-808 附件 attachment-9301。SEN-Q-1233 第 ⑥ 条要求的看图确认由该卡合并前核对。
+
+| 文件 | 来源类别 | 作者或供应方 | 原件出处 | 授权依据 | 拍板或批准出处 | SHA-256 |
+|---|---|---|---|---|---|---|
+| `assets/pizzeria/service/pieces/arugula.tres` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `ccc7329ab020130edb55323657ac8a0c4b9ea5b10d3caccbc42bf6e2d4b7e368` |
+| `assets/pizzeria/service/pieces/bacon.tres` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `fc821499098ab39f80e766be7d0185e3ef974ae31ddb701bd29511fbbd644936` |
+| `assets/pizzeria/service/pieces/balsamic.tres` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `a65683e8f1d89805d6c8130d7afe54c814b57cf0281b1e6595c5d4c1daac05eb` |
+| `assets/pizzeria/service/pieces/basil.tres` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `638d468af2cb1a068fd9fac253ad451ac4b1284cdb4c19e32ef43a5f85de27f6` |
+| `assets/pizzeria/service/pieces/burrata.tres` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `be0bd6e2c9ad26a21ee8b6ed445bd7672128fffb090ada59c76ed15254d3bc51` |
+| `assets/pizzeria/service/pieces/cheese_crust.tres` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `c00ea1aadbc149eef562c3270271876d3f0f70d368f13fed2dfde099b8f1da59` |
+| `assets/pizzeria/service/pieces/look_critic_award.tres` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `869a5366c577d50a740c53156359ef20699558fd1fda2d80ca732802fbeefa2e` |
+| `assets/pizzeria/service/pieces/look_menu_board.tres` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `7931a4431c4ba2a1ed2ba7c0da37aaa281750b30f7abda30370e6577b1915ba9` |
+| `assets/pizzeria/service/pieces/look_neon_sign.tres` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `7649c53dd1626fb36867d2d89c5274f93d05b4482103cb8e9d7be7ecd726f182` |
+| `assets/pizzeria/service/pieces/look_patio.tres` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `d5b07d64753b1a5bc08a1f8a5a7c7ece8090a0a6d2103e3270f1bd1e902edd6d` |
+| `assets/pizzeria/service/pieces/look_stone_oven.tres` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `9d3d16a058e052a1e99c91ca26b5b4830375a5e0d29c6553b5248b74deb3a3e2` |
+| `assets/pizzeria/service/pieces/parmesan.tres` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `813b1636ada47ed47a5a17cc79ed3087323ee8c15dc5b100ff666d735f846485` |
+| `assets/pizzeria/service/pieces/pesto.tres` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `52aaa18d9237a3631dc50f6b1bde81b69d162a6193c60dc6f4b55425d6984e15` |
+| `assets/pizzeria/service/pieces/pesto_brush.tres` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `336df3aa0458209f4fa5cc84eb4e8021baa6597092545b2b12040e7f6f485666` |
+| `assets/pizzeria/service/pieces/pesto_spoon.tres` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `0f6d64589f66d3c7e6a9212ea9b7b18a94fc3d1ff56ada07f97f83bd9b2eaa31` |
+| `assets/pizzeria/service/pieces/shrimp.tres` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `72bbd91f8190b8b36b599a24c08ecbe739cc644d90f70d84598448d0b36cb5b2` |
+| `assets/pizzeria/service/pieces/truffle.tres` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `b2b451eb022c71b45d8f3058056fe45766bf5be6f781fd03f08921b9cde0048c` |
+| `assets/pizzeria/service/pieces/well_arugula.tres` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `087a7723a30db1df909f4ac5bd0df53d287a580b685237bff301d1e97449a401` |
+| `assets/pizzeria/service/pieces/well_bacon.tres` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `1f7be338d1ace2935bd6351d0752a77133f4847ac61447537c38b06947efad2c` |
+| `assets/pizzeria/service/pieces/well_balsamic.tres` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `ae059abb0e0bb0ad0786e4b22fafde0cf91058db1f88262df68e2ae30737e4c8` |
+| `assets/pizzeria/service/pieces/well_basil.tres` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `ee1e6b57328bc32a6e8f9f1aba442d3044115ce05db61b254836c182c60156b2` |
+| `assets/pizzeria/service/pieces/well_burrata.tres` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `f978b859c92c857e350f151c479e6c2ddcce30ddc1e4708fccf6ebba06e8a0eb` |
+| `assets/pizzeria/service/pieces/well_cheese_crust.tres` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `240f9dfa034f4b37676a63f57a4b960672c5c70b24cd2f89ed41f2b244454a35` |
+| `assets/pizzeria/service/pieces/well_parmesan.tres` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `491fe927a804775e912e8f22b78e03efafa3ab8ca9c1557fbdaa6620345d4c72` |
+| `assets/pizzeria/service/pieces/well_pesto.tres` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `e93cbbfe871c6f40c06cc07583b0fe3dc3f61ed6c7b5900d11f28d53002367d0` |
+| `assets/pizzeria/service/pieces/well_shrimp.tres` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `53d837c21ced440d43c570ad3c622abe255b38acd08a791973b937f0f2889dd6` |
+| `assets/pizzeria/service/pieces/well_truffle.tres` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `50240f07ff060c3dacb8bc5ae6df38e50d6e184932b4683874e3b71a08d3cb9a` |
+| `assets/pizzeria/service/textures/finishes.webp` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `66f1d53b9349a061851857168366f2a5e6867cc3af84e816d122832ae80374bf` |
+| `assets/pizzeria/service/textures/finishes.webp.import` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `5d26850c500f4b14f05b3225adef587f65be30ce820e74fbaa49344072379157` |
+| `assets/pizzeria/service/textures/specials.webp` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `1edf1b5c48bb4ad3ecd2476aa30eef81228ac1d807c9c430dc437733937fed0b` |
+| `assets/pizzeria/service/textures/specials.webp.import` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `9b06c186f73522c0ca0e6bc2a4238cb8b22374c5f972b4ce9c80cd746285e9c9` |
+| `assets/pizzeria/service/textures/wells.webp` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `8f5896608eef2f90dc85f000b3057704f5185411e5b3b25dcd27bd5e2ff05aa5` |
+| `assets/pizzeria/service/textures/wells.webp.import` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `933264df40911074674c06fafa0b59a57896e7affbc5dbf9f54fade5d196fb4e` |
+| `assets/rooms/north_beach_pizzeria/looks/critic_award.glb` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `9657d0aeaca805b9f0658effef2687c7ce42ee250463f52f69686e3c9ce7cdf1` |
+| `assets/rooms/north_beach_pizzeria/looks/critic_award.glb.import` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `09b943239781bb026b46de5157ad68cc4644f96b6dadbce0d3d50d5bf1f19595` |
+| `assets/rooms/north_beach_pizzeria/looks/gelato.tres` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `b381997ea439ccb6840ee27de4abdefb180ef93be503db80d884f85b5e4890f1` |
+| `assets/rooms/north_beach_pizzeria/looks/menu_board.glb` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `9a58cc15f7713e27f862cb49670792db1cf830a6e83f743cabafb712c11b2e8b` |
+| `assets/rooms/north_beach_pizzeria/looks/menu_board.glb.import` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `83c7f26247b1f470d5948fad1740d937a696eacb84784dfaba163660523849a6` |
+| `assets/rooms/north_beach_pizzeria/looks/neon_sign.glb` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `8cedbbd90e6ad65de4c60905542676f6d5b22bd65c57e622cdec5ef88243bed9` |
+| `assets/rooms/north_beach_pizzeria/looks/neon_sign.glb.import` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `6ea29f517e5f34c44525781f00de94fd5b6cac4c1c224423d3b08eb371e68d3d` |
+| `assets/rooms/north_beach_pizzeria/looks/patio.glb` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `83afb2b0a5861b4f966b09e0f70268abe13472f300a30299fb80cca892d587cc` |
+| `assets/rooms/north_beach_pizzeria/looks/patio.glb.import` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `c775da62035df01564c535032eaabd47507fda43a515e3e50eddbc03f11c3bfe` |
+| `assets/rooms/north_beach_pizzeria/looks/stone_oven.glb` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `9e28a5d5abdd994cc0573c32718bdb36ebae3304acb0719302145d70bb8b6586` |
+| `assets/rooms/north_beach_pizzeria/looks/stone_oven.glb.import` | 自制 | 张择端·森 | attachment-9301 · `source-map.tsv` | SEN-Q-687 | SEN-C-808 | `a291e2042c641bfaac5b121294309010955ea3f418807ec4a8e98371c437e655` |
