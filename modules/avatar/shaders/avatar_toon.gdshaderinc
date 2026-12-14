@@ -14,7 +14,7 @@
 //   _Kshadow  是 graph 内部的 Lerp 系数，不是"暗部亮度"。原先 0.85 让亮暗只差 15%。
 //   AO        按 URP Occlusion 语义只压间接光；原先直接乘进 ALBEDO，连直接光一起压。
 //
-// 默认和披萨继续使用标准光照。SEN-C-833：只有显式选择 AVATAR_FLAT 的普通装扮走软阶漫反射。
+// 默认和披萨继续使用标准光照。只有显式选择 AVATAR_FLAT 的装扮走软阶漫反射。
 //
 // SEN-C-454：DonutAvatar 的变体（透明、双面、镂空、彩色边光、ORM）共用这一份。正反面和混合方式是
 // render_mode，只能写在各自的 .gdshader 里（avatar_toon*.gdshader），它们 #define 后 include 这里：
@@ -113,6 +113,14 @@ vec2 avatar_spin(vec2 uv, vec2 center, float angle) {
 #endif
 
 #ifdef AVATAR_FLAT
+#ifdef AVATAR_CRYSTAL
+// Read the pack's crystal paint and luminous inlay without the mirror ball.
+uniform sampler2D orme_tex : hint_default_black, filter_linear_mipmap, repeat_enable;
+uniform vec4 tint : source_color = vec4(1.0);
+uniform vec4 emission_color : source_color = vec4(1.0);
+uniform float emission_intensity = 1.0;
+uniform float final_intensity = 1.0;
+#endif
 uniform bool skin = false;
 uniform bool contact = false;
 uniform bool fabric = false;
@@ -141,12 +149,25 @@ void fragment() {
 		alb = texture(back_tex, UV);
 	}
 #endif
+#ifdef AVATAR_CRYSTAL
+	vec4 orm = texture(orme_tex, UV);
+#else
 	vec4 orm = texture(ao_tex, UV);
+#endif
 #ifdef AVATAR_FLAT
 	// The body keeps the original paint (including the cheeks). Warm bounce belongs
 	// to skin only. Pigment never decides the material or replaces a costume colour.
 	vec3 a = src_linear(alb.rgb);
+#ifdef AVATAR_CRYSTAL
+	a *= src_linear(tint.rgb) * final_intensity;
+#elif defined(AVATAR_FX)
+	// Keep the authored back face, cutouts and moving motifs at their own LOD.
+	if (albedo_tex_power != 1.0) {
+		a = pow(a, vec3(albedo_tex_power));
+	}
+#else
 	if (!skin) { a = broad_colour(a, UV); }
+#endif
 	colour_span = max(max(a.r, a.g), a.b) - min(min(a.r, a.g), a.b);
 	float value = dot(a, vec3(0.2126, 0.7152, 0.0722));
 	float fill = 0.053 * (1.0 - value) / (0.021 + value);
@@ -185,7 +206,12 @@ void fragment() {
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
 	METALLIC = 0.0;
-	float flat_w = 0.0;
+#ifdef AVATAR_CRYSTAL
+	vec3 e = src_linear(emission_color.rgb) * a * orm.a * emission_intensity;
+#else
+	// Keep authored luminous masks, not the view-dependent white outlines.
+	vec3 e = src_linear(rim_color.rgb) * (orm.a * mask_emission);
+#endif
 #else
 	// _Kd（受光）与 _Ke（平光地板）在 Unity 材质里成对出现，且和常常大于 1
 	// （body 0.8/0.6、eyes 1/1、水晶发 0.5/0.8）——更像美术在配"受光 vs 平光"的
@@ -206,19 +232,21 @@ void fragment() {
 	ROUGHNESS = clamp(1.0 - smoothness * (roughness_from_tex ? 1.0 - orm.g : 1.0), 0.0, 1.0);
 	SPECULAR = 0.5; // URP Lit 非金属反射率 0.04 ≈ Godot SPECULAR 0.5
 	METALLIC = metallic_from_tex ? clamp(orm.b * metallic, 0.0, 1.0) : metallic;
-#endif
 	float fresnel = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
 	float rim = pow(fresnel, 3.0);
 	float rim_c = pow(fresnel, rim_power);
 	vec3 e = a * (flat_w + rim * rim_strength + rim_c * rim_tex_strength)
 			+ src_linear(rim_color.rgb) * (rim_c + orm.a * mask_emission);
+#endif
 #ifdef AVATAR_FX
+#ifndef AVATAR_FLAT
 	if (albedo_tex_power != 1.0) {
 		ALBEDO = albedo_out(pow(a, vec3(albedo_tex_power)) * lit_w);
 	}
 	if (base_tex_power != 1.0) {
 		e += (pow(a, vec3(base_tex_power)) - a) * flat_w;
 	}
+#endif
 	if (emission_tex_strength != 0.0) {
 		vec2 euv = UV + texture(distort_tex, UV + TIME * vec2(0.25, 0.0)).rg * distort_strength;
 		e += src_linear(texture(emission_tex, euv * emission_tex_tiling + TIME * emission_tex_scroll).rgb)
@@ -228,7 +256,9 @@ void fragment() {
 		// 溶解子图快照里没有，按常见写法：溶解值从 0 走到 1，贴图 R 比它大 1/3 以上的地方全亮。
 		float d = clamp((texture(star_dissolve_tex, UV).r - fract(TIME * star_speed)) * 3.0, 0.0, 1.0);
 		vec3 star = src_linear(star_color.rgb) * clamp(texture(star_tex, UV).a * d, 0.0, 1.0) * star_strength;
+#ifndef AVATAR_FLAT
 		ALBEDO = albedo_out((a + star) * lit_w);
+#endif
 		e += star;
 	}
 	if (star_spin_strength != 0.0) {
@@ -240,6 +270,11 @@ void fragment() {
 	if (alpha_value >= 0.0) {
 		alb.a = alpha_value;
 	}
+#endif
+#ifdef AVATAR_FLAT
+	// Compress HDR stars and flowing highlights together, preserving their hue
+	// and leaving the original coverage to the alpha / clip variant below.
+	e *= 0.46 / (1.0 + max(max(e.r, e.g), e.b));
 #endif
 #ifdef AVATAR_ALPHA
 	ALPHA = alb.a;
