@@ -34,6 +34,9 @@ extends "res://scenes/p0/p0_outpost.gd"
 ## at the pier: the latest lines over a `Message` pill that opens the channel drawer (`Washington Square · Layer n`) in
 ## the safety layer's stack; a line said rises over its speaker's head. With the room only, and only for a player the age
 ## page lets through.
+## C-828 (SEN-C-826, the owner's SEN-Q-1329): the bar is the bottom chat dock (the public screen over the input pill and
+## the mic key; typing straight in over the keyboard, no drawer), the same as the pier's and the farms'; the scene row
+## keeps the team pill alone while the dock holds the mic key.
 
 signal people_pressed
 
@@ -468,6 +471,7 @@ func _build_hud() -> void:
 	chat = RoomChat.new()
 	chat.tags = _player_tags
 	chat.emotes = emotes
+	chat.team = VoiceTeam.service()   # C-828: the dock's mic key
 	root.add_child(chat)
 	_top = _top_bar()
 	root.add_child(_top)
@@ -480,6 +484,7 @@ func _build_hud() -> void:
 	# SEN-C-623's coins capsule while it shows), on the scene's layer; the pill opens the Friends page over the room.
 	_voice_row = VoiceUi.SceneRow.new(VoiceTeam.service(), _top, [coins])
 	_voice_row.connect(&"team_pressed", func(): _voice_row.call("open_team"))
+	_voice_row.set("key_in_dock", func() -> bool: return chat != null and chat.has_mic())   # C-828: the mic key in the dock
 	root.add_child(_voice_row)
 	if with_phone:
 		phone_key = PhoneKey.new()

@@ -8,6 +8,10 @@ extends Node3D
 ## (farm_room.gd step_emotes / emote_tap; can_emote here); Wave plays the rig's clip for its time, a step ends it.
 ## SEN-C-598 (design SEN-C-597 D-1630 frame 6; owner SEN-Q-964): visiting, the visitor's own phone button (phone_key.gd) at
 ## the right, at their farm's height, on their own save as the map last read it; the farm's controls stay hidden.
+## C-828 (SEN-C-826, the owner's SEN-Q-1329; LOCK-01 as revised there): in the farm's room (both sides) the room's chat
+## dock sits at the bottom left, the row ending at 236 to keep clear of the main key (farm_room.gd step_chat); hidden with
+## the names (a page over the farm) and while placing, arranging or in the cottage. The scene row keeps the team pill alone
+## while the dock holds the mic key; Enter on a computer's keyboard types (C-604).
 ## The host owns selection, network, identity, claims and return routing.
 signal preview_ready(summary: Dictionary)
 signal preview_error(message: String)
@@ -1629,6 +1633,7 @@ func _process(delta: float) -> void:
 		visits.step(dt, _actor.position, _camera, profile_open())
 		visits.place_pill(_place_chip)   # C-391: the visitor's people pill left of the place chip (none on one's own farm)
 		visits.step_emotes(dt, self_box(), can_emote(), profile_open())   # C-398
+		visits.step_chat(Emotes.head_of(self_box()) if self_box().has_area() else Vector2.INF, chat_hidden())   # C-828
 	if phone_key != null: phone_key.visible = not (visits != null and visits.is_open())   # SEN-C-598: under its cards
 	_wave_left = maxf(0.0, _wave_left - dt)
 	if _placement != null:
@@ -2294,6 +2299,8 @@ func _build_ui() -> void:
 	keys.slot.connect(func(index: int): if _farming != null and keys_reach_world(): _farming.key_slot(index))
 	keys.bag.connect(func(): if _farming != null and keys_reach_farm(): _farming.key_bag())
 	keys.phone.connect(func(): if _farming != null and keys_reach_farm(): _farming.key_phone())
+	# C-828: Enter types in the farm's room chat, as at the pier (C-604)
+	keys.chat.connect(func(): if visits != null and visits.chat != null and keys_reach_farm(): visits.chat.open_typing())
 	add_child(keys)
 	# Top bar (C-74; UI v3 since C-105, docs/design/ui-v3-2026-11-24 §4.1 / C-L2): over the scene, in glass (S-2), two
 	# rows as the main HUD's (LOCK-06: the HUD row, the location chip under it). Row 1: a Ø36 glass Back in its 44 hit
@@ -2377,6 +2384,8 @@ func _build_ui() -> void:
 	# the scene's layer, not in the HUD rows; its tap on the pill opens Friends' team zone.
 	_voice_row = VoiceUi.SceneRow.new(VoiceTeam.service(), _place_chip)
 	_voice_row.connect(&"team_pressed", open_team)
+	# C-828: in the farm's room the mic key stands in the chat dock; the row keeps the team pill alone meanwhile
+	_voice_row.set("key_in_dock", func() -> bool: return visits != null and visits.chat != null and visits.chat.visible and visits.chat.has_mic())
 	_canvas.add_child(_voice_row)
 	_controls.top_exclusion_y = top_bar_bottom()
 	_hint = UiKit.label("Art preview · Walk and explore", UiTokens.STYLE_CAPTION_B12, UiTokens.COLOR_SECONDARY)
@@ -2481,6 +2490,7 @@ func _build_visits(store: Variant, o: P0Online = null) -> void:
 	v.place_notice(top_bar_bottom() + UiTokens.SPACE_S5, ([_farming.guide_card()] if _farming != null else [])
 		+ ([_voice_row.call("toast_below")] if _voice_row != null else []))   # SEN-C-542 (3C): under the team row
 	v.source = _visit_state
+	v.chat.team = VoiceTeam.service()   # C-828: the dock's mic key
 	v.emotes.self_rig = _rig   # C-398: the hop of the player's own emotes
 	v.emotes.emoted.connect(_on_emote)
 	if o != null: v.attach(o, SafetyApi.new(client))
@@ -2495,6 +2505,11 @@ func _build_phone_key() -> void:
 	phone_key.place_tip(top_bar_bottom() + UiTokens.SPACE_S5,
 		[_voice_row.call("toast_below")] if _voice_row != null else [])   # SEN-C-542 (3C): under the team row
 	phone_key.show_arg(_args.get(PhoneKey.ARG))
+
+## C-828: the farm's room chat dock steps down: a page over the farm (the profile), a placement or Move, the arrange mode,
+## the book, the cottage.
+func chat_hidden() -> bool:
+	return profile_open() or _placement != null or _arrange != null or book_open() or _in_cottage or _cottage_opening
 
 ## C-398: the player's own figure on the screen (the emote ring's self tap and where it opens).
 func self_box() -> Rect2:

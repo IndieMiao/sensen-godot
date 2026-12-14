@@ -59,7 +59,7 @@ This policy covers the Gensen app and its game service. "We" means Gensen, its m
 
 **Room chat**
 
-- When you chat at the pier or at Washington Square, we pass what you write to the players in the same room and layer who can see you.
+- When you chat at the pier, at Washington Square, on your own farm or on a farm you're visiting, we pass what you write to the players in the same room and layer who can see you.
 - We don't store room chat. We hold each layer's recent chat in memory only so that the last 10 minutes of it can be added to a report. It's gone when our server restarts.
 
 **Keeping chat safe**
@@ -208,7 +208,7 @@ When we change this policy, we update it here and change the date above.
 
 **房间聊天**
 
-- 你在码头或驿站（Washington Square）聊天时，我们把你写的话转给同一房间、同一层里看得见你的玩家。
+- 你在码头、驿站（Washington Square）、自己的农场里，或拜访别人的农场时聊天，我们把你写的话转给同一房间、同一层里看得见你的玩家。
 - 我们不保存房间聊天。每一层最近的聊天只放在内存里，只用来把最近 10 分钟的话附进举报；服务器重启后就没了。
 
 **聊天安全**

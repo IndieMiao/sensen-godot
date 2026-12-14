@@ -23,6 +23,11 @@ extends RefCounted
 ## SEN-C-824: the faces in the team zone and on the invite card show each player's own avatar picture
 ## (ParcelVoiceTeam.pictures); only a player without one shows the stand-in head.
 ## Every text is a proposal for PM's final copy (SEN-C-45).
+## C-828 (SEN-C-826 §5, the owner's SEN-Q-1329; LOCK-06 / LOCK-30 V2 as revised there): in a space with the chat dock
+## (parcel_room_chat.gd) the mic key stands in the dock beside the input and shows outside a team too; the scene row
+## keeps the team pill alone where it was (SceneRow.key_in_dock). The dock's key not in a team opens InviteDrawer:
+## `Invite to voice`, the online friends (face 36, name, `Online`) each with the invite icon (its three states as in
+## Friends), or `No friends online` (C-826 §7, PM's C-826#32).
 
 const FriendUi := preload("res://scenes/dynamic_farm/friend_ui.gd")
 const HEADPHONES := preload("res://assets/ui/icons/lucide/headphones.svg")
@@ -60,6 +65,10 @@ const UNMUTE := "Unmute"
 const REMOVE := "Remove from team"
 const BLOCK := "Block"
 const REPORT := "Report"
+## C-826 §7 (PM's C-826#32).
+const NO_FRIENDS_ONLINE := "No friends online"
+const CLOSE := "Close"
+const ONLINE := "Online"
 const MIC_TITLE := "Microphone is off"
 const MIC_BODY := "You can still listen. To talk, allow the microphone in Settings."
 const OPEN_SETTINGS := "Open Settings"
@@ -490,6 +499,8 @@ class SceneRow extends Control:
 	## SEN-C-542 × SEN-C-623: `below` and the controls here, the lowest one showing sets the row's top (the pier, the
 	## Travel Post and the cottage: the coins capsule hung under their top bar at the right, the row under it).
 	var also_below: Array = []
+	## C-828: () -> bool, the scene's chat dock holds the mic key now (has_mic()): the row shows the team pill alone.
+	var key_in_dock := Callable()
 	func _init(team_: Node = null, below_: Control = null, also_below_: Array = []) -> void:
 		team = team_
 		below = below_
@@ -573,6 +584,8 @@ class SceneRow extends Control:
 			pill.speaking = team.anyone_speaking()
 			var look := _look()
 			if look != key.look: key.look = look
+		var own_key := not (key_in_dock.is_valid() and bool(key_in_dock.call()))
+		if key.visible != own_key: key.visible = own_key
 		_place()
 	func _look() -> String:
 		if not team.can_speak(): return "banned"   # banned, or a listen-only grant (SEN-C-642)
@@ -582,6 +595,7 @@ class SceneRow extends Control:
 		if team == null: return
 		var was := box.visible
 		box.visible = team.shows() and team.in_team()
+		key.visible = not (key_in_dock.is_valid() and bool(key_in_dock.call()))
 		pill.set_count(team.members().size())
 		key.look = _look()
 		_place()
@@ -835,3 +849,110 @@ class Confirm extends Control:
 
 ## 5D: the microphone was refused; `Open Settings` opens this app's page there, `Not now` closes.
 static func mic_card(team: Node) -> Control: return Confirm.mic(team)
+
+# ---------------------------------------------------------------- the dock's invite drawer (C-828; SEN-C-826 6A)
+## Not in a team, the chat dock's mic key opens this in the room's stack: the kit's drawer, `Invite to voice` (20
+## ExtraBold) with `Close` and a line under it; one row an online friend (face 36, name 15 ExtraBold, `Online` 12 in
+## `action/primary`), the invite icon at the row's end (invite / waiting / full, as Friends'; a tap invites through the
+## team, its terms card over `layer`); none online, `No friends online`. Follows the team and the friends as they change.
+class InviteDrawer extends UiDrawer:
+	const PeopleDrawer := preload("res://scenes/p0/panels/p0_people_drawer.gd")
+	const ROW_H := 56.0
+	const MAX_H := 480.0
+	var team: Node
+	var layer: Control
+	var list: VBoxContainer
+	var close_key: Control
+	var _shown := ""
+	func _init(team_: Node = null, layer_: Control = null) -> void:
+		team = team_
+		layer = layer_
+		super(_height(0))
+		name = "InviteDrawer"
+		pad = UiTokens.SPACE_PAGE
+		var head := HBoxContainer.new()
+		head.name = "Head"
+		var t := UiKit.label(INVITE, UiTokens.STYLE_TITLE_XB20)
+		t.name = "Title"
+		t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		head.add_child(t)
+		close_key = PeopleDrawer._key(CLOSE)
+		close_key.name = "Close"
+		close_key.connect(&"pressed", func(): close_requested.emit())
+		head.add_child(close_key)
+		body.add_child(head)
+		body.add_child(PeopleDrawer._line())
+		var scroll := TouchScrollContainer.new()
+		scroll.name = "Scroll"
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		body.add_child(scroll)
+		list = VBoxContainer.new()
+		list.name = "Rows"
+		list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		scroll.add_child(list)
+		sync()
+	func _ready() -> void:
+		super._ready()
+		if team != null:
+			team.changed.connect(sync)
+			var f = team.get("friends")
+			if f != null and f.has_signal(&"changed"): f.connect(&"changed", sync)
+	static func _height(rows: int) -> float:
+		return minf(MAX_H, 104.0 + maxf(1, rows) * ROW_H)   # the handle band, the title row and its line, the rows, the foot
+	## The online friends (the friends list's order), each with its invite state.
+	func online_friends() -> Array:
+		var f = team.get("friends") if team != null else null
+		if f == null: return []
+		var out: Array = []
+		for r in f.get("friends"):
+			if f.call("online_of", str(r.handle)) == true: out.append(r)
+		return out
+	func sync() -> void:
+		var rows := online_friends()
+		var key := ",".join(rows.map(func(r): return "%s:%s" % [r.handle, team.call("invite_state", str(r.handle))]))
+		if key == _shown and list.get_child_count() > 0: return
+		_shown = key
+		for c in list.get_children():
+			list.remove_child(c)
+			c.queue_free()
+		if rows.is_empty():
+			var none := UiKit.label(NO_FRIENDS_ONLINE, UiTokens.STYLE_BODY_B14, UiTokens.COLOR_TEXT_MUTED)
+			none.name = "None"
+			none.custom_minimum_size.y = ROW_H
+			none.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			list.add_child(none)
+		for r in rows: list.add_child(_row(r))
+		height = _height(rows.size())
+	func _row(r: Dictionary) -> Control:
+		var handle := str(r.handle)
+		var row := HBoxContainer.new()
+		row.name = "Row_" + handle
+		row.custom_minimum_size.y = ROW_H
+		row.add_theme_constant_override(&"separation", 12)
+		var face := FriendUi.Face.new(36.0, handle, null)
+		var pics = team.get("pictures") if team != null else null
+		if pics != null and pics.has_method(&"of"): face.picture = pics.call("of", r)   # SEN-C-824: the friend's own picture
+		row.add_child(face)
+		var names := VBoxContainer.new()
+		names.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		names.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		names.add_theme_constant_override(&"separation", 0)
+		row.add_child(names)
+		var f = team.get("friends")
+		var n := UiKit.label(str(f.call("shown_name", r)) if f != null and f.has_method(&"shown_name") else str(r.get("name", handle)),
+			UiTokens.STYLE_ROW_TITLE_XB15)
+		n.name = "Name"
+		n.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		n.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		names.add_child(n)
+		var o := UiKit.label(ONLINE, UiTokens.STYLE_C12_XB, UiPalette.primary())
+		o.name = "Online"
+		names.add_child(o)
+		var state := str(team.call("invite_state", handle))
+		if state != "":
+			var icon := InviteIcon.new(state)
+			icon.pressed.connect(func(): team.call("invite", handle, layer))
+			row.add_child(icon)
+		return row
+	func rows() -> Array: return list.get_children()
