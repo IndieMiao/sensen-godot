@@ -59,10 +59,11 @@ func _run() -> void:
 	_check(traps != null, "the traps' facility is on the pier")
 	# SEN-C-852 (SEN-C-832#15): the traps' own model on its mount by the entrance, standing while a trap is owned.
 	var mount: Node3D = pier.pier.get_node_or_null(traps.MOUNT)
-	_check(mount != null and mount == traps.mount_node and mount.transform.is_equal_approx(traps.placement(pier.entrance)),
-		"the traps' mount stands on the deck by the entrance")
+	_check(mount != null and mount == traps.mount_node and traps.spot == pier.walkable_point(pier.entrance + traps.SPOT)
+		and mount.transform.is_equal_approx(traps.placement(traps.spot)) and is_equal_approx(mount.rotation_degrees.y, -78.0),
+		"the traps' mount stands at their spot, turned −78° (%s)" % [mount.transform if mount != null else null])
 	var trap_model: Node3D = mount.get_node_or_null("FishTrap") if mount != null else null
-	_check(trap_model != null and trap_model.scene_file_path == traps.MODEL and trap_model.transform.is_equal_approx(Transform3D.IDENTITY),
+	_check(trap_model != null and trap_model.scene_file_path == traps.MODEL and trap_model.scale.is_equal_approx(Vector3.ONE),
 		"the mount holds SEN-C-832's fish trap at its own size")
 	_check(await _until(func() -> bool: return mount != null and mount.visible, 5.0), "a trap owned: its model shows")
 	await _until(func() -> bool: return traps.spot != Vector3.ZERO, 5.0)

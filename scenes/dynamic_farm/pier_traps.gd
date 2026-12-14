@@ -13,13 +13,13 @@ const OPEN_M := 2.0
 ## The traps' place: this far from the entrance along the deck (m), the button this high over it.
 const SPOT := Vector3(2.0, 0.0, -3.0)
 const BADGE_Y := 1.0
-## SEN-C-852 (SEN-C-832#15): the traps' own model on the deck, MODEL (+Z its front, its pivot at deck level, its own size)
-## under the `FishTrapMount` MODEL_OFFSET from the entrance, turned MODEL_TURN about +Y; it stands while a trap is owned.
-## Without that file the mount stays empty: the pier looks as before.
+## SEN-C-852 (SEN-C-832#15, #17 as relayed on SEN-C-852#4): the traps' own model, MODEL (its pivot at deck level, its own
+## size), under the `FishTrapMount` at the traps' spot (the walkable point by entrance + SPOT; Vector3(2, 0, 7.45) on the
+## Aquatic Park pier), turned MODEL_TURN about +Y (−78°: the trap's mouth toward the player coming in); it stands while a
+## trap is owned. Without that file the mount stays empty: the pier looks as before.
 const MODEL := "res://assets/dynamic_farm/processing/fish_trap.tscn"
 const MOUNT := "FishTrapMount"
-const MODEL_OFFSET := SPOT
-const MODEL_TURN := 0.0
+const MODEL_TURN := -78.0 * PI / 180.0
 
 var pier   # parcel_pier.gd
 var spot := Vector3.ZERO
@@ -61,17 +61,17 @@ static func ready_count(rules: Dictionary, farm: Dictionary, now: int) -> int:
 		if not slot.is_empty() and now >= int(slot.ready_at): n += 1
 	return n
 
-## The mount's transform in the pier's frame for the deck's `entrance`: on the deck, MODEL_OFFSET along it, MODEL_TURN.
-static func placement(entrance: Vector3) -> Transform3D:
-	return Transform3D(Basis(Vector3.UP, MODEL_TURN), Vector3(entrance.x, 0.0, entrance.z) + MODEL_OFFSET)
+## The mount's transform in the pier's frame: at `at` (the traps' spot) on the deck, MODEL_TURN.
+static func placement(at: Vector3) -> Transform3D:
+	return Transform3D(Basis(Vector3.UP, MODEL_TURN), Vector3(at.x, 0.0, at.z))
 
-## SEN-C-852: puts the traps' mount on `pier_node` (once) with MODEL in it where that file is in the build; hidden until a
-## trap is owned (refresh).
-func mount(pier_node: Node3D, entrance: Vector3) -> Node3D:
+## SEN-C-852: puts the traps' mount on `pier_node` (once) at `at` (the traps' spot) with MODEL in it where that file is in
+## the build; hidden until a trap is owned (refresh).
+func mount(pier_node: Node3D, at: Vector3) -> Node3D:
 	if mount_node != null: return mount_node
 	mount_node = Node3D.new()
 	mount_node.name = MOUNT
-	mount_node.transform = placement(entrance)
+	mount_node.transform = placement(at)
 	mount_node.visible = false
 	if ResourceLoader.exists(MODEL) and load(MODEL) is PackedScene:
 		var trap = (load(MODEL) as PackedScene).instantiate()
