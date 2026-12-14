@@ -1171,6 +1171,29 @@ func _fishing_fold(pier: Node3D, room: RoomStub) -> void:
 	if up is CanvasLayer: chip_layer = (up as CanvasLayer).layer
 	_check(shield.is_visible_in_tree() and shield.mouse_filter == Control.MOUSE_FILTER_STOP and chip_layer > int(pier.panel.layer),
 		"the chip on a layer over the fishing panel's input shield (%d over %d)" % [chip_layer, int(pier.panel.layer)])
+	var at: Vector2 = await _tap_chip(chat)
+	await _until(func() -> bool: return chat.typing, 1.0)
+	_check(chat.typing and not chat.unread, "waiting for a bite: a real tap on the chip types straight in, the dot gone (at %s)" % at)
+	chat.field.text = "not yet"
+	chat.field.text_changed.emit(chat.field.text)
+	await _until(func() -> bool: return pier.panel.phase != "waiting", REPLY_S + 30.0)
+	await _frames(2)
+	_check(not chat.typing and chat.draft == "not yet" and chat.mode() == "folded", "a bite ends typing (the Hook key shows), the words kept")
+	# V-2945 / C-828#48: while reeling too, a real tap on the chip types (the words still there); ended again for the reel
+	await _until(func() -> bool: return pier.panel.phase == "playing", REPLY_S)
+	_check(pier.panel.phase == "playing" and chat.mode() == "folded", "reeling: still folded")
+	at = await _tap_chip(chat)
+	await _until(func() -> bool: return chat.typing, 1.0)
+	_check(chat.typing and chat.field.text == "not yet", "reeling: a real tap on the chip types, the words kept (at %s)" % at)
+	chat.end_typing()
+	await _until(func() -> bool: return not pier.panel.visible, REEL_S + REPLY_S)
+	await _frames(3)
+	_check(chat.mode() == "bar" and chat.bar.visible and not chat.chip.visible and not chat.unread
+		and chat.lines.size() == lines_before + 1, "the result gone: the dock back, the line that came in it")
+	panel_script.auto_play = was_auto
+
+## A press and release through the viewport's hit test at the folded chip's centre (V-2945): what a finger does.
+func _tap_chip(chat: Control) -> Vector2:
 	var at: Vector2 = chat.chip.get_global_transform_with_canvas() * (chat.chip.size * 0.5)
 	for pressed in [true, false]:
 		var e := InputEventMouseButton.new()
@@ -1180,15 +1203,4 @@ func _fishing_fold(pier: Node3D, room: RoomStub) -> void:
 		e.global_position = at
 		root.push_input(e, true)
 		await process_frame
-	await _until(func() -> bool: return chat.typing, 1.0)
-	_check(chat.typing and not chat.unread, "a real tap on the chip while fishing types straight in, the dot gone (at %s)" % at)
-	chat.field.text = "not yet"
-	chat.field.text_changed.emit(chat.field.text)
-	await _until(func() -> bool: return pier.panel.phase != "waiting", REPLY_S + 30.0)
-	await _frames(2)
-	_check(not chat.typing and chat.draft == "not yet" and chat.mode() == "folded", "a bite ends typing (the Hook key shows), the words kept")
-	await _until(func() -> bool: return not pier.panel.visible, REEL_S + REPLY_S)
-	await _frames(3)
-	_check(chat.mode() == "bar" and chat.bar.visible and not chat.chip.visible and not chat.unread
-		and chat.lines.size() == lines_before + 1, "the result gone: the dock back, the line that came in it")
-	panel_script.auto_play = was_auto
+	return at
