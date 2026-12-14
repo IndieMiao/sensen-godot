@@ -7,12 +7,18 @@ extends Node
 ## server) is drawn by its own native layer and only hides the claim button outside it; the server still decides.
 ## C-311: while the player has no home, the still-free offered houses (C-286 `examples`) go to the native layer as
 ## `candidate`, which only the tilted 3D buildings colour (docs/plans/C-311.md); the flat map and the claim are unchanged.
+## SEN-C-779: the player's second and third parcel (`plots`, bought outside the starter zone from farm Lv6 / Lv14): the server's
+## offer for a free parcel (`offers`), buying it with a line, giving a bought one up. `mine` stays the first parcel (home).
 signal changed
 ## C-286 (playtest G04): a claim the server accepted; the map celebrates it.
 signal claimed
 const Contract := preload("res://modules/dynamic_farm/map/geo_contract.gd")
 const Geo := preload("res://modules/dynamic_farm/map/geo_math.gd")
+## SEN-C-779: item names for the buy refusal; loaded when used (it reaches the P0 item tables, which need the autoloads).
+const ITEMS_PATH := "res://modules/dynamic_farm/parcel_items.gd"
 const NO_NAME := "Claimed"
+## SEN-C-779: the toast while a parcel is being bought.
+const BUYING := "Buying…"
 const OUTSIDE_ZONE := "Not in the starter area."
 ## The zone marker (its own native layer): UI v3 primary green dashed edge, the cream panel tone washing the map
 ## outside it.
@@ -39,6 +45,11 @@ var owners := {} # parcel_id -> {owner, nickname[, mini]} (mini: C-312, from are
 ## C-314: bumped whenever `owners` or `mine` change, so the map miniatures rebuild only then.
 var revision := 0
 var mine := {} # Parcel from the server, or empty.
+## SEN-C-779: the player's parcels as the server lists them, the first one first: [{parcel_id, center, nth, cells?, line?}].
+var plots: Array = []
+## SEN-C-779: offers read for free parcels: parcel_id -> {offer: {nth, min_level, cells, coins, items, lines}, level} or {code}.
+var offers := {}
+var _reading_offer := ""
 var mine_known := false
 var signed_out := false
 var busy := false
@@ -124,6 +135,7 @@ func start() -> void:
 	signed_out = r.code in SIGNED_OUT
 	if r.ok:
 		mine = r.parcel; mine_known = true; mine_failures = 0
+		_take_plots(r.get("plots", []))
 		if has_home():
 			_set_owner(str(mine.parcel_id), "mine", "")
 			_take_outfit(mine.get("farm"), user)
@@ -288,6 +300,82 @@ func claim(selection: Dictionary) -> void:
 	_sync(); changed.emit()
 	if r.ok: claimed.emit()
 
+## SEN-C-779: the server's list of the player's parcels; each is the player's on the map.
+func _take_plots(rows: Array) -> void:
+	plots = rows.filter(func(row): return row is Dictionary and Contract.valid_id(row.get("parcel_id")))
+	for row: Dictionary in plots:
+		if status(str(row.parcel_id)) != "mine": _set_owner(str(row.parcel_id), "mine", "")
+
+## SEN-C-779: the player's parcel `id` as listed ({} when it is not one): nth 0 is the first parcel, 1 the second, 2 the third.
+func plot_row(id: String) -> Dictionary:
+	for row: Dictionary in plots:
+		if str(row.parcel_id) == id: return row
+	return {}
+
+## SEN-C-779: a bought (second or third) parcel of the player.
+func bought(id: String) -> bool:
+	return int(plot_row(id).get("nth", 0)) >= 1
+
+## SEN-C-779: a free parcel the player might buy as the next one: a home, the parcel outside the starter zone (as far as the map
+## knows; the server decides).
+func buyable(id: String) -> bool:
+	return mine_known and has_home() and status(id) == "none" and (zone.is_empty() or not zone.parcel_ids.has(id))
+
+## SEN-C-779: reads the server's offer for `id` once (again after a buy or give-up), while it is buyable.
+func read_offer(id: String) -> void:
+	if busy or not buyable(id) or offers.has(id) or _reading_offer == id: return
+	_reading_offer = id
+	var epoch := _epoch
+	var r: Dictionary = await api.plot_offer(id)
+	if epoch != _epoch: return
+	_reading_offer = ""
+	if r.ok: offers[id] = {"offer": r.json.offer, "level": int(r.json.get("level", 1))}
+	elif r.code != "NETWORK" and r.code != "OFFLINE": offers[id] = {"code": r.code}
+	if r.code == "PARCEL_TAKEN": refresh([id])
+	changed.emit()
+
+## SEN-C-779: buys the selected parcel as the next one with `line`; the server checks the level, coins, Timber and Stone.
+func buy_plot(selection: Dictionary, line: String) -> void:
+	if busy or selection.is_empty(): return
+	var id := str(selection.block_id)
+	busy = true; message = BUYING; changed.emit()
+	var epoch := _epoch
+	var r: Dictionary = await api.buy_plot(id, selection.center, line)
+	if epoch != _epoch: return
+	busy = false; message = ""
+	offers = {}
+	if r.ok:
+		_set_owner(id, "mine", "")
+		_take_plots(r.json.get("plots", []) if r.json.get("plots") is Array else [])
+		start() # The coins went from the home's save: read it again.
+	else:
+		match r.code:
+			"PARCEL_TAKEN": _set_owner(id, "other", ""); message = "Someone just took this parcel."; refresh([id])
+			"NOT_ENOUGH_COINS": message = "Not enough Coins."
+			"NOT_ENOUGH": message = "Not enough %s." % load(ITEMS_PATH).name_of(str(r.json.get("detail", {}).get("item", "")))
+			"CONDITION_NOT_MET": message = "Farm Lv%d needed." % int(r.json.get("detail", {}).get("min_level", 0))
+			"LOGIN_REQUIRED", "UNAUTHENTICATED", "OFFLINE": signed_out = true
+			_: message = "Could not buy. Try again."
+	revision += 1
+	_sync(); changed.emit()
+
+## SEN-C-779: gives up a bought parcel; the server pays back a fifth (the land and its buildings) into the home's save.
+func abandon_plot(id: String) -> void:
+	if busy or not bought(id): return
+	busy = true; message = ""; changed.emit()
+	var epoch := _epoch
+	var r: Dictionary = await api.abandon_plot(id)
+	if epoch != _epoch: return
+	busy = false
+	if r.ok or r.code == "NO_PARCEL":
+		owners[id] = {"owner": "none", "nickname": ""}
+		offers = {}
+		plots = plots.filter(func(row): return str(row.parcel_id) != id)
+		if r.ok and r.json.get("plots") is Array: _take_plots(r.json.plots)
+		revision += 1
+	else: message = "Could not give up this farm. Try again."
+	_sync(); changed.emit()
+
 ## Whether the give-up entry is offered: an internal package, an account, a home.
 func can_give_up() -> bool:
 	return reselect and not guest and has_home()
@@ -301,7 +389,8 @@ func abandon() -> void:
 	busy = false
 	if r.ok or r.code == "NO_PARCEL":
 		owners[str(mine.parcel_id)] = {"owner": "none", "nickname": ""}
-		mine = {}; revision += 1
+		for row: Dictionary in plots: owners[str(row.parcel_id)] = {"owner": "none", "nickname": ""}
+		mine = {}; plots = []; offers = {}; revision += 1
 		_example_read = false # Choosing again lights a house again.
 	else: message = "Could not give up this home. Try again."
 	_sync(); changed.emit()
@@ -310,6 +399,7 @@ func abandon() -> void:
 func forget() -> void:
 	_epoch += 1; busy = false; _reading_mine = false; mine_failures = 0; _stop_retry()
 	owners = {}; mine = {}; mine_known = false; signed_out = false; message = ""; revision += 1
+	plots = []; offers = {}; _reading_offer = ""
 	example = {}; _reading_example = false; _example_read = false
 	_reading_zone = false # The zone is the same for every account; a read cut off here starts again below.
 	_sync(); changed.emit()
@@ -319,7 +409,7 @@ func forget() -> void:
 ## Leaving the map retires in-flight answers; native layers are cleared with the selector's generation.
 func pause() -> void:
 	_epoch += 1; busy = false; _reading_mine = false; _generation = -1; _pushed = {}; _selected = ""; _stop_retry()
-	_reading_zone = false; _zone_pushed = -1; _reading_example = false
+	_reading_zone = false; _zone_pushed = -1; _reading_example = false; _reading_offer = ""
 
 func _merge(rows: Dictionary) -> void:
 	for id in rows:

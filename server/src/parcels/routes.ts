@@ -24,7 +24,7 @@ import { settleBoard } from './requests.js';
 import { communityOf, isNewerDataset, publishRules, type ParcelRules, type PublishedRules } from './rules.js';
 import { activeZone, zoneView, type StarterZones } from './starter_zone.js';
 import { DEFAULT_LAYER, sameParcel, type OwnedParcel, type ParcelClaim, type ParcelStore } from './store.js';
-import { boughtOf, plotOffer, type PlotOffer } from './new_plots.js';
+import { boughtOf, lineReady, linePerDay, plotOffer, type PlotOffer } from './new_plots.js';
 import { partPrice, partsBoughtOf, wardrobeView, type WardrobeCatalog } from './wardrobe.js';
 
 export interface ParcelRouteDeps {
@@ -150,13 +150,19 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
     center: [p.center.lng, p.center.lat], claimed_at: p.claimed_at, farm_version: p.farm_version, farm: farmView(deps.rules, p, now()),
   });
   /**
-   * SEN-C-779：玩家的每块地一行（第一块地在前）：编号、数据集、中心点、第几块（0 是第一块地）、特色产线。地图给自家的楼上色、
-   * 地块卡写“你的第二块地”、进入时选哪块地用它。不带农场。
+   * SEN-C-779：玩家的每块地一行（第一块地在前）：编号、数据集、中心点、第几块（0 是第一块地）；买来的地另带特色产线 line：产线编号、
+   * 出什么、每天几个、什么时候有货可收（ready_at，已经有货的是现在）。地图给自家的楼上色、地块卡写“你的第二块地”、收产线用它。不带农场。
    */
   const plotsView = (plots: OwnedParcel[]) => plots.map(p => {
     const bought = boughtOf(p.farm.bought);
+    const at = now();
+    const line = bought && deps.rules.new_plots && Object.hasOwn(deps.rules.new_plots.lines, bought.line) ? (() => {
+      const ready = lineReady(deps.rules, bought, at);
+      return { id: bought.line, item: deps.rules.new_plots!.lines[bought.line].item, per_day: linePerDay(deps.rules, bought.nth, bought.cells, bought.line),
+        ready_at: ready.batches > 0 ? at : ready.next_at };
+    })() : null;
     return { parcel_id: p.parcel_id, dataset_version: p.dataset_version, center: [p.center.lng, p.center.lat], claimed_at: p.claimed_at,
-      nth: bought?.nth ?? 0, ...(bought ? { line: bought.line } : {}) };
+      nth: bought?.nth ?? 0, ...(bought ? { cells: bought.cells } : {}), ...(line ? { line } : {}) };
   });
   /** 认领、进入、地块内命令用它：装上即建号打开时游客也能写自己的地块；关着时与其它写接口一样要账号。 */
   const parcelWriter: Auth['writer'] = !deps.guestWrites ? writer : async (req, reply) => {

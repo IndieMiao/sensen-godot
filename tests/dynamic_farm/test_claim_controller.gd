@@ -80,6 +80,7 @@ func _run() -> void:
 	await _server_contract()
 	await _first_home_flow()
 	await _map_card()
+	await _second_parcel_card()
 	await _account_restore()
 	await _account_kept_on_server_errors()
 	await _account_row()
@@ -518,6 +519,66 @@ func _draw_z(item: CanvasItem) -> int:
 	return z
 
 ## Parcel ids the fake neighbour does not own.
+## SEN-C-779: buying a second parcel from its card (outside the starter zone, from the server's offer, greyed below Lv6), its
+## card line and keys (collect its line, give it up) and giving it up; the home's card stays "Your home".
+func _second_parcel_card() -> void:
+	var server := FakeServer.new(); server.level = 5
+	var ids := _free_ids(server, 3)
+	server.zone = _zone([ids[0]])
+	ProjectSettings.set_setting(OWN_FARM, true)
+	var page = load("res://scenes/dynamic_farm/dynamic_farm_map.tscn").instantiate()
+	root.add_child(page)
+	var selector := Selector.new(); root.add_child(selector)
+	page._selector = selector; page._camera = CameraInput.new(); page.add_child(page._camera)
+	page._framed = true; page._area_generation = selector.generation
+	page._claims = controller(server, "fake-a", Native.new()); page._claims.changed.connect(page._render)
+	await page._claims.start()
+	selector.selection = Fixture.metadata(ids[0]); selector.selection.block_id = ids[0]
+	page._claim_selection(); await process_frame
+	await page._claims.start()
+	check(page._claims.plots.size() == 1 and int(page._claims.plots[0].nth) == 0, "the home is the first of the player's parcels")
+	selector.selection = Fixture.metadata(ids[1]); selector.selection.block_id = ids[1]
+	page._render()
+	check(await _until(func(): return page._claims.offers.has(ids[1])), "a free parcel outside the starter zone: the server's offer is read")
+	page._render(); await process_frame
+	check(page._buy_key.visible and page._buy_key.disabled and page._buy_key.text == "Farm Lv6 needed"
+		and page._details.text == "200 cells · 5,000 Coins · 40 Timber · 40 Stone", "below Lv6 the key is grey and the card says the price (%s / %s)" % [page._buy_key.text, page._details.text])
+	server.level = 6; page._claims.offers = {}; page._render()
+	await _until(func(): return page._claims.offers.has(ids[1]))
+	page._render(); await process_frame
+	check(page._buy_key.visible and not page._buy_key.disabled and page._buy_key.text == "Buy as 2nd farm", "at Lv6: 'Buy as 2nd farm'")
+	page._buy_key.pressed.emit(); await process_frame
+	var dialog: Control = page._buy_dialog
+	var keys: Array = dialog.find_children("*", "Button", true, false).map(func(b): return b.text)
+	check(dialog.visible and keys == ["Crab Pots · 29 Sea Bass a day", "Grape Trellis · 50 Strawberry a day", "Greenhouse · 15 Melon a day", "Not now"],
+		"the dialog offers the three lines and Not now (%s)" % [keys])
+	await page._buy("crab_pots"); await process_frame
+	await _until(func(): return not page._claims._reading_mine)
+	page._render(); await process_frame
+	check(page._claims.status(ids[1]) == "mine" and page._claims.bought(ids[1]) and not dialog.visible, "bought: the parcel is the player's second")
+	check(page._details.text == "Your 2nd farm · Crab Pots" and page._card_tag.text == "Parcel" and page._enter.visible, "its card: 'Your 2nd farm · Crab Pots' and Enter my farm (%s)" % page._details.text)
+	check(page._collect_key.visible and page._collect_key.text == "Collect 29 Sea Bass" and page._plot_give_up.visible and not page._reselect.visible,
+		"its line's collect key and 'Give up this farm' (%s)" % page._collect_key.text)
+	var opened: int = selector.opened
+	page._enter.pressed.emit()
+	check(selector.opened == opened + 1 and page._entering == ids[1], "'Enter my farm' opens the second parcel as the player's own")
+	page._entering = ""
+	selector.selection = Fixture.metadata(ids[0]); selector.selection.block_id = ids[0]
+	page._render(); await process_frame
+	check(page._details.text == "Your home" and page._card_tag.text == "Your home" and not page._plot_give_up.visible and not page._collect_key.visible,
+		"the home's card stays 'Your home', with no give-up and no line")
+	selector.selection = Fixture.metadata(ids[1]); selector.selection.block_id = ids[1]
+	page._render(); await process_frame
+	page._plot_give_up.pressed.emit(); await process_frame
+	check(page._plot_give_up_dialog.visible, "giving it up asks first")
+	await page._plot_give_up_now(ids[1]); await process_frame
+	await _until(func(): return not page._claims._reading_mine)
+	page._render(); await process_frame
+	check(page._claims.status(ids[1]) == "none" and page._claims.plots.size() == 1 and not page._plot_give_up.visible, "given up: the parcel is free again")
+	ProjectSettings.set_setting(OWN_FARM, false)
+	page.queue_free(); selector.queue_free(); page._claims.queue_free()
+	await process_frame
+
 func _free_ids(server: RefCounted, count: int) -> Array:
 	var ids: Array = []
 	var n := 0
@@ -1268,7 +1329,9 @@ func _home_self_heal() -> void:
 		"farm_version": 3}
 	var transport := func(method: String, url: String, _h: PackedStringArray, _b: String) -> ApiClient.Response:
 		var path := url.trim_prefix("https://heal.test/v1")
-		if method == "GET" and path == "/parcels/mine": reads.mine += 1
+		var farm_read := path.begins_with("/parcels/mine?parcel_id=") # SEN-C-779: the save's read names its parcel
+		path = path.get_slice("?", 0) if farm_read else path
+		if method == "GET" and path == "/parcels/mine" and not farm_read: reads.mine += 1
 		if down.value: return ApiClient.Response.new(false, 0, {}, "transport error: 4")
 		if method == "GET" and path == "/parcels/mine":
 			return ApiClient.Response.new(true, 200, {"parcel": home.duplicate(true), "server_time": int(Time.get_unix_time_from_system() * 1000.0)})

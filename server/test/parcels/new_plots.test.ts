@@ -245,6 +245,7 @@ for (const [name, enabled, make] of makers) {
       expect(second.json().parcel).toMatchObject({ parcel_id: SECOND.parcel_id, farm: { coins: 95_000, level: 6,
         bought: { nth: 1, cells: 200, line: 'crab_pots', paid: { coins: 5000, items: { wood: 40, stone: 40 } } }, buildings: [], tilled: [] } });
       expect(second.json().plots.map((p: { parcel_id: string; nth: number }) => [p.parcel_id, p.nth])).toEqual([[HOME.parcel_id, 0], [SECOND.parcel_id, 1]]);
+      expect(second.json().plots[1].line).toEqual({ id: 'crab_pots', item: 'fish_seabass', per_day: 29, ready_at: T0 + DAY_MS });
       // Buying the same one again (a retry) is not paid twice.
       const again = await buy(ann, SECOND);
       expect(again.statusCode).toBe(200);
@@ -336,6 +337,8 @@ for (const [name, enabled, make] of makers) {
       const collected = await call(ann, 'POST', '/v1/parcels/mine/commands', { base_version: v, parcel_id: SECOND.parcel_id, commands: [{ type: 'collect_line' }] });
       expect(collected.statusCode).toBe(200);
       expect(collected.json().parcel.farm.bag.fish_seabass).toBe(29);
+      expect((await call(ann, 'GET', '/v1/parcels/mine')).json().plots[1]).toMatchObject({ parcel_id: SECOND.parcel_id, nth: 1, cells: 200,
+        line: { id: 'crab_pots', item: 'fish_seabass', per_day: 29, ready_at: T0 + 2 * DAY_MS } });
       // No weeds and the tilled ground stays, three days on.
       clock = T0 + 4 * DAY_MS;
       const later = (await call(ann, 'POST', '/v1/parcels/mine/enter', { parcel_id: SECOND.parcel_id })).json().parcel.farm;
