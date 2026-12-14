@@ -11,7 +11,9 @@ const DISHES := {
 	"cabbage_potato_stew": "Cabbage Stew", "corn_cake": "Corn Cake", "creamy_carrot_soup": "Creamy Carrot Soup",
 	"custard_roll": "Custard Roll", "fresh_fish_soup": "Fresh Fish Soup", "herb_roast_potatoes": "Herb Potatoes",
 	"herb_grilled_fish": "Herb Grilled Fish", "pan_fried_fish": "Pan-fried Fish", "harvest_bake": "Harvest Bake",
-	"pumpkin_pie": "Pumpkin Pie", "creamy_sea_bass_pot": "Sea Bass Pot",
+	"pumpkin_pie": "Pumpkin Pie Slice", "creamy_sea_bass_pot": "Sea Bass Pot",
+	# SEN-C-777 (C-748 final §8): three more (copy SEN-C-777#26; the pie above a Slice, the oven's good is the Pumpkin Pie).
+	"lettuce_salad": "Lettuce Salad", "pea_soup": "Pea Soup", "beet_soup": "Beet Soup",
 }
 const GAMES := {"order": "Add in Order", "heat": "Heat Control", "chop": "Chop Rhythm"}
 const STAGES := {"preheat": "Preheat", "fry": "Fry", "sear": "Sear", "grill": "Grill", "herb": "Herb", "crisp": "Crisp",
@@ -50,6 +52,9 @@ const STOVE_BUSY := "Stove busy"
 const ADD_INGREDIENT := "Add an ingredient"
 const LOCKED_RACK := "Spice Rack"
 const LOCKED_WING := "Kitchen Wing"
+## SEN-C-777: a recipe's tier above the Cooking level (its row's lock, the key's reason), as the counter's `Farm Lv3 needed`.
+const COOKING_LV := "Cooking Lv%d"
+const COOKING_NEEDED := "Cooking Lv%d needed"
 ## SEN-C-225 (the kitchen upgrades at Scott's, the warming cabinet), as PM finalised them on SEN-C-225#11 (C-45).
 const KITCHEN_KEY := "Kitchen"
 const UPGRADES_TITLE := "Kitchen Upgrades"

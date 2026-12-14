@@ -78,9 +78,11 @@ describe('dynamic_farm.json', () => {
     expect(rules.buildings.well).toEqual({ model: 'well', blueprint: 'blueprint_well', width: 1, depth: 1, materials: { wood: 2, stone: 4 } });
     // C-181: the barn (its own describe; C-202: 11×6 less a 2×2); C-182: the sheep pen (its own describe).
     // SEN-C-775: the three fruit trees (2×2, their saplings the blueprints; farm2.test.ts).
-    expect(Object.keys(rules.buildings)).toEqual(['cottage', 'coop', 'barn', 'sheep_pen', 'well', 'lemon_tree', 'apple_tree', 'avocado_tree']);
+    // SEN-C-777: the seven processing buildings and the workbench (C-748 final §8, R27's prices).
+    expect(Object.keys(rules.buildings)).toEqual(['cottage', 'coop', 'barn', 'sheep_pen', 'well', 'lemon_tree', 'apple_tree', 'avocado_tree',
+      'mill', 'workbench', 'oven', 'jam_pot', 'dairy', 'loom', 'tea_house', 'press']);
     // C-151 (owner SEN-C-137#6, #15): a pail holds 3 waterings, filled at a well; every farm gets one well blueprint and one pail, once.
-    expect(rules.watering).toEqual({ well: 'well', pail: 'pail', pail_uses: 3 });
+    expect(rules.watering).toEqual({ well: 'well', pail: 'pail', pail_uses: 3, big: { item: 'big_can', uses: 6 } });   // SEN-C-777: the big watering can
     // SEN-C-776: the well's blueprint is no longer an item (R24); the grant keeps the pail.
     expect(rules.grants).toEqual({ watering: { pail: 1 } });
     // C-148: sowing a carrot costs 3 Energy, P0's carrot (assets/p0/p0_content.json crops.crop_carrot.energy).
@@ -250,7 +252,10 @@ describe('parcel economy (C-58)', () => {
     // SEN-C-776 (R23–R26, final plan §9): the cottage, well and coop blueprints from the start; the barn's from farm Lv3 and the
     // sheep pen's from Lv5, free at Scott's; their old prices (600, 1,200) are the first building's coins now.
     expect(rules.economy.blueprints).toEqual({ cottage: { start: true }, well: { start: true }, coop: { start: true },
-      barn: { min_level: 3 }, sheep_pen: { min_level: 5 } });
+      barn: { min_level: 3 }, sheep_pen: { min_level: 5 },
+      // SEN-C-777 (R27): the mill Lv3, workbench 4, oven 5, jam pot 7, dairy 8, loom 9, tea house 11, press 12.
+      mill: { min_level: 3 }, workbench: { min_level: 4 }, oven: { min_level: 5 }, jam_pot: { min_level: 7 }, dairy: { min_level: 8 },
+      loom: { min_level: 9 }, tea_house: { min_level: 11 }, press: { min_level: 12 } });
     // R28 (owner SEN-Q-1231 "1.5x 改为1.25x"): ×1.25 a building more on one parcel, not for the cottage and wells;
     // demolishing gives back a fifth (owner SEN-Q-1245 rule 8).
     expect(rules.economy.repeat).toEqual({ mult: 1.25, exempt: ['cottage', 'well'] });
@@ -296,13 +301,13 @@ describe('parcel economy (C-58)', () => {
     // The shipped file itself parses.
     expect(() => parseParcelRules(structuredClone(rules))).not.toThrow();
     // SEN-C-776: a blueprint per building type, a level 1–99 or from the start, not both.
-    expect(bad({ ...eco, blueprints: { mill: { min_level: 3 } } })).toThrow();
+    expect(bad({ ...eco, blueprints: { smelter: { min_level: 3 } } })).toThrow();
     expect(bad({ ...eco, blueprints: { coop: { min_level: 0 } } })).toThrow();
     expect(bad({ ...eco, blueprints: { coop: { start: true, min_level: 2 } } })).toThrow();
     expect(bad({ ...eco, blueprints: { coop: { start: 'yes' } } })).toThrow();
     expect(bad({ ...eco, blueprints: undefined })).toThrow();
     expect(bad({ ...eco, repeat: { mult: 0.5, exempt: [] } })).toThrow();
-    expect(bad({ ...eco, repeat: { mult: 1.25, exempt: ['mill'] } })).toThrow();
+    expect(bad({ ...eco, repeat: { mult: 1.25, exempt: ['smelter'] } })).toThrow();
     expect(bad({ ...eco, demolish: { refund: 1.5 } })).toThrow();
   });
 
@@ -573,8 +578,8 @@ describe('stalls off the farm (SEN-C-778, final plan §14 R47 / R48)', () => {
     const market = Object.keys(rules.economy.buy_prices).filter(id => shopOf(rules, id) === MARKET_SHOP);
     expect(market).toEqual(['seed_cabbage', 'seed_corn', 'seed_pumpkin', 'seed_pineapple', 'seed_sweet_potato', 'seed_strawberry', 'seed_melon',
       'seed_pea', 'seed_lettuce', 'seed_beet', 'seed_tomato', 'seed_soybean', 'seed_onion', 'seed_cotton', 'seed_grape', 'seed_chili', 'seed_tea',
-      'seed_sunflower', 'seed_artichoke']);
-    for (const id of market) expect(seedSkill(rules, id)).toBeGreaterThanOrEqual(2);
+      'seed_sunflower', 'seed_artichoke', 'copper_ingot', 'iron_ingot']);   // SEN-C-777 (R21): the ingots at Jasmine's counter
+    for (const id of market.filter(m => m.startsWith('seed_'))) expect(seedSkill(rules, id)).toBeGreaterThanOrEqual(2);
     for (const id of rules.economy.shops!.home_stall.goods.filter(g => g.startsWith('seed_'))) expect(seedSkill(rules, id)).toBe(1);
     expect(shopOf(rules, 'rod_carbon')).toBe('tackle_stall');
     expect(shopDaily(rules, 'wood')).toBe(20);
@@ -890,7 +895,7 @@ describe('coop, feeding and drops (C-154)', () => {
     // SEN-C-600（SEN-C-592#3）：新建的只带 1 只，最多买到 6 只。SEN-C-775（R15、R16，C-748 最终版第 7 节）：30 分钟一个蛋，
     // 新手前 48 小时 2 分钟；饲料槽 10 小时（每只 20 份，6 只 120 份）；鸡农场 2 级、养殖 1 级开。
     expect(livestock).toMatchObject({ animals: ['hen_white'], open: { level: 2, ranching: 1 }, feed: 'crop_carrot', product: 'egg', amount: 1,
-      produce_seconds: 1800, newbie: { hours: 48, produce_seconds: 120 }, trough_hours: 10, max_ground: 280, capacity: 6,
+      produce_seconds: 1800, newbie: { hours: 48, produce_seconds: 120 }, trough_hours: 10, max_ground: 448, capacity: 6,
       buy: { max: 14, animals: ['hen_brown', 'hen_white'] } }); // SEN-C-795: 6 a Lv1 coop, 14 a Lv3 one
     expect(livestock!.spots.length).toBeGreaterThanOrEqual(1);
     expect(rules.energy.costs.feed).toBe(1);
@@ -1114,7 +1119,7 @@ describe('barn, milk and its blueprint (C-181, SEN-C-776)', () => {
     expect(barn).toEqual({ model: 'cow_barn', blueprint: 'blueprint_barn', width: 11, depth: 6, cutouts: [[0, 0, 2, 2]], coins: 600, materials: { wood: 20, stone: 10 } });
     // SEN-C-775（R15、R16，C-748 最终版第 7 节）：建筑 3 级开、奶牛 4 级加养殖 3 级；2 小时一份奶；饲料槽 10 小时（每头 5 份）。
     expect(livestock).toMatchObject({ animals: [], open: { level: 4, ranching: 3 }, feed: 'crop_corn', feed_amount: 5, product: 'milk', amount: 1,
-      produce_seconds: 7200, trough_hours: 10, max_ground: 40, capacity: 4, buy: { max: 8, animals: ['cow'], first: { coins: 200, feed: 0 } } });
+      produce_seconds: 7200, trough_hours: 10, max_ground: 64, capacity: 4, buy: { max: 8, animals: ['cow'], first: { coins: 200, feed: 0 } } });
     expect(livestock!.buy!.prices.map(p => p.ranching)).toEqual([5, 5, 5, 12, 12, 15, 15]); // SEN-C-795: cows 5–8 for a Lv2–3 barn
     expect(rules.economy.blueprints.barn).toEqual({ min_level: 3 });
     expect(rules.economy.sell_prices.milk).toBe(45);
@@ -1335,7 +1340,7 @@ describe('sheep pen, wool and its unlock (C-182, SEN-C-776)', () => {
     expect(pen).toEqual({ model: 'sheep_pen', blueprint: 'blueprint_sheep_pen', width: 6, depth: 6, coins: 1200, materials: { wood: 15, stone: 15 } });
     // SEN-C-775（R15、R16，C-748 最终版第 7 节）：绵羊 6 级加养殖 6 级；野草药 4 份；4 小时一份毛；饲料槽 10 小时（每只 2 份）。
     expect(livestock).toMatchObject({ animals: [], open: { level: 6, ranching: 6 }, buy: { max: 16, animals: ['sheep'], first: { coins: 100, feed: 0 } }, capacity: 8,
-      feed: 'wild_herb', feed_amount: 4, product: 'wool', amount: 1, produce_seconds: 14_400, trough_hours: 10, max_ground: 32 });
+      feed: 'wild_herb', feed_amount: 4, product: 'wool', amount: 1, produce_seconds: 14_400, trough_hours: 10, max_ground: 64 });
     expect(livestock!.buy!.prices.slice(0, 7).every(p => p.ranching === 8)).toBe(true); // SEN-C-795: sheep 9–16 for a Lv2–3 pen at 14, 15
     expect(rules.economy.blueprints.sheep_pen).toEqual({ min_level: 5 });
     expect(rules.economy.sell_prices.wool).toBe(30);
@@ -1777,7 +1782,7 @@ describe('farm levels (C-152, SEN-C-754)', () => {
     const goodsOf = (l: typeof rules.farm_levels[number]) => Object.fromEntries(Object.entries(l.items).filter(([id]) => id !== 'wood' && id !== 'stone'));
     expect(rules.farm_levels.map(goodsOf)).toEqual([
       { crop_carrot: 5, crop_wheat: 5 }, { egg: 6, '@fish': 3 }, { crop_corn: 6, egg: 10 }, { milk: 4, beet_sugar: 6 },
-      { lettuce_salad: 4, bread: 6 }, { '@fish': 5, wool: 6 }, { lemon_jam: 4, ketchup: 6 }, { honey: 6, cheese: 6 },
+      { dish_lettuce_salad: 4, bread: 6 }, { '@fish': 5, wool: 6 }, { lemon_jam: 4, ketchup: 6 }, { honey: 6, cheese: 6 },
       { lemon_jam: 12, cotton_cloth: 6 }, { duck_egg: 81, '@fish': 10 }, { tea_cake: 6, raisins: 10 }, { goat_milk: 48, apple_juice: 17 },
       { guacamole: 7, honey_cake: 6 }, { alpaca_wool: 6, '@fish': 15, juice: 6 }]);
     expect(rules.farm_levels.map(l => l.skills ?? {})).toEqual([{}, { farming: 2, ranching: 2 }, { ranching: 3 }, { cooking: 2, farming: 4 },

@@ -54,17 +54,32 @@ func count() -> int: return _parts.size()
 func text_w(title: String) -> float:
 	return _font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs).x if _font != null else 0.0
 
-## The parts' rects across `width`: each its title plus an even share of the rest.
+## The parts' rects across `width`: each its title plus an even share of the rest. SEN-C-777 (the bag's fifth page, `Goods`):
+## a part that would be narrower than SIZE_TOUCH_MIN is that wide, the others sharing what is left evenly.
 func parts_for(width: float) -> Array[Rect2]:
-	var total := 0.0
-	for p in _parts: total += text_w(p.text)
-	var pad := (width - total) / maxf(1.0, _parts.size())
+	var widths: Array[float] = []
+	for p in _parts: widths.append(text_w(p.text))
+	var fixed := {}
+	for _round in _parts.size() + 1:
+		var free := width
+		var total := 0.0
+		for i in _parts.size():
+			if fixed.has(i): free -= UiTokens.SIZE_TOUCH_MIN
+			else: total += text_w(_parts[i].text)
+		var share := maxi(1, _parts.size() - fixed.size())
+		var pad := (free - total) / float(share)
+		var grew := false
+		for i in _parts.size():
+			widths[i] = UiTokens.SIZE_TOUCH_MIN if fixed.has(i) else text_w(_parts[i].text) + pad
+			if not fixed.has(i) and widths[i] < UiTokens.SIZE_TOUCH_MIN:
+				fixed[i] = true
+				grew = true
+		if not grew: break
 	var out: Array[Rect2] = []
 	var x := 0.0
-	for p in _parts:
-		var w := text_w(p.text) + pad
-		out.append(Rect2(x, 0.0, w, size.y))
-		x += w
+	for i in _parts.size():
+		out.append(Rect2(x, 0.0, widths[i], size.y))
+		x += widths[i]
 	return out
 
 ## The parts' touch areas across `width`: parts_for's, each at least SIZE_TOUCH_MIN wide while the row has room, what a

@@ -22,6 +22,8 @@
  * 动态农场第 2 批（SEN-C-775，C-748 最终版第 6、7、12 节，所有者 SEN-Q-1201 选 A）：作物按种植等级卖种子（skills.farming，不再看
  * crops.<作物>.min_level）、新作物 12 种、施肥（fertilizer）、果树（buildings 里带 fruit、sapling 的 2×2 建筑）、养殖动物按农场等级和
  * 养殖等级开放（livestock.open、buy.prices[].ranching、buy.first）、鸡 30 分钟一个蛋加新手期、饲料槽（trough_hours），见 farm.ts。
+ * 动态农场第 4 批（SEN-C-777，C-748 最终版第 8、11 节）：7 种加工建筑和工作台（buildings，蓝图 3–12 级）、37 个配方和工作台的工具、
+ * 鱼笼、鱼饵、加工排队上限和自动喂料器（processing，见 processing.ts）；加工品的售价、铜锭和铁锭（Jasmine 卖）在 economy。
  * 默认值按所有者拍板 Q-39（C-34#14）与 Q-40（C-33#14），经济按 C-30#29 第 3–5 题（C-30#30 写入的推荐）。
  * 来源是 assets/farm/data/dynamic_farm.json；它不在 content_version 的指纹里，改它不影响旧农场存档。
  */
@@ -40,6 +42,7 @@ import { parsePizzaRules, type PizzaRules } from './pizza.js';
 import { parseWardrobeRules, type WardrobeRules } from './wardrobe.js';
 import { parseSkillRules, SKILLS, type SkillId, type SkillRules } from './skills.js';
 import { parseLandRules, type LandRules } from './land.js';
+import { parseProcessingRules, type ProcessingRules } from './processing.js';
 import { parseNewPlotRules, type NewPlotRules } from './new_plots.js';
 
 /**
@@ -176,7 +179,11 @@ export interface AnimalBuyRule {
  * 浇水（C-151，所有者 SEN-C-137#6、#15）：在 well 类建筑旁打水，水桶（背包里的 pail）装满 pail_uses 次，每浇一格用一次。
  * 打一桶水的体力在 energy.costs.draw_water，浇水不花体力。
  */
-export interface WateringRules { well: string; pail: string; pail_uses: number }
+export interface WateringRules {
+  well: string; pail: string; pail_uses: number;
+  /** SEN-C-777（R20，C-748 最终版第 8 节“大水壶：一壶浇 6 格，少回井”）：背包里有 item（工作台做的大水壶）时一桶装 uses 次。没有这一项等于没有。 */
+  big?: { item: string; uses: number };
+}
 /**
  * 农场升到 level 级（C-152，照 P0 家园等级）：花 coins 金币和 items 里的材料（按列出的先后核对，先缺的先报）。
  * buildings：从这一级起这类建筑最多几栋（盖过 buildings.<类>.max）；gift：升到这一级时放进背包的物品（多出的井的蓝图）。
@@ -300,6 +307,8 @@ export interface ParcelRules {
   fertilizer?: FertilizerRule;
   /** SEN-C-776 开垦区和扩地（R29–R31，见 land.ts）；没有这一项等于不限能用的地。 */
   land?: LandRules;
+  /** SEN-C-777 加工建筑、配方、工作台、排队上限和自动喂料器（R18–R22、R37，见 processing.ts）；没有这一项等于不能加工。 */
+  processing?: ProcessingRules;
   /** SEN-C-779 第二、三块地：门槛、开垦区、价钱、特色产线、放弃退多少（R31–R35，见 new_plots.ts）；没有这一项等于不卖新地。 */
   new_plots?: NewPlotRules;
 }
@@ -375,6 +384,7 @@ export function parseParcelRules(raw: unknown): ParcelRules {
   parseEnergyRules(r.energy, fail);
   const w = r.watering;
   if (!w || !isId(w.well) || !isId(w.pail) || !count(w.pail_uses, 1, 99)) fail('watering 不对');
+  if (w.big !== undefined && (!w.big || typeof w.big !== 'object' || !isId(w.big.item) || !count(w.big.uses, w.pail_uses, 99))) fail('watering.big 不对');
   if (!Object.hasOwn(r.buildings, w.well)) fail(`watering.well ${w.well} 不在 buildings 里`);
   if (!r.grants || typeof r.grants !== 'object' || Array.isArray(r.grants)) fail('grants 缺失');
   for (const [id, items] of Object.entries(r.grants)) {
@@ -396,6 +406,7 @@ export function parseParcelRules(raw: unknown): ParcelRules {
   parseSkillRules(r, fail);
   parseFishingSpots(r, fail);
   parseLandRules(r, fail);
+  parseProcessingRules(r, fail);
   parseNewPlotRules(r, fail);
   return r;
 }
@@ -445,10 +456,13 @@ export function saplingTree(rules: ParcelRules, item: string): string | null {
   return null;
 }
 
-/** SEN-C-775（R16）：养殖建筑这栋最多几份产物（喂了没下的加下了没捡的）：只数 × 每只份数；没写饲料槽的（老规则）按 max_ground。 */
-export function troughCap(l: LivestockRule, animals: number): number {
-  if (l.trough_hours === undefined) return l.max_ground;
-  return Math.min(l.max_ground, animals * Math.floor(l.trough_hours * 3600 / l.produce_seconds));
+/**
+ * SEN-C-775（R16）：养殖建筑这栋最多几份产物（喂了没下的加下了没捡的）：只数 × 每只份数；没写饲料槽的（老规则）按 max_ground。
+ * SEN-C-777（R37）：hours 是饲料槽装几小时（买了自动喂料器是 16，processing.ts troughHours），不写按规则的 trough_hours。
+ */
+export function troughCap(l: LivestockRule, animals: number, hours = l.trough_hours): number {
+  if (hours === undefined) return l.max_ground;
+  return Math.min(l.max_ground, animals * Math.floor(hours * 3600 / l.produce_seconds));
 }
 
 /**
@@ -643,6 +657,12 @@ export function nextAnimal(l: LivestockRule, have: number): { coins: number; fee
  */
 export function animalQuota(l: LivestockRule): number {
   return l.buy?.max ?? l.animals.length;
+}
+
+/** SEN-C-777（R20）：这个农场打一桶水能浇几格：背包里有大水壶（watering.big）按它的，否则 pail_uses。 */
+export function pailUses(rules: ParcelRules, bag: Record<string, number>): number {
+  const big = rules.watering.big;
+  return big && (bag[big.item] ?? 0) > 0 ? big.uses : rules.watering.pail_uses;
 }
 
 /** SEN-C-795：养殖建筑最高几级（一级加 levels 的项数不超过它）。 */

@@ -24,6 +24,8 @@ const PARCEL := "p-3512001"
 const SEEDS := ["seed_cabbage", "seed_corn", "seed_pumpkin", "seed_pineapple", "seed_sweet_potato", "seed_strawberry", "seed_melon",
 	"seed_pea", "seed_lettuce", "seed_beet", "seed_tomato", "seed_soybean", "seed_onion", "seed_cotton",
 	"seed_grape", "seed_chili", "seed_tea", "seed_sunflower", "seed_artichoke"]
+## SEN-C-777: Cooking 10's experience (the kitchen upgrades open at Cooking 3 / 6 / 10).
+const COOKING_10 := 1400.0
 ## SEN-C-778 (R47): the home stall's shelf and the tackle stall's.
 const STALL_GOODS := ["seed_carrot", "seed_wheat", "seed_potato", "wood", "stone"]
 const TACKLE := ["rod_reed", "rod_carbon", "bait_worm", "bait_lure"]
@@ -76,20 +78,28 @@ func _clean() -> void:
 
 func _rules() -> void:
 	var eco: Dictionary = ParcelFarm.rules().economy
+	# SEN-C-777: the 37 processed goods' prices are test_processing.gd's (raisins 146 among them, shared with SEN-C-779's grape
+	# trellis line, C-777#9); the rest as they were.
+	var sold: Dictionary = eco.sell_prices.duplicate()
+	for id: String in ParcelFarm.rules().processing.recipes: sold.erase(id)
 	# SEN-C-775: the twelve batch-2 crops and the three fruits at C-748 final §6.
-	_check(eco.sell_prices == {"crop_carrot": 12, "crop_wheat": 3, "crop_potato": 6, "crop_cabbage": 13, "crop_corn": 5, "crop_pumpkin": 22,
+	_check(sold == {"crop_carrot": 12, "crop_wheat": 3, "crop_potato": 6, "crop_cabbage": 13, "crop_corn": 5, "crop_pumpkin": 22,
 		"crop_pineapple": 25, "crop_sweet_potato": 10, "crop_strawberry": 8, "crop_melon": 27,
 		"crop_pea": 6, "crop_lettuce": 14, "crop_beet": 8, "crop_tomato": 6, "crop_soybean": 4, "crop_onion": 5, "crop_cotton": 6, "crop_grape": 6,
 		"crop_chili": 6, "crop_tea": 8, "crop_sunflower": 8, "crop_artichoke": 20, "fruit_lemon": 10, "fruit_apple": 15, "fruit_avocado": 40,
 		"wood": 2, "wild_herb": 1, "stone": 2, "egg": 20, "milk": 45, "wool": 30,
 		"fish_crucian": 3, "fish_carp": 4, "fish_mullet": 4, "fish_perch": 7, "fish_bass": 7, "fish_mackerel": 8, "fish_seabass": 14,
 		"fish_trout": 8, "fish_arctic_char": 9, "fish_koi": 13, "fish_catfish": 14, "fish_sturgeon": 28, "fish_eel": 30, "fish_salmon": 32,
-		"crab": 20, "raisins": 146},
+		"crab": 20},
 		"C-30#36 prices: carrot 12, wood 2, herb 1, stone 2; C-154 egg 20; C-181 milk 45; C-182 wool 30; C-231 the new crops (SEN-Q-342); C-232 the seven fish at P0's; C-309 the 0.4.8 crops (SEN-Q-468); C-310 seven more at P0's (SEN-Q-468); SEN-C-779 the lines' crab 20 and raisins 146 (SEN-C-815)")
 	# SEN-C-776 (R23–R26): the cottage, well and coop blueprints from the start; the barn's from Lv3, the pen's from Lv5,
 	# free at Scott's (their old prices are their first building's coins now).
 	_check(eco.blueprints == {"cottage": {"start": true, "min_level": 1}, "well": {"start": true, "min_level": 1},
-		"coop": {"start": true, "min_level": 1}, "barn": {"start": false, "min_level": 3}, "sheep_pen": {"start": false, "min_level": 5}},
+		"coop": {"start": true, "min_level": 1}, "barn": {"start": false, "min_level": 3}, "sheep_pen": {"start": false, "min_level": 5},
+		# SEN-C-777 (R27): the processing buildings' (test_processing.gd).
+		"mill": {"start": false, "min_level": 3}, "workbench": {"start": false, "min_level": 4}, "oven": {"start": false, "min_level": 5},
+		"jam_pot": {"start": false, "min_level": 7}, "dairy": {"start": false, "min_level": 8}, "loom": {"start": false, "min_level": 9},
+		"tea_house": {"start": false, "min_level": 11}, "press": {"start": false, "min_level": 12}},
 		"the blueprints: three from the start, the barn's at Lv3 and the pen's at Lv5 (%s)" % eco.blueprints)
 	_check(ParcelFarm.rules().buildings.barn.coins == 600 and ParcelFarm.rules().buildings.sheep_pen.coins == 1200,
 		"the barn's first one 600 coins, the pen's 1,200")
@@ -97,12 +107,13 @@ func _rules() -> void:
 		"seed_pineapple": 20, "seed_sweet_potato": 15, "seed_strawberry": 17, "seed_melon": 20,
 		"seed_pea": 7, "seed_lettuce": 8, "seed_beet": 9, "seed_tomato": 8, "seed_soybean": 8, "seed_onion": 10, "seed_cotton": 12, "seed_grape": 14,
 		"seed_chili": 12, "seed_tea": 15, "seed_sunflower": 20, "seed_artichoke": 25,
-		"rod_reed": 80, "rod_carbon": 600, "bait_worm": 2, "bait_lure": 6, "wood": 10, "stone": 20},
-		"C-149: carrot seeds at 9, the P0 seed price; C-231 the five new seeds (SEN-Q-342); C-232 the rods and baits (SEN-C-223 §6.2); C-309 the four 0.4.8 seeds (SEN-Q-468); SEN-C-775 the twelve batch-2 seeds; SEN-C-778 Timber 10, Stone 20 (final plan §14)")
+		"rod_reed": 80, "rod_carbon": 600, "bait_worm": 2, "bait_lure": 6, "copper_ingot": 60, "iron_ingot": 120, "wood": 10, "stone": 20},
+		"C-149: carrot seeds at 9, the P0 seed price; C-231 the five new seeds (SEN-Q-342); C-232 the rods and baits (SEN-C-223 §6.2); C-309 the four 0.4.8 seeds (SEN-Q-468); SEN-C-775 the twelve batch-2 seeds; SEN-C-778 Timber 10, Stone 20 (final plan §14); SEN-C-777 the ingots (R21)")
 	# SEN-C-778 (final plan §14 R47 / R48): who sells what.
 	_check(eco.shops == {"home_stall": {"goods": STALL_GOODS, "daily": {"wood": 20, "stone": 20}}, "tackle_stall": {"goods": TACKLE, "daily": {}}},
 		"the stalls: the home stall's starter seeds, Timber and Stone (20 each a day), the pier's tackle (%s)" % eco.shops)
-	_check(ParcelFarm.shop_prices(ParcelFarm.rules(), ParcelFarm.MARKET_SHOP).keys() == SEEDS, "Jasmine: the seeds from Farming 2 on")
+	_check(ParcelFarm.shop_prices(ParcelFarm.rules(), ParcelFarm.MARKET_SHOP).keys() == SEEDS + ["copper_ingot", "iron_ingot"],
+		"Jasmine: the seeds from Farming 2 on; SEN-C-777 (R21) the copper and iron ingots")
 	_check(ParcelFarm.shop_prices(ParcelFarm.rules(), Town.HOME_STALL) == {"seed_carrot": 9, "seed_wheat": 4, "seed_potato": 9, "wood": 10, "stone": 20},
 		"the home stall's prices, the final plan's")
 	var bad_shops := func(shops: Variant) -> bool:
@@ -616,12 +627,14 @@ func _carpenter() -> void:
 	_check(town.card.title == "Carpenter · Scott", "Scott greets")
 	_arched(town.card, "Scott")
 	# SEN-C-776 (R23–R26): no blueprint to take at Lv1 (the cottage, well and coop come from the start); the barn's and the
-	# pen's keys wait grey for Lv3 and Lv5, Upgrade Farm leads.
+	# pen's keys wait grey for Lv3 and Lv5, Upgrade Farm leads. SEN-C-777: at most two keys, the nearest levels first: the barn's and
+	# the mill's (both Lv3).
 	_check(town.card.line == Town.LINES.scott_done and not town.keys.has("take") and not town.keys.has("take_coop"),
 		"Lv1: nothing to take, no coop key")
 	_check(town.keys.has("take_barn") and town.keys.take_barn.label == "Take Barn Blueprint" and town.keys.take_barn.reason == "Barn Blueprint · Farm Lv3"
 		and town.keys.take_barn.kind == UiCommandButton.Kind.SECONDARY, "the barn's key: `Take Barn Blueprint`, grey `Barn Blueprint · Farm Lv3`")
-	_check(town.keys.has("take_sheep_pen") and town.keys.take_sheep_pen.reason == "Sheep Pen Blueprint · Farm Lv5", "the pen's key: grey `Sheep Pen Blueprint · Farm Lv5`")
+	_check(town.keys.has("take_mill") and town.keys.take_mill.reason == "Mill Blueprint · Farm Lv3" and not town.keys.has("take_sheep_pen"),
+		"the mill's key: grey `Mill Blueprint · Farm Lv3`; the pen's waits (two keys at most)")
 	_grey_bar(town.keys.take_barn, "the barn key below Lv3")
 	_check(town.keys.upgrade.kind == UiCommandButton.Kind.PRIMARY, "below the level Upgrade Farm is the primary key")
 	town.keys.take_barn.unavailable_pressed.emit(town.keys.take_barn.reason)
@@ -642,7 +655,8 @@ func _carpenter() -> void:
 	_check(town.farm.blueprints_claimed.has("barn") and town.farm.coins == 40 and not town.farm.bag.has("blueprint_barn"),
 		"kept for good: free, nothing into the bag")
 	_check(town.toast.current_text() == "Received Barn Blueprint ×1", "the gift is announced")
-	_check(not town.keys.has("take_barn") and town.keys.has("take_sheep_pen") and town.card.line == Town.LINES.scott_done, "no second offer")
+	_check(not town.keys.has("take_barn") and town.keys.has("take_mill") and town.keys.take_mill.reason == "" and town.keys.has("take_workbench")
+		and town.card.line == Town.LINES.scott_give, "the barn's taken, the mill's next (SEN-C-777), then the workbench's (Lv4)")
 	var second: Dictionary = await town.claim_blueprint("barn")
 	_check(not second.ok and second.code == "BLUEPRINT_CLAIMED", "claiming again gives nothing")
 	town.close()
@@ -869,6 +883,7 @@ func _kitchen_upgrades() -> void:
 	farm = ParcelFarm.apply(ParcelFarm.rules(), farm, [{"type": "place_house", "x": 9, "y": 9}], T0).state
 	farm.level = 2
 	farm.bag = {"wood": 10, "stone": 9}
+	farm.skills = {"xp": {"cooking": COOKING_10}, "firsts": []}   # SEN-C-777: the upgrades' Cooking levels met
 	store._save(farm, 3)
 	var town := await _open(Town.CARPENTER, store)
 	var names: Array = []
@@ -883,7 +898,8 @@ func _kitchen_upgrades() -> void:
 	for i in 4: await process_frame
 	var sheet: Node = town.kitchen_sheet
 	_check(is_instance_valid(sheet) and sheet.title == "Kitchen Upgrades" and town.stack.drawer() == sheet, "Kitchen opens the Kitchen Upgrades sheet")
-	_check(sheet.cards.keys() == ["spice_rack", "warming_cabinet", "extension"], "the three upgrades in the rules' order (%s)" % [sheet.cards.keys()])
+	# SEN-C-777: the processing queue's upgrade after them (farm_upgrade_card.gd).
+	_check(sheet.cards.keys() == ["spice_rack", "warming_cabinet", "extension", "queue"], "the three upgrades in the rules' order, then the queue's (%s)" % [sheet.cards.keys()])
 	await create_timer(0.5).timeout   # the greeting's M-05, the panel's M-04 80 later
 	# SEN-C-684: a 336-wide modal panel, `Kitchen Upgrades` on its tag, `hero_home` for a hero, ✕ for the foot's Close.
 	_panel_look(sheet, "Kitchen Upgrades", "home")
@@ -893,7 +909,7 @@ func _kitchen_upgrades() -> void:
 	var inside: Array = sheet.cards.values().map(func(c: Control): return c.get_global_rect().position.x >= inner.position.x - 0.5 \
 		and c.get_global_rect().end.x <= inner.end.x + 0.5)
 	var key_in: bool = sheet.keys.spice_rack.get_global_rect().end.x <= sheet.cards.spice_rack.get_global_rect().end.x + 0.5
-	_check(inside == [true, true, true] and key_in and sheet.frame.get_global_rect().end.x <= root.get_visible_rect().size.x + 0.5,
+	_check(inside == [true, true, true, true] and key_in and sheet.frame.get_global_rect().end.x <= root.get_visible_rect().size.x + 0.5,
 		"the cards and their keys stay inside the panel, the panel on the screen (%s, %s)" % [inside, sheet.frame.get_global_rect()])
 	var rack: Control = sheet.cards.spice_rack
 	_check((rack.find_child("Name", true, false) as Label).text == "Spice Rack" and (rack.find_child("Effect", true, false) as Label).text == "+3 recipes · better dishes",
@@ -902,8 +918,9 @@ func _kitchen_upgrades() -> void:
 		and (sheet.cards.extension.find_child("Effect", true, false) as Label).text == "2nd stove · +3 recipes", "the cabinet's and the wing's effect lines")
 	var tiles: Array = rack.find_child("Needs", true, false).get_children().map(func(t): return str(t.name))
 	_check(tiles == ["Need_wood", "Need_stone", "Need_coins"], "the rack needs Timber, Stone and Coins as NEED-TILEs (%s)" % [tiles])
-	_check(sheet.keys.spice_rack.reason == "Farm Lv3 needed" and sheet.keys.warming_cabinet.reason == "Farm Lv4 needed"
-		and sheet.keys.extension.reason == "Farm Lv5 needed", "at Lv2 each key reads the level it needs")
+	# SEN-C-777: the cabinet from farm Lv3 (and Cooking 6), the wing from Lv8 (and Cooking 10).
+	_check(sheet.keys.spice_rack.reason == "Farm Lv3 needed" and sheet.keys.warming_cabinet.reason == "Farm Lv3 needed"
+		and sheet.keys.extension.reason == "Farm Lv8 needed" and sheet.keys.queue.reason == "Farm Lv10 needed", "at Lv2 each key reads the level it needs")
 	sheet.keys.spice_rack.unavailable_pressed.emit(sheet.keys.spice_rack.reason)
 	_check(sheet.keys.spice_rack.has_meta(&"_ui_shake") and town.toast.current_text() != "Farm Lv3 needed", "a grey key shakes, no repeat toast (MS-02)")
 	# C-704 (SEN-Q-1125): short of materials or coins the key is a grey `Buy`, no gap written (the amber tile shows it).
@@ -962,6 +979,7 @@ func _hand_in_rows() -> void:
 	farm = ParcelFarm.apply(ParcelFarm.rules(), farm, [{"type": "place_house", "x": 9, "y": 9}], T0).state
 	farm.level = 3
 	farm.bag = {"wood": 14, "stone": 6}
+	farm.skills = {"xp": {"cooking": COOKING_10}, "firsts": []}   # SEN-C-777: the upgrades' Cooking levels met
 	if not farm.get("kitchen") is Dictionary: farm["kitchen"] = {}
 	farm.kitchen["upgrades"] = {"spice_rack": T0}
 	store._save(farm, 3)
@@ -998,12 +1016,12 @@ func _hand_in_rows() -> void:
 		_check(is_equal_approx(cr.size.y, 144.0), "%s: the card is 144 high (%s)" % [id, cr.size])
 	var wing_effect := sheet.cards.extension.find_child("Effect", true, false) as Label
 	var cab_name := sheet.cards.warming_cabinet.find_child("Name", true, false) as Label
-	_check(sheet.keys.extension.text == "Farm Lv5 needed" and wing_effect.get_line_count() == 1 and cab_name.get_line_count() == 1
+	_check(sheet.keys.extension.text == "Farm Lv8 needed" and wing_effect.get_line_count() == 1 and cab_name.get_line_count() == 1
 		and sheet.keys.extension.size.x <= 108.0,
-		"V-2536 ③: beside `Farm Lv5 needed` (narrow padding, %.0f wide) the wing's effect line and `Warming Cabinet` keep one line" % sheet.keys.extension.size.x)
+		"V-2536 ③: beside `Farm Lv8 needed` (narrow padding, %.0f wide) the wing's effect line and `Warming Cabinet` keep one line" % sheet.keys.extension.size.x)
 	town.close()
 	await process_frame
-	farm.level = 5
+	farm.level = 8   # SEN-C-777: the wing's farm level
 	store._save(farm, int(store.read().farm_version) + 1)
 	town = await _open(Town.CARPENTER, store)
 	town.open_kitchen()
@@ -1013,7 +1031,7 @@ func _hand_in_rows() -> void:
 	var cab: UiCommandButton = sheet.keys.warming_cabinet
 	var cab_tiles: Array = sheet.cards.warming_cabinet.find_child("Needs", true, false).tiles()
 	_check(cab.is_unavailable() and cab.text == "Buy" and cab.reason == "Buy" and sheet.keys.extension.text == "Buy",
-		"Lv5, short of Timber, Stone and coins: a grey `Buy`, no gap written")
+		"Lv8, short of Timber, Stone and coins: a grey `Buy`, no gap written")
 	var toast_before: String = town.toast.current_text()
 	cab.pressed.emit()
 	_check(cab_tiles[0].modulate == UiTokens.COLOR_AMBER and cab_tiles[1].modulate == Color.WHITE and town.toast.current_text() == toast_before

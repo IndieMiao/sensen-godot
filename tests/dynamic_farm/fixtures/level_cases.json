@@ -1033,7 +1033,7 @@
     "bag": {
      "hoe_starter": 1,
      "seed_carrot": 3,
-     "lettuce_salad": 4,
+     "dish_lettuce_salad": 4,
      "bread": 6,
      "wood": 29,
      "stone": 23
@@ -1177,6 +1177,176 @@
     "detail": {
      "skill": "mining",
      "level": 3,
+     "need": 4
+    }
+   }
+  },
+  {
+   "name": "Lv5 -> Lv6: Lettuce Salad in any quality, the Normal ones first, then Good",
+   "farm": {
+    "v": 1,
+    "buildings": [],
+    "house": null,
+    "cleared": [],
+    "tilled": [],
+    "crops": {},
+    "bag": {
+     "hoe_starter": 1,
+     "seed_carrot": 3,
+     "bread": 6,
+     "wood": 29,
+     "stone": 23,
+     "dish_lettuce_salad": 1,
+     "dish_lettuce_salad@good": 2,
+     "dish_lettuce_salad@perfect": 5
+    },
+    "welcomed_at": 1795665600000,
+    "coins": 1100,
+    "sales": 0,
+    "gathered": {},
+    "blueprints_claimed": {},
+    "drops": [],
+    "drop_seq": 0,
+    "pail_water": 0,
+    "grants": {},
+    "level": 5,
+    "board": {
+     "slots": [],
+     "seq": 0,
+     "day": null,
+     "done_today": 0,
+     "bonus_today": 0
+    },
+    "requests_done": 0,
+    "seed_aid_day": null,
+    "kitchen": {
+     "pots": [],
+     "upgrades": {},
+     "cook_seq": 0,
+     "meals": {
+      "day": null,
+      "energy": 0,
+      "eaten": {}
+     },
+     "cabinet": {},
+     "cooked": 0,
+     "cooked_at": null
+    },
+    "energy": {
+     "value": 260,
+     "at": 1795665600000,
+     "rested_on": null
+    },
+    "skills": {
+     "xp": {
+      "cooking": 290,
+      "foraging": 120,
+      "ranching": 490
+     },
+     "firsts": []
+    }
+   },
+   "commands": [
+    {
+     "type": "upgrade_farm"
+    }
+   ],
+   "now": 1795665600000,
+   "expect": {
+    "ok": true,
+    "level": 6,
+    "coins": 0,
+    "bag": {
+     "hoe_starter": 1,
+     "seed_carrot": 3,
+     "dish_lettuce_salad@perfect": 4,
+     "sapling_lemon": 1
+    },
+    "buildings": [],
+    "energy": {
+     "value": 260,
+     "at": 1795665600000,
+     "rested_on": null
+    }
+   }
+  },
+  {
+   "name": "Lv5 -> Lv6: Lettuce Salad short counted in all qualities",
+   "farm": {
+    "v": 1,
+    "buildings": [],
+    "house": null,
+    "cleared": [],
+    "tilled": [],
+    "crops": {},
+    "bag": {
+     "hoe_starter": 1,
+     "seed_carrot": 3,
+     "bread": 6,
+     "wood": 29,
+     "stone": 23,
+     "dish_lettuce_salad@good": 1,
+     "dish_lettuce_salad@perfect": 2
+    },
+    "welcomed_at": 1795665600000,
+    "coins": 1100,
+    "sales": 0,
+    "gathered": {},
+    "blueprints_claimed": {},
+    "drops": [],
+    "drop_seq": 0,
+    "pail_water": 0,
+    "grants": {},
+    "level": 5,
+    "board": {
+     "slots": [],
+     "seq": 0,
+     "day": null,
+     "done_today": 0,
+     "bonus_today": 0
+    },
+    "requests_done": 0,
+    "seed_aid_day": null,
+    "kitchen": {
+     "pots": [],
+     "upgrades": {},
+     "cook_seq": 0,
+     "meals": {
+      "day": null,
+      "energy": 0,
+      "eaten": {}
+     },
+     "cabinet": {},
+     "cooked": 0,
+     "cooked_at": null
+    },
+    "energy": {
+     "value": 260,
+     "at": 1795665600000,
+     "rested_on": null
+    },
+    "skills": {
+     "xp": {
+      "cooking": 290,
+      "foraging": 120,
+      "ranching": 490
+     },
+     "firsts": []
+    }
+   },
+   "commands": [
+    {
+     "type": "upgrade_farm"
+    }
+   ],
+   "now": 1795665600000,
+   "expect": {
+    "ok": false,
+    "index": 0,
+    "code": "NOT_ENOUGH",
+    "detail": {
+     "item": "dish_lettuce_salad",
+     "have": 3,
      "need": 4
     }
    }

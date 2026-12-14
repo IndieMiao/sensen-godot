@@ -83,6 +83,10 @@ extends Node3D
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Skills = preload("res://modules/dynamic_farm/parcel_skills.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
+## SEN-C-777 (R20, R37): the fish traps by the entrance (a facility button and strip) and their panel.
+const PierTraps = preload("res://scenes/dynamic_farm/pier_traps.gd")
+const TrapsPanel = preload("res://scenes/dynamic_farm/traps_panel.gd")
+const Copy = preload("res://modules/dynamic_farm/processing_copy.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const Entry = preload("res://scenes/dynamic_farm/town_entry.gd")
 ## SEN-C-778 (R48; LOCK-19 reconsidered, SEN-Q-1231 ②): the tackle stall by the way in and the panel it opens (ParcelTown's
@@ -339,6 +343,10 @@ var player_tags: RoomOnline.NameTags
 var spot_tags: SpotTags
 var people_pill: RoomOnline.PeoplePill
 var world_hints: Control
+## SEN-C-777: the fish traps' button and strip, and their panel while open.
+var traps_facility: Control
+var traps_panel: Control
+var _traps_opening := false
 ## SEN-C-330's safety layer (Block / Report, room_safety.gd once the room is attached): pick(screen: Vector2) -> bool takes
 ## a scene tap first; close() when the pier is left. null without a room.
 var safety: Object
@@ -942,6 +950,10 @@ func _process(dt: float) -> void:
 		_prebuild_view()
 	_refresh_phone()
 	if _suspended or actor == null: return
+	if traps_facility != null:
+		if traps_facility.spot == Vector3.ZERO: traps_facility.spot = walkable_point(entrance + PierTraps.SPOT)
+		traps_facility.refresh(actor.position, not is_instance_valid(view) and not _leaving and not _opening and traps_panel == null and _hud.visible,
+			ParcelFarm.rules(), farm, server_now())
 	if not tap_waiting.is_empty() and _spots_ready and not busy:
 		var tap := tap_waiting
 		tap_waiting = {}
@@ -1179,6 +1191,7 @@ func tap_scene(screen: Vector2, double := false) -> bool:
 	_stall_walk = false
 	# SEN-C-778: the tackle stall's button, strip or the stall itself.
 	if tackle_key != null and tackle_key.tap(screen, cam.project_ray_origin(screen), cam.project_ray_normal(screen)): return true
+	if traps_facility != null and traps_facility.tap(screen): return true   # SEN-C-777: the fish traps
 	tap_waiting = {}
 	var deck := ground_at(screen, 0.0)
 	if deck.is_finite() and Geometry2D.is_point_in_polygon(Vector2(deck.x, deck.z), walk_polygon):
@@ -1375,6 +1388,45 @@ func _on_shield_input(e: InputEvent) -> void:
 		toast.dismiss()
 	if fishing_look(): _pad.feed(e)
 
+# ---------------------------------------------------------------- SEN-C-777 fish traps
+## The traps' button or strip: the player walks there, then their panel opens over the pier.
+func open_traps() -> void:
+	if _traps_opening or traps_panel != null or farm.is_empty() or busy: return
+	_traps_opening = true
+	plan = {}
+	_drop_wait()
+	var spot: Vector3 = traps_facility.spot
+	if Vector2(actor.position.x - spot.x, actor.position.z - spot.z).length() > PierTraps.OPEN_M and walk_to(spot):
+		var until := Time.get_ticks_msec() + 8000
+		while is_inside_tree() and actor.mover.is_moving() and Time.get_ticks_msec() < until: await get_tree().process_frame
+	_traps_opening = false
+	if not is_inside_tree() or traps_panel != null or Vector2(actor.position.x - spot.x, actor.position.z - spot.z).length() > PierTraps.OPEN_M + 0.6: return
+	traps_panel = TrapsPanel.new(ParcelFarm.rules(), farm, server_now)
+	traps_panel.close_requested.connect(close_traps)
+	traps_panel.command_requested.connect(trap_command)
+	_hud_root.add_child(traps_panel)
+	_hud_root.move_child(toast, -1)
+	traps_panel.open()
+
+func close_traps() -> void:
+	if traps_panel == null: return
+	traps_panel.close()
+	traps_panel = null
+
+## A trap's Set or Collect; what came into the bag is toasted (`+2 Carp`).
+func trap_command(command: Dictionary) -> Dictionary:
+	if busy: return {}
+	var before: Dictionary = farm.get("bag", {}).duplicate()
+	var result := await send([command])
+	if not is_inside_tree(): return result
+	if not result.get("ok", false):
+		toast.show_toast("That didn't work.", ToastLayer.Severity.REFUSED)
+		return result
+	for id: String in farm.get("bag", {}):
+		var got := int(farm.bag[id]) - int(before.get(id, 0))
+		if got > 0: toast.show_toast(Copy.MADE % [got, ParcelItems.name_of(id)], ToastLayer.Severity.SUCCESS, "", 0.0, ParcelItems.icon_of(id))
+	return result
+
 ## The parcel save's commands from the pier (the panel's cast, reel and line-in; the first visit's gift).
 func send(commands: Array) -> Dictionary:
 	if store == null: return {"ok": false, "code": "NETWORK"}
@@ -1417,6 +1469,7 @@ func _adopt(result: Dictionary) -> void:
 			farm_version = int(result.get("farm_version", farm_version))
 			if spot_tags != null: spot_tags.refresh(ParcelFarm.rules(), farm)   # SEN-C-796: open or locked for this save
 			if phone_key != null: phone_key.show_save(parcel_id, farm, server_now())
+			if traps_panel != null: traps_panel.refresh(farm)   # SEN-C-777
 	if is_inside_tree():
 		_refresh_bait()
 		_refresh_energy()
@@ -1783,6 +1836,9 @@ func _build_hud() -> void:
 	if tackle_key != null:   # SEN-C-778: the tackle stall's button and strip, with the world hints, under the names and the bar
 		tackle_key.open_requested.connect(open_tackle_stall)
 		root.add_child(tackle_key)
+	traps_facility = PierTraps.new(self)
+	traps_facility.open_requested.connect(open_traps)
+	root.add_child(traps_facility)
 	player_tags = RoomOnline.NameTags.new()
 	root.add_child(player_tags)
 	# C-394: the emote bubbles and ring over the names (the ring over every name and bubble), under the bar and the keys.

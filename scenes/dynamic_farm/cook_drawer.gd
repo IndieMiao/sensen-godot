@@ -86,8 +86,20 @@ func _recipes() -> Dictionary: return rules.get("kitchen", {}).get("recipes", {}
 
 func _unlocked_count() -> int:
 	var n := 0
-	for id in _recipes(): if Kitchen.unlocked(farm, _recipes()[id]): n += 1
+	for id in _recipes(): if open(_recipes()[id]): n += 1
 	return n
+
+## SEN-C-777: the recipe is open: its tier's Cooking level reached and its kitchen upgrade (if any) built.
+func open(rec: Dictionary) -> bool:
+	return Kitchen.unlocked(farm, rec) and Kitchen.skill_refusal(rules, farm, rec).is_empty()
+
+## What holds a recipe back, as its row's lock says it: SEN-C-777 `Cooking Lv3` before the tier's level, then the kitchen upgrade it
+## needs (SEN-C-225); "" when open.
+func lock_text(rec: Dictionary) -> String:
+	var low := Kitchen.skill_refusal(rules, farm, rec)
+	if not low.is_empty(): return KitchenCopy.COOKING_LV % int(low.detail.need)
+	if not Kitchen.unlocked(farm, rec): return KitchenCopy.LOCKED_RACK if str(rec.unlock) == "spice_rack" else KitchenCopy.LOCKED_WING
+	return ""
 
 ## Cookbook (0) or Experiment (1).
 func set_tab(i: int) -> void:
@@ -156,7 +168,7 @@ func _scroll_to(row: Control) -> void:
 ## The bag holds what the recipe takes (and it is unlocked).
 func can_cook(id: String, pick := {}) -> bool:
 	var rec: Dictionary = _recipes().get(id, {})
-	return not rec.is_empty() and Kitchen.unlocked(farm, rec) and not Kitchen.ingredients_for(rules, farm, rec, pick).has("code")
+	return not rec.is_empty() and open(rec) and not Kitchen.ingredients_for(rules, farm, rec, pick).has("code")
 
 # ---------------------------------------------------------------- Experiment
 ## The bag's items that some recipe takes (by name or in its group), left after what is in the pot.
@@ -209,7 +221,7 @@ func match_mix() -> Dictionary:
 	var groups: Dictionary = rules.get("kitchen", {}).get("groups", {})
 	for id: String in _recipes():
 		var rec: Dictionary = _recipes()[id]
-		if not Kitchen.unlocked(farm, rec): continue
+		if not open(rec): continue
 		var left := mix.duplicate()
 		var pick := {}
 		var ok := true
@@ -252,6 +264,9 @@ func cook_reason() -> String:
 		return ""
 	if recipe == "": return KitchenCopy.ADD_INGREDIENT
 	var rec: Dictionary = _recipes()[recipe]
+	# SEN-C-777: a tier above the Cooking level says the level the key waits for.
+	var low := Kitchen.skill_refusal(rules, farm, rec)
+	if not low.is_empty(): return KitchenCopy.COOKING_NEEDED % int(low.detail.need)
 	if not Kitchen.unlocked(farm, rec): return KitchenCopy.LOCKED_RACK if str(rec.unlock) == "spice_rack" else KitchenCopy.LOCKED_WING
 	var got := Kitchen.ingredients_for(rules, farm, rec)
 	if got.has("code"):
@@ -269,7 +284,7 @@ func _on_cook() -> void:
 	cook_requested.emit(str(c.recipe), c.pick)
 
 ## One Cookbook row: the dish's icon and name, its minigame's mark at the right; greyed when the bag cannot cook it,
-## a lock and the upgrade's name when an upgrade it needs is not built (SEN-C-225's).
+## a lock and the upgrade's name when an upgrade it needs is not built (SEN-C-225's); SEN-C-777: `Cooking Lv3` before its tier's level.
 class _RecipeRow extends Button:
 	var id := ""
 	var selected := false:
@@ -292,7 +307,7 @@ class _RecipeRow extends Button:
 		row.offset_right = -10
 		row.add_theme_constant_override(&"separation", 8)
 		add_child(row)
-		var unlocked := Kitchen.unlocked(owner_.farm, rec_)
+		var locked: String = owner_.lock_text(rec_)
 		var can: bool = owner_.can_cook(id_)
 		var ink := UiTokens.COLOR_TEXT if can else UiTokens.COLOR_DISABLED_INK
 		var dish := TextureRect.new()
@@ -310,9 +325,8 @@ class _RecipeRow extends Button:
 		title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		title.clip_text = true
 		row.add_child(title)
-		if not unlocked:
-			var lock := UiKit.label(KitchenCopy.LOCKED_RACK if str(rec_.unlock) == "spice_rack" else KitchenCopy.LOCKED_WING,
-				UiTokens.STYLE_C12_B, UiTokens.COLOR_DISABLED_INK)
+		if not locked.is_empty():
+			var lock := UiKit.label(locked, UiTokens.STYLE_C12_B, UiTokens.COLOR_DISABLED_INK)
 			lock.name = "Lock"
 			lock.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 			row.add_child(lock)

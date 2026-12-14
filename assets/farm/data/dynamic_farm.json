@@ -61,7 +61,7 @@
         "produce_seconds": 1800,
         "newbie": { "hours": 48, "produce_seconds": 120 },
         "trough_hours": 10,
-        "max_ground": 280,
+        "max_ground": 448,
         "spots": [[0.7, 1.2], [1.6, 1.6], [2.8, 2.3], [1.4, 3.6], [3.6, 3.0], [4.6, 3.9], [5.8, 1.0], [6.2, 4.2], [3.4, 4.4], [5.6, 2.6]]
       }
     },
@@ -104,7 +104,7 @@
         "amount": 1,
         "produce_seconds": 7200,
         "trough_hours": 10,
-        "max_ground": 40,
+        "max_ground": 64,
         "spots": [[3.6, 3.2], [5.0, 1.6], [4.6, 4.0], [6.6, 3.6], [8.4, 3.4], [3.2, 2.0]]
       }
     },
@@ -154,7 +154,7 @@
         "amount": 1,
         "produce_seconds": 14400,
         "trough_hours": 10,
-        "max_ground": 32,
+        "max_ground": 64,
         "spots": [[2.5, 3.9], [3.7, 3.3], [4.6, 4.4], [1.9, 1.2], [3.3, 4.9], [5.3, 3.5], [2.8, 2.4], [5.2, 4.9]]
       }
     },
@@ -191,7 +191,15 @@
       "max": 16,
       "fruit": { "item": "fruit_avocado", "amount": 4, "every_days": 3, "max_hang": 2, "farming": 13, "xp": 2 },
       "sapling": { "coins": 2400, "growth": 1.1, "min_level": 13, "farming": 13 }
-    }
+    },
+    "mill": { "model": "mill", "blueprint": "blueprint_mill", "width": 3, "depth": 3, "coins": 400, "materials": { "wood": 10, "stone": 6 } },
+    "workbench": { "model": "workbench", "blueprint": "blueprint_workbench", "width": 2, "depth": 2, "materials": { "wood": 10, "stone": 4 } },
+    "oven": { "model": "oven", "blueprint": "blueprint_oven", "width": 3, "depth": 3, "coins": 1200, "materials": { "wood": 20, "stone": 15 } },
+    "jam_pot": { "model": "jam_pot", "blueprint": "blueprint_jam_pot", "width": 3, "depth": 3, "coins": 1500, "materials": { "wood": 12, "stone": 12 } },
+    "dairy": { "model": "dairy", "blueprint": "blueprint_dairy", "width": 3, "depth": 3, "coins": 3000, "materials": { "wood": 30, "stone": 20 } },
+    "loom": { "model": "loom", "blueprint": "blueprint_loom", "width": 3, "depth": 3, "coins": 4000, "materials": { "wood": 30, "stone": 30 } },
+    "tea_house": { "model": "tea_house", "blueprint": "blueprint_tea_house", "width": 3, "depth": 3, "coins": 5000, "materials": { "wood": 30, "stone": 40 } },
+    "press": { "model": "press", "blueprint": "blueprint_press", "width": 3, "depth": 3, "coins": 6000, "materials": { "wood": 40, "stone": 40 } }
   },
   "crops": {
     "crop_carrot": {
@@ -247,7 +255,8 @@
   "watering": {
     "well": "well",
     "pail": "pail",
-    "pail_uses": 3
+    "pail_uses": 3,
+    "big": { "item": "big_can", "uses": 6 }
   },
   "grants": {
     "watering": {
@@ -258,9 +267,9 @@
     "stoves": {"base": 1, "extension": 2},
     "meals": {"daily_cap": 100, "cabinet_cap": 150, "over_max": 50},
     "upgrades": {
-      "spice_rack": {"coins": 800, "items": {"wood": 10, "stone": 10}, "min_level": 3},
-      "warming_cabinet": {"coins": 1500, "items": {"wood": 20, "stone": 15}, "min_level": 4},
-      "extension": {"coins": 3000, "items": {"wood": 40, "stone": 30}, "min_level": 5}
+      "spice_rack": {"coins": 800, "items": {"wood": 10, "stone": 10}, "min_level": 3, "cooking": 3},
+      "warming_cabinet": {"coins": 1500, "items": {"wood": 20, "stone": 15}, "min_level": 3, "cooking": 6},
+      "extension": {"coins": 3000, "items": {"wood": 40, "stone": 30}, "min_level": 8, "cooking": 10}
     },
     "cabinet": 6,
     "tiers": {
@@ -440,6 +449,31 @@
         "steps": ["oil", "fish_seabass", "crop_cabbage", "water", "milk"],
         "unlock": "extension",
         "sell": [72, 79, 90]
+      },
+      "lettuce_salad": {
+        "tier": 1,
+        "items": {"crop_lettuce": 1},
+        "style": "salad",
+        "game": "chop",
+        "bars": ["crop_lettuce", "crop_lettuce", "crop_lettuce", "crop_lettuce"],
+        "sell": [14, 15, 18]
+      },
+      "pea_soup": {
+        "tier": 1,
+        "items": {"crop_pea": 2},
+        "style": "soup",
+        "game": "order",
+        "steps": ["water", "crop_pea", "salt"],
+        "sell": [12, 13, 15]
+      },
+      "beet_soup": {
+        "tier": 1,
+        "items": {"crop_beet": 2},
+        "style": "soup",
+        "game": "order",
+        "steps": ["oil", "crop_beet", "water"],
+        "energy": [30, 35, 40],
+        "sell": [16, 17, 20]
       }
     }
   },
@@ -473,7 +507,7 @@
     {
       "level": 6,
       "coins": 1100,
-      "items": { "lettuce_salad": 4, "bread": 6, "wood": 29, "stone": 23 },
+      "items": { "dish_lettuce_salad": 4, "bread": 6, "wood": 29, "stone": 23 },
       "skills": { "cooking": 5, "foraging": 7, "ranching": 7 },
       "gift": { "sapling_lemon": 1 }
     },
@@ -581,8 +615,44 @@
       "fish_sturgeon": 28,
       "fish_eel": 30,
       "fish_salmon": 32,
+      "wheat_flour": 12,
+      "corn_flour": 18,
+      "beet_sugar": 20,
+      "potato_starch": 24,
+      "flour_sack": 55,
+      "tofu": 24,
+      "sweet_potato_flour": 30,
+      "beeswax_candle": 66,
+      "hash_browns": 24,
+      "bread": 40,
+      "corn_tortilla": 46,
+      "pumpkin_pie": 71,
+      "sweet_potato_pie": 87,
+      "apple_pie": 83,
+      "golden_pumpkin_pie": 395,
+      "honey_cake": 113,
+      "ketchup": 49,
+      "strawberry_jam": 63,
+      "lemon_jam": 85,
+      "raisins": 146,
       "crab": 20,
-      "raisins": 146
+      "kimchi": 65,
+      "salted_duck_egg": 199,
+      "guacamole": 154,
+      "pickled_artichoke": 104,
+      "butter": 57,
+      "cheese": 129,
+      "goat_cheese": 269,
+      "yarn": 81,
+      "cotton_cloth": 50,
+      "sweater": 234,
+      "cotton_thread": 28,
+      "alpaca_blanket": 440,
+      "lemon_tea": 35,
+      "tea_cake": 86,
+      "juice": 72,
+      "apple_juice": 80,
+      "sunflower_oil": 71
     },
     "buy_prices": {
       "seed_carrot": 9,
@@ -611,6 +681,8 @@
       "rod_carbon": 600,
       "bait_worm": 2,
       "bait_lure": 6,
+      "copper_ingot": 60,
+      "iron_ingot": 120,
       "wood": 10,
       "stone": 20
     },
@@ -666,7 +738,15 @@
       "well": { "start": true },
       "coop": { "start": true },
       "barn": { "min_level": 3 },
-      "sheep_pen": { "min_level": 5 }
+      "sheep_pen": { "min_level": 5 },
+      "mill": { "min_level": 3 },
+      "workbench": { "min_level": 4 },
+      "oven": { "min_level": 5 },
+      "jam_pot": { "min_level": 7 },
+      "dairy": { "min_level": 8 },
+      "loom": { "min_level": 9 },
+      "tea_house": { "min_level": 11 },
+      "press": { "min_level": 12 }
     },
     "repeat": { "mult": 1.25, "exempt": ["cottage", "well"] },
     "demolish": { "refund": 0.2, "sapling": 0.2 }
@@ -688,6 +768,86 @@
       { "level": 7, "cells": 20, "coins": 1500, "items": { "wood": 20, "stone": 16 } },
       { "level": 8, "cells": 20, "coins": 2200, "items": { "wood": 24, "stone": 20 } }
     ]
+  },
+  "processing": {
+    "queue_hours": 10,
+    "xp": { "base": 2, "per_seconds": 1800 },
+    "buildings": {
+      "mill": "cooking",
+      "workbench": "crafting",
+      "oven": "cooking",
+      "jam_pot": "cooking",
+      "dairy": "cooking",
+      "loom": "crafting",
+      "tea_house": "cooking",
+      "press": "cooking"
+    },
+    "recipes": {
+      "wheat_flour": { "building": "mill", "items": { "crop_wheat": 3 }, "seconds": 180, "level": 1 },
+      "corn_flour": { "building": "mill", "items": { "crop_corn": 3 }, "seconds": 300, "level": 2 },
+      "beet_sugar": { "building": "mill", "items": { "crop_beet": 2 }, "seconds": 360, "level": 2 },
+      "potato_starch": { "building": "mill", "items": { "crop_potato": 3 }, "seconds": 900, "level": 3 },
+      "flour_sack": { "building": "mill", "items": { "crop_wheat": 12 }, "seconds": 3600, "level": 4 },
+      "tofu": { "building": "mill", "items": { "crop_soybean": 3 }, "seconds": 2700, "level": 5 },
+      "sweet_potato_flour": { "building": "mill", "items": { "crop_sweet_potato": 2 }, "seconds": 1800, "level": 6 },
+      "beeswax_candle": { "building": "workbench", "items": { "honey": 1 }, "seconds": 2700, "level": 10 },
+      "hash_browns": { "building": "oven", "items": { "crop_potato": 3 }, "seconds": 900, "level": 3 },
+      "bread": { "building": "oven", "items": { "egg": 1, "wheat_flour": 1 }, "seconds": 1200, "level": 4 },
+      "corn_tortilla": { "building": "oven", "items": { "egg": 1, "corn_flour": 1 }, "seconds": 900, "level": 5 },
+      "pumpkin_pie": { "building": "oven", "items": { "egg": 1, "crop_pumpkin": 1, "wheat_flour": 1 }, "seconds": 2700, "level": 6 },
+      "sweet_potato_pie": { "building": "oven", "items": { "egg": 1, "crop_sweet_potato": 2, "wheat_flour": 1 }, "seconds": 7200, "level": 7 },
+      "apple_pie": { "building": "oven", "items": { "fruit_apple": 2, "egg": 1, "wheat_flour": 1 }, "seconds": 3600, "level": 12 },
+      "golden_pumpkin_pie": { "building": "oven", "items": { "egg": 1, "golden_pumpkin": 1, "wheat_flour": 1 }, "seconds": 7200, "level": 12 },
+      "honey_cake": { "building": "oven", "items": { "egg": 1, "honey": 1, "wheat_flour": 1 }, "seconds": 5400, "level": 13 },
+      "ketchup": { "building": "jam_pot", "items": { "crop_tomato": 3, "beet_sugar": 1 }, "seconds": 1800, "level": 6 },
+      "strawberry_jam": { "building": "jam_pot", "items": { "crop_strawberry": 3, "beet_sugar": 1 }, "seconds": 3600, "level": 8 },
+      "lemon_jam": { "building": "jam_pot", "items": { "fruit_lemon": 3, "beet_sugar": 1 }, "seconds": 7200, "level": 9 },
+      "raisins": { "building": "jam_pot", "items": { "crop_grape": 4 }, "seconds": 28800, "level": 10 },
+      "kimchi": { "building": "jam_pot", "items": { "crop_cabbage": 2, "crop_chili": 1 }, "seconds": 7200, "level": 11 },
+      "salted_duck_egg": { "building": "jam_pot", "items": { "duck_egg": 3 }, "seconds": 14400, "level": 12 },
+      "guacamole": { "building": "jam_pot", "items": { "fruit_avocado": 2, "crop_onion": 1 }, "seconds": 14400, "level": 15 },
+      "pickled_artichoke": { "building": "jam_pot", "items": { "crop_artichoke": 2 }, "seconds": 14400, "level": 16 },
+      "butter": { "building": "dairy", "items": { "milk": 1 }, "seconds": 1800, "level": 8 },
+      "cheese": { "building": "dairy", "items": { "milk": 2 }, "seconds": 7200, "level": 9 },
+      "goat_cheese": { "building": "dairy", "items": { "goat_milk": 2 }, "seconds": 14400, "level": 17 },
+      "yarn": { "building": "loom", "items": { "wool": 2 }, "seconds": 3600, "level": 4 },
+      "cotton_cloth": { "building": "loom", "items": { "crop_cotton": 3 }, "seconds": 7200, "level": 5 },
+      "sweater": { "building": "loom", "items": { "cotton_cloth": 1, "yarn": 1 }, "seconds": 21600, "level": 8 },
+      "cotton_thread": { "building": "loom", "items": { "crop_cotton": 2 }, "seconds": 3600, "level": 11 },
+      "alpaca_blanket": { "building": "loom", "items": { "alpaca_wool": 2, "yarn": 1 }, "seconds": 28800, "level": 15 },
+      "lemon_tea": { "building": "tea_house", "items": { "fruit_lemon": 1, "crop_tea": 1 }, "seconds": 3600, "level": 13 },
+      "tea_cake": { "building": "tea_house", "items": { "crop_tea": 3 }, "seconds": 14400, "level": 13 },
+      "juice": { "building": "press", "items": { "crop_melon": 1, "crop_pineapple": 1 }, "seconds": 3600, "level": 14 },
+      "apple_juice": { "building": "press", "items": { "fruit_apple": 3 }, "seconds": 7200, "level": 14 },
+      "sunflower_oil": { "building": "press", "items": { "crop_sunflower": 3 }, "seconds": 10800, "level": 14 }
+    },
+    "crafts_at": "workbench",
+    "crafts": {
+      "sickle": { "items": { "stone": 4, "crop_wheat": 10, "wood": 8 }, "min_level": 4, "crafting": 1, "xp": 30, "nth": 1 },
+      "seed_bag": { "items": { "crop_corn": 10, "wood": 6 }, "min_level": 4, "crafting": 1, "xp": 30, "nth": 1 },
+      "big_can": { "items": { "stone": 6, "wood": 12 }, "min_level": 4, "crafting": 1, "xp": 30, "nth": 1 },
+      "feed_bucket": { "items": { "crop_corn": 10, "stone": 8, "wood": 15 }, "min_level": 4, "crafting": 1, "xp": 40, "nth": 1 },
+      "fish_trap": { "items": { "stone": 4, "wood": 10 }, "min_level": 4, "crafting": 2, "xp": 20, "nth": 1 },
+      "fish_trap_2": { "item": "fish_trap", "items": { "stone": 6, "wood": 14 }, "min_level": 5, "crafting": 4, "xp": 20, "nth": 2 },
+      "fish_trap_3": { "item": "fish_trap", "items": { "stone": 8, "wood": 18 }, "min_level": 7, "crafting": 6, "xp": 20, "nth": 3 },
+      "sickle_2": { "items": { "stone": 12, "crop_wheat": 20, "wood": 20 }, "min_level": 5, "crafting": 3, "xp": 60, "nth": 1 },
+      "sprinkler": { "items": { "stone": 30, "copper_ingot": 10 }, "min_level": 8, "crafting": 4, "xp": 150, "nth": 1 },
+      "copper_sickle": { "items": { "wood": 15, "copper_ingot": 12 }, "min_level": 8, "crafting": 5, "xp": 150, "nth": 1 },
+      "water_pump": { "items": { "stone": 60, "iron_ingot": 20 }, "min_level": 11, "crafting": 7, "xp": 250, "nth": 1 },
+      "gold_bell_collar": { "items": { "stone": 10, "lucky_bell": 3 }, "min_level": 8, "crafting": 10, "xp": 300, "nth": 1 },
+      "rod_pearl": { "items": { "wood": 20, "pearl": 4 }, "min_level": 8, "crafting": 12, "xp": 350, "nth": 1 },
+      "gold_sickle": { "items": { "wood": 20, "iron_ingot": 10, "gold_seed": 4 }, "min_level": 11, "crafting": 13, "xp": 400, "nth": 1 },
+      "bait_pea": { "items": { "crop_pea": 2 }, "min_level": 4, "crafting": 1, "xp": 2 }
+    },
+    "traps": { "item": "fish_trap", "bait": "bait_pea", "seconds": 28800, "fish": 3, "xp": 4 },
+    "tools": {
+      "harvest": [{ "item": "sickle", "cells": 3 }, { "item": "sickle_2", "cells": 4 }, { "item": "copper_sickle", "cells": 5 }, { "item": "gold_sickle", "cells": 9 }],
+      "sow": [{ "item": "seed_bag", "cells": 3 }]
+    },
+    "upgrades": {
+      "queue": { "hours": 16, "coins": 3000, "items": { "wood": 20, "stone": 20 }, "min_level": 10, "skills": { "cooking": 11 } },
+      "feeder": { "hours": 16, "coins": 2000, "items": { "wood": 20, "stone": 10 }, "min_level": 7, "skills": { "ranching": 9 } }
+    }
   },
   "new_plots": {
     "levels": [6, 14],
