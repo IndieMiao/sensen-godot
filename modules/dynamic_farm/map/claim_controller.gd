@@ -52,6 +52,8 @@ var plots: Array = []
 ## SEN-C-779: offers read for free parcels: parcel_id -> {offer: {nth, min_level, cells, coins, items, lines}, level} or {code}.
 var offers := {}
 var _reading_offer := ""
+## SEN-C-779: what the last give-up paid back ({coins, items}); the map reports it.
+var refunded := {}
 var mine_known := false
 var signed_out := false
 var busy := false
@@ -360,11 +362,12 @@ func buy_plot(selection: Dictionary, line: String) -> void:
 			"NOT_ENOUGH": message = "Not enough %s." % load(ITEMS_PATH).name_of(str(r.json.get("detail", {}).get("item", "")))
 			"CONDITION_NOT_MET": message = "Farm Lv%d needed." % int(r.json.get("detail", {}).get("min_level", 0))
 			"LOGIN_REQUIRED", "UNAUTHENTICATED", "OFFLINE": signed_out = true
-			_: message = "Could not buy. Try again."
+			_: message = "Couldn't buy. Try again."
 	revision += 1
 	_sync(); changed.emit()
 
-## SEN-C-779: gives up a bought parcel; the server pays back a fifth (the land and its buildings) into the home's save.
+## SEN-C-779: gives up a bought parcel; the server pays back a fifth (the land and its buildings) into the home's save and
+## says what came back (`refunded`: {coins, items}, {} until a give-up went through).
 func abandon_plot(id: String) -> void:
 	if busy or not bought(id): return
 	busy = true; message = ""; changed.emit()
@@ -377,8 +380,9 @@ func abandon_plot(id: String) -> void:
 		offers = {}
 		plots = plots.filter(func(row): return str(row.parcel_id) != id)
 		if r.ok and r.json.get("plots") is Array: _take_plots(r.json.plots)
+		refunded = r.json.get("refund", {}) if r.ok and r.json.get("refund") is Dictionary else {}
 		revision += 1
-	else: message = "Could not give up this farm. Try again."
+	else: message = "Couldn't give up this farm. Try again."
 	_sync(); changed.emit()
 
 ## Whether the give-up entry is offered: an internal package, an account, a home.

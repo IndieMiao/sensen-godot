@@ -542,7 +542,7 @@ func _second_parcel_card() -> void:
 	check(await _until(func(): return page._claims.offers.has(ids[1])), "a free parcel outside the starter zone: the server's offer is read")
 	page._render(); await process_frame
 	check(page._buy_key.visible and page._buy_key.disabled and page._buy_key.text == "Farm Lv6 needed"
-		and page._details.text == "200 cells · 5,000 Coins · 40 Timber · 40 Stone", "below Lv6 the key is grey and the card says the price (%s / %s)" % [page._buy_key.text, page._details.text])
+		and page._details.text == "200 tiles · 5,000 Coins · 40 Timber · 40 Stone", "below Lv6 the key is grey and the card says the price (%s / %s)" % [page._buy_key.text, page._details.text])
 	server.level = 6; page._claims.offers = {}; page._render()
 	await _until(func(): return page._claims.offers.has(ids[1]))
 	page._render(); await process_frame
@@ -575,6 +575,8 @@ func _second_parcel_card() -> void:
 	await _until(func(): return not page._claims._reading_mine)
 	page._render(); await process_frame
 	check(page._claims.status(ids[1]) == "none" and page._claims.plots.size() == 1 and not page._plot_give_up.visible, "given up: the parcel is free again")
+	check(page._claims.refunded == {"coins": 1000, "items": {}} and page.refund_line({"coins": 1000, "items": {"wood": 8, "stone": 8}}) == "+1,000 Coins · 8 Timber · 8 Stone"
+		and page.PLOT_GIVE_UP_NOTE == "Crops are lost.", "the give-up dialog says only 'Crops are lost.'; what came back is reported after (C-779#124)")
 	ProjectSettings.set_setting(OWN_FARM, false)
 	page.queue_free(); selector.queue_free(); page._claims.queue_free()
 	await process_frame

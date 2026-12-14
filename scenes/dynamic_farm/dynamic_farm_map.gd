@@ -200,14 +200,14 @@ const PLOT_LINE := "Your %s farm · %s"
 const BUY_KEY := "Buy as %s farm"
 const BUY_LEVEL := "Farm Lv%d needed"
 const BUY_ASK := "Buy as your %s farm?"
-const BUY_PRICE := "%d cells · %s"
+const BUY_PRICE := "%d tiles · %s"
 const BUY_LINE := "%s · %d %s a day"
 const COLLECT_KEY := "Collect %d %s"
 const COLLECT_WAIT := "Next batch in %s"
 const COLLECTED := "+%d %s"
 const PLOT_GIVE_UP := "Give up this farm"
 const PLOT_GIVE_UP_ASK := "Give up your %s farm?"
-const PLOT_GIVE_UP_NOTE := "Crops are lost. A fifth of its price and buildings comes back."
+const PLOT_GIVE_UP_NOTE := "Crops are lost."
 const PLOT_GIVE_UP_KEY := "Give up"
 const NOT_NOW := "Not now"
 const PREVIEW_NOTE := "Explore and walk. Farming actions come later."
@@ -946,6 +946,13 @@ static func grouped(n: int) -> String:
 		out += digits[i]
 	return out
 
+## A give-up's refund: "+1,000 Coins · 8 Timber · 8 Stone" ("" when nothing came back).
+static func refund_line(refund: Dictionary) -> String:
+	var parts := ["%s Coins" % grouped(int(refund.coins))] if int(refund.get("coins", 0)) > 0 else []
+	var items: Dictionary = refund.get("items", {}) if refund.get("items") is Dictionary else {}
+	for item: String in items: parts.append("%d %s" % [int(items[item]), load(ITEMS_PATH).name_of(item)])
+	return "+" + " · ".join(parts) if not parts.is_empty() else ""
+
 ## Hours and minutes (or minutes) until the line's next batch.
 static func wait_text(ms: int) -> String:
 	var minutes := int(ceil(ms / 60000.0))
@@ -987,8 +994,12 @@ func _cancel_plot_give_up() -> void:
 
 func _plot_give_up_now(id: String) -> void:
 	_cancel_plot_give_up()
+	_claims.refunded = {}
 	await _claims.abandon_plot(id)
-	if _claims != null: _claims.start() # the refund went into the home's save
+	if _claims == null: return
+	# What came back, as a result line (C-779#124): "+1,000 Coins · 8 Timber · 8 Stone".
+	if not _claims.refunded.is_empty(): show_toast(refund_line(_claims.refunded))
+	_claims.start() # the refund went into the home's save
 
 ## SEN-C-779: collects the bought parcel's line through its own save (the parcel scene's store), then reads the parcels again.
 func _collect_line() -> void:
