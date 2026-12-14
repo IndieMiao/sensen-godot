@@ -1,5 +1,7 @@
 [gd_scene format=3]
 
+[ext_resource type="Material" path="res://assets/dynamic_farm/gathering/clod.tres" id="clod"]
+[ext_resource type="Material" path="res://assets/dynamic_farm/gathering/tool.tres" id="tool"]
 [ext_resource type="ArrayMesh" path="res://assets/dynamic_farm/gathering/turned_earth.res" id="loam"]
 [ext_resource type="Shader" path="res://assets/dynamic_farm/gathering/gather_surface.gdshader" id="paint"]
 [ext_resource type="PackedScene" path="res://assets/dynamic_farm/gathering/Axe.glb" id="axe"]
@@ -66,16 +68,19 @@ visible = false
 position = Vector3(0, -1, 0)
 cast_shadow = 0
 mesh = ExtResource("loam")
+material_override = ExtResource("clod")
 
 [node name="CrumbA" type="MeshInstance3D" parent="TurnedEarth"]
 position = Vector3(0, -1, 0)
 cast_shadow = 0
 mesh = ExtResource("loam")
+material_override = ExtResource("clod")
 
 [node name="CrumbB" type="MeshInstance3D" parent="TurnedEarth"]
 position = Vector3(0, -1, 0)
 cast_shadow = 0
 mesh = ExtResource("loam")
+material_override = ExtResource("clod")
 
 [node name="Hand" type="BoneAttachment3D" parent="."]
 bone_name = "Wrist_R"
@@ -115,6 +120,15 @@ visible = false
 position = Vector3(0,-0.085,0)
 scale = Vector3(0.52,0.52,0.52)
 
+[node name="AxeMesh" parent="Hand/Grip/Axe/Axe"]
+material_override = ExtResource("tool")
+
+[node name="MattockMesh" parent="Hand/Grip/Pickaxe/Mattock"]
+material_override = ExtResource("tool")
+
+[node name="FieldSpade" parent="Hand/Grip/Spade"]
+material_override = ExtResource("tool")
+
 [node name="pg_flower_20" parent="Hand/Grip/Flower20"]
 material_override = SubResource("active")
 
@@ -130,6 +144,9 @@ material_override = SubResource("active")
 
 [node name="AnimationPlayer" type="AnimationPlayer" parent="."]
 libraries/ = SubResource("clips")
+[editable path="Hand/Grip/Axe"]
+[editable path="Hand/Grip/Pickaxe"]
+[editable path="Hand/Grip/Spade"]
 [editable path="Hand/Grip/Flower20"]
 
 [editable path="Hand/Grip/Flower23"]
