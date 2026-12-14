@@ -33,6 +33,7 @@ func _run() -> void:
 	seeded.welcomed_at = now - 86400000
 	seeded.grants = {"watering": now}
 	seeded.bag = {"wood": 30, "stone": 30}
+	seeded.land_steps = 4   # SEN-C-793: room for two coops side by side in the parcel's land
 	store._save(seeded, 2)
 	var farming := await _open()
 	var cleared := {}

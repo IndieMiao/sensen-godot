@@ -157,6 +157,7 @@ func _flow() -> void:
 	seeded.welcomed_at = now - 86400000
 	seeded.grants = {"watering": now}
 	seeded.bag = {"wood": 30, "stone": 30}
+	seeded.land_steps = 4   # SEN-C-793: room for two coops side by side in the parcel's land
 	store._save(seeded, 2)
 	var farming := await _open(store)
 	var cleared := {}
@@ -165,7 +166,9 @@ func _flow() -> void:
 	store._save(seeded, 3)
 	await _close()
 	farming = await _open(store)
-	for i in 2: _check(await _place("coop"), "coop %d is placed" % (i + 1))
+	for i in 2:
+		var why: Array = scene.book_entries().filter(func(e): return e.type == "coop").map(func(e): return e.reason)
+		_check(await _place("coop"), "coop %d is placed (%s)" % [i + 1, why])
 	await _close()
 	var saved: Dictionary = store._load()
 	saved.farm.level = 13
