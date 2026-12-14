@@ -31,6 +31,12 @@ const CRAFT := "Craft"
 const QUEUED := "%s ×%d queued"
 const MADE := "Received %s ×%d"
 const FAILED := "That didn't work."
+## The pier's fish traps (R20): the facility's strip and the panel's tag, a trap's row, its states and keys.
+const TRAPS := "Fish Traps"
+const TRAP_N := "Fish Trap %d"
+const TRAP_EMPTY := "Empty"
+const TRAP_READY := "Ready · %d fish"
+const SET := "Set"
 ## Scott's two upgrades (R22, R37): the Kitchen Upgrades panel has the queue's, the Animals panel the feeder's.
 const UPGRADES := {"queue": "Processing Queue", "feeder": "Auto Feeder"}
 const UPGRADE_EFFECTS := {"queue": "Workshops queue %d hours", "feeder": "Troughs hold %d hours"}

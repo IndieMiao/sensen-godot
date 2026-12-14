@@ -15,11 +15,20 @@ extends RefCounted
 ##   Crafting at `crafting`, the items taken, `xp` Crafting each (the first 10 more, `craft:<id>`). One with `nth` is the n-th of its
 ##   item (tools 1, fish traps 1–3): made one at a time when the bag holds n − 1, so a tool is made (and pays) once.
 ## - The auto feeder (R37, `upgrades.feeder`): a trough with `trough_hours` holds its `hours` (16) once bought.
+## - The pier's fish traps (R20, R37; `traps`): as many slots as fish traps in the bag. `set_trap` {trap} takes a pea bait and fixes
+##   its `fish` fish at once (each picked evenly from the fish the Fishing level reaches that need no rod or bait, by the server's
+##   random source; here, the local stand-in's and the shared cases', by hash32 of parcel, slot, time and which); `collect_trap`
+##   {trap} after `seconds` (8 h) puts them in the bag, each `xp` Fishing at the highest of those fish's levels. The save's `traps`
+##   (with the person): {set_at, fish} or null a slot.
 ## Shared cases: tests/dynamic_farm/fixtures/processing_cases.json.
 const Skills = preload("res://modules/dynamic_farm/parcel_skills.gd")
+## hash32 (the server's) without loading the farm.
+const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
 const SKILLS := ["cooking", "crafting"]
 const UPGRADES := ["queue", "feeder"]
-const COMMANDS := ["process", "collect_goods", "craft", "buy_farm_upgrade"]
+const COMMANDS := ["process", "collect_goods", "craft", "buy_farm_upgrade", "set_trap", "collect_trap"]
+## The most fish trap slots (server MAX_TRAPS).
+const MAX_TRAPS := 8
 ## The most items one `process` / `craft` makes; the most entries in a building's queue (server MAX_PROCESS_COUNT, MAX_JOBS).
 const MAX_COUNT := 999
 const MAX_JOBS := 400
@@ -74,6 +83,12 @@ static func parse(raw: Variant, buildings: Dictionary, skill_ids: Array) -> Vari
 			for t in list:
 				if not t is Dictionary or not _is_id(t.get("item")) or not _whole(t.get("cells"), 2, 9): return null
 				out.tools[verb].append({"item": str(t.item), "cells": int(t.cells)})
+	if raw.has("traps"):
+		var t = raw.traps
+		if not t is Dictionary or not _is_id(t.get("item")) or not _is_id(t.get("bait")) or not _whole(t.get("seconds"), 60, 7 * 86400) \
+				or not _whole(t.get("fish"), 1, 20) or not _whole(t.get("xp"), 0, 1000):
+			return null
+		out.traps = {"item": str(t.item), "bait": str(t.bait), "seconds": int(t.seconds), "fish": int(t.fish), "xp": int(t.xp)}
 	if raw.has("upgrades"):
 		if not raw.upgrades is Dictionary: return null
 		out.upgrades = {}
@@ -122,6 +137,30 @@ static func jobs_of(raw: Variant) -> Variant:
 		out.append({"recipe": str(j.recipe), "count": int(j.count), "seconds": int(j.seconds), "start_at": int(j.start_at), "items": items})
 		if out.size() >= MAX_JOBS: break
 	return out
+
+## The save's trap slots, a malformed one read as empty (null); null when not a list (server trapsOf).
+static func traps_of(raw: Variant) -> Variant:
+	if not raw is Array: return null
+	var out := []
+	for t in (raw as Array).slice(0, MAX_TRAPS):
+		var ok: bool = t is Dictionary and _number(t.get("set_at")) and t.get("fish") is Array and (t.fish as Array).size() <= 20 \
+			and (t.fish as Array).all(_is_id)
+		out.append({"set_at": int(t.set_at), "fish": (t.fish as Array).duplicate()} if ok else null)
+	return out
+
+## The fish a trap can catch (server trapPool): in the fishing rules, at the Fishing level or below, needing no rod or bait.
+static func trap_pool(rules: Dictionary, state: Dictionary) -> Array:
+	var f: Dictionary = rules.get("fishing", {})
+	var level := Skills.level(rules, state, "fishing")
+	var levels: Dictionary = rules.get("skills", {}).get("fishing", {}).get("fish", {})
+	return f.get("fish", {}).keys().filter(func(fish): return int(levels.get(fish, 1)) <= level and not f.get("fish_needs", {}).has(fish))
+
+## A slot's state for the pier's panel: "" empty, "waiting" or "ready" at `now`; with its `ready_at`.
+static func trap_slot(rules: Dictionary, state: Dictionary, i: int) -> Dictionary:
+	var traps = traps_of(state.get("traps"))
+	var slot = traps[i] if traps is Array and i < (traps as Array).size() else null
+	if slot == null: return {}
+	return {"set_at": int(slot.set_at), "ready_at": int(slot.set_at) + int(rules.processing.traps.seconds) * 1000, "fish": slot.fish}
 
 ## The save's bought upgrades with malformed entries dropped; {} when none.
 static func upgrades_of(raw: Variant) -> Dictionary:
@@ -220,6 +259,7 @@ static func schema(c: Dictionary) -> bool:
 		"collect_goods": return _whole(c.get("building"), 1, MAX_ID)
 		"craft": return _whole(c.get("building"), 1, MAX_ID) and _is_id(c.get("craft")) and _whole(c.get("count"), 1, MAX_COUNT)
 		"buy_farm_upgrade": return c.get("upgrade") is String and str(c.upgrade).length() <= 64
+		"set_trap", "collect_trap": return _whole(c.get("trap"), 0, MAX_TRAPS - 1)
 	return false
 
 ## Why `n` of `recipe` cannot be queued in `building` now (server processRefusal, the same order), {code: ""} when it can:
@@ -335,10 +375,53 @@ static func upgrade_refusal(rules: Dictionary, state: Dictionary, upgrade: Strin
 	if int(state.get("coins", 0)) < int(rule.coins): return {"code": "NOT_ENOUGH_COINS", "detail": {"coins": int(state.get("coins", 0)), "need": int(rule.coins)}}
 	return {"code": "", "detail": {}}
 
+## A trap command on `next` (server trapCommand, the same order): set_trap CONDITION_NOT_MET (Fishing not open), NO_TRAP {trap,
+## owned}, TRAP_SET {ready_at}, NO_BAIT {item}, NO_FISH; collect_trap TRAP_EMPTY {trap}, NOT_READY {ready_at}. `parcel_id` keys the
+## server's fallback throw.
+static func trap_command(rules: Dictionary, next: Dictionary, c: Dictionary, now: int, parcel_id: String) -> Dictionary:
+	var t: Dictionary = rules.get("processing", {}).get("traps", {})
+	if t.is_empty(): return {"code": "NO_TRAPS", "detail": {}}
+	var i := int(c.trap)
+	var read = traps_of(next.get("traps"))
+	var traps: Array = read if read is Array else []
+	var slot = traps[i] if i < traps.size() else null
+	if str(c.type) == "set_trap":
+		var locked := Skills.open_refusal(rules, next, "fishing")
+		if not str(locked.code).is_empty(): return locked
+		var owned := int(next.bag.get(t.item, 0))
+		if i >= owned: return {"code": "NO_TRAP", "detail": {"trap": i, "owned": owned}}
+		if slot != null: return {"code": "TRAP_SET", "detail": {"ready_at": int(slot.set_at) + int(t.seconds) * 1000}}
+		if int(next.bag.get(t.bait, 0)) <= 0: return {"code": "NO_BAIT", "detail": {"item": str(t.bait)}}
+		var pool := trap_pool(rules, next)
+		if pool.is_empty(): return {"code": "NO_FISH", "detail": {}}
+		_take(next.bag, str(t.bait), 1)
+		while traps.size() <= i: traps.append(null)
+		var fish := []
+		for k in int(t.fish): fish.append(pool[Kitchen.hash32("%s:trap:%d:%d:%d" % [parcel_id, i, now, k]) % pool.size()])
+		traps[i] = {"set_at": now, "fish": fish}
+		next.traps = traps
+		return {"code": "", "detail": {}}
+	if slot == null: return {"code": "TRAP_EMPTY", "detail": {"trap": i}}
+	var ready := int(slot.set_at) + int(t.seconds) * 1000
+	if now < ready: return {"code": "NOT_READY", "detail": {"ready_at": ready}}
+	var levels: Dictionary = rules.get("skills", {}).get("fishing", {}).get("fish", {})
+	var top := 1
+	for fish in trap_pool(rules, next): top = maxi(top, int(levels.get(fish, 1)))
+	for fish in slot.fish:
+		next.bag[fish] = int(next.bag.get(fish, 0)) + 1
+		Skills.earn(rules, next, "fishing", float(t.xp), top)
+	traps[i] = null
+	while not traps.is_empty() and traps.back() == null: traps.pop_back()
+	if traps.is_empty(): next.erase("traps")
+	else: next.traps = traps
+	return {"code": "", "detail": {}}
+
 ## One processing command on `next` (apply's copy), changed only on success: {code, detail}, code "" when done. No Energy (R5).
-static func command(rules: Dictionary, next: Dictionary, c: Dictionary, now: int) -> Dictionary:
+## The traps' commands too (trap_command).
+static func command(rules: Dictionary, next: Dictionary, c: Dictionary, now: int, parcel_id := "") -> Dictionary:
 	var p: Dictionary = rules.get("processing", {})
 	if p.is_empty(): return {"code": "NO_PROCESSING", "detail": {}}
+	if str(c.type) in ["set_trap", "collect_trap"]: return trap_command(rules, next, c, now, parcel_id)
 	if str(c.type) == "buy_farm_upgrade":
 		var refusal := upgrade_refusal(rules, next, str(c.upgrade))
 		if not str(refusal.code).is_empty(): return refusal

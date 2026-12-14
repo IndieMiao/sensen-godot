@@ -194,7 +194,7 @@ describe('SEN-C-777 the client runs the same processing cases (shared fixture)',
       const r = applyFarmCommands(rules, c.farm, c.commands, c.now);
       expect(r.ok ? { ok: true, buildings: r.state.buildings, bag: r.state.bag, coins: r.state.coins, skills: r.state.skills ?? null,
         farm_upgrades: r.state.farm_upgrades ?? null, blueprints_claimed: r.state.blueprints_claimed, drops: r.state.drops.length,
-        pail_water: r.state.pail_water }
+        pail_water: r.state.pail_water, traps: r.state.traps ?? null }
         : { ok: false, index: r.index, code: r.code, detail: r.detail ?? {} }).toEqual(c.expect);
       expect(c.farm).toEqual(frozen);
     });

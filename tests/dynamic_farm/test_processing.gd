@@ -90,7 +90,7 @@ func _cases() -> void:
 		var r := ParcelFarm.apply(rules, farm, c.commands, int(c.now))
 		var got := {"ok": true, "buildings": r.state.buildings, "bag": r.state.bag, "coins": r.state.coins, "skills": r.state.get("skills"),
 			"farm_upgrades": r.state.get("farm_upgrades"), "blueprints_claimed": r.state.blueprints_claimed, "drops": (r.state.drops as Array).size(),
-			"pail_water": r.state.pail_water} \
+			"pail_water": r.state.pail_water, "traps": r.state.get("traps")} \
 			if r.ok else {"ok": false, "index": r.index, "code": r.code, "detail": r.get("detail", {})}
 		var want := JSON.stringify(_ints(c.expect), "", true)
 		_check(JSON.stringify(_ints(got), "", true) == want, "processing case '%s': %s, server %s" % [c.name, JSON.stringify(_ints(got)), want])

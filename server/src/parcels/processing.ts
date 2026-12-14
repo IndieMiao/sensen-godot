@@ -15,6 +15,10 @@
  *   扣材料、进背包，给 xp 点制造经验（内容等级 crafting，第一次另给 first_xp，记号 craft:编号）。写了 nth 的是第几件（工具 1，鱼笼 1–3）：
  *   背包里正好有 nth − 1 件时才能做，一次一件，所以工具只做一次、经验只给一次。
  * - 自动喂料器（R37）：upgrades.feeder 买了以后，写了 trough_hours 的饲料槽按 feeder.hours（16）小时算（rules.ts troughCap）。
+ * - 码头鱼笼（R20、R37，最终版第 8 节“鱼笼最多 3 个，放码头，装 1 个鱼饵，8 小时收 3 条鱼”）：背包里有几个鱼笼（traps.item）就有几格，
+ *   在码头 set_trap 一格：扣 1 个鱼饵（traps.bait），这一刻就定下它的 fish 条鱼（钓鱼等级到了、不要竿饵的鱼里，每条按服务端随机数
+ *   均匀挑），seconds（8 小时）后 collect_trap 收进背包；每条给钓鱼 traps.xp（4），内容等级按能挑到的鱼里最高的（R3“鱼笼按你现在能去的
+ *   最高钓点”）。钓鱼农场 2 级开。存档 traps（跟人走，鱼笼在码头）：每格一项 {set_at, fish}，空格为 null。
  * 客户端 modules/dynamic_farm/parcel_processing.gd 照同一套算；共用用例 tests/dynamic_farm/fixtures/processing_cases.json。
  */
 import type { BuildingState, ParcelFarmState } from './farm.js';
@@ -54,7 +58,13 @@ export interface ProcessingRules {
    * 用最好的那一件。服务端不看它：客户端把一按拆成这么多条 harvest / sow 命令一起发（每格照常校验、照常扣体力）。
    */
   tools?: Partial<Record<'harvest' | 'sow', { item: string; cells: number }[]>>;
+  /** 码头鱼笼：哪件物品是鱼笼、装哪种鱼饵、几秒收、一次几条、每条几点钓鱼经验（见文件头）。没有这一项等于没有鱼笼。 */
+  traps?: { item: string; bait: string; seconds: number; fish: number; xp: number };
 }
+/** 码头上放下的一个鱼笼：放下的时刻、定下的鱼。 */
+export interface TrapState { set_at: number; fish: string[] }
+/** 一个人最多几个鱼笼格。 */
+export const MAX_TRAPS = 8;
 /**
  * 一座加工建筑队里的一项：配方 recipe 做 count 件，每件 seconds 秒（排的时候照规则记下，以后改规则不影响已排的），
  * 从 start_at 起一件接一件；items 是每件扣的原料（换数据集退原料用）。
@@ -65,8 +75,9 @@ export type ProcessingCommand =
   | { type: 'process'; building: number; recipe: string; count: number }
   | { type: 'collect_goods'; building: number }
   | { type: 'craft'; building: number; craft: string; count: number }
-  | { type: 'buy_farm_upgrade'; upgrade: string };
-export const PROCESSING_COMMANDS = ['process', 'collect_goods', 'craft', 'buy_farm_upgrade'] as const;
+  | { type: 'buy_farm_upgrade'; upgrade: string }
+  | { type: 'set_trap' | 'collect_trap'; trap: number };
+export const PROCESSING_COMMANDS = ['process', 'collect_goods', 'craft', 'buy_farm_upgrade', 'set_trap', 'collect_trap'] as const;
 
 type Refusal = { code: string; detail?: Record<string, unknown> };
 
@@ -110,6 +121,11 @@ export function parseProcessingRules(r: ParcelRules, fail: (what: string) => nev
       if (!['harvest', 'sow'].includes(verb) || !Array.isArray(list) || !list.length
         || !list.every(t => isMap(t) && isId(t.item) && count(t.cells, 2, 9))) fail(`processing.tools.${verb} 不对`);
   }
+  if (p.traps !== undefined) {
+    const t = p.traps;
+    if (!isMap(t) || !isId(t.item) || !isId(t.bait) || !count(t.seconds, 60, 7 * 86_400) || !count(t.fish, 1, 20) || !count(t.xp, 0, 1000))
+      fail('processing.traps 不对');
+  }
   if (p.upgrades !== undefined) {
     if (!isMap(p.upgrades)) fail('processing.upgrades 不对');
     for (const [u, rule] of Object.entries(p.upgrades)) {
@@ -143,6 +159,23 @@ export function nextReadyAt(b: BuildingState, now: number): number | null {
 }
 /** 这座建筑里做好了等着收的件数。 */
 export const goodsReady = (b: BuildingState, now: number): number => (b.jobs ?? []).reduce((n, j) => n + jobDone(j, now), 0);
+
+/** 存档里的鱼笼格；不成形的格按空的读。返回新数组；不是数组为 undefined。 */
+export function trapsOf(raw: unknown): (TrapState | null)[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw.slice(0, MAX_TRAPS).map(t => isMap(t) && Number.isFinite(t.set_at) && Array.isArray(t.fish) && t.fish.length <= 20 && t.fish.every(isId)
+    ? { set_at: t.set_at as number, fish: [...t.fish] as string[] } : null);
+}
+
+/**
+ * 鱼笼能捕到的鱼（R20）：钓鱼规则里有、钓鱼等级到了这条鱼的等级（skills.fishing.fish）、不要竿和饵（fishing.fish_needs）的鱼，按钓鱼规则的先后。
+ */
+export function trapPool(rules: ParcelRules, s: ParcelFarmState): string[] {
+  const f = rules.fishing;
+  if (!f) return [];
+  const level = skillLevel(rules, s, 'fishing');
+  return Object.keys(f.fish).filter(fish => (rules.skills?.fishing.fish[fish] ?? 1) <= level && !f.fish_needs?.[fish]);
+}
 
 /** 这一样升级买过没有。 */
 export const hasFarmUpgrade = (s: ParcelFarmState, u: FarmUpgrade): boolean => Object.hasOwn(s.farm_upgrades ?? {}, u);
@@ -194,6 +227,8 @@ export function parseProcessingCommand(c: Record<string, unknown>): ProcessingCo
         ? { type: 'craft', building: c.building as number, craft: c.craft, count: c.count as number } : null;
     case 'buy_farm_upgrade':
       return typeof c.upgrade === 'string' && c.upgrade.length <= 64 ? { type: 'buy_farm_upgrade', upgrade: c.upgrade } : null;
+    case 'set_trap': case 'collect_trap':
+      return count(c.trap, 0, MAX_TRAPS - 1) ? { type: c.type, trap: c.trap as number } : null;
     default:
       return undefined;
   }
@@ -323,11 +358,53 @@ const take = (bag: Record<string, number>, item: string, n: number): void => {
 };
 
 /**
- * 执行一条加工命令（就地改 s，s 是 applyFarmCommands 里的副本）。成功返回 null，拒绝返回拒绝码。“人在建筑前”“在 Scott 那里”由客户端限定。
- * 都不花体力（R5）。
+ * 码头鱼笼的一条命令（就地改 s）。seed 给第 i 条鱼掷 0 到 2^32-1 的数（服务端的随机来源，见 farm.ts）。“人在码头”由客户端限定。
+ * set_trap：钓鱼没开 CONDITION_NOT_MET、没有这一格 NO_TRAP {trap, owned}、这格放着 TRAP_SET {ready_at}、没鱼饵 NO_BAIT {item}、没鱼可捕
+ * NO_FISH；collect_trap：TRAP_EMPTY、NOT_READY {ready_at}。客户端 parcel_processing.gd trap_command 同序。
  */
-export function processingCommand(rules: ParcelRules, s: ParcelFarmState, c: ProcessingCommand, now: number): Refusal | null {
+function trapCommand(rules: ParcelRules, s: ParcelFarmState, c: { type: 'set_trap' | 'collect_trap'; trap: number }, now: number,
+  seed: (i: number) => number): Refusal | null {
+  const t = rules.processing?.traps;
+  if (!t) return { code: 'NO_TRAPS' };
+  const traps = trapsOf(s.traps) ?? [];
+  const slot = traps[c.trap] ?? null;
+  if (c.type === 'set_trap') {
+    const locked = openRefusal(rules, s, 'fishing');
+    if (locked) return locked;
+    const owned = s.bag[t.item] ?? 0;
+    if (c.trap >= owned) return { code: 'NO_TRAP', detail: { trap: c.trap, owned } };
+    if (slot) return { code: 'TRAP_SET', detail: { ready_at: slot.set_at + t.seconds * 1000 } };
+    if (!((s.bag[t.bait] ?? 0) > 0)) return { code: 'NO_BAIT', detail: { item: t.bait } };
+    const pool = trapPool(rules, s);
+    if (!pool.length) return { code: 'NO_FISH' };
+    take(s.bag, t.bait, 1);
+    while (traps.length <= c.trap) traps.push(null);
+    traps[c.trap] = { set_at: now, fish: Array.from({ length: t.fish }, (_, i) => pool[seed(i) % pool.length]) };
+    s.traps = traps;
+    return null;
+  }
+  if (!slot) return { code: 'TRAP_EMPTY', detail: { trap: c.trap } };
+  if (now < slot.set_at + t.seconds * 1000) return { code: 'NOT_READY', detail: { ready_at: slot.set_at + t.seconds * 1000 } };
+  const top = Math.max(1, ...trapPool(rules, s).map(fish => rules.skills?.fishing.fish[fish] ?? 1));
+  for (const fish of slot.fish) {
+    s.bag[fish] = (s.bag[fish] ?? 0) + 1;
+    earn(rules, s, 'fishing', t.xp, top);
+  }
+  traps[c.trap] = null;
+  while (traps.length && traps[traps.length - 1] === null) traps.pop();
+  if (traps.length) s.traps = traps;
+  else delete s.traps;
+  return null;
+}
+
+/**
+ * 执行一条加工命令（就地改 s，s 是 applyFarmCommands 里的副本）。成功返回 null，拒绝返回拒绝码。“人在建筑前”“在 Scott 那里”由客户端限定。
+ * 都不花体力（R5）。码头鱼笼也在这里（trapCommand），seed 是给鱼掷数的服务端随机来源。
+ */
+export function processingCommand(rules: ParcelRules, s: ParcelFarmState, c: ProcessingCommand, now: number,
+  seed: (i: number) => number = () => 0): Refusal | null {
   if (!rules.processing) return { code: 'NO_PROCESSING' };
+  if ('trap' in c) return trapCommand(rules, s, c, now, seed);
   if (c.type === 'buy_farm_upgrade') {
     const refusal = farmUpgradeRefusal(rules, s, c.upgrade);
     if (refusal) return refusal;

@@ -330,7 +330,9 @@ func _ask_store() -> void:
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(title)
 	returns = []
-	var given: Dictionary = ParcelFarm.store_returns(ParcelFarm.rules(), {"buildings": host.buildings_state(), "drops": host.drops()}, selected)
+	# SEN-C-777: a processing building's goods done come back too.
+	var given: Dictionary = ParcelFarm.store_returns(ParcelFarm.rules(), {"buildings": host.buildings_state(), "drops": host.drops()}, selected, true,
+		host.now_ms())
 	for item: String in given:
 		var coins := item == ParcelFarm.COINS
 		var line := "%d %s" % [int(given[item]), "Coins" if coins else host.item_name(item)]

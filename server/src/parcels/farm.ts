@@ -154,8 +154,8 @@ import { outfitRefusal, parseOutfit, partPrice, partsBoughtOf, type WardrobeCata
 import type { Appearance } from '../p0/online/appearance.js';
 import { blueprintLevel, blueprintOwned, buildingPrice, buildingsCost, demolishRefund, type BuildingPrice } from './blueprints.js';
 import { coreCountOf, landArea, landCap, landStepsOf, nextLandOffer, type LandRules } from './land.js';
-import { collectGoods, farmUpgradesOf, jobsOf, parseProcessingCommand, processingCommand, queueEnd, refundJobs, troughHours, type JobState,
-  type ProcessingCommand } from './processing.js';
+import { collectGoods, farmUpgradesOf, jobsOf, parseProcessingCommand, processingCommand, queueEnd, refundJobs, trapsOf, troughHours, type JobState,
+  type ProcessingCommand, type TrapState } from './processing.js';
 
 export const FARM_STATE_VERSION = 1;
 /** 格坐标上限与每类格数上限；地块总格数不超过 8192（客户端 parcel_metadata）。 */
@@ -298,6 +298,8 @@ export interface ParcelFarmState {
    * 没买过的存档没有这一项。
    */
   farm_upgrades?: Record<string, number>;
+  /** SEN-C-777（R20）：码头上的鱼笼格（processing.ts），每格 {set_at, fish} 或 null；跟人走。没放过的存档没有这一项。 */
+  traps?: (TrapState | null)[];
   /**
    * SEN-C-776（R30）：这块地的开垦区上限，进农场时按服务端的地块几何算好记下（routes.ts enter），客户端和没有几何的命令都读它；
    * 没进过（或没有几何来源）的存档没有这一项，按 land.default_core 算。地上的东西（PLOT_FIELDS）。
@@ -483,6 +485,11 @@ export function withEconomy(state: ParcelFarmState): ParcelFarmState {
     const ups = farmUpgradesOf(s.farm_upgrades);
     if (ups) s.farm_upgrades = ups;
     else delete s.farm_upgrades;
+  }
+  if (s.traps !== undefined) {
+    const traps = trapsOf(s.traps);
+    if (traps?.some(t => t)) s.traps = traps;
+    else delete s.traps;
   }
   for (const b of s.buildings) {
     if (b.jobs === undefined) continue;
@@ -1476,9 +1483,11 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         if (refusal) return refusal;
         break;
       }
-      case 'process': case 'collect_goods': case 'craft': case 'buy_farm_upgrade': {
-        // SEN-C-777：在加工建筑、工作台前（客户端限定），买升级在 Scott 处（客户端限定）；都不花体力（R5）。
-        const refusal = processingCommand(rules, s, c, now);
+      case 'process': case 'collect_goods': case 'craft': case 'buy_farm_upgrade': case 'set_trap': case 'collect_trap': {
+        // SEN-C-777：在加工建筑、工作台前（客户端限定），买升级在 Scott 处，鱼笼在码头（客户端限定）；都不花体力（R5）。鱼笼的鱼用服务端的
+        // 随机来源（cast_seed，同投竿）；没有时（本地替身、共用用例）按地块、格子、放下的时刻和第几条算。
+        const refusal = processingCommand(rules, s, c, now, i => ctx?.cast_seed ? ctx.cast_seed()
+          : hash32(`${ctx?.parcel_id ?? ''}:trap:${'trap' in c ? c.trap : 0}:${now}:${i}`));
         if (refusal) return fail(refusal.code, refusal.detail);
         break;
       }

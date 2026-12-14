@@ -100,7 +100,7 @@ const COMMANDS := ["place_house", "place_building", "clear_obstacle", "till", "f
 	"gather", "feed", "buy_animal", "pick_up", "draw_water", "water", "upgrade_farm", "accept_request", "deliver_request", "drop_request",
 	"claim_seed_aid", "move_building", "store_building", "cook", "cook_inputs", "collect_dish", "eat", "buy_kitchen_upgrade",
 	"cabinet_take", "visit_pier", "cast_line", "reel_line", "cancel_line", "clear_wild", "claim_coffee", "drink_coffee",
-	"expand_land", "fertilize", "pick_fruit", "process", "collect_goods", "craft", "buy_farm_upgrade"]
+	"expand_land", "fertilize", "pick_fruit", "process", "collect_goods", "craft", "buy_farm_upgrade", "set_trap", "collect_trap"]
 ## C-191 request commands: the request id is their one field.
 const REQUEST_COMMANDS := ["accept_request", "deliver_request", "drop_request"]
 ## Most request board slots (server requests.ts MAX_SLOTS).
@@ -794,6 +794,9 @@ static func normalize(raw: Variant) -> Dictionary:
 	# SEN-C-777: the queue upgrade and auto feeder bought, kept when the save has them (server farmUpgradesOf).
 	var ups := Processing.upgrades_of(raw.get("farm_upgrades"))
 	if not ups.is_empty(): state.farm_upgrades = ups
+	# SEN-C-777: the pier's fish traps, kept when one is set (server trapsOf).
+	var traps = Processing.traps_of(raw.get("traps"))
+	if traps is Array and (traps as Array).any(func(t): return t != null): state.traps = traps
 	# C-232: the pier's fishing, kept only when the save has it (as the server reads it, fishingOf).
 	if raw.has("fishing") and raw.fishing != null: state.fishing = Fishing.fishing_of(raw.fishing)
 	# SEN-C-754: the skills' experience, kept only when the save has it (as the server reads it, skillsOf).
@@ -2296,9 +2299,10 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 				var outcome := Kitchen.apply_command(rule_set, next, command, now, has_home(next), max_energy(rule_set, next), day_key(rule_set, now))
 				failure = outcome.code
 				detail = outcome.detail
-			"process", "collect_goods", "craft", "buy_farm_upgrade":
-				# SEN-C-777: at a processing building or the workbench (the scene keeps the panel there), the upgrades at Scott's; no Energy.
-				var outcome := Processing.command(rule_set, next, command, now)
+			"process", "collect_goods", "craft", "buy_farm_upgrade", "set_trap", "collect_trap":
+				# SEN-C-777: at a processing building or the workbench (the scene keeps the panel there), the upgrades at Scott's, the
+				# fish traps at the pier; no Energy.
+				var outcome := Processing.command(rule_set, next, command, now, parcel_id)
 				failure = outcome.code
 				detail = outcome.detail
 			"visit_pier", "cast_line", "reel_line", "cancel_line":
