@@ -58,7 +58,8 @@ describe('blueprints you keep (R23–R26)', () => {
   });
 
   it('wells are not a level reward any more and have no limit; the cottage stays one (R23, R24)', () => {
-    expect(rules.farm_levels.every(l => !l.buildings && !l.gift)).toBe(true);
+    // SEN-C-775 (R14): the only level gifts are the fruit tree saplings (Lv6, 10, 13).
+    expect(rules.farm_levels.every(l => !l.buildings && Object.keys(l.gift ?? {}).every(id => id.startsWith('sapling_')))).toBe(true);
     const s = run(rich(1), [place('well', 1, 1), place('well', 3, 1), place('well', 5, 1), place('well', 7, 1)]);
     expect(s.buildings.filter(b => b.type === 'well')).toHaveLength(4);
     expect(tryAt(run(s, [{ type: 'place_house', x: 20, y: 20 }]), [{ type: 'place_house', x: 30, y: 30 }]))

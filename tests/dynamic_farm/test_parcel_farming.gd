@@ -157,8 +157,9 @@ func _buildings() -> void:
 		"buildings: one 3×3 cottage per parcel")
 	# C-192: the barn (C-181's rules) comes after the coop, C-182's sheep pen after it; their own checks are test_barn.gd's and
 	# test_sheep_pen.gd's.
-	_check(rules.buildings.keys() == ["cottage", "coop", "barn", "sheep_pen", "well"] and rules.buildings.coop.width == 7 and rules.buildings.coop.depth == 5 \
-		and rules.buildings.coop.max == ParcelFarm.MAX_BUILDINGS and rules.buildings.coop.blueprint == "blueprint_coop",
+	# SEN-C-775: the three fruit trees after the well (test_orchard.gd).
+	_check(rules.buildings.keys() == ["cottage", "coop", "barn", "sheep_pen", "well", "lemon_tree", "apple_tree", "avocado_tree"] and rules.buildings.coop.width == 7 \
+		and rules.buildings.coop.depth == 5 and rules.buildings.coop.max == ParcelFarm.MAX_BUILDINGS and rules.buildings.coop.blueprint == "blueprint_coop",
 		"buildings: the 7×5 coop (C-154), as many as the land holds (SEN-C-776 R24)")
 	_check(rules.buildings.well == {"model": "well", "blueprint": "blueprint_well", "width": 1, "depth": 1, "max": ParcelFarm.MAX_BUILDINGS, "coins": 0,
 		"materials": {"wood": 2, "stone": 4}}, "buildings: (C-151) the 1×1 well, 2 Timber and 4 Stone each, no limit (SEN-C-776)")
@@ -456,6 +457,8 @@ func _guide() -> void:
 	_check(placed.ok, "guide: the coop goes down beside a carrot in the bag")
 	if not placed.ok: return
 	var fed: Dictionary = placed.state
+	# SEN-C-775 (R15): hens open at farm Lv2; a Lv1 save's coop has its hen from before that.
+	fed.buildings.back().animals = ["hen_white"]
 	_check(Guide.step(fed, now) == "feed" and Guide.stage(fed, now) == "feed", "guide: a coop and a carrot in the bag -> Feed")
 	var waiting: Dictionary = ParcelFarm.apply(rules, fed, [{"type": "feed", "building": int(fed.buildings.back().id)}], now).state
 	_check(Guide.step(waiting, now + lay - 1) == "egg" and Guide.step(waiting, now + lay) == "egg", "guide: a hen fed -> her egg, laid or not")
@@ -518,7 +521,8 @@ func _guide() -> void:
 ## cows fed while the sheep pen waits, the pen built and its sheep fed with Wild Herb; then nothing, and once this device saw
 ## that, selling the wool does not bring feeding back. The cows' feed and amount come from the rules (C-231: 5 corn).
 ## SEN-C-776: the barn's blueprint free at Scott's from Lv3, then its Timber and Stone, then its 600 coins; the pen's from
-## Lv5, then 15 Timber, 15 Stone and 1,200 coins; the levels between are the upgrade's steps.
+## Lv5, then 15 Timber, 15 Stone and 1,200 coins; the levels between are the upgrade's steps. SEN-C-775 (R15): a barn or pen
+## without animals asks for no feeding.
 func _guide_046(lv2: Dictionary, now: int) -> void:
 	var rules := ParcelFarm.rules()
 	var cow_feed := str(rules.buildings.barn.livestock.feed)
@@ -550,7 +554,9 @@ func _guide_046(lv2: Dictionary, now: int) -> void:
 	if not built.ok: return
 	state = built.state
 	var barn_id := int(state.buildings.back().id)
-	_check(Guide.stage(state, now) == "sheep_pen" and Guide.step(state, now) == "feed_cows", "guide 0.4.6: a barn and a feed -> feed the cows")
+	_check(Guide.stage(state, now) == "sheep_pen" and Guide.step(state, now) == "grow_upgrade", "guide 0.4.6: an empty barn -> Lv4's corn, not Feed")
+	state.buildings.back().animals = ["cow"]
+	_check(Guide.stage(state, now) == "sheep_pen" and Guide.step(state, now) == "feed_cows", "guide 0.4.6: a cow and a feed -> feed the cows")
 	var fed := ParcelFarm.apply(rules, state, [{"type": "feed", "building": barn_id}], now)
 	_check(fed.ok, "guide 0.4.6: the cows eat (%s)" % fed.get("code", ""))
 	if not fed.ok: return
@@ -586,9 +592,11 @@ func _guide_046(lv2: Dictionary, now: int) -> void:
 	if not penned.ok: return
 	state = penned.state
 	var pen_id := int(state.buildings.back().id)
+	_check(Guide.stage(state, now) == "feed_sheep" and Guide.step(state, now) == "", "guide 0.4.6: an empty pen -> its row open, nothing to feed yet")
+	state.buildings.back().animals = ["sheep"]
 	_check(Guide.stage(state, now) == "feed_sheep" and Guide.step(state, now) == "gather_herbs", "guide 0.4.6: a pen, no herbs -> gather Wild Herb")
-	state.bag.wild_herb = 3
-	_check(Guide.step(state, now) == "feed_sheep", "guide 0.4.6: 3 Wild Herb -> feed the sheep")
+	state.bag.wild_herb = int(rules.buildings.sheep_pen.livestock.feed_amount)   # SEN-C-775: 4 a meal
+	_check(Guide.step(state, now) == "feed_sheep", "guide 0.4.6: a meal of Wild Herb -> feed the sheep")
 	var sheep_fed := ParcelFarm.apply(rules, state, [{"type": "feed", "building": pen_id}], now)
 	_check(sheep_fed.ok, "guide 0.4.6: the sheep eat (%s)" % sheep_fed.get("code", ""))
 	if not sheep_fed.ok: return
@@ -598,7 +606,7 @@ func _guide_046(lv2: Dictionary, now: int) -> void:
 	state.bag.wool = 1
 	_check(Guide.stage(state, now) == "", "guide 0.4.6: wool in the bag -> nothing left")
 	state.bag.erase("wool")
-	state.bag.wild_herb = 3
+	state.bag.wild_herb = int(rules.buildings.sheep_pen.livestock.feed_amount)
 	_check(Guide.stage(state, now) == "feed_sheep" and Guide.step(state, now) == "feed_sheep", "guide 0.4.6: the wool sold -> the save asks for feeding again")
 	_check(Guide.step(state, now, true) == "", "guide 0.4.6: ... which a device that saw every row done does not show")
 	state.crops = {"10,10": {"crop": "crop_carrot", "planted_at": now - 120000, "ripe_at": now - 60000}}
@@ -1020,8 +1028,8 @@ func _energy() -> void:
 	_check(e.regen_ms == int(p0.energy.regen_ms) and not e.has("rest_amount") and rules.coffee.energy == int(p0.energy.rest_amount),
 		"energy: +1 per 4 min (P0); SEN-C-628: P0 Rest's +60 is a Coffee's, Rest is gone")
 	_check(e.blessing.days == int(p0.blessing.days) and is_equal_approx(e.blessing.regen_mult, float(p0.blessing.regen_mult)), "energy: Newcomer 7 days ×1.5 (P0)")
-	_check(e.costs == {"clear_obstacle": 2, "till": 2, "gather": 2, "feed": 1, "draw_water": 2},
-		"energy: clear 2, till 2, gather 2, feed an animal 1 (P0), draw water 2 (C-151)")
+	_check(e.costs == {"clear_obstacle": 2, "till": 2, "gather": 2, "feed": 1, "draw_water": 2, "pick_fruit": 1},
+		"energy: clear 2, till 2, gather 2, feed an animal 1 (P0), draw water 2 (C-151), pick a fruit tree 1 (SEN-C-775)")
 	for crop: Dictionary in p0.crops:
 		if crop.id == "crop_carrot": _check(rules.crops.crop_carrot.energy == int(crop.energy), "energy: a carrot sows for P0's 3")
 	var bad := JSON.parse_string(FileAccess.get_file_as_string(ParcelFarm.RULES_PATH)) as Dictionary

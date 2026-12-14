@@ -85,8 +85,9 @@ func _sorting() -> void:
 	_check(cats.tools == ["hoe_starter", "pail", "rod_starter", "rod_reed", "rod_carbon"], "tools: hoe, pail, every rod (%s)" % [cats.tools])
 	var seeds: Array = cats.Seeds.duplicate()
 	seeds.sort()
-	_check(seeds.size() == 10 and seeds.has("seed_carrot") and seeds.has("seed_melon") and seeds.all(func(id): return id.begins_with("seed_")),
-		"Seeds: every crop's seed (%s)" % [seeds])
+	# SEN-C-775 (R12, R13): 22 crops; a fruit tree's sapling is its blueprint (the Blueprints page).
+	_check(seeds.size() == 22 and seeds.has("seed_carrot") and seeds.has("seed_melon") and seeds.has("seed_artichoke")
+		and seeds.all(func(id): return id.begins_with("seed_")), "Seeds: every crop's seed (%s)" % [seeds])
 	var materials: Array = cats.Materials.duplicate()
 	materials.sort()
 	_check(materials == ["stone", "wild_herb", "wood"], "Materials: Timber, Stone, Wild Herb (%s)" % [materials])

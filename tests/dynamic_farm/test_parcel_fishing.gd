@@ -50,14 +50,17 @@ func _rules() -> void:
 	_check(f.fish == {"fish_crucian": 1, "fish_carp": 1, "fish_mullet": 1, "fish_perch": 2, "fish_bass": 2, "fish_mackerel": 2,
 		"fish_trout": 2, "fish_arctic_char": 2, "fish_seabass": 3, "fish_koi": 3, "fish_catfish": 3, "fish_sturgeon": 4, "fish_eel": 4,
 		"fish_salmon": 4}, "fourteen fish in four tiers")
-	_check(f.fish_weights == {"fish_seabass": 2} and f.fish_needs == {"fish_koi": {"rod": "rod_reed"}, "fish_catfish": {"bait": "bait_worm"},
-		"fish_sturgeon": {"rod": "rod_carbon"}, "fish_eel": {"rod": "rod_carbon", "bait": "bait_worm"},
-		"fish_salmon": {"rod": "rod_carbon", "bait": "bait_lure"}}, "C-310: Sea Bass weighs 2 in its tier; five fish need a rod or a bait")
+	# SEN-C-775 (R40): the level-5-and-up fish (mackerel, trout, Arctic char, sea bass) need the Carbon Rod too.
+	_check(f.fish_weights == {"fish_seabass": 2} and f.fish_needs == {"fish_mackerel": {"rod": "rod_carbon"}, "fish_trout": {"rod": "rod_carbon"},
+		"fish_arctic_char": {"rod": "rod_carbon"}, "fish_seabass": {"rod": "rod_carbon"}, "fish_koi": {"rod": "rod_reed"},
+		"fish_catfish": {"bait": "bait_worm"}, "fish_sturgeon": {"rod": "rod_carbon"}, "fish_eel": {"rod": "rod_carbon", "bait": "bait_worm"},
+		"fish_salmon": {"rod": "rod_carbon", "bait": "bait_lure"}}, "C-310: Sea Bass weighs 2 in its tier; nine fish need a rod or a bait (SEN-C-775)")
 	_check(f.weights == [60, 30, 10, 4] and f.cast_energy == 5 and f.refund_fail == 3 and f.starter_rod == "rod_starter", "60/30/10, 5 Energy, 3 back")
 	_check(f.rods.map(func(r): return r.id) == ["rod_starter", "rod_reed", "rod_carbon"] and is_equal_approx(float(f.rods[2].loss_mult), 0.9),
 		"three rods, the Carbon Rod loses 10 % less")
-	_check(f.goods.rod_carbon == {"max_owned": 1, "min_level": 4} and f.goods.bait_worm == {"daily": 30} and f.goods.bait_lure == {"daily": 10, "min_level": 4},
-		"the tackle limits")
+	_check(f.goods.rod_carbon == {"max_owned": 1, "fishing": 5} and f.goods.rod_reed == {"max_owned": 1, "fishing": 11}
+		and f.goods.bait_worm == {"daily": 30, "fishing": 13} and f.goods.bait_lure == {"daily": 10, "fishing": 3},
+		"the tackle limits, by Fishing level (SEN-C-775)")
 	var raw = JSON.parse_string(FileAccess.get_file_as_string(ParcelFarm.RULES_PATH))
 	var bad: Dictionary = raw.duplicate(true)
 	bad.fishing.fish["fish_unknown"] = 1
@@ -141,6 +144,23 @@ func _reels(shared: Dictionary) -> void:
 					and Fishing.roll_rarity(f, int(x.seed), "bait_lure", rod.id) == int(want.bait_lure):
 				rolled += 1
 	_check(rolled == shared.rolls.size() * f.rods.size(), "%d of %d tier rolls as the server's" % [rolled, shared.rolls.size() * f.rods.size()])
+	# SEN-C-775: the rolls and Fine picks with the Fishing-level gate.
+	var levels: Dictionary = ParcelFarm.rules().skills.fishing.fish
+	var gated := 0
+	var picked := 0
+	for x: Dictionary in shared.gated_rolls:
+		for top in [1, 3, 5, 9, 13]:
+			var gate := {"levels": levels, "top": top}
+			for rod: Dictionary in f.rods:
+				var want: Dictionary = x["fishing_%d" % top][rod.id]
+				if Fishing.roll_rarity(f, int(x.seed), null, rod.id, gate) == int(want.none) \
+						and Fishing.roll_rarity(f, int(x.seed), "bait_worm", rod.id, gate) == int(want.bait_worm) \
+						and Fishing.roll_rarity(f, int(x.seed), "bait_lure", rod.id, gate) == int(want.bait_lure):
+					gated += 1
+		for top in [3, 5, 9]:
+			if Fishing.pick_fish(f, int(x.seed), 2, "rod_carbon", null, {"levels": levels, "top": top}) == str(x.picks["fishing_%d" % top]): picked += 1
+	_check(gated == shared.gated_rolls.size() * 5 * f.rods.size() and picked == shared.gated_rolls.size() * 3,
+		"%d / %d gated rolls and %d / %d picks as the server's" % [gated, shared.gated_rolls.size() * 5 * f.rods.size(), picked, shared.gated_rolls.size() * 3])
 
 ## The save's fishing reads back as written; an older save has none and gains none from reading.
 func _saves() -> void:
@@ -156,10 +176,15 @@ func _saves() -> void:
 		"fishing": {"cast": {"at": "x"}, "casts": -1, "caught": {"fish_carp": 0}}})
 	_check(junk.fishing.cast == null and junk.fishing.casts == 0 and junk.fishing.caught.is_empty(), "malformed parts are left out")
 	var view := ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {"bait_worm": 3}, "welcomed_at": 0,
-		"level": 4, "fishing": {"bought": {"day": ParcelFarm.day_key(rules, 5000), "counts": {"bait_worm": 28}}}})
+		"level": 4, "fishing": {"bought": {"day": ParcelFarm.day_key(rules, 5000), "counts": {"bait_worm": 28}}},
+		"skills": {"xp": {"fishing": int(rules.skills.list.fishing.xp[11])}, "firsts": []}})
 	_check(Fishing.can_buy(rules, view, "bait_worm", 5000) == 2 and Fishing.can_buy(rules, view, "bait_lure", 5000) == 10
 		and Fishing.can_buy(rules, view, "rod_reed", 5000) == 1 and Fishing.can_buy(rules, view, "seed_carrot", 5000) == -1,
 		"what is left to buy today")
+	var low := view.duplicate(true)
+	low.skills.xp.fishing = int(rules.skills.list.fishing.xp[2])
+	_check(Fishing.can_buy(rules, low, "bait_worm", 5000) == 0 and Fishing.can_buy(rules, low, "rod_carbon", 5000) == 0
+		and Fishing.can_buy(rules, low, "bait_lure", 5000) == 10, "SEN-C-775: at Fishing 4 no Worms or Carbon Rod, Spinners yes")
 
 ## C-252: two sure bites (P0 SURE_BITES); a sure reel (this device only) never drops below FishingModel.SURE_FLOOR and
 ## never runs out of steps; a save without `bites` counts its casts, less the line in the water.
