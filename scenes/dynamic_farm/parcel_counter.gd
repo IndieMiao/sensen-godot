@@ -45,6 +45,8 @@ extends "res://scenes/dynamic_farm/shop_panel.gd"
 ## keeper (stall()): no keeper bar, greeting or Bag half, as LOCK-17's Home Stall (it sells, it does not buy): the name tag,
 ## `Coins` and the shelf. A stall's day limit (Timber, Stone) reads as the bait's: the stepper stops at what is left and a
 ## used-up day is the grey `Sold out today`.
+## SEN-C-831 (final plan R18: flour, yarn and the like are kept as inputs, Sell All skips them): a processed good another recipe takes
+## (ParcelProcessing.is_material: wheat and corn flour, beet sugar, cotton cloth, yarn) has only Sell on its card, one at a time.
 
 signal sell_requested(item_id: String, count: int)
 signal buy_requested(item_id: String, count: int)
@@ -53,6 +55,7 @@ const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const Skills = preload("res://modules/dynamic_farm/parcel_skills.gd")
+const Processing = preload("res://modules/dynamic_farm/parcel_processing.gd")
 const ROW_H := 58.0
 ## C-232: up to this many shelf rows stand open; more scroll in a shelf ROWS_SHOWN rows high (the half row says it scrolls).
 const SHELF_ROWS := 3
@@ -326,7 +329,7 @@ func select(id: String) -> void:
 	_end_fold()
 	sheet.open(id, &"counter_sell")
 
-## The selected stack's card, as P0's counter_sell: `12 each`, Sell (one) and Sell All · N coins.
+## The selected stack's card, as P0's counter_sell: `12 each`, Sell (one) and Sell All · N coins; SEN-C-831: an input good only Sell.
 func spec(id: String) -> Dictionary:
 	var count := int(farm.get("bag", {}).get(id, 0))
 	var each := int(prices.get(id, 0))
@@ -335,6 +338,7 @@ func spec(id: String) -> Dictionary:
 	if count > 0 and each > 0:
 		out.buttons = [{id = &"sell", label = "Sell", kind = &"secondary", sends = true, payload = {count = 1}},
 			{id = &"sell_all", label = "Sell All · %d coins" % (count * each), kind = &"primary", sends = true, payload = {count = count}}]
+		if Processing.is_material(ParcelFarm.rules(), id): out.buttons.resize(1)
 	return out
 
 ## The shelf's row for an item, null when Jasmine does not sell it.

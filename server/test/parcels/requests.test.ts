@@ -11,7 +11,9 @@ import { dayKey, nextRollover } from '../../src/parcels/energy.js';
 import { applyFarmCommands, emptyFarm, parseFarmCommands, rebaseFarm, welcome, withEconomy, type FarmCommand, type ParcelFarmState } from '../../src/parcels/farm.js';
 import { emptyFishing } from '../../src/parcels/fishing.js';
 import { boardOf, floorPrice, habitMet, hash32, membersOf, settleBoard, templateItem, tierFor, type BoardRequest } from '../../src/parcels/requests.js';
+import { makeableGoods } from '../../src/parcels/processing.js';
 import { loadParcelRules, parseParcelRules, type ParcelRules } from '../../src/parcels/rules.js';
+import type { SkillId } from '../../src/parcels/skills.js';
 
 const rules = loadParcelRules(DEFAULT_CONTENT_DIR);
 /** C-696 之前的规则（没有组合单）：只看普通单的抽法时用它，4 级起不会有 20% 抽成组合单。 */
@@ -81,11 +83,14 @@ describe('dynamic_farm.json requests (C-191)', () => {
         wool_bundle: { item: 'wool', building: 'sheep_pen' },
         // C-237（SEN-C-223 第 7 节，SEN-Q-342）：鱼单 2–3 / 3–5 条、完成奖 10，菜单 1–2 / 2–3 份、完成奖 20；钓到 / 做出过 5 条（道）且近 3 天有过。
         fresh_catch: { group: 'common_fish', habit: { of: 'fishing', min: 5, recent_seconds: 72 * 3600 }, tiers: tiers([[2, 3], [3, 5], 10]) },
-        home_cooking: { dish_tier: 1, habit: { of: 'cooking', min: 5, recent_seconds: 72 * 3600 }, tiers: tiers([[1, 2], [2, 3], 20]) } },
+        home_cooking: { dish_tier: 1, habit: { of: 'cooking', min: 5, recent_seconds: 72 * 3600 }, tiers: tiers([[1, 2], [2, 3], 20]) },
+        // SEN-C-831（最终版 R18，件数和完成奖照 SEN-Q-1349 推荐 A）：现在做得出的一样加工品，1–7 级 1–2 件、8 级起 2–3 件，完成奖 20。
+        workshop_goods: { goods: true, tiers: [{ level: 1, qty: [1, 2], bonus: 20 }, { level: 8, qty: [2, 3], bonus: 20 }] } },
       // C-696（SEN-Q-1096、Q-281、Q-1104、Q-1107）：组合单 4 级起，每张新单 20%，每天最多 1 张，2–8 样，完成奖 40；
       // Q-281 的 6 种取 4 级档的下半段，鱼和菜没写（照模板 4 级起的分档）。
       combo: { template: 'combo_order', min_level: 4, chance_percent: 20, daily_max: 1, min_kinds: 2, max_kinds: 8, bonus: 40,
-        qty: { fresh_greens: [5, 6], timber_run: [6, 8], stone_order: [6, 8], egg_basket: [3, 4], fresh_milk: [2, 2], wool_bundle: [2, 2] } },
+        qty: { fresh_greens: [5, 6], timber_run: [6, 8], stone_order: [6, 8], egg_basket: [3, 4], fresh_milk: [2, 2], wool_bundle: [2, 2],
+          workshop_goods: [1, 2] } },
     });
     // 不再打折：一件的价就是 Jasmine 的售价（胡萝卜 12、木材 2、石头 2、鸡蛋 20、牛奶 45，C-192；羊毛 30，C-182）。
     expect(['crop_carrot', 'wood', 'stone', 'egg', 'milk', 'wool'].map(i => floorPrice(rules, i))).toEqual([12, 2, 2, 20, 45, 30]);
@@ -544,8 +549,12 @@ describe('saves (C-191)', () => {
 /** C-696：组合单每张新单都抽（规则不变，只把 20% 改成 100%）。 */
 const always = parseParcelRules({ ...structuredClone(rules), requests: { ...structuredClone(rules.requests!),
   combo: { ...structuredClone(rules.requests!.combo!), chance_percent: 100 } } });
-/** 8 种都能出：鸡场、牛棚、羊圈都有，近 3 天钓过 5 条鱼、做过 5 道菜（在 at）。 */
-const everything = (level: number, at = T0): ParcelFarmState => ({ ...cooked(fished(withPen(withBarn(withCoop(welcomed()))), 5, at), 5, at), level });
+/** 盖好的磨坊（建筑 5），出加工品单要做得出一样（SEN-C-831）。 */
+const withMill = (s: ParcelFarmState): ParcelFarmState =>
+  ({ ...structuredClone(s), buildings: [...s.buildings, { id: 5, type: 'mill', model: 'mill', x: 30, y: 20, width: 3, depth: 3, rotation: 0, built_at: T0 }] });
+/** 9 种都能出：鸡场、牛棚、羊圈、磨坊都有，近 3 天钓过 5 条鱼、做过 5 道菜（在 at）。 */
+const everything = (level: number, at = T0): ParcelFarmState =>
+  ({ ...cooked(fished(withMill(withPen(withBarn(withCoop(welcomed())))), 5, at), 5, at), level });
 /** 背包里够交这一格每一样（组合单的每一样；鱼、菜放这一组的第一样）。 */
 const stockedAll = (s: ParcelFarmState, slot: number, short = 0): ParcelFarmState => {
   const out = structuredClone(s);
@@ -558,7 +567,7 @@ const stockedAll = (s: ParcelFarmState, slot: number, short = 0): ParcelFarmStat
 const ORDER = Object.keys(rules.requests!.templates);
 /** 组合单每样件数的范围（C-696）：Q-281 的 6 种取 4 级档的下半段，鱼 3–5、菜 2–3（模板 4 级起的分档）。 */
 const COMBO_QTY: Record<string, [number, number]> = { fresh_greens: [5, 6], timber_run: [6, 8], stone_order: [6, 8], egg_basket: [3, 4],
-  fresh_milk: [2, 2], wool_bundle: [2, 2], fresh_catch: [3, 5], home_cooking: [2, 3] };
+  fresh_milk: [2, 2], wool_bundle: [2, 2], fresh_catch: [3, 5], home_cooking: [2, 3], workshop_goods: [1, 2] };
 const combos = (s: ParcelFarmState) => reqs(s).filter(r => r?.parts);
 /**
  * 两格都放弃，放弃的时刻让 8 h 后的补位落在下一个玩家日（换日后 1 小时）：抽单按补位时刻算当天的组合单张数。
@@ -597,7 +606,7 @@ describe('combo orders (C-696, owner SEN-Q-1096 / Q-1104 / Q-1107)', () => {
     }
   });
 
-  it('from Lv4 a combo takes 2–8 different kinds from the 8 templates, in the rules\' order, counts in range, +40, item @combo', () => {
+  it('from Lv4 a combo takes 2–8 different kinds from the 9 templates, in the rules\' order, counts in range, +40, item @combo', () => {
     const kinds = new Set<number>();
     const seen = new Set<string>();
     let t = T0, x = view(everything(4), t, always);
@@ -615,14 +624,15 @@ describe('combo orders (C-696, owner SEN-Q-1096 / Q-1104 / Q-1107)', () => {
       expect(new Set(combo!.parts!.map(p => p.item)).size).toBe(ids.length);
       for (const p of parts) {
         seen.add(p.template);
-        expect(p.item).toBe(templateItem(rules.requests!.templates[p.template]));
+        // SEN-C-831：加工品那一样是现在做得出的（4 级、烹饪 1 级、有磨坊：只有小麦面粉）。
+        expect(p.item).toBe(p.template === 'workshop_goods' ? 'wheat_flour' : templateItem(rules.requests!.templates[p.template]));
         expect(p.qty).toBeGreaterThanOrEqual(COMBO_QTY[p.template][0]);
         expect(p.qty).toBeLessThanOrEqual(COMBO_QTY[p.template][1]);
       }
       expect(combo).toMatchObject({ template: 'combo_order', item: '@combo', bonus: 40, qty: parts.reduce((k, p) => k + p.qty, 0), status: 'open' });
-      // 另一格是普通单，尽量不要组合单在要的（8 样全要时才避不开）。
+      // 另一格是普通单，尽量不要组合单在要的（9 样全要时才避不开，组合单最多 8 样）。
       const other = reqs(x).find(r => r && !r.parts)!;
-      if (parts.length < 8) expect(ids).not.toContain(other.template);
+      expect(ids).not.toContain(other.template);
       [x, t] = nextDay(x, t, always);
     }
     expect([...kinds].sort()).toEqual([2, 3, 4, 5, 6, 7, 8]);
@@ -710,7 +720,8 @@ describe('combo orders (C-696, owner SEN-Q-1096 / Q-1104 / Q-1107)', () => {
     expect(out.board).toMatchObject({ done_today: 1, bonus_today: 40 });
     expect(out.requests_done).toBe(1);
     expect(req(out, slot).id).toBeGreaterThan(r.id);   // 交完立即补
-    const short = stockedAll(s, slot, 1);
+    // 背包里本来就有的（开局的木石）不算：第一样正好少一件。
+    const short = { ...full, bag: { ...full.bag, [membersOf(rules, r.parts![0].item)[0]]: r.parts![0].qty - 1 } };
     const refused = applyFarmCommands(always, short, [deliver(r.id)], T0 + H);
     expect(refused).toMatchObject({ ok: false, code: 'NOT_ENOUGH', detail: { item: r.parts![0].item, need: r.parts![0].qty, have: r.parts![0].qty - 1 } });
   });
@@ -756,6 +767,86 @@ describe('combo orders (C-696, owner SEN-Q-1096 / Q-1104 / Q-1107)', () => {
     delete old.combo_today;
     expect(boardOf(old)).not.toHaveProperty('combo_day');
     expect(boardOf({ ...old, combo_day: 'x', combo_today: 1 })).not.toHaveProperty('combo_day');
+  });
+});
+
+/** SEN-C-831：技能到这几级（经验取那一级的门槛）。 */
+const skilled = (s: ParcelFarmState, levels: Partial<Record<SkillId, number>>): ParcelFarmState => ({ ...structuredClone(s),
+  skills: { xp: Object.fromEntries(Object.entries(levels).map(([id, n]) => [id, n! <= 1 ? 0 : rules.skills!.list[id as SkillId].xp[n! - 2]])),
+    firsts: [] } });
+const withOven = (s: ParcelFarmState): ParcelFarmState =>
+  ({ ...structuredClone(s), buildings: [...s.buildings, { id: 6, type: 'oven', model: 'oven', x: 34, y: 20, width: 3, depth: 3, rotation: 0, built_at: T0 }] });
+/** 这一路抽下来的普通单（两格都放弃、补到下一个玩家日，n 天）。 */
+const plainDraws = (start: ParcelFarmState, days: number): BoardRequest[] => {
+  const out: BoardRequest[] = [];
+  let t = T0, x = view(start, t);
+  for (let n = 0; n < days; n++) {
+    out.push(...reqs(x).filter((r): r is BoardRequest => r !== null && !r.parts));
+    [x, t] = nextDay(x, t, rules, false);
+  }
+  return out;
+};
+
+describe('workshop goods on the board (SEN-C-831, final plan R18; counts and bonus SEN-Q-1349 A)', () => {
+  it('what the farm can make now: its building up, the skill open and at the recipe, every input with a source', () => {
+    expect(makeableGoods(rules, { ...welcomed(), level: 4 })).toEqual([]);   // 没有加工建筑
+    expect(makeableGoods(rules, { ...withMill(welcomed()), level: 2 })).toEqual([]);   // 烹饪 3 级才开（R6）
+    expect(makeableGoods(rules, { ...withMill(welcomed()), level: 3 })).toEqual(['wheat_flour']);
+    // 烹饪 4 级、种植 1 级：玉米面粉要种植 2 级的玉米、甜菜糖要 4 级的甜菜，都还种不了。
+    expect(makeableGoods(rules, skilled({ ...withMill(welcomed()), level: 3 }, { cooking: 4 }))).toEqual(['wheat_flour', 'potato_starch', 'flour_sack']);
+    expect(makeableGoods(rules, skilled({ ...withMill(welcomed()), level: 3 }, { cooking: 4, farming: 4 })))
+      .toEqual(['wheat_flour', 'corn_flour', 'beet_sugar', 'potato_starch', 'flour_sack']);
+    // 面包要蛋（鸡场）和小麦面粉（磨坊）；只有烤炉时只有薯饼。
+    const oven = skilled({ ...withOven(welcomed()), level: 5 }, { cooking: 4 });
+    expect(makeableGoods(rules, oven)).toEqual(['hash_browns']);
+    expect(makeableGoods(rules, withMill(oven))).toEqual(['wheat_flour', 'potato_starch', 'flour_sack', 'hash_browns']);
+    expect(makeableGoods(rules, withCoop(withMill(oven)))).toContain('bread');
+    // 别的地块上盖着的也算。
+    expect(makeableGoods(rules, { ...welcomed(), level: 3, other_buildings: ['mill'] })).toEqual(['wheat_flour']);
+    // 蜂蜜、金南瓜还没有来源：烹饪 20 级也做不出蜂蜜蛋糕、金南瓜派；苹果派要盖着苹果树。
+    const top = withCoop(withMill(skilled({ ...withOven(welcomed()), level: 15 }, { cooking: 20, farming: 20 })));
+    expect(makeableGoods(rules, top)).toEqual(expect.arrayContaining(['bread', 'corn_tortilla', 'pumpkin_pie', 'sweet_potato_pie']));
+    expect(makeableGoods(rules, top).filter(id => ['honey_cake', 'golden_pumpkin_pie', 'apple_pie'].includes(id))).toEqual([]);
+  });
+
+  it('the rules refuse a goods template that is not `goods: true` or names an item as well', () => {
+    const bad = (t: Record<string, unknown>) => () => parseParcelRules({ ...structuredClone(rules),
+      requests: { ...structuredClone(rules.requests!), templates: { ...structuredClone(rules.requests!.templates), workshop_goods: t } } });
+    expect(bad({ goods: 1 })).toThrow();
+    expect(bad({ goods: true, item: 'egg' })).toThrow();
+    expect(bad({ goods: true })).not.toThrow();
+  });
+
+  it('no workshop, no goods request; with a mill at Lv3 some requests ask for 1–2 wheat flour, +20', () => {
+    expect(plainDraws({ ...welcomed(), level: 3 }, 40).filter(r => r.template === 'workshop_goods')).toEqual([]);
+    const goods = plainDraws({ ...withMill(welcomed()), level: 3 }, 40).filter(r => r.template === 'workshop_goods');
+    expect(goods.length).toBeGreaterThan(0);
+    for (const r of goods) {
+      expect(r).toMatchObject({ item: 'wheat_flour', bonus: 20 });
+      expect(r.qty).toBeGreaterThanOrEqual(1);
+      expect(r.qty).toBeLessThanOrEqual(2);
+    }
+  });
+
+  it('a goods request only names what the farm can make now (no bread without a coop); from Lv8 it asks for 2–3', () => {
+    const farm = skilled({ ...withOven(withMill(welcomed())), level: 8 }, { cooking: 4 });
+    const can = makeableGoods(rules, farm);
+    const goods = plainDraws(farm, 60).filter(r => r.template === 'workshop_goods');
+    expect(goods.length).toBeGreaterThan(0);
+    expect(new Set(goods.map(r => r.item)).size).toBeGreaterThan(1);
+    for (const r of goods) {
+      expect(can).toContain(r.item);
+      expect(r.qty).toBeGreaterThanOrEqual(2);
+      expect(r.qty).toBeLessThanOrEqual(3);
+    }
+  });
+
+  it('delivering a goods request pays Jasmine\'s price × count + 20', () => {
+    const s = view(withMill({ ...welcomed(), level: 3 }), T0);
+    s.board.slots[0].req = { id: 9, template: 'workshop_goods', item: 'wheat_flour', qty: 2, bonus: 20, drawn_at: T0, status: 'open' };
+    const out = run(stocked(s, 0), [deliver(9)], T0 + H);
+    expect(out.coins - s.coins).toBe(2 * 12 + 20);
+    expect(out.bag.wheat_flour ?? 0).toBe(0);
   });
 });
 

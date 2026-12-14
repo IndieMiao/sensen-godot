@@ -980,6 +980,13 @@
           { "level": 1, "qty": [1, 2], "bonus": 20 },
           { "level": 4, "qty": [2, 3], "bonus": 20 }
         ]
+      },
+      "workshop_goods": {
+        "goods": true,
+        "tiers": [
+          { "level": 1, "qty": [1, 2], "bonus": 20 },
+          { "level": 8, "qty": [2, 3], "bonus": 20 }
+        ]
       }
     },
     "combo": {
@@ -996,7 +1003,8 @@
         "stone_order": [6, 8],
         "egg_basket": [3, 4],
         "fresh_milk": [2, 2],
-        "wool_bundle": [2, 2]
+        "wool_bundle": [2, 2],
+        "workshop_goods": [1, 2]
       }
     }
   },
