@@ -1,10 +1,14 @@
-[gd_scene load_steps=6 format=3]
+[gd_scene format=3]
 
 [ext_resource type="PackedScene" path="res://assets/dynamic_farm/cow_barn/yard_perimeter.glb" id="Perimeter"]
 [ext_resource type="PackedScene" path="res://assets/dynamic_farm/cow_barn/hay_shed.glb" id="LoadedHayShelter"]
 [ext_resource type="PackedScene" path="res://assets/dynamic_farm/cow_barn/hay_rack.glb" id="SlattedHayRack"]
 [ext_resource type="PackedScene" path="res://assets/dynamic_farm/cow_barn/water_trough.glb" id="WaterTrough"]
 [ext_resource type="PackedScene" path="res://assets/dynamic_farm/cow_barn/feed_trough.glb" id="CattleFeeder"]
+[ext_resource type="Material" path="res://assets/dynamic_farm/cow_barn/paddock.tres" id="mat_paddock"]
+[ext_resource type="Material" path="res://assets/dynamic_farm/cow_barn/hay_shelter.tres" id="mat_hay_shelter"]
+[ext_resource type="Material" path="res://assets/dynamic_farm/cow_barn/pine.tres" id="mat_pine"]
+[ext_resource type="Material" path="res://assets/dynamic_farm/cow_barn/rim.tres" id="mat_rim"]
 
 [node name="CattleYard" type="Node3D"]
 metadata/footprint_cells = Vector2i(11, 6)
@@ -15,17 +19,32 @@ metadata/gate_clear_width_u = 1.875
 [node name="Perimeter" parent="." instance=ExtResource("Perimeter")]
 position = Vector3(0, 0, 0)
 
+[node name="yard_perimeter" parent="Perimeter" index="0"]
+material_override = ExtResource("mat_paddock")
+
 [node name="LoadedHayShelter" parent="." instance=ExtResource("LoadedHayShelter")]
 position = Vector3(8, 0, 1)
+
+[node name="hay_shed" parent="LoadedHayShelter" index="0"]
+material_override = ExtResource("mat_hay_shelter")
 
 [node name="SlattedHayRack" parent="." instance=ExtResource("SlattedHayRack")]
 position = Vector3(1.5, 0, 3.5)
 
+[node name="hay_rack" parent="SlattedHayRack" index="0"]
+material_override = ExtResource("mat_pine")
+
 [node name="WaterTrough" parent="." instance=ExtResource("WaterTrough")]
 position = Vector3(10.5, 0, 5)
 
+[node name="water_trough" parent="WaterTrough" index="0"]
+material_override = ExtResource("mat_rim")
+
 [node name="CattleFeeder" parent="." instance=ExtResource("CattleFeeder")]
 position = Vector3(4, 0, 5.5)
+
+[node name="feed_trough" parent="CattleFeeder" index="0"]
+material_override = ExtResource("mat_rim")
 
 [node name="Entry" type="Marker3D" parent="."]
 position = Vector3(6, 0, 6)

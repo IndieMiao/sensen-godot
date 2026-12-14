@@ -14,6 +14,11 @@
 [ext_resource type="PackedScene" path="res://assets/dynamic_farm/chicken_yard/GX-09.glb" id="GX-09"]
 [ext_resource type="ArrayMesh" path="res://assets/dynamic_farm/chicken_yard/CS-05P.res" id="CS-05P"]
 [ext_resource type="ArrayMesh" path="res://assets/dynamic_farm/chicken_yard/CS-05R.res" id="CS-05R"]
+[ext_resource type="Material" path="res://assets/dynamic_farm/chicken_yard/coop_enamel.tres" id="mat_coop_enamel"]
+[ext_resource type="Material" path="res://assets/dynamic_farm/chicken_yard/sand.tres" id="mat_sand"]
+[ext_resource type="Material" path="res://assets/dynamic_farm/chicken_yard/hedge.tres" id="mat_hedge"]
+[ext_resource type="Material" path="res://assets/dynamic_farm/chicken_yard/bowl.tres" id="mat_bowl"]
+[ext_resource type="Material" path="res://assets/dynamic_farm/chicken_yard/tracks.tres" id="mat_tracks"]
 
 [sub_resource type="MultiMesh" id="Posts"]
 transform_format = 1
@@ -38,12 +43,15 @@ metadata/footprint_cells = Vector2i(7, 5)
 metadata/placement_origin = "Rear-left post; +X right, +Z to entry. Scale by farm cell_m once."
 
 [node name="Posts" type="MultiMeshInstance3D" parent="."]
+material_override = ExtResource("mat_coop_enamel")
 multimesh = SubResource("Posts")
 
 [node name="Rails" type="MultiMeshInstance3D" parent="."]
+material_override = ExtResource("mat_coop_enamel")
 multimesh = SubResource("Rails")
 
 [node name="Sand" type="MultiMeshInstance3D" parent="."]
+material_override = ExtResource("mat_sand")
 multimesh = SubResource("Sand")
 
 [node name="Furnishings" type="Node3D" parent="."]
@@ -51,45 +59,84 @@ multimesh = SubResource("Sand")
 [node name="RaisedCoop" parent="Furnishings" instance=ExtResource("BD-05A")]
 position = Vector3(4, 0, 0.75)
 
+[node name="BD-05A" parent="Furnishings/RaisedCoop" index="0"]
+material_override = ExtResource("mat_coop_enamel")
+
 [node name="CleatedRamp" parent="Furnishings" instance=ExtResource("BD-05B")]
 position = Vector3(4, 0, 1.6875)
+
+[node name="BD-05B" parent="Furnishings/CleatedRamp" index="0"]
+material_override = ExtResource("mat_coop_enamel")
 
 [node name="ThreeNests" parent="Furnishings" instance=ExtResource("SC-09")]
 position = Vector3(2, 0, 0.5)
 
+[node name="SC-09" parent="Furnishings/ThreeNests" index="0"]
+material_override = ExtResource("mat_coop_enamel")
+
 [node name="Haystack" parent="Furnishings" instance=ExtResource("FM-12")]
 position = Vector3(0.625, 0, 2.5)
+
+[node name="FM-12" parent="Furnishings/Haystack" index="0"]
+material_override = ExtResource("mat_coop_enamel")
 
 [node name="BowlFront" parent="Furnishings" instance=ExtResource("SC-10")]
 position = Vector3(2.5, 0, 3.5)
 
+[node name="SC-10" parent="Furnishings/BowlFront" index="0"]
+material_override = ExtResource("mat_bowl")
+
 [node name="BowlRight" parent="Furnishings" instance=ExtResource("SC-10")]
 position = Vector3(6.5, 0, 2.5)
 
+[node name="SC-10" parent="Furnishings/BowlRight" index="0"]
+material_override = ExtResource("mat_bowl")
+
 [node name="ContinuousRearHedge" parent="Furnishings" instance=ExtResource("Rear-Hedgerow")]
 position = Vector3(3.19, 0.385, -0.32)
+
+[node name="Rear-Hedgerow" parent="Furnishings/ContinuousRearHedge" index="0"]
+material_override = ExtResource("mat_hedge")
 
 [node name="RoundShrubsLeft" parent="Furnishings" instance=ExtResource("Hedge-End")]
 position = Vector3(0.34, 0.28, -0.34)
 rotation = Vector3(0, 0.401425728, 0)
 scale = Vector3(0.92, 0.94, 0.9)
 
+[node name="Hedge-End" parent="Furnishings/RoundShrubsLeft" index="0"]
+material_override = ExtResource("mat_hedge")
+
 [node name="RoundShrubsRight" parent="Furnishings" instance=ExtResource("Hedge-End")]
 position = Vector3(6.12, 0.3, -0.34)
 rotation = Vector3(0, -2.460914245, 0)
 scale = Vector3(1.16, 1.03, 1.11)
 
+[node name="Hedge-End" parent="Furnishings/RoundShrubsRight" index="0"]
+material_override = ExtResource("mat_hedge")
+
 [node name="StrawUnderCoop" parent="Furnishings" instance=ExtResource("Eave-Straw")]
 position = Vector3(3.05, 0, 1.1)
+
+[node name="Eave-Straw" parent="Furnishings/StrawUnderCoop" index="0"]
+material_override = ExtResource("mat_sand")
 
 [node name="WildflowerVerge" parent="Furnishings" instance=ExtResource("Verge")]
 position = Vector3(0, 0, 0)
 
+[node name="Verge" parent="Furnishings/WildflowerVerge" index="0"]
+material_override = ExtResource("mat_coop_enamel")
+
 [node name="SandSurfaceMarks" parent="Furnishings" instance=ExtResource("Sand-Signs")]
 position = Vector3(0, 0, 0)
+
+[node name="Sand-Signs" parent="Furnishings/SandSurfaceMarks" index="0"]
+material_override = ExtResource("mat_tracks")
 
 [node name="Approach" type="Node3D" parent="."]
 metadata/note = "Optional surface link beyond the opening, not a reserved or blocked cell."
 
 [node name="EntryPath" parent="Approach" instance=ExtResource("GX-09")]
 position = Vector3(5.5, 0, 5.5)
+
+[node name="GX-09" parent="Approach/EntryPath" index="0"]
+material_override = ExtResource("mat_sand")
