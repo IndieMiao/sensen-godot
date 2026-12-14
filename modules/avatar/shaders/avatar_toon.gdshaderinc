@@ -114,6 +114,7 @@ vec2 avatar_spin(vec2 uv, vec2 center, float angle) {
 
 #ifdef AVATAR_FLAT
 uniform bool skin = false;
+uniform bool contact = false;
 uniform bool fabric = false;
 uniform bool hair = false;
 // 低频色场抹去细碎笔触。用原色与低频色的距离连续控制回混，避免条纹、印花、鞋底
@@ -152,6 +153,13 @@ void fragment() {
 	vec3 pigment = a * (0.54 + 0.34 * a * a + fill);
 	if (skin) {
 		pigment = a * (0.80 + fill);
+		if (contact) {
+			// Interpolate distances before applying the soft edge. Channels are
+			// fringe, clothing, eyes/shoes, jaw. Keep warm skin pigment underneath.
+			float gap = min(min(COLOR.r, COLOR.g), min(COLOR.b, COLOR.a));
+			float occlusion = 1.0 - smoothstep(0.45, 0.69, gap);
+			pigment *= mix(vec3(1.0), vec3(0.81, 0.68, 0.63), occlusion);
+		}
 	} else {
 		// Retain chroma on saturated hair and workwear.
 		pigment = mix(pigment, a * (0.70 + 0.16 * value + fill), 0.40);
