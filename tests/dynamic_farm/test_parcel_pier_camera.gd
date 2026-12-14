@@ -6,7 +6,7 @@ extends "res://tests/dynamic_farm/test_parcel_pier.gd"
 ##   pinch it about their centre the farm's way (fingers apart closer) over 0.71–1.47× the walking view, the view stays
 ##   where it was left, a drag far off springs back with the player or the float on the screen, a double tap frames again;
 ##   the bite frames again when the float was dragged off the band;
-##   the reel takes no drag or pinch (one under way ends) and keeps the float framed;
+##   the reel takes no drag or pinch (one under way ends) and keeps the float framed, the camera holding still (C-841);
 ##   the panel closed, the view holds until the player walks, then follows again.
 ## A new account's sure bite (C-252) waits on the Hook as long as the test needs. On helpers of test_parcel_pier.gd.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_parcel_pier_camera.gd
@@ -15,6 +15,8 @@ extends "res://tests/dynamic_farm/test_parcel_pier.gd"
 const SETTLE_S := 1.5
 ## How near (px) the framed midpoint sits to the band's middle.
 const FRAMED_PX := 1.0
+## C-841: how far (px) the deck under the player may move on the screen through the reel once it is framed.
+const SHAKE_PX := 1.0
 
 func _run() -> void:
 	summary = "PARCEL_PIER_CAMERA"
@@ -175,16 +177,26 @@ func _fishing_camera() -> void:
 	_pinch(pier, centre, 60, 160)
 	_check(pier._focus.distance_to(focus) < 0.2 and is_equal_approx(pier.cam.size, size) and not pier._look,
 		"a drag or pinch on the reel does nothing (focus moved %.2f m, size %.2f → %.2f)" % [pier._focus.distance_to(focus), size, pier.cam.size])
-	var swing := {"frames": 0, "out": 0, "xs": []}
+	# The reel framed again after the drag before it (an eased pan); from there on the view holds.
+	await _until(func() -> bool: return pier._focus.distance_to(pier.fishing_focus()) < 0.002, SETTLE_S)
+	var stand: Vector3 = pier.actor.position
+	var swing := {"frames": 0, "out": 0, "xs": [], "lo": Vector2.INF, "hi": -Vector2.INF}
 	await _until(func() -> bool: return panel.phase != "playing", REEL_S, func() -> void:
 		if panel.phase == "playing" and is_instance_valid(pier.view):
 			var bob: Vector2 = pier.cam.unproject_position(pier.view.bobber_position)
+			var at: Vector2 = pier.cam.unproject_position(stand)
 			swing.frames += 1
 			swing.xs.append(bob.x)
+			swing.lo = swing.lo.min(at)
+			swing.hi = swing.hi.max(at)
 			if not panel.view_band().grow(4).has_point(bob): swing.out += 1)
 	var xs: Array = swing.xs
 	_check(swing.frames > 10 and swing.out == 0, "the reel keeps the swinging float in the band (%d of %d frames out, x %.0f–%.0f)"
 		% [swing.out, swing.frames, xs.min() if not xs.is_empty() else 0.0, xs.max() if not xs.is_empty() else 0.0])
+	# C-841 (the owner on SEN-C-817#20): no camera shake. The reel no longer follows the float's swing: the deck under
+	# the player stays put on the screen while the float swings (it moved about 10 px with it).
+	var shook: float = (swing.hi - swing.lo).length() if swing.frames > 0 else INF
+	_check(shook <= SHAKE_PX, "the camera holds still through the reel (the deck moved %.2f px)" % shook)
 	await _until(func() -> bool: return panel.phase == "result" and not panel.busy, REEL_S)
 	_check(panel.phase == "result" and pier.fishing_look(), "the result takes gestures again (%s)" % panel.phase)
 	# The panel closed: the view holds until the player walks.
