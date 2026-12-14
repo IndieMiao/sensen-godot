@@ -252,8 +252,8 @@ func _sheet_rows() -> void:
 	_check(is_instance_valid(sheet) and sheet.title == "Animals" and town.stack.drawer() == sheet, "Animals opens the Animals sheet")
 	_check(sheet.cards.keys() == ["coop", "barn", "sheep_pen"], "three cards in order (%s)" % [sheet.cards.keys()])
 	var coop: Control = sheet.cards.coop
-	_check((coop.find_child("Name", true, false) as Label).text == "Chicken" and (coop.find_child("Count", true, false) as Label).text == "1/6",
-		"the chicken's card: Chicken 1/6")
+	_check((coop.find_child("Name", true, false) as Label).text == "Chicken" and (coop.find_child("Count", true, false) as Label).text == "1/14",
+		"the chicken's card: Chicken 1/14 (SEN-C-816: over the quota)")
 	var tiles: Array = coop.find_child("Needs", true, false).get_children().map(func(t): return [str(t.name), t.item_name, t.have, t.need])
 	_check(tiles == [["Need_crop_carrot", "Carrot", 12, 5], ["Need_coins", "Coins", 640, 60]], "its NEED-TILEs (%s)" % [tiles])
 	_check(sheet.keys.coop.label == "Buy" and sheet.keys.coop.reason == "", "Buy")
@@ -281,7 +281,7 @@ func _sheet_rows() -> void:
 	var centred: bool = range(ts.size()).all(func(i: int) -> bool:
 		return absf(ts[i].position.x + ts[i].size.x * 0.5 - grid.column_width() * (i + 0.5)) < 1.0 and ts[i].size.x <= grid.column_width())
 	_check(kr.position.x >= lr.end.x + 7.0 and kr.end.x >= cr.end.x - 13.0 and kr.end.y <= gr.position.y and absf(kr.get_center().y - lr.get_center().y) < 1.5
-		and kr.size.x >= 104.0 and kr.size.x < cr.size.x * 0.5, "the hen's Buy top right beside Chicken 1/6, above the tiles (key %s card %s)" % [kr, cr])
+		and kr.size.x >= 104.0 and kr.size.x < cr.size.x * 0.5, "the hen's Buy top right beside Chicken 1/14, above the tiles (key %s card %s)" % [kr, cr])
 	_check(grid.column_count() == 4 and gr.size.x >= cr.size.x - 25.0 and centred and is_equal_approx(ts[0].position.y, ts[1].position.y),
 		"its Carrot and Coins tiles in four equal columns across the card, centred (%s)" % [gr])
 	# C-707 (SEN-C-701 design v2's row heights): with its tiles the card is 144 high, the Kitchen Upgrades card's height
@@ -331,8 +331,8 @@ func _buy() -> void:
 	var saved: Dictionary = store.read().farm
 	_check(saved.coins == 580 and saved.bag.crop_carrot == 7 and saved.buildings[0].animals == ["hen_white"]
 		and saved.get("bag_animals", {}) == {"coop": ["hen_brown"]}, "bought: 60 coins and 5 carrots taken, a brown hen in the bag (SEN-C-816)")
-	_check((sheet.cards.coop.find_child("Count", true, false) as Label).text == "2/6" and sheet.keys.coop.label == "Buy"
-		and not sheet.keys.values().any(func(k: UiCommandButton): return k.is_busy()), "the sheet redrawn: 2/6, Buy again")
+	_check((sheet.cards.coop.find_child("Count", true, false) as Label).text == "2/14" and sheet.keys.coop.label == "Buy"
+		and not sheet.keys.values().any(func(k: UiCommandButton): return k.is_busy()), "the sheet redrawn: 2/14, Buy again")
 	var tiles: Array = sheet.cards.coop.find_child("Needs", true, false).get_children().map(func(t): return [t.have, t.need])
 	_check(tiles == [[7, 5], [580, 80]], "the next hen's price and the balances follow the save (%s)" % [tiles])
 	_check(sheet.cards.sheep_pen.find_child("Needs", true, false).get_children()[1].have == 580, "every row's coins follow it")
@@ -487,8 +487,11 @@ func _chinese() -> void:
 		{"crop_carrot": 2, "crop_corn": 10, "wild_herb": 3}, 180), true)
 	_check(short.map(func(e): return e.reason) == ["购买", "购买", "购买"], "short: a grey 购买 each (%s)" % [short.map(func(e): return e.reason)])
 	var six := ["hen_white", "hen_brown", "hen_white", "hen_brown", "hen_white", "hen_brown"]
-	var full: Array = Sheet.model(rules, _farm([_coop(six), _barn(["cow", "cow", "cow", "cow"]), _pen(["sheep", "sheep", "sheep", "sheep",
-		"sheep", "sheep", "sheep", "sheep"])], {}, 0), true)
+	var cows := ["cow", "cow", "cow", "cow"]
+	var sheep := ["sheep", "sheep", "sheep", "sheep", "sheep", "sheep", "sheep", "sheep"]
+	# SEN-C-816: at the quota, the houses' and the bag's.
+	var full: Array = Sheet.model(rules, _farm([_coop(six), _barn(cows), _pen(sheep)], {}, 0).merged({"bag_animals":
+		{"coop": six + ["hen_white", "hen_brown"], "barn": cows, "sheep_pen": sheep}}, true), true)
 	_check(full.map(func(e): return e.reason) == ["已达上限", "已达上限", "已达上限"], "full: %s" % [full.map(func(e): return e.reason)])
 	# C-707: the gap lines went with C-704's grey `Buy` (the amber tile shows the gap): no `Need N more Carrot` here.
 	_check(Sheet.get_script_method_list().all(func(m: Dictionary) -> bool: return m.name != "short_of") and not Sheet.COPY.has("short") and not Sheet.COPY.has("coins")
