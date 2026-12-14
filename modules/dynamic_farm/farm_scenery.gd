@@ -10,6 +10,9 @@ const Proxy = preload("res://modules/dynamic_farm/farm_prop_proxy.gd")
 const Palette = preload("res://modules/dynamic_farm/farm_palette.gd")
 const Kit = preload("res://modules/dynamic_farm/parcel_fieldkit.gd")
 const CHUNK_CELLS := 32
+## The foliage keys in prop_palette. Both replacement meshes share a single surface
+## between wood and leaves. Carry the selected linear pigment per tree.
+const LEAF_KEYS := {"Linden": "89a74b", "OrchardElm": "86a742"}
 
 ## xorshift32: fixed integer operations, seeded with the first 32 bits of the recipe SHA256.
 class FixedRandom:
@@ -155,8 +158,10 @@ static func build(planned: Dictionary, walk: RefCounted, recipe: Variant = null,
 		where.append([key, batches[key].transforms.size() - 1])
 		if replacement != "":
 			var tint := Color.WHITE
-			if replacement in ["Linden", "OrchardElm"]:
-				tint = [Color(0.82,1,0.86),Color.WHITE,Color(1.04,0.87,0.66),Color(1.08,0.54,0.35)][clampi(variant,0,3)]
+			if LEAF_KEYS.has(replacement):
+				var swatches: Dictionary = palette.assets[item.asset][variant].map
+				var leaf: String = LEAF_KEYS[replacement]
+				tint = Color(swatches.get(leaf, leaf)).srgb_to_linear()
 			batches[key].tints.append(tint)
 		unique[item.asset] = item.triangles
 	for key: String in batches:
@@ -171,11 +176,12 @@ static func build(planned: Dictionary, walk: RefCounted, recipe: Variant = null,
 			if n <= 0: n = mesh.surface_get_array_len(0)
 			unique[batch.asset] = n / 3
 		triangles += unique[batch.asset] * batch.transforms.size()
-		var node := Art.batch(batch.asset,batch.transforms,batch.shadow,PackedColorArray(batch.tints),mesh)
+		var node := Art.batch(batch.asset, batch.transforms, batch.shadow, PackedColorArray(batch.tints), mesh,
+			LEAF_KEYS.has(batch.replacement))
 		var finish := Kit.Finish.MEADOW
 		if batch.replacement in ["Spruce", "Fir"] or "pine" in batch.asset:
 			finish = Kit.Finish.CONIFER
-		elif batch.replacement in ["OrchardElm", "Linden"] or "tree" in batch.asset:
+		elif LEAF_KEYS.has(batch.replacement) or "tree" in batch.asset:
 			finish = Kit.Finish.BROADLEAF
 		elif "rock" in batch.asset:
 			finish = Kit.Finish.ROCK

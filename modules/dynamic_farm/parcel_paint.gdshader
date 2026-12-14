@@ -7,9 +7,11 @@ render_mode specular_disabled, ambient_light_disabled;
 uniform int surface_kind : hint_enum("Meadow", "Cottage", "Well", "Conifer", "Broadleaf", "Rock", "Cliff");
 uniform float height_m = 1.0;
 varying vec3 local;
+varying flat vec4 foliage;
 
 void vertex() {
 	local = VERTEX;
+	foliage = INSTANCE_CUSTOM;
 }
 
 void fragment() {
@@ -55,20 +57,28 @@ void fragment() {
 			day = paint(0xf7efe7);
 			shade = paint(0x92a698);
 		}
-	} else if (surface_kind == 3 || surface_kind == 4) {
+	} else if (surface_kind == 4) {
+		// The two fieldkit meshes store bark at linear G <= 0.151 and
+		// foliage at G >= 0.221. Read this ID before applying autumn colour.
+		// Non-kit regrowth has no custom tint and keeps its own vertex paint.
+		bool kit = foliage.a > 0.5;
+		if (!kit || c.g > 0.185) {
+			vec3 leaf = kit ? foliage.rgb : c;
+			float top = smoothstep(0.39, 0.94, h);
+			day = leaf * mix(vec3(0.76, 0.88, 0.99), vec3(1.05, 1.02, 0.95), top);
+			shade = leaf * mix(vec3(0.40, 0.54, 0.85), vec3(0.57, 0.68, 0.95), top);
+			shade += vec3(0.002, 0.008, 0.021);
+			soft = 1.0;
+		}
+	} else if (surface_kind == 3) {
 		if (c.g > c.r * 0.61) {
-			bool evergreen = surface_kind == 3;
 			// Each whorl gets a broad warm crown, a cooler lower tier and
 			// just a narrow dark return where the branch turns underneath.
 			float top = smoothstep(0.22, 0.93, h);
-			if (evergreen) {
-				float whorl = clamp((c.r / max(0.01, c.g) - 0.55) * 4.0, 0.0, 1.0);
-				top = mix(top, whorl, 0.56);
-			}
-			day = evergreen ? mix(paint(0x2a7963), paint(0x84a248), top)
-							: mix(paint(0x58955b), paint(0x98b64c), top);
-			shade = evergreen ? mix(paint(0x216765), paint(0x4f834d), top)
-							  : mix(paint(0x347558), paint(0x5b8749), top);
+			float whorl = clamp((c.r / max(0.01, c.g) - 0.55) * 4.0, 0.0, 1.0);
+			top = mix(top, whorl, 0.56);
+			day = mix(paint(0x2a7963), paint(0x84a248), top);
+			shade = mix(paint(0x216765), paint(0x4f834d), top);
 			float under = smoothstep(-0.64, -0.27, (INV_VIEW_MATRIX * vec4(NORMAL,0.0)).y);
 			shade = mix(paint(0x21594c), shade, under);
 			soft = 1.0;

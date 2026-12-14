@@ -16,9 +16,9 @@ void fragment() {
 	sun_paint = paint(0xd3ae65);
 	shade_paint = paint(0xa07142);
 	if (abs(c.r - 173.0) < 1.1 && abs(c.b - 76.0) < 1.1) {
-		// Meadow on the arrival bluff, pale limestone treads on top.
-		sun_paint = paint(0x85b150);
-		shade_paint = paint(0x3b6952);
+		// Sandstone landing below the pale limestone treads.
+		sun_paint = paint(0xe7d39b);
+		shade_paint = paint(0xa08a61);
 	} else if (abs(c.r - 166.0) < 1.1 && abs(c.g - 131.0) < 1.1 ||
 			   abs(c.r - 179.0) < 1.1 && abs(c.g - 151.0) < 1.1 ||
 			   abs(c.r - 159.0) < 1.1 && abs(c.g - 130.0) < 1.1) {
