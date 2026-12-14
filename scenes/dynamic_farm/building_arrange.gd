@@ -26,12 +26,19 @@ extends Control
 ## `Cancel` (or Back) with changes asks `Discard changes?` (`Keep editing` / `Discard`). The host shows a failed Save above
 ## the bar (`caption`, until the next thing done) and rings a refused building's marker red for RING_MS.
 ## Copy (LOCK-23) is English, PM finalises it on SEN-C-45.
+## SEN-C-795 (R17 per building, SEN-C-771 v2 §8 entry 甲, owner SEN-Q-1308; LOCK-01's modal edit exception reused): the
+## Blueprints page's upgrade card opens this mode to pick which building goes up (`pick`): only the buildings that can go to
+## that level have markers, a tap on another one does nothing; the card's name says its level (`Coop · Lv 1`), its facts the
+## animals, then the level's price as NEED-TILE S (LOCK-10, folding alike) and one `Upgrade` (grey while something is short,
+## the amber tile showing it), which asks the host (`upgrade_requested`). With only one to pick its card is up at once.
 
 signal done
 signal move_requested(id: int)
 signal save_requested
 ## The draft changed: the host draws the scene from `draft()` again; `gone` are the buildings demolished just now.
 signal changed(gone: Array)
+## SEN-C-795: Upgrade on a picked building's card.
+signal upgrade_requested(id: int)
 
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Building = preload("res://modules/dynamic_farm/farm_building.gd")
@@ -75,6 +82,8 @@ const DISCARD := "Discard"
 const SAVE_FAILED := "Couldn't save. Try again."
 const SAVE_REFUSED := "Couldn't save · %s"
 const FARM_CHANGED := "Your farm changed"
+## SEN-C-795: the pick card's key.
+const UPGRADE := "Upgrade"
 ## The animals' names, one and many (README §6 `4 Sheep`).
 const ANIMALS := {"hen_white": ["Hen", "Hens"], "hen_brown": ["Hen", "Hens"], "cow": ["Cow", "Cows"], "sheep": ["Sheep", "Sheep"]}
 
@@ -115,6 +124,13 @@ var _tick := 0.0
 ## C-288: the fingers down (index -> position) and whether this touch became a two-finger gesture.
 var _touches := {}
 var _two_finger := false
+
+## SEN-C-795: picking a building to upgrade to `pick_level` (0: editing); only `picks` (building ids) have markers.
+var pick_level := 0
+var picks: Array[int] = []
+var upgrade_key: UiCommandButton
+## The pick card's price tiles (tests).
+var upgrade_tiles: Array = []
 
 func _init(host_: Node) -> void:
 	host = host_
@@ -232,7 +248,8 @@ func _act() -> void:
 ## Markers follow the draft (a building put down, demolished or back); the card follows its building or folds.
 func refresh() -> void:
 	var standing := {}
-	for b: Dictionary in ParcelFarm.buildings_of(draft()): standing[int(b.id)] = b
+	for b: Dictionary in ParcelFarm.buildings_of(draft()):
+		if pick_level == 0 or int(b.id) in picks: standing[int(b.id)] = b
 	var wanted := standing.duplicate()
 	for id: int in demolished: wanted[id] = true
 	for id: int in markers.keys():
@@ -306,6 +323,22 @@ func _place_markers() -> void:
 
 # ------------------------------------------------------------------ the card
 
+## SEN-C-795: picking which building goes to `level` (the ids that can, `ids`); one alone has its card up at once.
+func pick(level: int, ids: Array) -> void:
+	pick_level = level
+	picks.clear()
+	for id in ids: picks.append(int(id))
+	refresh()
+	if picks.size() == 1: select(picks[0])
+
+## SEN-C-795: the buildings of `state` that can go to `level` of `type` now: standing at the level under it.
+static func pickable(rules: Dictionary, state: Dictionary, type: String, level: int) -> Array:
+	var rule: Dictionary = rules.get("buildings", {}).get(type, {}).get("livestock", {})
+	var out := []
+	for b: Dictionary in ParcelFarm.buildings_of(state):
+		if str(b.get("type", "")) == type and not rule.is_empty() and ParcelFarm.house_level(rule, b) == level - 1: out.append(int(b.id))
+	return out
+
 ## Selects building `id` and opens its card (`id` 0 folds it).
 func select(id: int) -> void:
 	if waiting: return
@@ -333,6 +366,7 @@ func close_card() -> bool:
 	selected = 0
 	move_key = null
 	demolish_key = null
+	upgrade_key = null
 	tray.visible = true
 	_place_markers()
 	return true
@@ -425,6 +459,9 @@ func _fill_card() -> void:
 	text.add_child(title)
 	_text = text
 	_show_facts(building_facts(b))
+	if pick_level > 0:
+		_fill_upgrade(col, b)
+		return
 	demolish_key = null
 	var refusal := ParcelFarm.demolish_refusal(ParcelFarm.rules(), b)
 	if refusal.code in ["", "HAS_ANIMALS"]:
@@ -438,6 +475,37 @@ func _fill_card() -> void:
 	var id := selected
 	move_key.activated.connect(func(): if not saving: move_requested.emit(id))
 	_keys(col, demolish_key, move_key, true)
+
+## SEN-C-795: the pick card's foot: the level's price as NEED-TILE S (folding alike, C-795#34) and `Upgrade` (grey while
+## something is short).
+func _fill_upgrade(col: VBoxContainer, b: Dictionary) -> void:
+	var rules := ParcelFarm.rules()
+	var rule := ParcelFarm.livestock_of(rules, b)
+	var step := ParcelFarm.next_house_level(rule, ParcelFarm.house_level(rule, b))
+	var farm: Dictionary = host.saved_farm()
+	upgrade_tiles = []
+	if not step.is_empty():
+		if int(step.coins) > 0:
+			upgrade_tiles.append(UiNeedTile.new("Coins", int(farm.get("coins", 0)), int(step.coins), UiNeedTile.Size.S, UiArt.COIN))
+		for item: String in step.materials:
+			upgrade_tiles.append(UiNeedTile.new(host.item_name(item), int(farm.get("bag", {}).get(item, 0)), int(step.materials[item]),
+				UiNeedTile.Size.S, host.item_icon(item)))
+		for i in upgrade_tiles.size(): upgrade_tiles[i].name = "Need%d" % i
+	if not upgrade_tiles.is_empty():
+		var grid := UiNeedTile.grid(upgrade_tiles)
+		grid.uniform = true
+		grid.name = "Price"
+		col.add_child(grid)
+	upgrade_key = UiCommandButton.new(UPGRADE, UiCommandButton.Kind.PRIMARY)
+	upgrade_key.name = "Upgrade"
+	var refusal := ParcelFarm.upgrade_refusal(rules, farm, b, selected)
+	upgrade_key.reason = "" if refusal.code == "" else UPGRADE
+	var id := selected
+	upgrade_key.activated.connect(func(): if not saving: upgrade_requested.emit(id))
+	upgrade_key.unavailable_pressed.connect(func(_r: String): UiHandInRow.refuse(upgrade_key, upgrade_tiles))
+	_keys(col, null, upgrade_key)
+	move_key = null
+	demolish_key = null
 
 ## The card's name line: the type's name, a shed's with its level (README §2 ②, `Coop · Lv 1`; a saved building without
 ## a level is Lv 1).
@@ -642,7 +710,7 @@ func tap(screen: Vector2) -> void:
 			else: select(id)
 			return
 	var id: int = host.building_at_screen(screen)
-	if id != 0: select(id)
+	if id != 0 and (pick_level == 0 or id in picks): select(id)
 	else: close_card()
 
 func _safe_bottom() -> float:
