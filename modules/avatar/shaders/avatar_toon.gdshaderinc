@@ -14,7 +14,7 @@
 //   _Kshadow  是 graph 内部的 Lerp 系数，不是"暗部亮度"。原先 0.85 让亮暗只差 15%。
 //   AO        按 URP Occlusion 语义只压间接光；原先直接乘进 ALBEDO，连直接光一起压。
 //
-// 所以这里**不写 light()**，交给引擎标准光照——既是对齐原版，也更简单。
+// 默认和披萨继续使用标准光照。SEN-C-833：只有显式选择 AVATAR_FLAT 的普通装扮走软阶漫反射。
 //
 // SEN-C-454：DonutAvatar 的变体（透明、双面、镂空、彩色边光、ORM）共用这一份。正反面和混合方式是
 // render_mode，只能写在各自的 .gdshader 里（avatar_toon*.gdshader），它们 #define 后 include 这里：
@@ -112,6 +112,27 @@ vec2 avatar_spin(vec2 uv, vec2 center, float angle) {
 }
 #endif
 
+#ifdef AVATAR_FLAT
+uniform bool skin = false;
+uniform bool fabric = false;
+uniform bool hair = false;
+// 低频色场抹去细碎笔触。用原色与低频色的距离连续控制回混，避免条纹、印花、鞋底
+// 等对比鲜明的图案以及相邻 UV 岛互相串色。保留原 alpha，远处使用原本的 mip。
+vec3 broad_colour(vec3 base, vec2 uv) {
+	vec2 texel_span = fwidth(uv) * vec2(textureSize(albedo_tex, 0));
+	float lod = 0.5 * log2(max(128.0, dot(texel_span, texel_span)));
+	vec3 low = src_linear(textureLod(albedo_tex, uv, lod).rgb);
+	vec3 delta = base - low;
+	return mix(base, low, 0.96 / (1.0 + 90.0 * dot(delta, delta)));
+}
+
+varying float warmth;
+varying float colour_span;
+varying float dark_weave;
+varying vec3 across;
+varying vec3 soft_normal;
+#endif
+
 void fragment() {
 	vec4 alb = texture(albedo_tex, UV);
 #ifdef AVATAR_FX
@@ -120,6 +141,44 @@ void fragment() {
 	}
 #endif
 	vec4 orm = texture(ao_tex, UV);
+#ifdef AVATAR_FLAT
+	// The body keeps the original paint (including the cheeks). Warm bounce belongs
+	// to skin only. Pigment never decides the material or replaces a costume colour.
+	vec3 a = src_linear(alb.rgb);
+	if (!skin) { a = broad_colour(a, UV); }
+	colour_span = max(max(a.r, a.g), a.b) - min(min(a.r, a.g), a.b);
+	float value = dot(a, vec3(0.2126, 0.7152, 0.0722));
+	float fill = 0.053 * (1.0 - value) / (0.021 + value);
+	vec3 pigment = a * (0.54 + 0.34 * a * a + fill);
+	if (skin) {
+		pigment = a * (0.80 + fill);
+	} else {
+		// Retain chroma on saturated hair and workwear.
+		pigment = mix(pigment, a * (0.70 + 0.16 * value + fill), 0.40);
+		if (hair) { pigment = mix(pigment, a * (0.90 + fill), 0.41); }
+	}
+	// Broad cloth form follows the animated mesh around its vertical axis.
+	// Its contribution follows the light, including on flat-cut shirt fronts.
+	vec3 centre = (VIEW_MATRIX * MODEL_MATRIX[3]).xyz;
+	vec3 radial = VERTEX - centre;
+	vec3 shoulder = normalize((VIEW_MATRIX * vec4(MODEL_MATRIX[0].xyz, 0.0)).xyz);
+	across = shoulder * dot(radial, shoulder);
+	warmth = skin ? 0.80 : 0.0;
+	dark_weave = fabric ? 1.0 - smoothstep(0.06, 0.41, value) : 0.0;
+	float cavity = mix(1.0, orm.r, ao_strength);
+	if (occlusion_strength > 0.0) {
+		cavity *= clamp(orm.r * occlusion_strength, 0.0, 1.0);
+	}
+	vec3 up = VIEW_MATRIX[1].xyz;
+	soft_normal = normalize(NORMAL - up * (0.82 * warmth * dot(NORMAL, up)));
+	ALBEDO = albedo_out(pigment * mix(0.80, 1.0, cavity));
+	AO = 0.65;
+	AO_LIGHT_AFFECT = 0.0;
+	ROUGHNESS = 1.0;
+	SPECULAR = 0.0;
+	METALLIC = 0.0;
+	float flat_w = 0.0;
+#else
 	// _Kd（受光）与 _Ke（平光地板）在 Unity 材质里成对出现，且和常常大于 1
 	// （body 0.8/0.6、eyes 1/1、水晶发 0.5/0.8）——更像美术在配"受光 vs 平光"的
 	// 配比，而不是两个独立的绝对值。1:1 照搬进 Godot 会把总能量顶到 1.4，
@@ -139,6 +198,7 @@ void fragment() {
 	ROUGHNESS = clamp(1.0 - smoothness * (roughness_from_tex ? 1.0 - orm.g : 1.0), 0.0, 1.0);
 	SPECULAR = 0.5; // URP Lit 非金属反射率 0.04 ≈ Godot SPECULAR 0.5
 	METALLIC = metallic_from_tex ? clamp(orm.b * metallic, 0.0, 1.0) : metallic;
+#endif
 	float fresnel = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
 	float rim = pow(fresnel, 3.0);
 	float rim_c = pow(fresnel, rim_power);
@@ -183,3 +243,26 @@ void fragment() {
 #endif
 	EMISSION = albedo_out(e);
 }
+
+#ifdef AVATAR_FLAT
+void light() {
+	float nl = dot(NORMAL, LIGHT);
+	float wrap = dot(soft_normal, LIGHT) + 0.09 * warmth;
+	float key = mix(smoothstep(0.055, 0.645, wrap), smoothstep(-0.55, 1.0, nl), 0.23);
+	if (fabric) {
+		float fold = smoothstep(-0.031, 0.032, dot(across, LIGHT));
+		key = mix(key, fold, 0.48);
+		// Cloth on the outside of a sleeve rolls away from the main light.
+		key *= 1.0 - 0.46 * smoothstep(0.027, 0.095, -dot(across, LIGHT));
+	}
+	vec3 shade = vec3(0.226, 0.337, 0.415) + warmth * vec3(0.306, -0.045, -0.077);
+	if (hair) {
+		shade *= mix(vec3(1.0, 0.99, 1.09), vec3(1.08, 0.88, 1.72), smoothstep(0.08, 0.42, colour_span));
+	}
+	shade *= 1.0 - 0.39 * dark_weave;
+	float lit = 0.84 + 0.18 * dark_weave;
+	vec3 diffuse = mix(shade, vec3(lit), key * ATTENUATION);
+	if (!LIGHT_IS_DIRECTIONAL) { diffuse = vec3(max(nl, 0.0) * ATTENUATION); }
+	DIFFUSE_LIGHT += LIGHT_COLOR * (diffuse / PI);
+}
+#endif

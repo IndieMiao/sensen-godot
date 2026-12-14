@@ -9,11 +9,11 @@
 // grid (ParcelCropArt.shake_stamp), exact in a half float; the ripe sway keeps the unbounded float32 crop_clock.
 // The ripe sway is this layer's `ripe` (only the Maturity layer has it on): every instance on one stage layer shares
 // that flag, so it is not written per plant.
-// The fragment draws what the imported StandardMaterial3D draws (painted atlas, roughness 0.9, both faces).
+// Atlas islands select pigment only. No leaf veins or gloss.
 shader_type spatial;
-// The imported StandardMaterial3D's render modes, spelled out so the defaults cannot drift apart.
-render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_burley, specular_schlick_ggx;
+render_mode blend_mix, depth_draw_opaque, cull_disabled, specular_disabled, ambient_light_disabled;
 #include "res://modules/render/gles_colour.gdshaderinc"
+#include "res://modules/dynamic_farm/daylight.gdshaderinc"
 
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap, repeat_enable;
 uniform vec4 albedo : source_color = vec4(1.0);
@@ -36,7 +36,9 @@ uniform float sway_wave = 0.9;           // phase per metre along the wind (rad/
 uniform vec2 wind_dir = vec2(0.8, -0.6); // world XZ, normalised
 uniform float bend_start = 0.3;          // height share below which nothing moves (the carrot's shoulder)
 
+varying float growth;
 void vertex() {
+	growth = (VERTEX.y - plant_base) / max(plant_top - plant_base, 0.001);
 	if (sway_enabled) {
 		vec4 c = INSTANCE_CUSTOM;
 		vec2 lean = vec2(0.0);
@@ -69,9 +71,33 @@ void vertex() {
 }
 
 void fragment() {
-	vec4 painted = texture(albedo_tex, UV);
-	ALBEDO = albedo_out(src_linear(painted.rgb) * src_linear(albedo.rgb));
-	ROUGHNESS = roughness;
+	// Read the centres of the painted 4x4 palette tiles, avoiding their
+	// original gradients, kernels and veins. Keep the slot's colour family.
+	vec2 swatch = (floor(UV * 4.0) + 0.5) * 0.25;
+	vec3 c = src_linear(textureLod(albedo_tex, swatch, 0.0).rgb) * src_linear(albedo.rgb);
+	if (c.g > c.r * 1.02) {
+		sun_paint = c.g > 0.32 ? paint(0xacc73c) : paint(0x85b150);
+		shade_paint = c.g > 0.32 ? paint(0x698f43) : paint(0x42764a);
+	} else if (c.b > c.g * 0.8 && c.r > c.g * 1.3) {
+		sun_paint = paint(0xf65d55);
+		shade_paint = paint(0xba3649);
+	} else if (c.r > 0.58 && c.g < 0.33) {
+		sun_paint = paint(0xfc932d);
+		shade_paint = paint(0xd95530);
+	} else if (c.r > 0.55 && c.b < 0.23) {
+		sun_paint = paint(0xffcf42);
+		shade_paint = paint(0xd58523);
+	} else if (c.r > 0.51) {
+		sun_paint = paint(0xffe2a7);
+		shade_paint = paint(0xcd975a);
+	} else {
+		sun_paint = paint(0xd39c54);
+		shade_paint = paint(0x9c603b);
+	}
+	sun_paint = mix(shade_paint, sun_paint, smoothstep(0.0, 0.32, growth));
+	roundness = 1.0;
+	ALBEDO = vec3(1.0);
+	ROUGHNESS = 1.0;
 	METALLIC = 0.0;
-	SPECULAR = 0.5;
+	SPECULAR = 0.0;
 }

@@ -64,6 +64,7 @@ func _assemble(rig: AvatarRig, parts: Dictionary, generation: int, attempt: int)
 	# Godot 4.7 起 MeshInstance3D.skeleton 默认为空 NodePath，必须显式绑定
 	mi.skeleton = mi.get_path_to(skeleton)
 	mi.mesh = result.mesh
+	if Finish.finish(rig) == &"sun": mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	mi.skin = result.skin
 	if attempt > 0: print("AVATAR_MERGE_RECOVERED ", JSON.stringify({"attempt": attempt + 1}))
 
@@ -87,6 +88,7 @@ func _show_unmerged(skeleton: Skeleton3D, defs: Array) -> void:
 		mi.skeleton = mi.get_path_to(skeleton)
 		mi.mesh = def.mesh
 		mi.skin = def.skin
+		Finish.dress(mi, def.slot, Finish.finish(skeleton))
 		mi.set_meta("part_id", def.id)
 
 func _clear_unmerged(skeleton: Skeleton3D) -> void:
@@ -97,6 +99,7 @@ func _clear_unmerged(skeleton: Skeleton3D) -> void:
 
 ## 返回 {"mesh": ArrayMesh, "skin": Skin}，读回的面不可用时返回 {"error": String}
 func _merge(defs: Array, skeleton: Skeleton3D) -> Dictionary:
+	var style := Finish.finish(skeleton)
 	var canonical := Skin.new()
 	var bind_by_bone := {}
 	var buckets := {}  # key -> {material: Material, list: Array[surface arrays]}
@@ -117,7 +120,7 @@ func _merge(defs: Array, skeleton: Skeleton3D) -> Dictionary:
 			var mat := mesh.surface_get_material(s)
 			var key := _bucket_key(mat, arrays)
 			if not buckets.has(key):
-				buckets[key] = {"material": mat, "list": []}
+				buckets[key] = {"material": Finish.paint(mat, def.slot, style), "list": []}
 				bucket_order.append(key)
 			buckets[key].list.append(arrays)
 	var merged := ArrayMesh.new()

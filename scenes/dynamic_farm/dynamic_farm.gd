@@ -1480,20 +1480,20 @@ func _setup_world() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.90,0.88,0.84)
-	env.ambient_light_energy = 0.42
+	env.ambient_light_color = Color("c4e5ed")
+	env.ambient_light_energy = 0.57
 	_environment = WorldEnvironment.new()
 	_environment.environment = env
 	add_child(_environment)
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Shade.SUN_DEGREES
-	sun.light_color = Color(1.0,0.905,0.755)
-	sun.light_energy = 1.16
+	sun.light_color = Color("fff4e0")
+	sun.light_energy = 0.90
 	sun.shadow_enabled = RenderingServer.get_current_rendering_method() != "gl_compatibility"
-	sun.shadow_opacity = 0.64
+	sun.shadow_opacity = 1.0
 	sun.shadow_bias = 0.1
-	sun.shadow_normal_bias = 1.0
-	sun.shadow_blur = 1.4
+	sun.shadow_normal_bias = 0.52
+	sun.shadow_blur = 0.80
 	sun.directional_shadow_max_distance = 30.0
 	sun.directional_shadow_fade_start = 1.0
 	sun.directional_shadow_pancake_size = 4.0

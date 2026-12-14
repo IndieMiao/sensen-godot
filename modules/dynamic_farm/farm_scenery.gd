@@ -172,6 +172,15 @@ static func build(planned: Dictionary, walk: RefCounted, recipe: Variant = null,
 			unique[batch.asset] = n / 3
 		triangles += unique[batch.asset] * batch.transforms.size()
 		var node := Art.batch(batch.asset,batch.transforms,batch.shadow,PackedColorArray(batch.tints),mesh)
+		var finish := Kit.Finish.MEADOW
+		if batch.replacement in ["Spruce", "Fir"] or "pine" in batch.asset:
+			finish = Kit.Finish.CONIFER
+		elif batch.replacement in ["OrchardElm", "Linden"] or "tree" in batch.asset:
+			finish = Kit.Finish.BROADLEAF
+		elif "rock" in batch.asset:
+			finish = Kit.Finish.ROCK
+		node.material_override = Kit.paint(finish, mesh)
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		root.add_child(node)
 		batch["node"] = node
 	# Bind final rendered instances, after budget pruning. All layers go through

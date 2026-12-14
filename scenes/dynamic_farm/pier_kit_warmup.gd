@@ -239,8 +239,9 @@ static func environment() -> Environment:
 	e.background_mode = Environment.BG_COLOR
 	e.background_color = Color(0.54, 0.75, 0.83)
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	e.ambient_light_color = Color(0.93, 0.95, 1.0)
-	e.ambient_light_energy = 0.64
+	e.ambient_light_color = Color("c4e5ed")
+	e.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+	e.ambient_light_energy = 0.57
 	return e
 
 ## The pier's sun (parcel_pier._build_world): shadowed but under GL Compatibility.
@@ -248,8 +249,11 @@ static func sun() -> DirectionalLight3D:
 	var light := DirectionalLight3D.new()
 	light.name = "Sun"
 	light.rotation_degrees = Vector3(-43, 34, 0)
-	light.light_color = Color(1, 0.954, 0.86)
-	light.light_energy = 0.97
+	light.light_color = Color("fff4e0")
+	light.light_energy = 0.90
+	light.shadow_bias = 0.06
+	light.shadow_normal_bias = 0.52
+	light.shadow_blur = 0.80
 	light.shadow_enabled = RenderingServer.get_current_rendering_method() != "gl_compatibility"
 	light.directional_shadow_max_distance = 40.0
 	light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
