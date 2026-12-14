@@ -273,13 +273,14 @@ turned or demolished is a draft on the phone (`building_arrange.gd` `moves` / `d
 `ParcelFarm.layout_draft`): a building put down gets an amber dot on its marker; the card has `Demolish` (secondary) beside
 `Move` (the cottage: `Move` only; a shed with animals greys it `Has animals` until SEN-C-784), a shed's name reads
 `Coop · Lv 1`. Demolish asks `Demolish <name>?` with what comes into the bag (a fifth of building it again, the laid
-drops) and, in grey, what is on its way and will be lost; demolished, its place keeps a dashed outline and a restore
+drops; a fruit tree: `economy.demolish.sapling` of its sapling's price then and its ripe fruit, owner SEN-Q-1296 A) and, in grey,
+what is on its way and will be lost; demolished, its place keeps a dashed outline and a restore
 marker (grey while something stands there: `Space taken`). The bottom is `Done` with nothing changed, else
 `Cancel · Save`; Cancel or Back with changes asks `Discard changes?` (`Keep editing` / `Discard`). Save sends one
 `save_layout {moves: [{building, x, y, rotation}], demolish: [ids]}`, which the server judges as the final layout (two
 buildings may swap) and applies whole or not at all; a refusal names the `building`. Not reached: the draft stays with
 `Couldn't save. Try again.` above the bar; no answer in 10 s: the parcel is read; refused: the save's buildings back,
-`Couldn't save · <reason>` and the refused building's marker ringed red. Leaving the page or losing the room's connection
+`Couldn't save · <reason>` and the refused building's marker ringed red. A Save still out after the read (it found nothing) holds the draft still until it answers (V-2849). Leaving the page or losing the room's connection
 lets the draft go (`Changes not saved` once back). In the Move preview a finger on the preview drags it, one elsewhere
 pans; two pinch (the owner on SEN-Q-1264). Tests: `tests/dynamic_farm/test_building_arrange.gd`, the shared
 `arrange_cases.json`; captures `tools/dev/dynamic_farm/edit_mode_shots.gd`.
