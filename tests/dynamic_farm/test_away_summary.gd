@@ -188,9 +188,11 @@ func _farm() -> void:
 	var file := FileAccess.open(dir.path_join(raw.block_id.validate_filename() + ".json"), FileAccess.WRITE)
 	file.store_string(JSON.stringify({"block_id": raw.block_id, "farm_version": 3, "farm": seeded}))
 	file.close()
-	# The scene's farm reads the device's record: marked two hours ago (restored after).
-	var kept := Away.seen(Away.PATH, raw.block_id)
-	Away.mark(Away.PATH, raw.block_id, now - 2 * HOUR)
+	# The scene's farm keeps its record in this test's directory (ParcelAway.record_path), marked two hours ago; the
+	# device's own record (Away.PATH) is never touched.
+	var record := dir.path_join("away.json")
+	Away.record_path = record
+	Away.mark(record, raw.block_id, now - 2 * HOUR)
 	var store := LocalStore.new(raw.block_id, dir)
 	var router := Router.new()
 	RouterFixture.install(root, router)
@@ -202,6 +204,7 @@ func _farm() -> void:
 	root.add_child(scene)
 	_check(await _wait_for(func(): return state.ready, 30.0), "own parcel opens")
 	var farming: Node = scene.get_node("ParcelFarming")
+	_check(farming.away_path == record, "the farm keeps its record where ParcelAway.record_path says")
 	_check(await _wait_for(func(): return farming.loaded()), "the save is applied")
 	_check(await _wait_for(func(): return farming.away_card != null), "two hours away: the card shows on entering")
 	var card: UiRewardMoment = farming.away_card
@@ -213,35 +216,35 @@ func _farm() -> void:
 		card.primary_pressed.emit()
 		_check(farming.away_card == null and farming.energy_modal == "", "OK closes it")
 		_check(int(farming.farm.bag.get("wheat_flour", 0)) == 0, "nothing is collected for the player")
-	_check(absi(Away.seen(Away.PATH, raw.block_id) - farming.server_now()) < 5000, "entering marks the time")
+	_check(absi(Away.seen(record, raw.block_id) - farming.server_now()) < 5000, "entering marks the time")
 	# Back from the background 10 minutes after the mark: nothing; three hours after: the card again.
-	Away.mark(Away.PATH, raw.block_id, farming.server_now() - 10 * MIN)
+	Away.mark(record, raw.block_id, farming.server_now() - 10 * MIN)
 	farming.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
 	await process_frame
 	_check(farming.away_card == null, "back from the background after 10 minutes: no card")
-	Away.mark(Away.PATH, raw.block_id, farming.server_now() - 3 * HOUR)
+	Away.mark(record, raw.block_id, farming.server_now() - 3 * HOUR)
 	farming.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
 	await process_frame
 	_check(farming.away_card != null, "back from the background after 3 hours: the card")
 	farming.close_energy()
-	Away.mark(Away.PATH, raw.block_id, farming.server_now() - 3 * HOUR)
+	Away.mark(record, raw.block_id, farming.server_now() - 3 * HOUR)
 	farming.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
-	_check(absi(Away.seen(Away.PATH, raw.block_id) - farming.server_now()) < 5000, "going to the background marks the time")
-	Away.mark(Away.PATH, raw.block_id, farming.server_now() - 3 * HOUR)
+	_check(absi(Away.seen(record, raw.block_id) - farming.server_now()) < 5000, "going to the background marks the time")
+	Away.mark(record, raw.block_id, farming.server_now() - 3 * HOUR)
 	scene.suspend()
-	_check(absi(Away.seen(Away.PATH, raw.block_id) - farming.server_now()) < 5000, "another page over the farm marks the time")
-	Away.mark(Away.PATH, raw.block_id, farming.server_now() - 3 * HOUR)
+	_check(absi(Away.seen(record, raw.block_id) - farming.server_now()) < 5000, "another page over the farm marks the time")
+	Away.mark(record, raw.block_id, farming.server_now() - 3 * HOUR)
 	farming.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
 	_check(farming.away_card == null, "the app coming back to another page over the farm: no card")
 	scene.resume()
 	farming.visiting = true
-	Away.mark(Away.PATH, raw.block_id, farming.server_now() - 3 * HOUR)
+	Away.mark(record, raw.block_id, farming.server_now() - 3 * HOUR)
 	farming.welcome_back()
 	_check(farming.away_card == null, "on another's farm: never")
 	farming.visiting = false
 	scene.queue_free()
 	await process_frame
-	if kept >= 0: Away.mark(Away.PATH, raw.block_id, kept)
+	Away.record_path = Away.PATH
 
 func _free_block(data: Dictionary) -> Vector2i:
 	var path := Space.protected_path(data)

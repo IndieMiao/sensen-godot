@@ -18,6 +18,8 @@ const Processing = preload("res://modules/dynamic_farm/parcel_processing.gd")
 const Plots = preload("res://modules/dynamic_farm/parcel_plots.gd")
 
 const PATH := "user://dynamic_farm_local/away.json"
+## Where a farm made from now on keeps its record (ParcelFarming.away_path); tests point it elsewhere.
+static var record_path := PATH
 ## The rules' `away.min_minutes` when absent or out of 1–1440.
 const MIN_MINUTES := 30
 ## The card's rows at most; more items fold the rest into the last row (`Other items`, their sum).

@@ -57,8 +57,8 @@ func _run() -> void:
 			{"recipe": "corn_flour", "count": 1, "seconds": 300, "start_at": now - 20 * MIN, "items": {"crop_corn": 3}}]}]
 	var store := LocalStore.new(raw.block_id, dir)
 	store._save(s, 3)
-	var kept := Away.seen(Away.PATH, raw.block_id)
-	Away.mark(Away.PATH, raw.block_id, now - 2 * HOUR)
+	Away.record_path = dir.path_join("away.json")
+	Away.mark(Away.record_path, raw.block_id, now - 2 * HOUR)
 	var scene: Node = (load(SCENE_PATH) as PackedScene).instantiate()
 	scene.setup({"farm": raw, "dataset": raw.dataset_version, "block_id": raw.block_id, "own_parcel": true, "farm_store": store})
 	var state := {"ready": false}
@@ -81,7 +81,7 @@ func _run() -> void:
 	await _shot("C-829-away-many.png")
 	scene.queue_free()
 	await _frames(2)
-	if kept >= 0: Away.mark(Away.PATH, raw.block_id, kept)
+	Away.record_path = Away.PATH
 	quit(0)
 
 func _free_block(data: Dictionary) -> Vector2i:

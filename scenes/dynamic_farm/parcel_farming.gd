@@ -339,7 +339,7 @@ var last_gains := {}
 var _redraw_left := 0.0
 ## SEN-C-829: where this device marks the time last on each farm (ParcelAway; tests point it elsewhere), the time to the
 ## next mark, and the open while-away card (null none; it stands on the Energy card's layer, `energy_modal` "away").
-var away_path := Away.PATH
+var away_path := Away.record_path
 var away_card: UiRewardMoment
 var _away_mark_left := 0.0
 var _names := {}
