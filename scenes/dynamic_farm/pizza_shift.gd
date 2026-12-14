@@ -1390,6 +1390,7 @@ func _ensure_dough() -> void:
 	_dough = Dough.new(rules.sauces.size())
 	_dough.name = "Pizza"
 	_dough.radius = DOUGH_R
+	_dough.after_ids = rules.get("after", [])
 
 func _build_trays() -> void:
 	for c in _trays.get_children():
@@ -1644,7 +1645,7 @@ func bench_drag(at: Vector2) -> void:
 		if on_dough(at):
 			var q := dough_point(at)
 			work.add_line_point(q.x, q.y)
-			_dough.get_node("Pieces").queue_redraw()
+			_dough.redraw_pieces()
 		return
 	if _scatter_at != Vector2.INF:
 		if on_dough(at) and dough_point(at).distance_to(_scatter_at) >= SPREAD_STEP:
@@ -1684,7 +1685,7 @@ func bench_release(at: Vector2) -> void:
 	elif _rolling:
 		save_snapshot()
 	elif _lifted >= 0:
-		_dough.get_node("Pieces").lifted = -1
+		_dough.lifted = -1
 		if on_dough(at):
 			var p := dough_point(at)
 			# A stroke moved so far some of it would be off the pizza stays where it was (SEN-C-781).
@@ -1734,8 +1735,7 @@ func _lift_piece(i: int, at: Vector2) -> void:
 		_lifted = -1
 		return
 	_ghost_start(Art.art(str(found[0].id)), at)
-	_dough.get_node("Pieces").lifted = i
-	_dough.get_node("Pieces").queue_redraw()
+	_dough.lifted = i
 
 ## One topping (or pinch) at a screen point on the dough, at the most the server takes (max_toppings / max_season).
 func _put(kind: String, id: String, at: Vector2) -> void:
@@ -2847,8 +2847,7 @@ func _let_go_of_bench() -> void:
 	_drawing = false
 	_scatter_at = Vector2.INF
 	if _lifted >= 0 and _dough != null:
-		_dough.get_node("Pieces").lifted = -1
-		_dough.get_node("Pieces").queue_redraw()
+		_dough.lifted = -1
 	if (_stroke or _tray_stroke) and work != null:
 		work.end_stroke()
 		_changed()

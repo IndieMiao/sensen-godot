@@ -39,6 +39,12 @@ extends "res://scenes/dynamic_farm/shop_panel.gd"
 ## Farming level (`skills.farming`, grey `Farming Lv4 needed`), the tackle for its Fishing level (`Fishing Lv5 needed`), both
 ## before the coins as the server checks. The fruit tree saplings are one-off rows (no stepper) from their farm level on,
 ## priced as the server prices the next one (×1.1 a tree of that kind), `Farming Lv6 needed` until Farming is there.
+## SEN-C-778 (final plan §14 R47 / R48; LOCK-15's attributes unchanged, LOCK-17 / LOCK-19 reconsidered on SEN-Q-1231): the
+## shelf is one shop's (`shop`, the rules' `economy.shops`): Jasmine's (MARKET_SHOP) keeps the seeds from planting level 2
+## on, the three starter seeds go to the home stall and the tackle to the pier's tackle stall. A stall is this panel with no
+## keeper (stall()): no keeper bar, greeting or Bag half, as LOCK-17's Home Stall (it sells, it does not buy): the name tag,
+## `Coins` and the shelf. A stall's day limit (Timber, Stone) reads as the bait's: the stepper stops at what is left and a
+## used-up day is the grey `Sold out today`.
 
 signal sell_requested(item_id: String, count: int)
 signal buy_requested(item_id: String, count: int)
@@ -59,6 +65,10 @@ const _COLUMNS := 5
 
 var farm := {}
 var prices := {}
+## SEN-C-778: whose shelf this is (ParcelFarm.MARKET_SHOP: Jasmine's; else an `economy.shops` stall's).
+var shop := ParcelFarm.MARKET_SHOP
+## SEN-C-778: false for a stall: it only sells, so it has no Bag half.
+var buys := true
 ## Item id → coins each on Jasmine's shelf (C-149 `economy.buy_prices`).
 var buy_prices := {}
 var shelf: VBoxContainer
@@ -82,9 +92,11 @@ var _fold: Control
 
 ## npc: {name, role, title, look}; prices: item id → coins each (sold here); buy_prices_: item id → coins each (bought).
 ## SEN-C-684: the npc's title is the panel's name tag.
-func _init(farm_: Dictionary, prices_: Dictionary, npc: Dictionary, portrait: Texture2D, buy_prices_ := {}) -> void:
+func _init(farm_: Dictionary, prices_: Dictionary, npc: Dictionary, portrait: Texture2D, buy_prices_ := {}, shop_ := ParcelFarm.MARKET_SHOP) -> void:
 	super(str(npc.get("title", "")), UiArt.hero("market"))
 	name = "Counter"
+	shop = shop_
+	buys = not npc.is_empty()
 	scrim.color = UiKit.alpha(UiTokens.COLOR_SCRIM, UiTokens.OPACITY_SCRIM_COUNTER)
 	prices = prices_
 	buy_prices = buy_prices_
@@ -93,6 +105,7 @@ func _init(farm_: Dictionary, prices_: Dictionary, npc: Dictionary, portrait: Te
 	keeper_bar.portrait = portrait
 	keeper_bar.title = str(npc.get("title", ""))
 	keeper_bar.keeper = "%s · %s" % [str(npc.get("role", "")), str(npc.get("name", ""))]
+	keeper_bar.visible = buys   # SEN-C-778: a stall has no keeper (LOCK-17)
 	body.add_child(keeper_bar)
 	coins = UiFactRow.new("Coins", "0")
 	coins.icon = UiArt.COIN
@@ -107,8 +120,9 @@ func _init(farm_: Dictionary, prices_: Dictionary, npc: Dictionary, portrait: Te
 	shelf.add_theme_constant_override(&"separation", 0)
 	shelf_scroll.add_child(shelf)
 	# SEN-C-775: the saplings after the plain price list (their price grows with the trees; ParcelFarm.sapling_price).
+	# SEN-C-778: Jasmine's shelf only (until the farmers market); a stall sells its own goods.
 	var shelf_ids_ := buy_prices.keys()
-	for type: String in ParcelFarm.rules().get("buildings", {}):
+	for type: String in ParcelFarm.rules().get("buildings", {}) if shop == ParcelFarm.MARKET_SHOP else {}:
 		var b: Dictionary = ParcelFarm.rules().buildings[type]
 		if b.has("sapling") and not shelf_ids_.has(b.blueprint): shelf_ids_.append(b.blueprint)
 	for id in shelf_ids_:
@@ -124,8 +138,12 @@ func _init(farm_: Dictionary, prices_: Dictionary, npc: Dictionary, portrait: Te
 	var line := ColorRect.new()
 	line.color = UiTokens.COLOR_BORDER
 	line.custom_minimum_size.y = 1.0
+	line.visible = buys
 	body.add_child(line)
-	body.add_child(UiKit.label("Bag", UiTokens.STYLE_C14_XB))
+	var bag_label := UiKit.label("Bag", UiTokens.STYLE_C14_XB)
+	bag_label.name = "BagLabel"
+	bag_label.visible = buys
+	body.add_child(bag_label)
 	_empty = UiKit.label("Nothing to sell", UiTokens.STYLE_C12_B, UiTokens.COLOR_SECONDARY)
 	body.add_child(_empty)
 	grid = UiInventoryGrid.new()
@@ -137,7 +155,9 @@ func _init(farm_: Dictionary, prices_: Dictionary, npc: Dictionary, portrait: Te
 	grid.can_sell = func(_it: Dictionary) -> bool: return true
 	grid.on_select = func(it: Dictionary): select(str(it.id))
 	grid.selection_cleared.connect(func(): if _fold == null: sheet.close())
+	grid.visible = buys
 	scrolling(grid)
+	scroll_box().visible = buys   # SEN-C-778: a stall's panel ends at its shelf
 	sheet = UiInfoSheet.new()
 	sheet.rules = func(id: String, _c: StringName, _o: Dictionary) -> Dictionary: return spec(id)
 	sheet.action_requested.connect(func(a: StringName, id: String, p: Dictionary):
@@ -147,6 +167,14 @@ func _init(farm_: Dictionary, prices_: Dictionary, npc: Dictionary, portrait: Te
 	body.add_child(sheet)
 	resized.connect(_fit_shelf)
 	refresh(farm_)
+
+## SEN-C-778: an unmanned stall (LOCK-17: no keeper bar, no greeting): `title` its name tag (`Home Stall`), the shelf
+## `shop`'s goods (ParcelFarm.shop_prices), nothing bought from the bag.
+static func stall(farm_: Dictionary, title_: String, shop_: String) -> UiModalPanel:
+	var panel = load("res://scenes/dynamic_farm/parcel_counter.gd").new(farm_, {}, {}, null, ParcelFarm.shop_prices(ParcelFarm.rules(), shop_), shop_)
+	panel.name = "Stall"
+	panel.title = title_
+	return panel
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_ENTER_TREE and shelf_scroll != null: _fit_shelf()
@@ -179,7 +207,7 @@ func refresh(farm_: Dictionary) -> void:
 	if sheet.is_open() and _fold == null and int(farm.get("bag", {}).get(sheet.item_id(), 0)) <= 0: fold_sheet()
 	grid.capacity = maxi(_COLUMNS, ceili(items.size() / float(_COLUMNS)) * _COLUMNS)
 	grid.items = items
-	_empty.visible = items.is_empty()
+	_empty.visible = buys and items.is_empty()
 	for id in _rows: _show_row(id)
 	_fit_shelf()
 	if sheet.is_open() and _fold == null:
@@ -314,26 +342,31 @@ func row_of(id: String) -> UiShopRow:
 	return _rows.get(id, null)
 
 ## How many of `id` the coins cover (the stepper's top), at least 1 so the row still draws its stepper; C-232: no more than
-## the day's bait limit leaves.
+## the day's bait limit leaves; SEN-C-778: nor a stall's day limit (Timber, Stone).
 func affordable(id: String) -> int:
 	var each := unit_price(id)
 	var top := clampi(int(farm.get("coins", 0)) / each, 1, _MAX_STEP) if each > 0 else 1
 	var left := Fishing.can_buy(ParcelFarm.rules(), farm, id, int(now_ms.call()))
-	return clampi(left, 1, top) if left >= 0 else top
+	if left >= 0: top = clampi(left, 1, top)
+	var day_left := ParcelFarm.shop_left(ParcelFarm.rules(), farm, id, int(now_ms.call()))
+	return clampi(day_left, 1, top) if day_left >= 0 else top
 
 ## C-232: whether the shelf shows `id` now: always, unless it is tackle (fishing.goods) and the player has not been to the
-## pier yet, or a rod already owned.
+## pier yet, or a rod already owned. SEN-C-778: the tackle stall stands at the pier, so there only an owned rod goes.
 ## SEN-C-775: a sapling from its farm level on.
-## SEN-C-777 (R21): what the workbench takes (the copper and iron ingots) from the farm level of the first thing made of it (Lv8).
+## SEN-C-777 (R21): what only the workbench takes (the copper and iron ingots, not Timber or Stone) from the farm level of the first
+## thing made of it (Lv8).
 func on_shelf(id: String) -> bool:
 	if not ParcelFarm.sapling_tree(ParcelFarm.rules(), id).is_empty(): return level_needed(id) == 0
 	var from := 0
 	for c: Dictionary in ParcelFarm.rules().get("processing", {}).get("crafts", {}).values():
 		if c.items.has(id): from = int(c.min_level) if from == 0 else mini(from, int(c.min_level))
+	for b: Dictionary in ParcelFarm.rules().get("buildings", {}).values():
+		if b.get("materials", {}).has(id): from = 0   # Timber and Stone build from the start
 	if from > 0: return ParcelFarm.farm_level(farm) >= from
 	var g: Dictionary = ParcelFarm.rules().get("fishing", {}).get("goods", {}).get(id, {})
 	if g.is_empty(): return true
-	if farm.get("fishing", {}).get("gifted_at") == null: return false
+	if shop == ParcelFarm.MARKET_SHOP and farm.get("fishing", {}).get("gifted_at") == null: return false
 	return not g.has("max_owned") or int(farm.get("bag", {}).get(id, 0)) < int(g.max_owned)
 
 ## The shelf's rows on show, in the rules' order.
@@ -376,7 +409,9 @@ func buy_spec(id: String, qty := 1) -> Dictionary:
 		button = {id = &"buy", label = "Farm Lv%d needed" % int(g.min_level), kind = &"unavailable", payload = {}}
 	elif not skill.is_empty():
 		button = {id = &"buy", label = "%s Lv%d needed" % [Skills.NAMES[skill.skill], int(skill.need)], kind = &"unavailable", payload = {}}
-	elif g.has("daily") and Fishing.can_buy(rules, farm, id, int(now_ms.call())) == 0:
+	elif (g.has("daily") and Fishing.can_buy(rules, farm, id, int(now_ms.call())) == 0) \
+			or ParcelFarm.shop_left(rules, farm, id, int(now_ms.call())) == 0:
+		# SEN-C-778: a stall's used-up day (Timber, Stone) as the bait's.
 		button = {id = &"buy", label = "Sold out today", kind = &"unavailable", payload = {}}
 	var facts := ["Bag ×%d" % int(farm.get("bag", {}).get(id, 0))]
 	var effect := tackle_effect(id)

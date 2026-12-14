@@ -52,6 +52,7 @@ const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 ## (the host's Back to map then shows after its load_back_after_ms).
 const SAVE_DELAY_SETTING := "sensen/dynamic_farm/qa_save_delay_ms"
 const Space = preload("res://modules/dynamic_farm/parcel_space.gd")
+const Land = preload("res://modules/dynamic_farm/parcel_land.gd")
 const Scenery = preload("res://modules/dynamic_farm/farm_scenery.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const BagSeen = preload("res://modules/dynamic_farm/parcel_bag_seen.gd")
@@ -145,7 +146,17 @@ const REFUSALS := {Space.OUTSIDE: "Not farmland", Space.PATH: "On the path", Spa
 	Space.NO_TOOL: "Need a spade", Space.NO_SEED: "No seeds",
 	Space.NO_PAIL: "Need a pail", Space.PAIL_EMPTY: "Pail empty", Space.PAIL_FULL: "Pail full",
 	# SEN-C-776 (R29): the land used up; copy for PM (C-45).
-	Space.LAND_FULL: "Land full"}
+	Space.LAND_FULL: "Land full",
+	# SEN-C-793 (R29): a core cell outside the land's rectangles; copy finalised by PM (SEN-C-793#22).
+	Space.OUTSIDE_LAND: "Outside land"}
+## SEN-C-793: the server's OUTSIDE_LAND (a till or a building outside the land's rectangles); copy finalised by PM (SEN-C-793#22).
+const OUTSIDE_LAND_TOAST := "Outside land · Expand at Scott's"
+## SEN-C-793 (R29): the outline round the land's rectangles on the owner's farm: a band this wide (m) along the inside of
+## the edge, this high over the ground, in this colour (unshaded); the land inside it lightly washed (LAND_FILL_COLOR).
+const LAND_EDGE_WIDTH := 0.12
+const LAND_EDGE_LIFT := 0.02
+const LAND_EDGE_COLOR := Color(1.0, 0.97, 0.86)
+const LAND_FILL_COLOR := Color(1.0, 0.97, 0.86, 0.16)
 ## SEN-C-776: the server's NO_LAND (a till or a building past the parcel's land) says where more comes from; copy for PM.
 const LAND_FULL_TOAST := "Land full · Expand at Scott's"
 ## The server's pail refusals (C-151), when its state disagreed with the key's: shown as the key would have said.
@@ -161,7 +172,7 @@ const STAND_REACH := 0.8
 const REGROWING := "regrowing"
 const TOO_FAR := "too_far"
 ## C-619: refusals that say there is nothing to do on the cell (not an interaction point): a second tap there does nothing.
-const NOTHING_THERE := [Space.OUTSIDE, Space.PATH, Space.HOUSE]
+const NOTHING_THERE := [Space.OUTSIDE, Space.PATH, Space.HOUSE, Space.OUTSIDE_LAND]
 ## How long one press's labour clip plays; the command's result is shown when it ends.
 const LABOUR_S := 1.2
 const UNREACHABLE := "Can't reach it"
@@ -252,6 +263,11 @@ var _obstacles := {}
 var _anchors := {}
 var _removed := {}
 var _path := {}
+## SEN-C-793 (R29): the land's rectangles for the save's steps (ParcelLand.zone_of; [Rect2i]); `_data.land_zone` holds
+## their core cells for tilling (ParcelSpace) and building (FarmBuilding), and LandEdge outlines them. Owner only.
+var land_rects: Array = []
+var _land_steps := -1
+var land_edge: MeshInstance3D
 ## C-307: the yard's refreshed things (the save's `wild`) as drawn: their layer, the save's wild it was drawn from,
 ## the layout (WildArt.layout), each cell's drawn instance ([batch, instance]) and the walk profiles of the solid ones.
 var _wild_root: Node3D
@@ -1493,6 +1509,8 @@ func send(command: Dictionary, hold_s := 0.0, announce := true, extra: Array = [
 		_toast.show_toast(REFUSALS[POUR_REFUSALS[result.code]], ToastLayer.Severity.REFUSED)
 	elif result.get("code") == "NO_LAND":
 		_toast.show_toast(LAND_FULL_TOAST, ToastLayer.Severity.REFUSED)
+	elif result.get("code") == "OUTSIDE_LAND":
+		_toast.show_toast(OUTSIDE_LAND_TOAST, ToastLayer.Severity.REFUSED)
 	else:
 		_toast.show_toast("That didn't work.", ToastLayer.Severity.REFUSED)
 	return result
@@ -1709,6 +1727,7 @@ func _adopt(result: Dictionary) -> void:
 			_toast.show_toast(LEVEL_UP % [up.name, int(up.level), ", ".join(up.opened)], ToastLayer.Severity.SUCCESS)
 	farm = next
 	farm_version = int(result.get("farm_version", farm_version))
+	_sync_land()
 	_drop_cleared()
 	_draw_wild()
 	_draw_crops()
@@ -1719,6 +1738,77 @@ func _adopt(result: Dictionary) -> void:
 	_refresh_tip()
 	_refresh_tasks()
 	state_changed.emit(farm.duplicate(true))
+
+## SEN-C-793 (R29): the land's rectangles follow the steps bought (only they change it); the owner's farm only.
+func _sync_land() -> void:
+	if visiting or farm.is_empty() or _data.is_empty(): return
+	var steps := Land.steps_of(farm)
+	if steps == _land_steps: return
+	_land_steps = steps
+	land_rects = Land.zone_of(rules.get("land", {}), _data, _path, farm)
+	if land_rects.is_empty():
+		_data.erase("land_zone")
+	else:
+		_data["land_zone"] = Land.core_cells_in(land_rects, _data)
+	_draw_land_edge()
+
+## The outline: along every side of a land cell whose neighbour is not land, a LAND_EDGE_WIDTH band inside the cell.
+func _draw_land_edge() -> void:
+	if land_edge != null:
+		land_edge.queue_free()
+		land_edge = null
+	var cells: Dictionary = _data.get("land_zone", {})
+	if cells.is_empty(): return
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_normal(Vector3.UP)
+	var half := float(_data.cell_m) * 0.5
+	var w := LAND_EDGE_WIDTH
+	# Grid +x is world +X, grid +y world −Z (FarmWalk.point).
+	for cell: Vector2i in cells:
+		var c: Vector3 = _walk.point(cell)
+		var x0 := c.x - half
+		var x1 := c.x + half
+		var z0 := c.z - half
+		var z1 := c.z + half
+		if not cells.has(cell + Vector2i.RIGHT): _band(st, x1 - w, x1, z0, z1)
+		if not cells.has(cell + Vector2i.LEFT): _band(st, x0, x0 + w, z0, z1)
+		if not cells.has(cell + Vector2i.DOWN): _band(st, x0, x1, z0, z0 + w)   # grid +y: world −Z
+		if not cells.has(cell + Vector2i.UP): _band(st, x0, x1, z1 - w, z1)
+	land_edge = MeshInstance3D.new()
+	land_edge.name = "LandEdge"
+	land_edge.mesh = st.commit()
+	land_edge.material_override = _land_material(LAND_EDGE_COLOR)
+	land_edge.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	land_edge.position.y = LAND_EDGE_LIFT
+	add_child(land_edge)
+	# The wash: one square a cell, under the band.
+	var fill := SurfaceTool.new()
+	fill.begin(Mesh.PRIMITIVE_TRIANGLES)
+	fill.set_normal(Vector3.UP)
+	for cell: Vector2i in cells:
+		var c: Vector3 = _walk.point(cell)
+		_band(fill, c.x - half, c.x + half, c.z - half, c.z + half)
+	var wash := MeshInstance3D.new()
+	wash.name = "Wash"
+	wash.mesh = fill.commit()
+	wash.material_override = _land_material(LAND_FILL_COLOR)
+	wash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	wash.position.y = -LAND_EDGE_LIFT * 0.5
+	land_edge.add_child(wash)
+
+## Unshaded, alpha-blended, two-sided: FarmWarmup's `contact_shadow` set-up, so its shader is made ahead.
+static func _land_material(color: Color) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	material.albedo_color = color
+	return material
+
+static func _band(st: SurfaceTool, x0: float, x1: float, z0: float, z1: float) -> void:
+	for v: Vector3 in [Vector3(x0, 0, z0), Vector3(x1, 0, z0), Vector3(x1, 0, z1), Vector3(x0, 0, z0), Vector3(x1, 0, z1), Vector3(x0, 0, z1)]:
+		st.add_vertex(v)
 
 ## Cleared obstacles leave the walk and the art (the layer is redrawn without them).
 func _drop_cleared() -> void:

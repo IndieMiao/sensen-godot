@@ -9,9 +9,9 @@ signal open_requested
 const Processing = preload("res://modules/dynamic_farm/parcel_processing.gd")
 const Copy = preload("res://modules/dynamic_farm/processing_copy.gd")
 const NEAR_M := 8.0
-const OPEN_M := 2.6
+const OPEN_M := 2.0
 ## The traps' place: this far from the entrance along the deck (m), the button this high over it.
-const SPOT := Vector3(1.2, 0.0, -1.6)
+const SPOT := Vector3(2.0, 0.0, -3.0)
 const BADGE_Y := 1.0
 
 var pier   # parcel_pier.gd

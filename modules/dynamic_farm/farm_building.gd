@@ -64,6 +64,8 @@ const KINDS := {
 }
 const HOME := ParcelFarm.HOME_BUILDING
 const OUTSIDE := "Outside your yard"
+## SEN-C-793 (R29): a footprint cell in the core but outside the land's rectangles (ParcelSpace.in_land); copy finalised by PM (SEN-C-793#22).
+const OUTSIDE_LAND := "Outside land"
 const TAKEN := "Space taken"
 const PATH := "Keep the path clear"
 ## C-175: the spot is refused only for the core obstacles standing on it; it is valid once they are cleared.
@@ -150,6 +152,9 @@ static func reason(data: Dictionary, at: Vector2i, base: Vector2i, rotation: int
 	var kept := apron_cells(type, at, base, rotation)
 	for cell in footprint + kept:
 		if not data.by_cell.has(cell) or data.by_cell[cell].zone != "core": return OUTSIDE
+	# SEN-C-793: the footprint stays in the land (the server's OUTSIDE_LAND); the apron is not land, it may lie outside.
+	for cell in footprint:
+		if data.get("land_zone") is Dictionary and not (data.land_zone as Dictionary).has(cell): return OUTSIDE_LAND
 	for cell in footprint:
 		if taken.has(cell): return TAKEN
 	for cell in kept:

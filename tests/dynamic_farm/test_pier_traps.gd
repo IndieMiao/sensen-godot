@@ -58,9 +58,10 @@ func _run() -> void:
 	var traps: Control = pier.traps_facility
 	_check(traps != null, "the traps' facility is on the pier")
 	await _until(func() -> bool: return traps.spot != Vector3.ZERO, 5.0)
-	pier.actor.position = traps.spot
-	for i in 6: await process_frame
-	_check(traps.bar.visible and traps.bar.text == "Fish Traps" and traps.bar.fact == "", "by the traps: the `Fish Traps` strip, nothing ready")
+	_check(await _until(func() -> bool: return traps.icon.visible, 10.0) and not traps.bar.visible, "from the entrance: the traps' button, no strip yet")
+	pier.walk_to(traps.spot)
+	_check(await _until(func() -> bool: return traps.bar.visible, 15.0) and traps.bar.text == "Fish Traps" and traps.bar.fact == "",
+		"walked up: the `Fish Traps` strip, nothing ready")
 	pier.open_traps()
 	_check(await _until(func() -> bool: return pier.traps_panel != null, 5.0), "a tap opens the traps' panel")
 	var panel: Control = pier.traps_panel

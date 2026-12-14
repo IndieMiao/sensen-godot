@@ -1,7 +1,7 @@
 /**
  * 种子兜底（C-197，所有者 SEN-Q-281 采纳数值评审 SEN-C-189 第 3 节第 6 条，照 P0 的 seedling_pack）：玩家同时没钱、没种子、
  * 没作物时，Jasmine 每个玩家日送一次种子（默认 3 颗胡萝卜种子）。数值在 dynamic_farm.json 的 seed_aid，没有这一项等于不送。
- * - 没钱：金币不够在 Jasmine 那里买 1 颗这种种子（economy.buy_prices，胡萝卜种子 9）。
+ * - 没钱：金币不够买 1 颗这种种子（economy.buy_prices，胡萝卜种子 9；SEN-C-778 起胡萝卜种子在家门口小摊卖，送仍在 Jasmine 那里领）。
  * - 没种子：背包里没有任何作物的种子（crops.<作物>.seed）。
  * - 没作物：背包里没有任何作物（crops 的键，收下来的胡萝卜），地里也没种着（播下没浇的、在长的、熟了没收的都算种着）。
  * 三条都满足、今天（玩家日，同体力 energy.day）还没送过，claim_seed_aid 才送；送了把今天记在存档 seed_aid_day。
