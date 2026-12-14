@@ -232,6 +232,37 @@ export function workshopSkill(rules: ParcelRules, type: string): ProcessingSkill
 /** 一样 craft 做出来是什么物品。 */
 export const craftItem = (id: string, c: CraftRule): string => c.item ?? id;
 
+/** 这个农场哪块地上盖着这类建筑（SEN-C-779：别的地块的记在 other_buildings）。 */
+const builtAnywhere = (s: ParcelFarmState, type: string): boolean =>
+  s.buildings.some(x => x.type === type) || Boolean(s.other_buildings?.includes(type));
+
+/**
+ * SEN-C-831（最终版 R18“日常委托和组合单开始要加工品”，等级不够做的不出）：这个农场现在做得出的加工品，按配方先后。做得出 = 哪块地上
+ * 盖着它的加工建筑、这座建筑的技能开了并且到了配方的等级，每样原料都有来源：别的配方做的照这一条算，作物要种植到它的等级
+ * （skills.farming），果子要盖着那种果树，动物产物要盖着出它的养殖建筑；规则里没有来源的（蜂蜜、鸭蛋……还没上线）都不算。
+ * 客户端 parcel_processing.gd makeable_goods 同一套算。
+ */
+export function makeableGoods(rules: ParcelRules, s: ParcelFarmState): string[] {
+  const p = rules.processing;
+  if (!p) return [];
+  const memo = new Map<string, boolean>();
+  const sourced = (item: string, depth: number): boolean => {
+    if (Object.hasOwn(p.recipes, item)) return depth < 8 && can(item, depth + 1);
+    if (Object.hasOwn(rules.crops, item)) return skillLevel(rules, s, 'farming') >= (rules.skills?.farming[item] ?? 1);
+    return Object.entries(rules.buildings).some(([type, b]) => (b.fruit?.item === item || b.livestock?.product === item) && builtAnywhere(s, type));
+  };
+  const can = (id: string, depth: number): boolean => {
+    const known = memo.get(id);
+    if (known !== undefined) return known;
+    const rec = p.recipes[id], skill = p.buildings[rec.building];
+    const ok = builtAnywhere(s, rec.building) && !openRefusal(rules, s, skill) && skillLevel(rules, s, skill) >= rec.level
+      && Object.keys(rec.items).every(x => sourced(x, depth));
+    memo.set(id, ok);
+    return ok;
+  };
+  return Object.keys(p.recipes).filter(id => can(id, 0));
+}
+
 /** 请求体里的加工命令只做形状检查；不是加工命令返回 undefined，形状不对返回 null。 */
 export function parseProcessingCommand(c: Record<string, unknown>): ProcessingCommand | null | undefined {
   const building = () => count(c.building, 1, MAX_ID);

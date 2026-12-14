@@ -85,6 +85,9 @@ extends RefCounted
 ## in the group's order (P0's pick), each paid at its own price (a dish at its quality's). A template's `habit` (fishing or
 ## cooking) draws it only for a farm that landed (cooked) `min` in all and one within `recent_seconds` of the draw time
 ## (the save's `fishing.landed_at`, `kitchen.cooked` / `cooked_at`).
+## SEN-C-831 (final plan R18, counts and bonus SEN-Q-1349): a template with `goods: true` asks for one processed good the farm can
+## make now (ParcelProcessing.makeable_goods), picked as it is drawn by hash32(…:g) (in a combo order …:g:<template>); with none
+## the template is not drawn.
 ## SEN-C-776 (final plan §9–10, R23–R31) mirrors server blueprints.ts and land.ts: a blueprint is kept for good, not a bag
 ## item. `economy.blueprints.<type>` is `start` (the cottage, well and coop, R23, R25) or claimed free at Scott's from its
 ## `min_level` (`claim_blueprint` writes `blueprints_claimed`); placing takes none. Only the cottage keeps a `max`; wells are
@@ -412,9 +415,13 @@ static func _parse_requests(raw: Variant, parsed: Dictionary) -> Dictionary:
 	for id in raw.templates:
 		var t = raw.templates[id]
 		if not id is String or not t is Dictionary: return {}
-		var named := ["item", "group", "dish_tier"].filter(func(f): return t.has(f))
+		var named := ["item", "group", "dish_tier", "goods"].filter(func(f): return t.has(f))
 		if named.size() != 1: return {}
 		out.templates[id] = {}
+		# SEN-C-831: any processed good the farm can make now (`goods: true` only).
+		if t.has("goods"):
+			if not t.goods is bool or not t.goods: return {}
+			out.templates[id].goods = true
 		if t.has("item"):
 			if not _is_id(t.item) or not parsed.economy.sell_prices.has(t.item): return {}
 			out.templates[id].item = t.item
@@ -1444,11 +1451,19 @@ static func floor_price(rule_set: Dictionary, item: String) -> int:
 static func _is_request_item(value: Variant) -> bool:
 	return value is String and RegEx.create_from_string("^@?[a-z0-9_-]{1,64}$").search(value) != null
 
-## The item a template's requests ask for (server templateItem): its item, else `@group`, else `@dish_tier_<tier>`.
+## The item a template's requests ask for (server templateItem): its item, else `@group`, else `@dish_tier_<tier>`. A goods
+## template's (SEN-C-831) is picked as it is drawn (_drawn_item).
 static func template_item(t: Dictionary) -> String:
 	if t.has("item"): return str(t.item)
 	if t.has("group"): return "@" + str(t.group)
 	return DISH_TIER_PREFIX + str(int(t.get("dish_tier", 0)))
+
+## The item a drawn request of template `t` records (server drawnItem): a goods template (SEN-C-831) one of the goods the farm can
+## make now by hash32(`key`), any other its template_item.
+static func _drawn_item(rule_set: Dictionary, state: Dictionary, t: Dictionary, key: String) -> String:
+	if not t.get("goods", false): return template_item(t)
+	var goods := Processing.makeable_goods(rule_set, state)
+	return str(goods[hash32(key) % goods.size()])
 
 ## What may be handed in for a request's item, in the hand-in order (server membersOf): an item itself; `@group` the
 ## kitchen group's (in its order); `@dish_tier_<tier>` each recipe of that tier (in the rules' order) Normal, Good, Perfect.
@@ -1508,15 +1523,19 @@ static func habit_met(state: Dictionary, h: Dictionary, at: int) -> bool:
 	return total >= int(h.min) and last != null and at - int(last) < int(h.recent_seconds) * 1000
 
 ## The templates that can be drawn at `at`, in the rules' order: those naming no building or one the farm has, and no
-## habit or one the farm keeps (C-237).
+## habit or one the farm keeps (C-237); a goods template (SEN-C-831) once the farm can make at least one good.
 static func eligible_templates(rule_set: Dictionary, state: Dictionary, at: int) -> Array:
 	var out := []
+	var goods = null
 	for id: String in rule_set.requests.templates:
 		var t: Dictionary = rule_set.requests.templates[id]
 		var b = t.get("building")
 		if b != null and not buildings_of(state).any(func(x): return x is Dictionary and x.get("type") == b) \
 				and not (state.get("other_buildings", []) as Array).has(b): continue
 		if t.has("habit") and not habit_met(state, t.habit, at): continue
+		if t.get("goods", false):
+			if goods == null: goods = not Processing.makeable_goods(rule_set, state).is_empty()
+			if not goods: continue
 		out.append(id)
 	return out
 
@@ -1527,7 +1546,8 @@ static func board_today(rule_set: Dictionary, state: Dictionary, now: int) -> Di
 	return {"done": 0, "bonus": 0}
 
 ## Draws slot `slot`'s request at `at` (server requests.ts draw): the open templates less those on the other slots (and
-## an expired one still in this slot), unless that leaves none; count and bonus by the farm level now. null: none open.
+## an expired one still in this slot), unless that leaves none; count and bonus by the farm level now; a goods template's item
+## by hash32(…:g) (SEN-C-831). null: none open.
 static func _draw(rule_set: Dictionary, state: Dictionary, slot: int, at: int) -> Variant:
 	var q: Dictionary = rule_set.requests
 	var b: Dictionary = state.board
@@ -1547,14 +1567,16 @@ static func _draw(rule_set: Dictionary, state: Dictionary, slot: int, at: int) -
 	var tier := tier_for(rule_set, farm_level(state), template)
 	var qty := int(tier.qty[0]) + hash32(seed + ":q") % (int(tier.qty[1]) - int(tier.qty[0]) + 1)
 	b.seq = int(b.seq) + 1
-	return {"id": int(b.seq), "template": template, "item": template_item(q.templates[template]), "qty": qty, "bonus": int(tier.bonus),
+	return {"id": int(b.seq), "template": template, "item": _drawn_item(rule_set, state, q.templates[template], seed + ":g"), "qty": qty,
+		"bonus": int(tier.bonus),
 		"drawn_at": at, "status": "open"}
 
 ## C-696 (server requests.ts drawCombo): the combo order slot `slot` draws at `at`, or null (a plain request then). From
 ## `combo.min_level`, with `min_kinds` templates open, no combo on another slot and fewer than `daily_max` drawn in `at`'s
 ## player day, when hash32(…:c) % 100 < `chance_percent`: k kinds (hash32(…:k), min_kinds to min(open, max_kinds)), the
 ## templates ranked by hash32(…:p:<template>) (ties in the rules' order), those no other slot asks for first, the first k
-## listed in the rules' order; each count from `combo.qty`, else the template's tier now (hash32(…:q:<template>)).
+## listed in the rules' order; each count from `combo.qty`, else the template's tier now (hash32(…:q:<template>)); a goods kind's
+## item by hash32(…:g:<template>) (SEN-C-831).
 static func _draw_combo(rule_set: Dictionary, state: Dictionary, slot: int, at: int, open: Array, taken: Dictionary, seed: String) -> Variant:
 	var q: Dictionary = rule_set.requests
 	var c: Dictionary = q.get("combo", {})
@@ -1585,7 +1607,7 @@ static func _draw_combo(rule_set: Dictionary, state: Dictionary, slot: int, at: 
 		if not chosen.has(id): continue
 		var r: Array = c.qty.get(id, tier_for(rule_set, farm_level(state), id).qty)
 		var n := int(r[0]) + hash32(seed + ":q:" + id) % (int(r[1]) - int(r[0]) + 1)
-		parts.append({"template": id, "item": template_item(q.templates[id]), "qty": n})
+		parts.append({"template": id, "item": _drawn_item(rule_set, state, q.templates[id], seed + ":g:" + id), "qty": n})
 		total += n
 	b.seq = int(b.seq) + 1
 	b.combo_day = day

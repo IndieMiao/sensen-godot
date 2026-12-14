@@ -12,7 +12,7 @@ import type pg from 'pg';
 import { emptyFarm, type FarmOutcome, type ParcelFarmState } from './farm.js';
 import { addPlot, dropPlot, farmFor, isPlotSave, MAX_PLOTS, plotIds, PlotMissing, saveFor } from './plots.js';
 import { plotStub, sameParcel, type AbandonPlotOutcome, type BuyPlotOutcome, type ClaimOutcome, type EnterChange, type EnterOutcome, type FarmUpdateOutcome,
-  type OwnedParcel, type OwnerQuery, type ParcelClaim, type ParcelStore, type PlotBuy, type PlotSettle, type ReclaimedParcel } from './store.js';
+  type OwnedParcel, type OwnerQuery, type ParcelClaim, type ParcelStore, type PlotBuy, type PlotSettle, type ReclaimedParcel, type RepickMove, type RepickOutcome } from './store.js';
 
 /** 第一块地那一行的存档、版本和编号（读买来的地要它）。 */
 interface HomeRow { farm_state: unknown; farm_version: number; parcel_id: string }
@@ -244,6 +244,31 @@ export class PgParcelStore implements ParcelStore {
       if (!inserted.rows[0]) return { commit: false, value: { kind: 'parcel_taken' } };
       const written = await this.writeHome(c, home, added.save, now);
       return { commit: true, value: { kind: 'bought', parcel: rowToParcel(inserted.rows[0], homeOf(written))! } };
+    });
+  }
+
+  async repick(playerId: string, claim: ParcelClaim, move: RepickMove, now: number): Promise<RepickOutcome> {
+    return this.locked<RepickOutcome>(playerId, undefined, async (c, home) => {
+      if (!home) return { commit: false, value: { kind: 'no_parcel' } };
+      const homeView = rowToParcel(home)!;
+      if (sameParcel(homeView, claim)) return { commit: false, value: { kind: 'already_mine', parcel: homeView } };
+      // 买来的地那几行只在第一块地那一行的锁里插入，锁住了就数得准。
+      const bought = await c.query("SELECT 1 FROM parcel_claims WHERE player_id = $1 AND kind = 'plot' LIMIT 1", [playerId]);
+      if (bought.rowCount) return { commit: false, value: { kind: 'unavailable', parcel: homeView } };
+      const farm = move(structuredClone(homeView));
+      if (!farm) return { commit: false, value: { kind: 'unavailable', parcel: homeView } };
+      await c.query('DELETE FROM parcel_claims WHERE community_id = $1 AND layer = $2 AND parcel_id = $3',
+        [home.community_id, home.layer, home.parcel_id]);
+      // 新地块已有人（含别人同时认领）：插不进去，整笔回滚，原来那一行还在。
+      const inserted = await c.query(
+        `INSERT INTO parcel_claims (community_id, layer, parcel_id, player_id, kind, dataset_version, center_lat, center_lng,
+           claimed_at, farm_version, farm_state, updated_at)
+         VALUES ($1, $2, $3, $4, 'free', $5, $6, $7, $8, $9, $10, $8)
+         ON CONFLICT DO NOTHING RETURNING *`,
+        [claim.community_id, claim.layer, claim.parcel_id, playerId, claim.dataset_version, claim.center.lat, claim.center.lng, now,
+          (home.farm_version as number) + 1, JSON.stringify(saveFor(null, claim.parcel_id, farm))]);
+      if (!inserted.rows[0]) return { commit: false, value: { kind: 'parcel_taken' } };
+      return { commit: true, value: { kind: 'moved', parcel: rowToParcel(inserted.rows[0])!, gone: homeView } };
     });
   }
 

@@ -324,6 +324,11 @@ export interface ParcelFarmState {
    * 客户端发现这块地的换代号和设备上记的不同，就清掉设备上这块地的引导标记（parcel_generation.gd）。命令、进入、换数据集都不动它。
    */
   generation?: number;
+  /**
+   * SEN-C-805：清档后老玩家那一次免费重选起步地用掉了还是放弃了（repick.ts 说明）；没用过、也没放弃过的存档没有这一项。
+   * 跟人走（不在 PLOT_FIELDS）；清档换成的新档没有它，所以每清一次档有一次机会。
+   */
+  repick?: RepickState;
   /** SEN-C-776（R29）：这块地买了几块扩地（land.ts）；没买过的存档没有这一项。地上的东西（plots.ts PLOT_FIELDS）。 */
   land_steps?: number;
   /**
@@ -345,6 +350,16 @@ export interface ParcelFarmState {
    * 写回时丢掉，不存；只有一块地的没有这一项。
    */
   other_buildings?: string[];
+}
+
+/** SEN-C-805：重选起步地的结果：moved 搬到了新地块，kept 留在原地（放弃重选），at 是服务端时间。 */
+export interface RepickState { kind: 'moved' | 'kept'; at: number }
+
+/** SEN-C-805：存档里的重选记录；不成形为 null（按没用过读）。 */
+export function repickOf(raw: unknown): RepickState | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as { kind?: unknown; at?: unknown };
+  return (r.kind === 'moved' || r.kind === 'kept') && Number.isSafeInteger(r.at) && (r.at as number) >= 0 ? { kind: r.kind, at: r.at as number } : null;
 }
 
 /** SEN-C-800：save_layout 里一座建筑最终的位置（新占地 x、y 最小的格）和朝向（转几个 90°）。 */
@@ -558,6 +573,12 @@ export function withEconomy(state: ParcelFarmState): ParcelFarmState {
   if (s.other_buildings !== undefined) {
     const types: unknown = s.other_buildings;
     s.other_buildings = Array.isArray(types) ? [...new Set(types.filter((t): t is string => typeof t === 'string' && /^[a-z0-9_-]{1,64}$/.test(t)))] : [];
+  }
+  // SEN-C-805：有就要是成形的重选记录，不成形的丢掉（按没用过读）；没有就不补。
+  if (s.repick !== undefined) {
+    const repick = repickOf(s.repick);
+    if (repick) s.repick = repick;
+    else delete s.repick;
   }
   // SEN-C-600：有就按类型、每份是非空的编号列表读，不成形的丢掉；读完是空的就去掉。
   if (s.stored_animals !== undefined) {
