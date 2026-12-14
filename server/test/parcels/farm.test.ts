@@ -382,7 +382,8 @@ describe('parcel economy (C-58)', () => {
   it('gather: within one respawn window no more objects of a kind than the recipe can place (made-up ids gain nothing more)', () => {
     const cap = rules.economy.gather.sources.rock.max_objects;
     const rocks = Array.from({ length: cap }, (_, i) => ({ type: 'gather', object: obj('wild_pz_rock_08', `${i},40`) }) as FarmCommand);
-    let s = welcomed();
+    // Mining already at its cap, so no level gift (SEN-C-797) adds Stone to what is counted here.
+    let s: ParcelFarmState = { ...welcomed(), skills: { xp: { mining: 1_000_000 }, firsts: [] } };
     for (let i = 0; i < rocks.length; i += MAX_BATCH) s = runAt(s, rocks.slice(i, i + MAX_BATCH));
     expect(s.bag.stone).toBe(cap);
     expect(tryAt(s, [{ type: 'gather', object: obj('wild_pz_rock_13', '200,40') }])).toEqual({ ok: false, index: 0, code: 'TOO_MANY_OBJECTS', detail: { max: cap } });

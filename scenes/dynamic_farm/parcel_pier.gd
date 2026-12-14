@@ -1351,13 +1351,14 @@ func _adopt(result: Dictionary) -> void:
 	if result.get("farm") is Dictionary:
 		var next := ParcelFarm.normalize(result.farm)
 		if not next.is_empty():
-			# SEN-C-775 (R2): a Fishing level that opens a fish or tackle says so once (`Fishing Lv3 · Perch, Black Bass, Spinner Lure`).
+			# SEN-C-775 (R2): a Fishing level that opens a fish or tackle says so once (`Fishing Lv3 · Perch, Black Bass, Spinner Lure`);
+			# SEN-C-797: a level with a gift too (`Fishing Lv2 · +3 Spinner Lure`).
 			if not farm.is_empty() and toast != null:
 				var names := {}
 				for id: String in ParcelFarm.rules().get("fishing", {}).get("fish", {}): names[id] = ParcelItems.name_of(id)
 				for id: String in ParcelFarm.rules().get("fishing", {}).get("goods", {}): names[id] = ParcelItems.name_of(id)
 				for up: Dictionary in Skills.level_ups(ParcelFarm.rules(), farm, next, names):
-					toast.show_toast("%s Lv%d · %s" % [up.name, int(up.level), ", ".join(up.opened)], ToastLayer.Severity.SUCCESS)
+					toast.show_toast(Skills.level_up_line(up, ParcelItems.name_of), ToastLayer.Severity.SUCCESS)
 			farm = next
 			farm_version = int(result.get("farm_version", farm_version))
 			if phone_key != null: phone_key.show_save(parcel_id, farm, server_now())

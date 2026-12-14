@@ -328,7 +328,8 @@ describe('C-307 clearing what refreshed: clear_wild', () => {
   const clear = (cell: string, kind: string): FarmCommand => ({ type: 'clear_wild', cell, kind });
 
   it('Energy and drops by the C-290 role: weed and grass → herb, sapling, small tree and twig → 1 Timber, big tree 3 → 2 Timber, stone → Stone', () => {
-    const s = grown();
+    // Foraging and Mining already at their caps, so no level gift (SEN-C-797) joins the drops counted here.
+    const s = { ...grown(), skills: { xp: { foraging: 1_000_000, mining: 1_000_000 }, firsts: [] } };
     const out = run(s, ['2,2:weed', '4,4:grass', '6,6:sapling', '8,8:tree_small', '10,10:tree_big', '12,2:stone', '14,2:twig']
       .map(x => clear(x.split(':')[0], x.split(':')[1])), T0 + 60_000);
     if (!out.ok) throw new Error(out.code);

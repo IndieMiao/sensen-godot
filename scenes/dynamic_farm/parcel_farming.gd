@@ -124,8 +124,6 @@ const VERBS := {"clear": "Clear", "till": "Till", "sow": "Sow", "harvest": "Harv
 	"feed": "Feed", "fill": "Fill", "water": "Water", "flatten": "Flatten", "pick": "Pick", "fertilize": "Fertilize"}
 ## C-292 (SEN-C-277#9): Flatten on a sown cell asks first, the crop being lost with no seed back (copy per C-45).
 const FLATTEN_ASK := "Flatten this plot?"
-## SEN-C-775 (R2): a skill level that opens something (`Farming Lv4 · Beet, Tomato, Soybean`; PM finalises it per C-45).
-const LEVEL_UP := "%s Lv%d · %s"
 const FLATTEN_LOSS := "The %s here will be lost."
 const FLATTEN_CANCEL := "Cancel"
 ## The Flatten question's card width (C-229's Store question card, building_arrange.gd CARD_W).
@@ -1658,10 +1656,11 @@ func _adopt(result: Dictionary) -> void:
 	if next.is_empty(): return
 	if result.get("server_time") is int or result.get("server_time") is float:
 		_clock_offset_ms = int(result.server_time) - int(Time.get_unix_time_from_system() * 1000.0)
-	# SEN-C-775 (R2): a skill level that opens something says so once (`Farming Lv4 · Beet, Tomato, Soybean`); others say nothing.
+	# SEN-C-775 / SEN-C-797 (R2): a skill level that opens something or gives a gift says so once
+	# (`Farming Lv4 · Beet, Tomato, Soybean`, `Ranching Lv2 · +5 Carrot Seeds`); others say nothing.
 	if not visiting and not farm.is_empty() and _toast != null:
 		for up: Dictionary in Skills.level_ups(rules, farm, next, item_names()):
-			_toast.show_toast(LEVEL_UP % [up.name, int(up.level), ", ".join(up.opened)], ToastLayer.Severity.SUCCESS)
+			_toast.show_toast(Skills.level_up_line(up, item_name), ToastLayer.Severity.SUCCESS)
 	farm = next
 	farm_version = int(result.get("farm_version", farm_version))
 	_drop_cleared()

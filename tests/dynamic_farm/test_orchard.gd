@@ -144,10 +144,17 @@ func _crops_and_items() -> void:
 		_check(Building.kind(type).has("asset") and not ParcelItems.name_of(str(b.blueprint)).is_empty() and not ParcelItems.name_of(str(b.fruit.item)).is_empty(),
 			"%s: art, its sapling and fruit named" % type)
 
-## R2: a level gift in the rules goes into the bag for each level crossed; the shipped rules have none yet.
+## R2: a level gift in the rules goes into the bag for each level crossed. SEN-C-797: the shipped gifts (the list SEN-C-797#6,
+## the owner's SEN-Q-1300; server/test/parcels/level_gifts.test.ts checks the whole table against C-748 §5), the toast a level
+## up shows as PM finalised it (SEN-C-797#11), and a level that opens nothing and gives nothing saying nothing.
 func _level_gifts() -> void:
 	var rules := ParcelFarm.rules()
-	_check(not rules.skills.has("level_gifts"), "gifts: none shipped (the values wait for the owner)")
+	_check(Skills.gifts(rules, "fishing", 2) == {"bait_lure": 3} and Skills.gifts(rules, "farming", 20) == {"sapling_avocado": 1}
+		and Skills.gifts(rules, "fishing", 3).is_empty() and Skills.gifts(rules, "pizza", 2).is_empty(), "gifts: shipped as the list")
+	var named := true
+	for key: String in rules.skills.level_gifts:
+		for id: String in rules.skills.level_gifts[key]: named = named and not ParcelItems.name_of(id).is_empty()
+	_check(named, "gifts: every gift's item has a name in the bag")
 	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(ParcelFarm.RULES_PATH))
 	raw.skills.level_gifts = {"farming:2": {"seed_pea": 2}, "farming:3": {"seed_lettuce": 1}}
 	var gifted := ParcelFarm.parse_rules(raw)
@@ -158,8 +165,43 @@ func _level_gifts() -> void:
 	_check(int(farm.bag.get("seed_pea", 0)) == 2 and not farm.bag.has("seed_lettuce"), "gifts: crossing Lv2 gives Lv2's")
 	Skills.earn(gifted, farm, "farming", 100.0, 16)
 	_check(int(farm.bag.get("seed_lettuce", 0)) == 1 and int(farm.bag.get("seed_pea", 0)) == 2, "gifts: then Lv3's, once each")
-	raw.skills.level_gifts = {"farming:1": {"seed_pea": 2}}
-	_check(ParcelFarm.parse_rules(raw).is_empty(), "gifts: a level 1 gift refused")
+	Skills.earn(gifted, farm, "farming", 1.0, 16)
+	_check(int(farm.bag.get("seed_lettuce", 0)) == 1 and int(farm.bag.get("seed_pea", 0)) == 2, "gifts: more at the same level gives none")
+	for bad: Dictionary in [{"farming:1": {"seed_pea": 2}}, {"mining:6": {"stone": 1}}, {"farming:21": {"seed_pea": 1}}]:
+		raw.skills.level_gifts = bad
+		_check(ParcelFarm.parse_rules(raw).is_empty(), "gifts: refused below Lv2 or past the skill's cap: %s" % str(bad))
+	# Several levels at once (Foraging from nothing): each crossed level's gift, as the server gives them.
+	var wild := {"bag": {}, "level": 1, "skills": {"xp": {}, "firsts": []}}
+	Skills.earn(rules, wild, "foraging", 100.0, 1)
+	var after := Skills.level(rules, wild, "foraging")
+	var want := {}
+	for lv in range(2, after + 1):
+		var items: Dictionary = Skills.gifts(rules, "foraging", lv)
+		for id: String in items: want[id] = int(want.get(id, 0)) + int(items[id])
+	_check(after >= 6 and wild.bag == want and int(want.get("wild_herb", 0)) >= 8, "gifts: several levels crossed, each one's: %s" % str(wild.bag))
+	# The toasts (SEN-C-797#11): what opens, then what is given.
+	var names := {}
+	for id: String in ["bait_lure", "bait_worm", "seed_carrot", "seed_sunflower", "crop_pineapple", "crop_sweet_potato", "sapling_lemon",
+			"fish_perch", "fish_bass"]:
+		names[id] = ParcelItems.name_of(id)
+	var line := func(rule_set: Dictionary, skill: String, from: int, to: int) -> Array:
+		var xp_at := func(lv: int) -> float: return 0.0 if lv <= 1 else float(rule_set.skills.list[skill].xp[lv - 2])
+		var before := {"level": 15, "skills": {"xp": {skill: xp_at.call(from)}, "firsts": []}}
+		var now := {"level": 15, "skills": {"xp": {skill: xp_at.call(to)}, "firsts": []}}
+		return Skills.level_ups(rule_set, before, now, names).map(func(up): return Skills.level_up_line(up, ParcelItems.name_of))
+	_check(line.call(rules, "fishing", 1, 2) == ["Fishing Lv2 · +3 Spinner Lure"], "toast: a gift alone: %s" % str(line.call(rules, "fishing", 1, 2)))
+	_check(line.call(rules, "fishing", 13, 14) == ["Fishing Lv14 · +10 Worm Bait, +10 Spinner Lure"], "toast: two gifts: %s" % str(line.call(rules, "fishing", 13, 14)))
+	_check(line.call(rules, "farming", 14, 15) == ["Farming Lv15 · +5 %s" % names.seed_sunflower], "toast: Farming 15's seeds")
+	var six := "Farming Lv6 · %s, %s, %s, Fertilizer" % [names.crop_pineapple, names.crop_sweet_potato, names.sapling_lemon]
+	_check(line.call(rules, "farming", 5, 6) == [six], "toast: what a level opens: %s" % str(line.call(rules, "farming", 5, 6)))
+	raw = JSON.parse_string(FileAccess.get_file_as_string(ParcelFarm.RULES_PATH))
+	raw.skills.level_gifts["farming:6"] = {"seed_carrot": 5}
+	_check(line.call(ParcelFarm.parse_rules(raw), "farming", 5, 6) == [six + " · +5 %s" % names.seed_carrot], "toast: opened, then the gift")
+	_check(line.call(rules, "fishing", 1, 4) == ["Fishing Lv2 · +3 Spinner Lure", "Fishing Lv3 · %s, %s, Spinner Lure" % [names.fish_perch, names.fish_bass],
+		"Fishing Lv4 · +5 Spinner Lure"], "toast: each level crossed, lowest first: %s" % str(line.call(rules, "fishing", 1, 4)))
+	# SEN-C-797#8: a level the map fills but the game has not made yet (Foraging 3's big trees, Mining 3's boulders) gives and says nothing.
+	_check(line.call(rules, "foraging", 2, 3).is_empty() and line.call(rules, "mining", 2, 3).is_empty() and line.call(rules, "cooking", 2, 3).is_empty(),
+		"toast: none for a level with nothing in the game yet")
 
 func _farm(level: int, farming: int) -> Dictionary:
 	var rules := ParcelFarm.rules()
