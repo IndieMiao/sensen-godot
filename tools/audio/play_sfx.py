@@ -189,6 +189,10 @@ SOUNDS = {
 }
 ## R1 (§2.3): the gathering's item_pickup as it is (-6 dB), now also where any gain lands on the bar; no jitter (melodic).
 KEPT = {"item_pickup": ("res://assets/audio/gather/item_pickup.wav", REFERENCE_DB, 0.0)}
+# SEN-C-814: background tracks, made with ElevenLabs (SEN-C-811) and kept as they are (OGG, imported to loop); Music
+# (modules/audio/music.gd) plays a set's rows <set>_01, _02… in turn on the Music bus. volume_db is what
+# tools/audio/music_check.py works out for the file (it checks the two agree); a new track is a file and a line here.
+MUSIC = {"bgm_farm_01": ("res://assets/audio/music/bgm_farm_01.ogg", -9.3)}
 AUDITION = {"levelup_a": sfx_levelup, "levelup_b": levelup_b, "levelup_c": levelup_c}
 
 
@@ -920,6 +924,8 @@ def build(out_root: str) -> dict:
                        "pitch_jitter": jitter}
     for name, (path, volume, jitter) in KEPT.items():
         table[name] = {"path": path, "volume_db": volume, "pitch_jitter": jitter}
+    for name, (path, volume) in MUSIC.items():
+        table[name] = {"path": path, "volume_db": volume, "pitch_jitter": 0.0, "loop": True, "music": True}
     for name, (folder, x) in render_baked().items():
         level, jitter, loop = BAKED[name][2:]
         folder_path = os.path.join(out_root, "assets", "audio", folder)
@@ -930,7 +936,7 @@ def build(out_root: str) -> dict:
         row = {"path": "res://assets/audio/%s/%s.wav" % (folder, name), "volume_db": round(volume, 1), "pitch_jitter": jitter}
         if loop: row["loop"] = True
         table[name] = row
-    return {"source": "tools/audio/play_sfx.py (SEN-C-691, SEN-C-692); levels relative to chop_hit at -6 dB, SEN-C-690 §2",
+    return {"source": "tools/audio/play_sfx.py (SEN-C-691, SEN-C-692, SEN-C-814); levels relative to chop_hit at -6 dB, SEN-C-690 §2",
             "sounds": table}
 
 

@@ -70,7 +70,10 @@ func _table() -> void:
 	var text := FileAccess.get_file_as_string(Sfx.TABLE)
 	var table = JSON.parse_string(text)
 	verify(table is Dictionary and table.get("sounds") is Dictionary, "play_sfx.json reads")
-	var rows: Dictionary = table.get("sounds", {}) if table is Dictionary else {}
+	var all_rows: Dictionary = table.get("sounds", {}) if table is Dictionary else {}
+	var rows := {}   # SEN-C-814's music rows are Music's (test_music)
+	for n in all_rows:
+		if not (all_rows[n] is Dictionary and all_rows[n].get("music") == true): rows[n] = all_rows[n]
 	verify(rows.keys().size() == LIST.size() + 39 and LIST.keys().all(func(n): return rows.has(n)),
 		"the table has C-691's ten sounds (U1–U3, F1–F5, R1, R3) and C-692's 39 (%d)" % rows.keys().size())
 	for name: String in LIST:

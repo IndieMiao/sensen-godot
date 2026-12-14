@@ -131,6 +131,7 @@ func check_paper_settings(settings: Control, profile_back: Rect2, host: Control)
 	verify(no_general.find_child("Group General", true, false) == null, "no General group when no row is given")
 	no_general.free()
 	await check_sound_row(settings, card, host)
+	await check_music_row(settings, host)
 	var slot := UiSettingRow.new(UiSettingRow.Kind.TOGGLE, "General row")
 	var with_general: Control = Page.settings("", 0.0, 0.0, {}, "", Page.BLOCKED_UNREAD, false, "", "x", "", "", "", false, [], true, [slot])
 	var general: Node = with_general.find_child("Group General", true, false)
@@ -155,8 +156,8 @@ func check_sound_row(settings: Control, card: Control, host: Control) -> void:
 		and general_title.text == "General" and sound.find_child("Line", true, false) == null and sound.find_child("Value", true, false) == null,
 		"General: the `Sound` slider, no line or number")
 	var motion: Node = row(settings, "ReduceMotion")
-	verify(sound.get_parent() == motion.get_parent() and sound.get_parent().get_child_count() == 2 and sound.get_index() == motion.get_index() + 1
-		and sound.find_child("Hit", true, false) == null, "General's second row, after Reduce motion; the row itself is no button")
+	verify(sound.get_parent() == motion.get_parent() and sound.get_parent().get_child_count() == 3 and sound.get_index() == motion.get_index() + 1
+		and sound.find_child("Hit", true, false) == null, "General's second row, after Reduce motion (of three, SEN-C-814); the row itself is no button")
 	var icon: TextureRect = sound.find_child("Icon", true, false)
 	var motion_icon: TextureRect = motion.find_child("Icon", true, false)
 	var title_x: float = sound.find_child("Title", true, false).get_global_rect().position.x
@@ -201,6 +202,53 @@ func check_sound_row(settings: Control, card: Control, host: Control) -> void:
 	sound.slider.drag_ended.emit(true)
 	verify(SfxBus.percent() == 80 and not AudioServer.is_bus_mute(bus) and is_zero_approx(AudioServer.get_bus_volume_db(bus)),
 		"back to 80%: unmuted at 0 dB")
+
+## SEN-C-814: General's third row, `Music` under `Sound`: the same slider on the Music bus, its own volume kept next to
+## Sound's (80 with none kept); a drag is heard at once and kept when it ends, the left end mutes the Music bus, and the
+## two sliders never move each other's bus or kept volume.
+func check_music_row(settings: Control, host: Control) -> void:
+	var sound: UiSettingRow = row(settings, "Sound")
+	var music: UiSettingRow = row(settings, "Music")
+	verify(music != null and music.kind == UiSettingRow.Kind.SLIDER and music.find_child("Title", true, false).text == "Music"
+		and music.get_parent() == sound.get_parent() and music.get_index() == sound.get_index() + 1,
+		"General's third row, under Sound: the `Music` slider")
+	var icon: TextureRect = music.find_child("Icon", true, false)
+	var sound_icon: TextureRect = sound.find_child("Icon", true, false)
+	verify(icon != null and icon.texture == settings.get_script().PAPER_ICONS["Music"] and icon.get_global_rect().size == Vector2(16, 16)
+		and is_equal_approx(icon.get_global_rect().position.x, sound_icon.get_global_rect().position.x)
+		and music.slider.get_global_rect().size == sound.slider.get_global_rect().size
+		and is_equal_approx(music.slider.get_global_rect().position.x, sound.slider.get_global_rect().position.x),
+		"its music-note icon and slider where Sound's are")
+	verify(music.level == 80 and MusicBus.percent() == 80 and music.slider.min_value == 0 and music.slider.max_value == 100,
+		"80% with nothing kept, 0 to 100")
+	var bus := MusicBus.ensure()
+	var sfx := SfxBus.ensure()
+	SfxBus.set_percent(60)
+	music.slider.drag_started.emit()
+	music.slider.value = 20
+	verify(MusicBus.percent() == 80 and is_equal_approx(AudioServer.get_bus_volume_db(bus), linear_to_db(20.0 / 80.0)),
+		"dragging: the music heard at 20% at once, 80 still kept")
+	music.slider.value = 0
+	music.slider.drag_ended.emit(true)
+	verify(AudioServer.is_bus_mute(bus) and MusicBus.percent() == 0, "let go at the left end: the Music bus muted, 0 kept")
+	verify(not AudioServer.is_bus_mute(sfx) and SfxBus.percent() == 60 and is_equal_approx(AudioServer.get_bus_volume_db(sfx), linear_to_db(60.0 / 80.0))
+, "the sounds untouched: Sound still at its 60, unmuted")
+	SfxBus.set_percent(0)
+	verify(AudioServer.is_bus_mute(sfx) and AudioServer.is_bus_mute(bus) and MusicBus.percent() == 0, "Sound to 0 leaves Music as it was")
+	music.slider.value = 50
+	music.slider.drag_ended.emit(true)
+	verify(not AudioServer.is_bus_mute(bus) and MusicBus.percent() == 50 and SfxBus.percent() == 0 and AudioServer.is_bus_mute(sfx),
+		"Music back to 50 while Sound stays muted")
+	var again: Control = host.open_settings()
+	await process_frame
+	verify(row(again, "Music").level == 50 and row(again, "Sound").level == 0, "Settings opened again: each slider at its own kept volume")
+	host.back()
+	await process_frame
+	music.slider.value = 80
+	music.slider.drag_ended.emit(true)
+	SfxBus.set_percent(80)
+	verify(MusicBus.percent() == 80 and is_zero_approx(AudioServer.get_bus_volume_db(bus)) and SfxBus.percent() == 80,
+		"both back to 80%: 0 dB")
 
 ## C-755: the Version row's words from what Android gave — BuildConfig's (the gradle build's), else the package
 ## record's (read on Android 17, not on Android 12), each part on its own — and never "" on Android: without a name the
@@ -248,7 +296,7 @@ func _run() -> void:
 	# C-672: the outfits' folder, one per process (the project's checkouts on a machine share user://); removed at the end.
 	var outfits := "user://test_parcel_profile_%d" % OS.get_process_id()
 	avatar.store.base_dir = outfits
-	# C-689: the Sound volume kept in a file of this process's own, removed at the end.
+	# C-689: the Sound volume (and SEN-C-814's Music, the same file) kept in a file of this process's own, removed at the end.
 	var sound_store := "user://test_parcel_profile_sound_%d.cfg" % OS.get_process_id()
 	var sound_was := SfxBus.store_path
 	SfxBus.store_path = sound_store
