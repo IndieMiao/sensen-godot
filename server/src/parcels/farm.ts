@@ -145,7 +145,7 @@ import { claimCoffee, drinkCoffee, isCoffeeAt } from './coffee.js';
 import { emptyKitchen, kitchenCommand, kitchenOf, parseDish, parseKitchenCommand, sellPrice, type KitchenCommand, type KitchenState } from './kitchen.js';
 import { fishingCommand, fishingOf, goodsRefusal, parseFishingCommand, type FishingCommand, type FishingState } from './fishing.js';
 import { parsePizzaCommand, pizzaCommand, pizzaOf, settlePizza, type PizzaCommand, type PizzaState } from './pizza.js';
-import { buildingMax, clearDropOf, FISH_ANY, gatherSourceOf, HOME_BUILDING, MAX_BUILDINGS, nextAnimal, nextFarmLevel, ownCells, saplingTree, seedLevel,
+import { buildingMax, clearDropOf, FISH_ANY, gatherSourceOf, HOME_BUILDING, MAX_BUILDINGS, nextAnimal, nextFarmLevel, ownCells, pailUses, saplingTree, seedLevel,
   seedSkill, troughCap, type Cutout, type LivestockRule, type ParcelRules } from './rules.js';
 import { onClear, onFruit, onGather, onHarvest, onPickUp, openRefusal, skillLevel, skillsOf, skillShort, type SkillState } from './skills.js';
 import { markIdle, obstacleCells, parseYard, regrowFieldsOf, settleRegrow, wildClearOf, type RegrowState, type WildState, type YardMap } from './regrow.js';
@@ -1162,9 +1162,11 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         const well = s.buildings.find(b => b.id === c.building);
         if (!well || well.type !== rules.watering.well) return fail('NO_WELL', { building: c.building });
         if (!(s.bag[rules.watering.pail] > 0)) return fail('NO_PAIL', { item: rules.watering.pail });
-        if (s.pail_water >= rules.watering.pail_uses) return fail('PAIL_FULL', { water: s.pail_water });
+        // SEN-C-777（R20）：有大水壶一桶装得更多。
+        const uses = pailUses(rules, s.bag);
+        if (s.pail_water >= uses) return fail('PAIL_FULL', { water: s.pail_water });
         if ((refused = pay())) return refused;
-        s.pail_water = rules.watering.pail_uses;
+        s.pail_water = uses;
         break;
       }
       case 'water': {

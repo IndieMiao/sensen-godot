@@ -11,7 +11,7 @@ import { applyFarmCommands, emptyFarm, parseFarmCommands, rebaseFarm, welcome, w
 import { energyCost } from '../../src/parcels/energy.js';
 import { farmFor, saveFor } from '../../src/parcels/plots.js';
 import { goodsReady, nextReadyAt, processRoom, queueEnd, recipeXp } from '../../src/parcels/processing.js';
-import { loadParcelRules, parseParcelRules } from '../../src/parcels/rules.js';
+import { loadParcelRules, pailUses, parseParcelRules } from '../../src/parcels/rules.js';
 import type { SkillId } from '../../src/parcels/skills.js';
 
 const rules = loadParcelRules(DEFAULT_CONTENT_DIR);
@@ -99,6 +99,10 @@ describe('dynamic_farm.json batch 4 (SEN-C-777)', () => {
     expect(c.bait_pea).toEqual({ items: { crop_pea: 2 }, min_level: 4, crafting: 1, xp: 2 });
     expect(Object.keys(c)).toHaveLength(15);
     expect([rules.economy.buy_prices.copper_ingot, rules.economy.buy_prices.iron_ingot]).toEqual([60, 120]);
+    // The tools' reach (the client splits a press into this many harvest / sow commands) and the big watering can's 6.
+    expect(p.tools).toEqual({ harvest: [{ item: 'sickle', cells: 3 }, { item: 'sickle_2', cells: 4 }, { item: 'copper_sickle', cells: 5 },
+      { item: 'gold_sickle', cells: 9 }], sow: [{ item: 'seed_bag', cells: 3 }] });
+    expect([rules.watering.big, pailUses(rules, {}), pailUses(rules, { big_can: 1 })]).toEqual([{ item: 'big_can', uses: 6 }, 3, 6]);
     expect(p.queue_hours).toBe(10);
     expect(p.upgrades).toEqual({
       queue: { hours: 16, coins: 3000, items: { wood: 20, stone: 20 }, min_level: 10, skills: { cooking: 11 } },
@@ -123,6 +127,9 @@ describe('dynamic_farm.json batch 4 (SEN-C-777)', () => {
     expect(bad(r => { r.processing.upgrades.queue.skills = { baking: 3 }; })).toThrow(/queue/);
     expect(bad(r => { r.kitchen.recipes.beet_soup.energy = [30, 35]; })).toThrow(/beet_soup/);
     expect(bad(r => { r.kitchen.upgrades.extension.cooking = 0; })).toThrow(/extension/);
+    expect(bad(r => { r.processing.tools.harvest = [{ item: 'sickle', cells: 1 }]; })).toThrow(/tools/);
+    expect(bad(r => { r.processing.tools.dig = [{ item: 'spade', cells: 3 }]; })).toThrow(/tools/);
+    expect(bad(r => { r.watering.big = { item: 'big_can', uses: 2 }; })).toThrow(/watering/);
     expect(() => parseParcelRules((() => { const r = raw(); delete r.processing; return r; })())).not.toThrow();
   });
 
@@ -186,7 +193,8 @@ describe('SEN-C-777 the client runs the same processing cases (shared fixture)',
       const frozen = structuredClone(c.farm);
       const r = applyFarmCommands(rules, c.farm, c.commands, c.now);
       expect(r.ok ? { ok: true, buildings: r.state.buildings, bag: r.state.bag, coins: r.state.coins, skills: r.state.skills ?? null,
-        farm_upgrades: r.state.farm_upgrades ?? null, blueprints_claimed: r.state.blueprints_claimed, drops: r.state.drops.length }
+        farm_upgrades: r.state.farm_upgrades ?? null, blueprints_claimed: r.state.blueprints_claimed, drops: r.state.drops.length,
+        pail_water: r.state.pail_water }
         : { ok: false, index: r.index, code: r.code, detail: r.detail ?? {} }).toEqual(c.expect);
       expect(c.farm).toEqual(frozen);
     });

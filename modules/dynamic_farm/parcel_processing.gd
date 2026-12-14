@@ -64,6 +64,16 @@ static func parse(raw: Variant, buildings: Dictionary, skill_ids: Array) -> Vari
 			if c.has("item"): craft.item = str(c.item)
 			if c.has("nth"): craft.nth = int(c.nth)
 			out.crafts[id] = craft
+	if raw.has("tools"):
+		if not raw.tools is Dictionary: return null
+		out.tools = {}
+		for verb in raw.tools:
+			var list = raw.tools[verb]
+			if verb not in ["harvest", "sow"] or not list is Array or list.is_empty(): return null
+			out.tools[verb] = []
+			for t in list:
+				if not t is Dictionary or not _is_id(t.get("item")) or not _whole(t.get("cells"), 2, 9): return null
+				out.tools[verb].append({"item": str(t.item), "cells": int(t.cells)})
 	if raw.has("upgrades"):
 		if not raw.upgrades is Dictionary: return null
 		out.upgrades = {}
@@ -194,6 +204,14 @@ static func recipes_at(rules: Dictionary, type: String) -> Array:
 	var recipes: Dictionary = rules.get("processing", {}).get("recipes", {})
 	for id: String in recipes: if str(recipes[id].building) == type: out.append(id)
 	return out
+
+## SEN-C-777 (R20): how many cells one press of `verb` (harvest / sow) works with the best tool for it in the bag (the rules'
+## `tools`), 1 without one. The server sees each cell's own command.
+static func tool_cells(rules: Dictionary, state: Dictionary, verb: String) -> int:
+	var most := 1
+	for t: Dictionary in rules.get("processing", {}).get("tools", {}).get(verb, []):
+		if int(state.get("bag", {}).get(t.item, 0)) > 0: most = maxi(most, int(t.cells))
+	return most
 
 ## Whether a command of this shape is accepted (server parseProcessingCommand).
 static func schema(c: Dictionary) -> bool:

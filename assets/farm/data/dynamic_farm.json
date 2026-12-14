@@ -220,7 +220,8 @@
   "watering": {
     "well": "well",
     "pail": "pail",
-    "pail_uses": 3
+    "pail_uses": 3,
+    "big": { "item": "big_can", "uses": 6 }
   },
   "grants": {
     "watering": {
@@ -789,6 +790,10 @@
       "rod_pearl": { "items": { "wood": 20, "pearl": 4 }, "min_level": 8, "crafting": 12, "xp": 350, "nth": 1 },
       "gold_sickle": { "items": { "wood": 20, "iron_ingot": 10, "gold_seed": 4 }, "min_level": 11, "crafting": 13, "xp": 400, "nth": 1 },
       "bait_pea": { "items": { "crop_pea": 2 }, "min_level": 4, "crafting": 1, "xp": 2 }
+    },
+    "tools": {
+      "harvest": [{ "item": "sickle", "cells": 3 }, { "item": "sickle_2", "cells": 4 }, { "item": "copper_sickle", "cells": 5 }, { "item": "gold_sickle", "cells": 9 }],
+      "sow": [{ "item": "seed_bag", "cells": 3 }]
     },
     "upgrades": {
       "queue": { "hours": 16, "coins": 3000, "items": { "wood": 20, "stone": 20 }, "min_level": 10, "skills": { "cooking": 11 } },

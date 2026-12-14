@@ -165,7 +165,11 @@ export interface AnimalBuyRule {
  * 浇水（C-151，所有者 SEN-C-137#6、#15）：在 well 类建筑旁打水，水桶（背包里的 pail）装满 pail_uses 次，每浇一格用一次。
  * 打一桶水的体力在 energy.costs.draw_water，浇水不花体力。
  */
-export interface WateringRules { well: string; pail: string; pail_uses: number }
+export interface WateringRules {
+  well: string; pail: string; pail_uses: number;
+  /** SEN-C-777（R20，C-748 最终版第 8 节“大水壶：一壶浇 6 格，少回井”）：背包里有 item（工作台做的大水壶）时一桶装 uses 次。没有这一项等于没有。 */
+  big?: { item: string; uses: number };
+}
 /**
  * 农场升到 level 级（C-152，照 P0 家园等级）：花 coins 金币和 items 里的材料（按列出的先后核对，先缺的先报）。
  * buildings：从这一级起这类建筑最多几栋（盖过 buildings.<类>.max）；gift：升到这一级时放进背包的物品（多出的井的蓝图）。
@@ -353,6 +357,7 @@ export function parseParcelRules(raw: unknown): ParcelRules {
   parseEnergyRules(r.energy, fail);
   const w = r.watering;
   if (!w || !isId(w.well) || !isId(w.pail) || !count(w.pail_uses, 1, 99)) fail('watering 不对');
+  if (w.big !== undefined && (!w.big || typeof w.big !== 'object' || !isId(w.big.item) || !count(w.big.uses, w.pail_uses, 99))) fail('watering.big 不对');
   if (!Object.hasOwn(r.buildings, w.well)) fail(`watering.well ${w.well} 不在 buildings 里`);
   if (!r.grants || typeof r.grants !== 'object' || Array.isArray(r.grants)) fail('grants 缺失');
   for (const [id, items] of Object.entries(r.grants)) {
@@ -569,6 +574,12 @@ export function nextAnimal(l: LivestockRule, have: number): { coins: number; fee
   if (have < 1) return buy.first ? { coins: buy.first.coins, feed: buy.first.feed, animal: looks[0], ranching: l.open?.ranching ?? 0 } : null;
   const p = buy.prices[have - 1];
   return { coins: p.coins, feed: p.feed, animal: looks[(have - 1) % looks.length], ranching: p.ranching ?? 0 };
+}
+
+/** SEN-C-777（R20）：这个农场打一桶水能浇几格：背包里有大水壶（watering.big）按它的，否则 pail_uses。 */
+export function pailUses(rules: ParcelRules, bag: Record<string, number>): number {
+  const big = rules.watering.big;
+  return big && (bag[big.item] ?? 0) > 0 ? big.uses : rules.watering.pail_uses;
 }
 
 /** 从 level 级升到下一级的规则；已经是配置里最高一级时为 null。 */

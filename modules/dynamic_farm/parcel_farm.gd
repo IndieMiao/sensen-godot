@@ -214,6 +214,10 @@ static func parse_rules(raw: Variant) -> Dictionary:
 	if not watering is Dictionary or not watering.get("well") is String or not raw.buildings.has(watering.well) \
 			or not watering.get("pail") is String or not whole_in(watering.get("pail_uses"), 1, 99):
 		return {}
+	# SEN-C-777 (R20): the big watering can's `big` {item, uses at least the pail's} (server rules.ts).
+	if watering.has("big") and (not watering.big is Dictionary or not _is_id(watering.big.get("item")) \
+			or not whole_in(watering.big.get("uses"), int(watering.pail_uses), 99)):
+		return {}
 	if not raw.get("grants") is Dictionary: return {}
 	for id in raw.grants:
 		var items = raw.grants[id]
@@ -239,6 +243,7 @@ static func parse_rules(raw: Variant) -> Dictionary:
 		if parsed.crops[id].has("min_level"): parsed.crops[id].min_level = int(parsed.crops[id].min_level)
 	parsed.energy = energy
 	parsed.watering.pail_uses = int(parsed.watering.pail_uses)
+	if parsed.watering.has("big"): parsed.watering.big = {"item": str(parsed.watering.big.item), "uses": int(parsed.watering.big.uses)}
 	for id in parsed.grants:
 		for item in parsed.grants[id]: parsed.grants[id][item] = int(parsed.grants[id][item])
 	parsed["building_grants"] = building_grants.duplicate(true)
@@ -1085,6 +1090,12 @@ static func next_level(rule_set: Dictionary, level: int) -> Dictionary:
 	for l: Dictionary in rule_set.get("farm_levels", []):
 		if int(l.level) == level + 1: return l
 	return {}
+
+## SEN-C-777 (R20; server rules.ts pailUses): how many cells a full pail waters: the big watering can's `uses` once it is in
+## the bag, else `pail_uses`.
+static func pail_uses(rule_set: Dictionary, bag: Dictionary) -> int:
+	var big: Dictionary = rule_set.watering.get("big", {})
+	return int(big.uses) if not big.is_empty() and int(bag.get(big.item, 0)) > 0 else int(rule_set.watering.pail_uses)
 
 ## SEN-C-754 (server farm.ts levelItemIds): the bag items a farm level's `item` is taken from, in order: the item itself,
 ## or for FISH_ANY every fish of the fishing rules, cheapest at Jasmine's first, then in the fishing table's order.
@@ -2002,13 +2013,13 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 				elif int(next.bag.get(water.pail, 0)) <= 0:
 					failure = "NO_PAIL"
 					detail = {"item": water.pail}
-				elif int(next.pail_water) >= int(water.pail_uses):
+				elif int(next.pail_water) >= pail_uses(rule_set, next.bag):
 					failure = "PAIL_FULL"
 					detail = {"water": int(next.pail_water)}
 				elif short: failure = "NO_ENERGY"
 				else:
 					_spend(rule_set, next, now, cost)
-					next.pail_water = int(water.pail_uses)
+					next.pail_water = pail_uses(rule_set, next.bag)
 			"water":
 				var planted = next.crops.get(cell)
 				var pail: String = rule_set.watering.pail

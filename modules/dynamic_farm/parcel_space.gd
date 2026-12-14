@@ -183,7 +183,7 @@ static func pick_action(rules: Dictionary, state: Dictionary, tree: int, now: in
 static func fill_action(rules: Dictionary, state: Dictionary, well: int) -> Dictionary:
 	var water: Dictionary = rules.watering
 	var refusal := NO_PAIL if int(state.bag.get(water.pail, 0)) <= 0 \
-		else PAIL_FULL if int(state.get("pail_water", 0)) >= int(water.pail_uses) else ""
+		else PAIL_FULL if int(state.get("pail_water", 0)) >= ParcelFarm.pail_uses(rules, state.bag) else ""
 	return {"verb": "fill", "refusal": refusal, "building": well,
 		"command": {"type": "draw_water", "building": well} if refusal.is_empty() else {}}
 

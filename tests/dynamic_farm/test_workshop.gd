@@ -15,6 +15,7 @@ const Space = preload("res://modules/dynamic_farm/parcel_space.gd")
 const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
 const BagPages = preload("res://modules/dynamic_farm/parcel_bag_pages.gd")
 const MIN := 60000
+const HOUR_MS := 3600000
 var checks := 0
 var failures := 0
 ## Loaded at run time (they need the autoloads' classes).
@@ -181,6 +182,29 @@ func _farm() -> void:
 	var goods := BagPages.page_ids(BagPages.categories(ParcelFarm.rules()), farming.bag_ids(), "Goods")
 	_check(farming.bag_page == "Goods" and goods == ["wheat_flour"], "the bag's Goods page: the flour (%s)" % [goods])
 	farming.close_bag()
+	# R20: a sickle harvests the ripe cells nearest the pressed one in the same press (3 with the first), a seed bag sows 3.
+	var kept: Dictionary = farming.farm.duplicate(true)
+	var c := Vector2i(blocks[0].x + 10, blocks[0].y)
+	var ripe := {"crop": "crop_carrot", "planted_at": now - HOUR_MS, "ripe_at": now - 1000, "watered_at": now - HOUR_MS}
+	farming.farm.tilled = []
+	farming.farm.crops = {}
+	for dy in range(-1, 2):
+		for dx in range(-1, 2): farming.farm.tilled.append(ParcelFarm.key(c + Vector2i(dx, dy)))
+	for at: Vector2i in [c, c + Vector2i.LEFT, c + Vector2i.UP, c + Vector2i(1, 1)]: farming.farm.crops[ParcelFarm.key(at)] = ripe.duplicate()
+	var press := {"verb": "harvest", "command": {"type": "harvest", "cell": ParcelFarm.key(c)}}
+	_check(farming.tool_extras(c, press).is_empty(), "no sickle: one cell a press")
+	farming.farm.bag.sickle = 1
+	_check(farming.tool_extras(c, press) == [{"type": "harvest", "cell": ParcelFarm.key(c + Vector2i.UP)}, {"type": "harvest", "cell": ParcelFarm.key(c + Vector2i.LEFT)}],
+		"the sickle: the two ripe sides with it (%s)" % [farming.tool_extras(c, press)])
+	farming.farm.bag.gold_sickle = 1
+	_check(farming.tool_extras(c, press).size() == 3, "the gold sickle: every ripe one around (3 more)")
+	farming.farm.crops = {}
+	farming.farm.bag.seed_bag = 1
+	farming.farm.bag.seed_carrot = 2
+	var sow := {"verb": "sow", "command": {"type": "sow", "cell": ParcelFarm.key(c), "crop": "crop_carrot"}}
+	_check(farming.tool_extras(c, sow) == [{"type": "sow", "cell": ParcelFarm.key(c + Vector2i.UP), "crop": "crop_carrot"}],
+		"the seed bag: as many as the seeds go (2 seeds: one more)")
+	farming.farm = kept
 	# The workbench: Craft the scythe.
 	farming.open_workshop(4)
 	await process_frame

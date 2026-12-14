@@ -81,7 +81,7 @@ describe('dynamic_farm.json', () => {
     expect(Object.keys(rules.buildings)).toEqual(['cottage', 'coop', 'barn', 'sheep_pen', 'well', 'lemon_tree', 'apple_tree', 'avocado_tree',
       'mill', 'workbench', 'oven', 'jam_pot', 'dairy', 'loom', 'tea_house', 'press']);
     // C-151 (owner SEN-C-137#6, #15): a pail holds 3 waterings, filled at a well; every farm gets one well blueprint and one pail, once.
-    expect(rules.watering).toEqual({ well: 'well', pail: 'pail', pail_uses: 3 });
+    expect(rules.watering).toEqual({ well: 'well', pail: 'pail', pail_uses: 3, big: { item: 'big_can', uses: 6 } });   // SEN-C-777: the big watering can
     // SEN-C-776: the well's blueprint is no longer an item (R24); the grant keeps the pail.
     expect(rules.grants).toEqual({ watering: { pail: 1 } });
     // C-148: sowing a carrot costs 3 Energy, P0's carrot (assets/p0/p0_content.json crops.crop_carrot.energy).

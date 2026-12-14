@@ -49,6 +49,11 @@ export interface ProcessingRules {
   crafts_at?: string;
   crafts?: Record<string, CraftRule>;
   upgrades?: Partial<Record<FarmUpgrade, FarmUpgradeRule>>;
+  /**
+   * 工作台做的范围工具（R20）：harvest 是镰刀（范围镰刀 3 格、Ⅱ 4 格、铜 5 格、金 9 格），sow 是撒种袋（3 格）；背包里有就一按做这么多格，
+   * 用最好的那一件。服务端不看它：客户端把一按拆成这么多条 harvest / sow 命令一起发（每格照常校验、照常扣体力）。
+   */
+  tools?: Partial<Record<'harvest' | 'sow', { item: string; cells: number }[]>>;
 }
 /**
  * 一座加工建筑队里的一项：配方 recipe 做 count 件，每件 seconds 秒（排的时候照规则记下，以后改规则不影响已排的），
@@ -98,6 +103,12 @@ export function parseProcessingRules(r: ParcelRules, fail: (what: string) => nev
         || !count(c.xp, 0, 10_000) || (c.nth !== undefined && !count(c.nth, 1, 99))) fail(`processing.crafts.${id} 不对`);
       items(c.items, `processing.crafts.${id}.items`);
     }
+  }
+  if (p.tools !== undefined) {
+    if (!isMap(p.tools)) fail('processing.tools 不对');
+    for (const [verb, list] of Object.entries(p.tools))
+      if (!['harvest', 'sow'].includes(verb) || !Array.isArray(list) || !list.length
+        || !list.every(t => isMap(t) && isId(t.item) && count(t.cells, 2, 9))) fail(`processing.tools.${verb} 不对`);
   }
   if (p.upgrades !== undefined) {
     if (!isMap(p.upgrades)) fail('processing.upgrades 不对');
