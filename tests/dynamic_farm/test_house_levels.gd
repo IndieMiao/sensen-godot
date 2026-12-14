@@ -189,9 +189,12 @@ func _flow() -> void:
 	var ids: Array = arrange.markers.keys()
 	arrange.select(int(ids[0]))
 	await process_frame
-	_check(arrange.card != null and arrange.card.find_child("Name", true, false).text == "Coop · Lv 1" and arrange.upgrade_key != null
-		and arrange.upgrade_key.reason == "" and arrange.move_key == null, "a coop's card: `Coop · Lv 1`, Upgrade (no Move)")
+	_check(arrange.card != null and arrange.card.find_child("Name", true, false).text == "Coop · Lv1" and arrange.upgrade_key != null
+		and arrange.upgrade_key.reason == "" and arrange.move_key == null, "a coop's card: `Coop · Lv1`, Upgrade (no Move)")
 	_check(arrange.upgrade_tiles.size() == 3, "its price: Coins, Timber, Stone")
+	await process_frame
+	var folded: Array = arrange.upgrade_tiles.map(func(t): return t.stacked())
+	_check(folded.all(func(f): return f == folded[0]), "the price tiles fold alike (C-795#34): %s" % [folded])
 	arrange.upgrade_key.pressed.emit()
 	var deadline := Time.get_ticks_msec() + 5000
 	while scene._arrange != null and Time.get_ticks_msec() < deadline: await process_frame
