@@ -69,12 +69,13 @@ describe('SEN-C-600 rules: one animal per new pen, the buy rule from the config'
       // SEN-C-775: each with the Ranching level it opens at (C-748 final §7); the ground holds the 10-hour trough of a full pen.
       // SEN-C-795 (R17, SEN-Q-1254 A): a Lv1 building holds the Q-957 numbers (6 / 4 / 8, `capacity`); the most (`max`) is what a Lv3 one
       // holds (14 / 8 / 16), the ones past Lv1 at the final plan's R15 batches split a head each (hens 7–10: 720 at Ranching 10, 11–14:
-      // 1,000 at 15; cows 5–6: 1,000 at 12, 7–8: 1,200 at 15; sheep 9–12: 1,600 at 14, 13–16: 2,000 at 15); the ground holds a full Lv3 trough.
-      coop: { cap: 6, max: 14, coins: [60, 80, 100, 120, 140, 165, 175, 185, 195, 235, 245, 255, 265], feed: 5, item: 'crop_carrot', ground: 280,
+      // 1,000 at 15; cows 5–6: 1,000 at 12, 7–8: 1,200 at 15; sheep 9–12: 1,600 at 14, 13–16: 2,000 at 15); the ground holds a full Lv3 trough, SEN-C-777 the auto
+      // feeder's 16 hours of it.
+      coop: { cap: 6, max: 14, coins: [60, 80, 100, 120, 140, 165, 175, 185, 195, 235, 245, 255, 265], feed: 5, item: 'crop_carrot', ground: 448,
         ranching: [1, 1, 3, 3, 3, 10, 10, 10, 10, 15, 15, 15, 15] },
-      barn: { cap: 4, max: 8, coins: [200, 300, 400, 450, 550, 550, 650], feed: 10, item: 'crop_corn', ground: 40, ranching: [5, 5, 5, 12, 12, 15, 15] },
+      barn: { cap: 4, max: 8, coins: [200, 300, 400, 450, 550, 550, 650], feed: 10, item: 'crop_corn', ground: 64, ranching: [5, 5, 5, 12, 12, 15, 15] },
       sheep_pen: { cap: 8, max: 16, coins: [100, 130, 160, 190, 220, 250, 280, 370, 390, 410, 430, 470, 490, 510, 530], feed: 6, item: 'wild_herb',
-        ground: 32, ranching: [8, 8, 8, 8, 8, 8, 8, 14, 14, 14, 14, 15, 15, 15, 15] },
+        ground: 64, ranching: [8, 8, 8, 8, 8, 8, 8, 14, 14, 14, 14, 15, 15, 15, 15] },
     } as const;
     const sum = (a: readonly number[], from: number, to: number) => a.slice(from - 2, to - 1).reduce((x, y) => x + y, 0);
     expect([sum(table.coop.coins, 7, 10), sum(table.coop.coins, 11, 14)]).toEqual([720, 1000]);

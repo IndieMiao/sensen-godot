@@ -139,6 +139,11 @@
  * 多块地（SEN-C-752，见 plots.ts）：这里的 ParcelFarmState 是一块地的扁平农场（人身上的东西加这块地上的东西），命令都在它上面做，
  * 客户端拿到的也是它，和以前逐字段相同。库里按块存：地上的东西（plots.ts PLOT_FIELDS）在 plots 里每块一项，每座建筑记所在地块，
  * 其余跟人走；存储层读出时拼、写回时拆。旧格式的存档就是第一块地的扁平农场，下次写入时存成按块存。
+ * 动态农场第 4 批（SEN-C-777，C-748 最终版第 8、11 节 R18–R22、R37；做法见 docs/plans/C-777.md 和 processing.ts）：7 种加工建筑和工作台
+ * （processing.buildings）各有一个队，记在建筑的 jobs 上（随地块走）；process 排配方、collect_goods 收货（给烹饪、制造经验）、craft 在工作台
+ * 当场做工具、鱼笼、鱼饵，buy_farm_upgrade 在 Scott 处买加工排队上限（10 → 16 小时）和自动喂料器（饲料槽 10 → 16 小时），记在 farm_upgrades
+ * （跟人走）。都不花体力。拆掉加工建筑（save_layout）时做好的进背包、正在做的那件没了、还没开始的退原料；换数据集时做好的进背包、没做好的退原料。农场升级要交的菜（dish_<菜>）
+ * 哪种品质都算（levelItemIds）。jobs、farm_upgrades 是 v1 上追加的可选字段，版本号不变。
  * 第二、三块地（SEN-C-779，见 new_plots.ts）：买来的地带 bought（第几块、格数、付的钱、特色产线）。它的开垦区买下就是 bought.cells，
  * 不能扩地（LAND_MAX）、不能盖小屋（家只在第一块地）、不刷杂草、耕地不退回（R34）；collect_line 收这块地的特色产线，不花体力。
  * 委托板“要有某种建筑”看所有地块：存储层读出时把别的地块上有的建筑类型放进 other_buildings（只读，不存）。
@@ -147,10 +152,10 @@ import { dayIndex, dayKey, energyCost, nextTickIn, settleEnergy, spendEnergy, ty
 import { boardOf, emptyBoard, hash32, requestCommand, settleBoard, type BoardState } from './requests.js';
 import { claimSeedAid } from './seed_aid.js';
 import { claimCoffee, drinkCoffee, isCoffeeAt } from './coffee.js';
-import { emptyKitchen, kitchenCommand, kitchenOf, parseKitchenCommand, sellPrice, type KitchenCommand, type KitchenState } from './kitchen.js';
+import { emptyKitchen, kitchenCommand, kitchenOf, parseDish, parseKitchenCommand, sellPrice, type KitchenCommand, type KitchenState } from './kitchen.js';
 import { fishingCommand, fishingOf, goodsRefusal, parseFishingCommand, type FishingCommand, type FishingState } from './fishing.js';
 import { parsePizzaCommand, pizzaCommand, pizzaOf, settlePizza, type PizzaCommand, type PizzaState } from './pizza.js';
-import { buildingMax, clearDropOf, FISH_ANY, gatherSourceOf, HOME_BUILDING, MAX_BUILDINGS, nextAnimal, nextFarmLevel, MARKET_SHOP, ownCells, saplingTree, seedLevel,
+import { buildingMax, clearDropOf, FISH_ANY, gatherSourceOf, HOME_BUILDING, MAX_BUILDINGS, nextAnimal, nextFarmLevel, MARKET_SHOP, ownCells, pailUses, saplingTree, seedLevel,
   seedSkill, shopDaily, shopOf, troughCap, houseBonus, houseCapacity, houseLevelOf, nextHouseLevel, upgradesCost, type Cutout, type LivestockRule,
   type ParcelRules } from './rules.js';
 import { onClear, onFruit, onGather, onHarvest, onPickUp, openRefusal, skillLevel, skillsOf, skillShort, type SkillState } from './skills.js';
@@ -160,6 +165,8 @@ import { outfitRefusal, parseOutfit, partPrice, partsBoughtOf, type WardrobeCata
 import type { Appearance } from '../p0/online/appearance.js';
 import { blueprintLevel, blueprintOwned, buildingPrice, buildingsCost, demolishRefund, upgradeRefund, type BuildingPrice } from './blueprints.js';
 import { coreCountOf, inLandZone, landArea, landCap, landStepsOf, landTargets, landZone, nextLandOffer, type LandRect, type LandRules } from './land.js';
+import { demolishJobs, farmUpgradesOf, jobsOf, parseProcessingCommand, processingCommand, refundJobs, trapsOf, troughHours, type JobState,
+  type ProcessingCommand, type TrapState } from './processing.js';
 import { boughtOf, collectLine, lineReady, plotRefund, type BoughtPlot } from './new_plots.js';
 
 /** SEN-C-778：这个玩家日（YYYY-MM-DD，同体力的 day）在无人小摊买过的限量东西各几个。 */
@@ -210,6 +217,8 @@ export interface BuildingState extends HouseState {
   cutouts?: Cutout[];
   /** SEN-C-775：果树从哪个玩家日（energy.ts dayIndex）起数熟了几次（种下、收过的那天）；不是果树没有。 */
   fruit_day?: number;
+  /** SEN-C-777：加工建筑的队（processing.ts），按排的先后；空队、不是加工建筑没有。 */
+  jobs?: JobState[];
   /**
    * SEN-C-795（R17 每栋单独升，SEN-Q-1254 A）：养殖建筑这一座的等级，升过级才有（2 起）；没有按 1 级（新盖的、老存档）。
    * 读的时候过 rules.ts houseLevelOf（不成形按 1，超过规则最高一级按最高）。
@@ -318,6 +327,13 @@ export interface ParcelFarmState {
   /** SEN-C-776（R29）：这块地买了几块扩地（land.ts）；没买过的存档没有这一项。地上的东西（plots.ts PLOT_FIELDS）。 */
   land_steps?: number;
   /**
+   * SEN-C-777（R22、R37）：在 Scott 处买过的加工排队上限、自动喂料器 → 买的服务端时间（processing.ts）；跟人走，所有地块都生效。
+   * 没买过的存档没有这一项。
+   */
+  farm_upgrades?: Record<string, number>;
+  /** SEN-C-777（R20）：码头上的鱼笼格（processing.ts），每格 {set_at, fish} 或 null；跟人走。没放过的存档没有这一项。 */
+  traps?: (TrapState | null)[];
+  /**
    * SEN-C-776（R30）：这块地的开垦区上限，进农场时按服务端的地块几何算好记下（routes.ts enter），客户端和没有几何的命令都读它；
    * 没进过（或没有几何来源）的存档没有这一项，按 land.default_core 算。地上的东西（PLOT_FIELDS）。
    */
@@ -399,7 +415,9 @@ export type FarmCommand =
   /** C-232：码头钓鱼（fishing.ts）。 */
   | FishingCommand
   /** SEN-C-437：北滩披萨店（pizza.ts）。 */
-  | PizzaCommand;
+  | PizzaCommand
+  /** SEN-C-777：加工、收货、工作台、在 Scott 处买加工排队上限和自动喂料器（processing.ts）。 */
+  | ProcessingCommand;
 
 /** 命令执行时服务端核实过的上下文：本人地块编号（来自 token 查到的那一行，不来自请求体）。 */
 export interface FarmContext {
@@ -511,6 +529,23 @@ export function withEconomy(state: ParcelFarmState): ParcelFarmState {
   if (s.skills !== undefined) s.skills = skillsOf(s.skills);
   // C-751：有就要是正整数，不成形的丢掉（按 0 读）；没有就不补。
   if (s.generation !== undefined && !(Number.isInteger(s.generation) && s.generation >= 1 && s.generation <= MAX_ID)) delete s.generation;
+  // SEN-C-777：有就按 processing.ts 的形状读，不成形的丢掉；没有就不补。加工建筑的队同样。
+  if (s.farm_upgrades !== undefined) {
+    const ups = farmUpgradesOf(s.farm_upgrades);
+    if (ups) s.farm_upgrades = ups;
+    else delete s.farm_upgrades;
+  }
+  if (s.traps !== undefined) {
+    const traps = trapsOf(s.traps);
+    if (traps?.some(t => t)) s.traps = traps;
+    else delete s.traps;
+  }
+  for (const b of s.buildings) {
+    if (b.jobs === undefined) continue;
+    const jobs = jobsOf(b.jobs);
+    if (jobs?.length) b.jobs = jobs;
+    else delete b.jobs;
+  }
   // SEN-C-776：有就要是 1–32 的整数，不成形的丢掉（按没买过读）；没有就不补。
   if (s.land_steps !== undefined && (landStepsOf(s) === 0 || landStepsOf(s) !== s.land_steps)) delete s.land_steps;
   if (s.land_cap !== undefined && !(Number.isInteger(s.land_cap) && s.land_cap >= 1 && s.land_cap <= MAX_CELLS)) delete s.land_cap;
@@ -647,6 +682,8 @@ export function demolishBack(rules: ParcelRules, s: ParcelFarmState, b: Building
  * 就地修改 s，先过 demolishRefusal。
  */
 function demolish(rules: ParcelRules, s: ParcelFarmState, b: BuildingState, now: number): void {
+  // SEN-C-777：加工建筑的队：做好的照收货进背包（给经验），正在做的那件没了，还没开始的退原料（processing.ts demolishJobs）。
+  if (b.jobs) demolishJobs(rules, s, b, now);
   refundPrice(s, demolishBack(rules, s, b));
   for (const d of s.drops) if (d.building === b.id && d.ready_at <= now) s.bag[d.item] = (s.bag[d.item] ?? 0) + d.amount;
   // SEN-C-800：果树上熟了挂着的果子是做好的东西，进背包。
@@ -772,6 +809,8 @@ export function rebaseFarm(rules: ParcelRules, state: ParcelFarmState, now: numb
   }
   const counts = new Map<string, number>();
   for (const b of s.buildings) {
+    // SEN-C-777：加工建筑的队：做好的进背包，没做好的退原料。
+    if (b.jobs) refundJobs(rules, s, b, now);
     if (!Object.hasOwn(rules.buildings, b.type)) continue;
     counts.set(b.type, (counts.get(b.type) ?? 0) + 1);
     // SEN-C-600：买过的动物留着，重新盖时带回。
@@ -808,7 +847,8 @@ export function rebaseFarm(rules: ParcelRules, state: ParcelFarmState, now: numb
 
 /**
  * SEN-C-779 放弃一块买来的地（所有者 SEN-Q-1254 选 A，细则 8、9）：地上每座建筑按拆掉算（同一种一座座拆，每座退再盖回来的价的
- * demolish.refund，所以合计和一座座拆掉一样），已下的产物进背包、正在产的那份没了，买过的动物记下（再盖这一类时带回）；作物、果树
+ * demolish.refund，所以合计和一座座拆掉一样），已下的产物进背包、正在产的那份没了，买过的动物记下（再盖这一类时带回）；加工建筑的队
+ * 也照拆掉（SEN-C-777 demolishJobs：做好的进背包，正在做的那件没了，还没开始的退原料）；作物、果树
  * 不赔；地价退 new_plots.refund。返回新的扁平农场（只有人身上的东西有用，地本身由存储层去掉）和退的金币、材料合计。不改入参。
  */
 export function abandonPlotFarm(rules: ParcelRules, state: ParcelFarmState, now: number): { state: ParcelFarmState; refund: BuildingPrice } {
@@ -820,6 +860,8 @@ export function abandonPlotFarm(rules: ParcelRules, state: ParcelFarmState, now:
   };
   const counts = new Map<string, number>();
   for (const b of s.buildings) {
+    // SEN-C-777：加工建筑的队照拆掉算（demolishJobs）：做好的进背包、给经验，正在做的那件没了，还没开始的退原料。
+    if (b.jobs) demolishJobs(rules, s, b, now);
     if (!Object.hasOwn(rules.buildings, b.type)) continue;
     counts.set(b.type, (counts.get(b.type) ?? 0) + 1);
     stashAnimals(s, b, rules.buildings[b.type].livestock?.animals.length ?? 0);
@@ -995,8 +1037,9 @@ export function parseFarmCommands(raw: unknown): FarmCommand[] | null {
         out.push({ type: 'debug_coins', amount: c.amount as number });
         break;
       default: {
-        // C-224：厨房命令；C-232：钓鱼命令；SEN-C-437：披萨店命令（形状检查在 kitchen.ts / fishing.ts / pizza.ts）。
-        const k = parseKitchenCommand(c) ?? parseFishingCommand(c) ?? parsePizzaCommand(c);
+        // C-224：厨房命令；C-232：钓鱼命令；SEN-C-437：披萨店命令；SEN-C-777：加工命令（形状检查在 kitchen.ts / fishing.ts / pizza.ts /
+        // processing.ts）。
+        const k = parseKitchenCommand(c) ?? parseFishingCommand(c) ?? parsePizzaCommand(c) ?? parseProcessingCommand(c);
         if (!k) return null;
         out.push(k);
       }
@@ -1311,9 +1354,11 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         const well = s.buildings.find(b => b.id === c.building);
         if (!well || well.type !== rules.watering.well) return fail('NO_WELL', { building: c.building });
         if (!(s.bag[rules.watering.pail] > 0)) return fail('NO_PAIL', { item: rules.watering.pail });
-        if (s.pail_water >= rules.watering.pail_uses) return fail('PAIL_FULL', { water: s.pail_water });
+        // SEN-C-777（R20）：有大水壶一桶装得更多。
+        const uses = pailUses(rules, s.bag);
+        if (s.pail_water >= uses) return fail('PAIL_FULL', { water: s.pail_water });
         if ((refused = pay())) return refused;
-        s.pail_water = rules.watering.pail_uses;
+        s.pail_water = uses;
         break;
       }
       case 'water': {
@@ -1504,7 +1549,8 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         const n = c.count ?? 1;
         const portion = rule.feed_amount ?? 1;
         const mine = s.drops.filter(d => d.building === b.id);
-        const cap = troughCap(rule, b.animals.length);
+        // SEN-C-777（R37）：买了自动喂料器，饲料槽按 16 小时。
+        const cap = troughCap(rule, b.animals.length, troughHours(rules, s, rule.trough_hours));
         if (mine.length + n > cap) return fail('TROUGH_FULL', { max: cap, have: mine.length });
         if ((s.bag[rule.feed] ?? 0) < portion * n) return fail('NO_FEED', { item: rule.feed, have: s.bag[rule.feed] ?? 0, need: portion * n });
         if ((refused = pay())) return refused;
@@ -1666,6 +1712,14 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         if (refusal) return refusal;
         break;
       }
+      case 'process': case 'collect_goods': case 'craft': case 'buy_farm_upgrade': case 'set_trap': case 'collect_trap': {
+        // SEN-C-777：在加工建筑、工作台前（客户端限定），买升级在 Scott 处，鱼笼在码头（客户端限定）；都不花体力（R5）。鱼笼的鱼用服务端的
+        // 随机来源（cast_seed，同投竿）；没有时（本地替身、共用用例）按地块、格子、放下的时刻和第几条算。
+        const refusal = processingCommand(rules, s, c, now, i => ctx?.cast_seed ? ctx.cast_seed()
+          : hash32(`${ctx?.parcel_id ?? ''}:trap:${'trap' in c ? c.trap : 0}:${now}:${i}`));
+        if (refusal) return fail(refusal.code, refusal.detail);
+        break;
+      }
       case 'save_outfit': {
         // SEN-C-507：每件都要认得、已拥有（同一批前面刚买的也算）。
         if (!ctx?.wardrobe) return fail('WARDROBE_UNAVAILABLE');
@@ -1799,6 +1853,9 @@ export function saplingPrice(rules: ParcelRules, s: ParcelFarmState, tree: strin
  * 一样低的按钓鱼规则里的先后。客户端 parcel_farm.gd level_item_ids 同序。
  */
 export function levelItemIds(rules: ParcelRules, item: string): string[] {
+  // SEN-C-777：要交的菜（dish_<菜>，6 级的生菜沙拉）哪种品质都算，先交普通的。
+  const dish = parseDish(item);
+  if (dish && dish.quality === 0 && rules.kitchen && Object.hasOwn(rules.kitchen.recipes, dish.recipe)) return [item, `${item}@good`, `${item}@perfect`];
   if (item !== FISH_ANY) return [item];
   const price = (id: string) => rules.economy.sell_prices[id] ?? Number.MAX_SAFE_INTEGER;
   return Object.keys(rules.fishing?.fish ?? {}).map((id, i) => [id, i] as const)

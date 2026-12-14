@@ -74,9 +74,11 @@ describe('dynamic_farm.json batch 2 (SEN-C-775)', () => {
     expect([l('coop').feed_amount ?? 1, l('barn').feed_amount, l('sheep_pen').feed_amount]).toEqual([1, 5, 4]);
     // 10 hours: 20 meals a hen, 5 a cow, 2 a sheep (whole meals); the ground holds a full pen's trough.
     expect([troughCap(l('coop'), 6), troughCap(l('barn'), 4), troughCap(l('sheep_pen'), 8)]).toEqual([120, 20, 16]);
-    // SEN-C-795: a Lv3 building holds 14 / 8 / 16, its trough 280 / 40 / 32 meals.
+    // SEN-C-795: a Lv3 building holds 14 / 8 / 16, its 10-hour trough 280 / 40 / 32 meals; SEN-C-777 (R37): the ground has room for
+    // the auto feeder's 16 hours of a Lv3 one (14 hens × 32, 8 cows × 8, 16 sheep × 4).
     expect([troughCap(l('coop'), 14), troughCap(l('barn'), 8), troughCap(l('sheep_pen'), 16)]).toEqual([280, 40, 32]);
-    expect([l('coop').max_ground, l('barn').max_ground, l('sheep_pen').max_ground]).toEqual([280, 40, 32]);
+    expect([troughCap(l('coop'), 14, 16), troughCap(l('barn'), 8, 16), troughCap(l('sheep_pen'), 16, 16)]).toEqual([448, 64, 64]);
+    expect([l('coop').max_ground, l('barn').max_ground, l('sheep_pen').max_ground]).toEqual([448, 64, 64]);
     expect(troughCap(l('coop'), 1)).toBe(20);
   });
 

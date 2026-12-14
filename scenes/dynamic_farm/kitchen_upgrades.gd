@@ -20,13 +20,20 @@ extends "res://scenes/dynamic_farm/shop_panel.gd"
 ## side padding (UiCommandButton.fit_text, as the Blueprints cards' keys; same type size), so `Farm Lv5 needed` is 106
 ## wide and leaves `Warming Cabinet` / `2nd stove · +3 recipes` their one line. The Spice Rack's `+3 recipes · better
 ## dishes` is wider than the lines' room beside any key (Buy too) and folds onto a second line rather than leave the card.
+## SEN-C-777 (C-748 final §8; LOCK-16 reused): the upgrades open at Cooking 3 / 6 / 10 too (`Cooking Lv6 needed` after the farm
+## level), and the processing queue's upgrade (R22, `Processing Queue`, FarmUpgradeCard) follows the kitchen's three as a
+## fourth card; its key reports `upgrade_requested` (the town sends `buy_farm_upgrade`).
 
 signal buy_requested(upgrade: String)
+signal upgrade_requested(upgrade: String)
 
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
 const KitchenCopy = preload("res://modules/dynamic_farm/kitchen_copy.gd")
+const FarmUpgradeCard = preload("res://scenes/dynamic_farm/farm_upgrade_card.gd")
+## SEN-C-777: the farm upgrade on this panel.
+const FARM_UPGRADE := "queue"
 const ICONS := {"spice_rack": "res://assets/p0/icons/spice_rack.svg", "warming_cabinet": "res://assets/p0/icons/cabinet.svg",
 	"extension": "res://assets/p0/icons/stove.svg"}
 const ICON := 40.0
@@ -65,7 +72,7 @@ static func model(rules: Dictionary, farm_: Dictionary) -> Array:
 		for item: String in rule.items:
 			tiles.append({"id": item, "name": ParcelItems.name_of(item), "have": int(bag.get(item, 0)), "need": int(rule.items[item])})
 		tiles.append({"id": "coins", "name": "Coins", "have": int(farm_.get("coins", 0)), "need": int(rule.coins)})
-		var refusal := Kitchen.upgrade_refusal(k, farm_, id, ParcelFarm.has_home(farm_))
+		var refusal := Kitchen.upgrade_refusal(k, farm_, id, ParcelFarm.has_home(farm_), rules)
 		out.append({"id": id, "name": str(KitchenCopy.UPGRADES.get(id, id)), "effect": KitchenCopy.upgrade_effect(id, int(k.get("cabinet", 0))),
 			"built": str(refusal.get("code", "")) == "ALREADY_BUILT", "tiles": tiles, "reason": reason_of(refusal)})
 	return out
@@ -77,6 +84,7 @@ static func reason_of(refusal: Dictionary) -> String:
 	match str(refusal.get("code", "")):
 		"NO_HOUSE": return KitchenCopy.COTTAGE_NEEDED
 		"CONDITION_NOT_MET": return "Farm Lv%d needed" % int(d.min_level)
+		"SKILL_LOW": return FarmUpgradeCard.reason_of(refusal)
 		"NOT_ENOUGH", "NOT_ENOUGH_COINS": return KitchenCopy.BUY
 	return ""
 
@@ -95,6 +103,13 @@ func refresh(farm_: Dictionary) -> void:
 		var card := _card(entry)
 		_list.add_child(card)
 		cards[entry.id] = card
+	# SEN-C-777: the processing queue's upgrade last.
+	var up := FarmUpgradeCard.model(ParcelFarm.rules(), farm, FARM_UPGRADE)
+	if up.is_empty(): return
+	var card := FarmUpgradeCard.card(up, func(id: String): upgrade_requested.emit(id))
+	_list.add_child(card)
+	cards[up.id] = card
+	if card.get_meta(&"key") != null: keys[up.id] = card.get_meta(&"key")
 
 func _card(entry: Dictionary) -> Control:
 	var card := PanelContainer.new()
