@@ -144,6 +144,10 @@ func _run() -> void:
 	var loop_text := FileAccess.get_file_as_string("res://modules/audio/sfx_loop.gd")
 	verify(stage_text.contains("SfxBus.player(") and fishing_text.contains("Sfx.play(") and loop_text.contains("SfxBus.player("),
 		"the gather stage takes its players from SfxBus; the fishing splashes play through Sfx and SfxLoop, which do (C-692)")
+	var music_text := FileAccess.get_file_as_string("res://modules/audio/music.gd")
+	var music_bus_text := FileAccess.get_file_as_string("res://modules/audio/music_bus.gd")
+	verify(music_text.contains("MusicBus.player(") and not music_text.contains("SfxBus.player(") and music_bus_text.contains("SfxBus.player_on(NAME"),
+		"the music's players are SfxBus's too, on its own Music bus, not the SFX one (SEN-C-814)")
 
 	await process_frame
 	_fresh()

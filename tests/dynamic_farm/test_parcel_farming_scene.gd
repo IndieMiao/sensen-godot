@@ -137,6 +137,7 @@ func _run() -> void:
 	await _release_named_on_enter()
 	await _regrowth()
 	await _keyboard()
+	await _music()
 	for name in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(name))
 	DirAccess.remove_absolute(dir)
 	print("PARCEL_FARMING_SCENE checks=%d failures=%d" % [checks, failures])
@@ -301,6 +302,30 @@ func _regrowth_art(farming: Node, wild: Dictionary) -> void:
 		species_ok = species_ok and picks.size() == 3 and picks[0] >= 0 and picks[0] == picks[1] and picks[1] == picks[2]
 		if not picks.is_empty(): seen[picks[0]] = true
 	_check(species_ok and seen.size() == 4, "regrowth art: a cell's tree is one species at every stage, all four come up (%d)" % seen.size())
+
+## SEN-C-814: the farm's music (Music, test_music) comes in once the own farm is up, keeps playing with the cottage pushed
+## over it (suspend), fades out when the farm leaves, and comes back up when a farm opens again while it is still fading.
+func _music() -> void:
+	Music.reset()
+	await _open()
+	await process_frame
+	_check(Music.playing() == Music.FARM and Music.track() == &"bgm_farm_01" and Music.player().voice().playing,
+		"music: the own farm up, bgm_farm_01 plays on the Music bus")
+	scene.suspend()
+	await process_frame
+	_check(Music.playing() == Music.FARM, "music: the cottage over the farm (suspended), it goes on")
+	scene.resume()
+	scene.queue_free()
+	await process_frame
+	await process_frame
+	var m := Music.player()
+	_check(Music.playing() == &"" and m.stopping and m.voice().playing, "music: the farm left, fading out")
+	await _open()
+	await process_frame
+	_check(Music.playing() == Music.FARM and m.voice().playing, "music: a farm opened again while it faded: back up")
+	scene.queue_free()
+	await process_frame
+	Music.reset()
 
 func _store() -> RefCounted:
 	var store := LocalStore.new(raw.block_id, dir)

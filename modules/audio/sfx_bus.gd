@@ -7,7 +7,8 @@ extends RefCounted
 ## The bus is made on first use (no default_bus_layout.tres: the packages that never play a sound keep none) and sends
 ## to Master. The default 80 plays at 0 dB, so the sounds there before (the gather set, SEN-C-236) sound as they did;
 ## above it up to +1.9 dB (100), below it the amplitude in proportion (50: -4.1 dB, 10: -18 dB) and 0 mutes the bus.
-## No music: a `Music` bus and its slider come with the music (C-675#4 ③).
+## SEN-C-814: the music has its own `Music` bus and slider (MusicBus, Settings › General › `Music`), made and kept the
+## same way by the helpers here (bus_index, percent_of, set_percent_on, player_on), in the same file under its own key.
 
 const NAME := &"SFX"
 const DEFAULT_PERCENT := 80
@@ -18,44 +19,61 @@ const _KEY := "sfx_percent"
 
 ## The bus's index, made (sending to Master, at the kept volume) when it is not there yet.
 static func ensure() -> int:
-	var at := AudioServer.get_bus_index(NAME)
-	if at >= 0: return at
-	at = AudioServer.bus_count
-	AudioServer.add_bus(at)
-	AudioServer.set_bus_name(at, NAME)
-	AudioServer.set_bus_send(at, &"Master")
-	_apply(at, percent())
-	return at
+	return bus_index(NAME, _KEY)
 
 ## A sound player on the bus (the bus made if needed). The only way the game makes one.
 static func player(name := "") -> AudioStreamPlayer:
 	ensure()
-	var voice := AudioStreamPlayer.new()
-	if name != "": voice.name = name
-	voice.bus = NAME
-	return voice
+	return player_on(NAME, name)
 
 ## The kept volume, DEFAULT_PERCENT when none is kept (or the file cannot be read).
 static func percent() -> int:
-	var cfg := ConfigFile.new()
-	if cfg.load(store_path) != OK: return DEFAULT_PERCENT
-	return clampi(int(cfg.get_value(_SECTION, _KEY, DEFAULT_PERCENT)), 0, 100)
+	return percent_of(_KEY)
 
 ## Sets the bus to `p` (0–100) at once; `keep` also writes it down for the next launch.
 static func set_percent(p: int, keep := true) -> void:
-	p = clampi(p, 0, 100)
-	_apply(ensure(), p)
-	if not keep: return
-	var cfg := ConfigFile.new()
-	cfg.load(store_path)   # missing the first time: a new file
-	cfg.set_value(_SECTION, _KEY, p)
-	var err := cfg.save(store_path)
-	if err != OK: push_warning("SfxBus: could not keep the volume (%s)" % error_string(err))
+	set_percent_on(ensure(), _KEY, p, keep)
 
 ## The bus gain for `p`: 0 dB at the default, the amplitude in proportion around it.
 static func gain_db(p: int) -> float:
 	if p <= 0: return -80.0
 	return linear_to_db(float(p) / DEFAULT_PERCENT)
+
+# ---------------------------------------------------------------- shared with MusicBus (SEN-C-814)
+## Bus `bus`'s index, made (sending to Master, at the volume kept under `key`) when it is not there yet.
+static func bus_index(bus: StringName, key: String) -> int:
+	var at := AudioServer.get_bus_index(bus)
+	if at >= 0: return at
+	at = AudioServer.bus_count
+	AudioServer.add_bus(at)
+	AudioServer.set_bus_name(at, bus)
+	AudioServer.set_bus_send(at, &"Master")
+	_apply(at, percent_of(key))
+	return at
+
+## A player on bus `bus` (which the caller has made). Every sound player in the game is made here.
+static func player_on(bus: StringName, name := "") -> AudioStreamPlayer:
+	var voice := AudioStreamPlayer.new()
+	if name != "": voice.name = name
+	voice.bus = bus
+	return voice
+
+## The volume kept under `key`, DEFAULT_PERCENT when none is kept (or the file cannot be read).
+static func percent_of(key: String) -> int:
+	var cfg := ConfigFile.new()
+	if cfg.load(store_path) != OK: return DEFAULT_PERCENT
+	return clampi(int(cfg.get_value(_SECTION, key, DEFAULT_PERCENT)), 0, 100)
+
+## Sets the bus at `at` to `p` (0–100) at once; `keep` also writes it down under `key` for the next launch.
+static func set_percent_on(at: int, key: String, p: int, keep := true) -> void:
+	p = clampi(p, 0, 100)
+	_apply(at, p)
+	if not keep: return
+	var cfg := ConfigFile.new()
+	cfg.load(store_path)   # missing the first time: a new file
+	cfg.set_value(_SECTION, key, p)
+	var err := cfg.save(store_path)
+	if err != OK: push_warning("SfxBus: could not keep the volume (%s)" % error_string(err))
 
 static func _apply(at: int, p: int) -> void:
 	AudioServer.set_bus_mute(at, p <= 0)
