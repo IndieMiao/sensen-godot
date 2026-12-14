@@ -77,7 +77,7 @@ const cases: [string, Farm, FarmCommand[], number][] = [
   ['the cottage is never demolished (D3)', yard(), [layout([], [1])], T0],
   ['a coop with hens is not demolished yet (SEN-C-784), nothing changes', yard(), [layout([], [5, 2])], T0],
   ['demolished then moved in a later command: refused, nothing changes', empty(), [layout([], [2]), move(2, 70, 70)], T0],
-  ['demolished and built again: the rules\' sheep, the full price taken (1,200 coins, 15 Timber, 15 Stone)',
+  ['demolished and built again: the full price taken (1,200 coins, 15 Timber, 15 Stone), no sheep (SEN-C-775: the pen brings none)',
     empty({ coins: 1000, bag: { hoe_starter: 1, crop_carrot: 4, wood: 12, stone: 12 } }), [layout([], [4]), place('sheep_pen', 70, 20, 1)], T0],
 ];
 

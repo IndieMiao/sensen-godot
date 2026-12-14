@@ -5934,7 +5934,7 @@
    }
   },
   {
-   "name": "demolished and built again: the rules' sheep, the full price taken (1,200 coins, 15 Timber, 15 Stone)",
+   "name": "demolished and built again: the full price taken (1,200 coins, 15 Timber, 15 Stone), no sheep (SEN-C-775: the pen brings none)",
    "farm": {
     "v": 1,
     "buildings": [
@@ -6137,9 +6137,7 @@
       "depth": 6,
       "rotation": 1,
       "built_at": 1795406400000,
-      "animals": [
-       "sheep"
-      ]
+      "animals": []
      }
     ],
     "house": {

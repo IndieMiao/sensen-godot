@@ -29,22 +29,26 @@
       "materials": { "wood": 8, "stone": 4 },
       "livestock": {
         "animals": ["hen_white"],
+        "open": { "level": 2, "ranching": 1 },
         "buy": {
           "max": 6,
           "animals": ["hen_brown", "hen_white"],
+          "first": { "coins": 0, "feed": 0 },
           "prices": [
-            { "coins": 60, "feed": 5 },
-            { "coins": 80, "feed": 5 },
-            { "coins": 100, "feed": 5 },
-            { "coins": 120, "feed": 5 },
-            { "coins": 140, "feed": 5 }
+            { "coins": 60, "feed": 5, "ranching": 1 },
+            { "coins": 80, "feed": 5, "ranching": 1 },
+            { "coins": 100, "feed": 5, "ranching": 3 },
+            { "coins": 120, "feed": 5, "ranching": 3 },
+            { "coins": 140, "feed": 5, "ranching": 3 }
           ]
         },
         "feed": "crop_carrot",
         "product": "egg",
         "amount": 1,
-        "produce_seconds": 120,
-        "max_ground": 6,
+        "produce_seconds": 1800,
+        "newbie": { "hours": 48, "produce_seconds": 120 },
+        "trough_hours": 10,
+        "max_ground": 120,
         "spots": [[0.7, 1.2], [1.6, 1.6], [2.8, 2.3], [1.4, 3.6], [3.6, 3.0], [4.6, 3.9], [5.8, 1.0], [6.2, 4.2], [3.4, 4.4], [5.6, 2.6]]
       }
     },
@@ -60,21 +64,25 @@
         "stone": 10
       },
       "livestock": {
-        "animals": ["cow"],
+        "animals": [],
+        "open": { "level": 4, "ranching": 3 },
         "buy": {
           "max": 4,
+          "animals": ["cow"],
+          "first": { "coins": 200, "feed": 0 },
           "prices": [
-            { "coins": 200, "feed": 10 },
-            { "coins": 300, "feed": 10 },
-            { "coins": 400, "feed": 10 }
+            { "coins": 200, "feed": 10, "ranching": 5 },
+            { "coins": 300, "feed": 10, "ranching": 5 },
+            { "coins": 400, "feed": 10, "ranching": 5 }
           ]
         },
         "feed": "crop_corn",
         "feed_amount": 5,
         "product": "milk",
         "amount": 1,
-        "produce_seconds": 900,
-        "max_ground": 4,
+        "produce_seconds": 7200,
+        "trough_hours": 10,
+        "max_ground": 20,
         "spots": [[3.6, 3.2], [5.0, 1.6], [4.6, 4.0], [6.6, 3.6], [8.4, 3.4], [3.2, 2.0]]
       }
     },
@@ -89,25 +97,29 @@
         "stone": 15
       },
       "livestock": {
-        "animals": ["sheep"],
+        "animals": [],
+        "open": { "level": 6, "ranching": 6 },
         "buy": {
           "max": 8,
+          "animals": ["sheep"],
+          "first": { "coins": 100, "feed": 0 },
           "prices": [
-            { "coins": 100, "feed": 6 },
-            { "coins": 130, "feed": 6 },
-            { "coins": 160, "feed": 6 },
-            { "coins": 190, "feed": 6 },
-            { "coins": 220, "feed": 6 },
-            { "coins": 250, "feed": 6 },
-            { "coins": 280, "feed": 6 }
+            { "coins": 100, "feed": 6, "ranching": 8 },
+            { "coins": 130, "feed": 6, "ranching": 8 },
+            { "coins": 160, "feed": 6, "ranching": 8 },
+            { "coins": 190, "feed": 6, "ranching": 8 },
+            { "coins": 220, "feed": 6, "ranching": 8 },
+            { "coins": 250, "feed": 6, "ranching": 8 },
+            { "coins": 280, "feed": 6, "ranching": 8 }
           ]
         },
         "feed": "wild_herb",
-        "feed_amount": 3,
+        "feed_amount": 4,
         "product": "wool",
         "amount": 1,
-        "produce_seconds": 1800,
-        "max_ground": 8,
+        "produce_seconds": 14400,
+        "trough_hours": 10,
+        "max_ground": 16,
         "spots": [[2.5, 3.9], [3.7, 3.3], [4.6, 4.4], [1.9, 1.2], [3.3, 4.9], [5.3, 3.5], [2.8, 2.4], [5.2, 4.9]]
       }
     },
@@ -117,6 +129,33 @@
       "width": 1,
       "depth": 1,
       "materials": { "wood": 2, "stone": 4 }
+    },
+    "lemon_tree": {
+      "model": "lemon_tree",
+      "blueprint": "sapling_lemon",
+      "width": 2,
+      "depth": 2,
+      "max": 16,
+      "fruit": { "item": "fruit_lemon", "amount": 3, "every_days": 1, "max_hang": 2, "farming": 6, "xp": 2 },
+      "sapling": { "coins": 800, "growth": 1.1, "min_level": 6, "farming": 6 }
+    },
+    "apple_tree": {
+      "model": "apple_tree",
+      "blueprint": "sapling_apple",
+      "width": 2,
+      "depth": 2,
+      "max": 16,
+      "fruit": { "item": "fruit_apple", "amount": 5, "every_days": 2, "max_hang": 2, "farming": 10, "xp": 2 },
+      "sapling": { "coins": 1500, "growth": 1.1, "min_level": 10, "farming": 10 }
+    },
+    "avocado_tree": {
+      "model": "avocado_tree",
+      "blueprint": "sapling_avocado",
+      "width": 2,
+      "depth": 2,
+      "max": 16,
+      "fruit": { "item": "fruit_avocado", "amount": 4, "every_days": 3, "max_hang": 2, "farming": 13, "xp": 2 },
+      "sapling": { "coins": 2400, "growth": 1.1, "min_level": 13, "farming": 13 }
     }
   },
   "crops": {
@@ -128,14 +167,27 @@
     },
     "crop_wheat": { "seed": "seed_wheat", "grow_seconds": 40, "yield": 2, "energy": 2 },
     "crop_potato": { "seed": "seed_potato", "grow_seconds": 50, "yield": 2, "energy": 3 },
-    "crop_cabbage": { "seed": "seed_cabbage", "grow_seconds": 60, "yield": 1, "energy": 3, "min_level": 2 },
-    "crop_corn": { "seed": "seed_corn", "grow_seconds": 80, "yield": 3, "energy": 4, "min_level": 2 },
-    "crop_pumpkin": { "seed": "seed_pumpkin", "grow_seconds": 100, "yield": 1, "energy": 4, "min_level": 4 },
-    "crop_pineapple": { "seed": "seed_pineapple", "grow_seconds": 120, "yield": 1, "energy": 4, "min_level": 5 },
-    "crop_sweet_potato": { "seed": "seed_sweet_potato", "grow_seconds": 80, "yield": 2, "energy": 4, "min_level": 5 },
-    "crop_strawberry": { "seed": "seed_strawberry", "grow_seconds": 100, "yield": 3, "energy": 6, "min_level": 6 },
-    "crop_melon": { "seed": "seed_melon", "grow_seconds": 120, "yield": 1, "energy": 6, "min_level": 7 }
+    "crop_cabbage": { "seed": "seed_cabbage", "grow_seconds": 60, "yield": 1, "energy": 3 },
+    "crop_corn": { "seed": "seed_corn", "grow_seconds": 80, "yield": 3, "energy": 4 },
+    "crop_pumpkin": { "seed": "seed_pumpkin", "grow_seconds": 100, "yield": 1, "energy": 4 },
+    "crop_pineapple": { "seed": "seed_pineapple", "grow_seconds": 120, "yield": 1, "energy": 4 },
+    "crop_sweet_potato": { "seed": "seed_sweet_potato", "grow_seconds": 80, "yield": 2, "energy": 4 },
+    "crop_strawberry": { "seed": "seed_strawberry", "grow_seconds": 100, "yield": 3, "energy": 6 },
+    "crop_melon": { "seed": "seed_melon", "grow_seconds": 120, "yield": 1, "energy": 6 },
+    "crop_pea": { "seed": "seed_pea", "grow_seconds": 180, "yield": 2, "energy": 4 },
+    "crop_lettuce": { "seed": "seed_lettuce", "grow_seconds": 300, "yield": 1, "energy": 5 },
+    "crop_beet": { "seed": "seed_beet", "grow_seconds": 480, "yield": 2, "energy": 6 },
+    "crop_tomato": { "seed": "seed_tomato", "grow_seconds": 600, "yield": 2, "energy": 3 },
+    "crop_soybean": { "seed": "seed_soybean", "grow_seconds": 1200, "yield": 3, "energy": 4 },
+    "crop_onion": { "seed": "seed_onion", "grow_seconds": 3600, "yield": 3, "energy": 4 },
+    "crop_cotton": { "seed": "seed_cotton", "grow_seconds": 14400, "yield": 3, "energy": 5 },
+    "crop_grape": { "seed": "seed_grape", "grow_seconds": 28800, "yield": 4, "energy": 8 },
+    "crop_chili": { "seed": "seed_chili", "grow_seconds": 1800, "yield": 3, "energy": 5 },
+    "crop_tea": { "seed": "seed_tea", "grow_seconds": 7200, "yield": 3, "energy": 7 },
+    "crop_sunflower": { "seed": "seed_sunflower", "grow_seconds": 21600, "yield": 4, "energy": 9 },
+    "crop_artichoke": { "seed": "seed_artichoke", "grow_seconds": 43200, "yield": 2, "energy": 12 }
   },
+  "fertilizer": { "coins": 5, "bonus_percent": 25, "farming": 6 },
   "energy": {
     "max_base": 200,
     "per_level": 15,
@@ -153,7 +205,8 @@
       "till": 2,
       "gather": 2,
       "feed": 1,
-      "draw_water": 2
+      "draw_water": 2,
+      "pick_fruit": 1
     }
   },
   "watering": {
@@ -386,7 +439,8 @@
       "level": 6,
       "coins": 1100,
       "items": { "lettuce_salad": 4, "bread": 6, "wood": 29, "stone": 23 },
-      "skills": { "cooking": 5, "foraging": 7, "ranching": 7 }
+      "skills": { "cooking": 5, "foraging": 7, "ranching": 7 },
+      "gift": { "sapling_lemon": 1 }
     },
     {
       "level": 7,
@@ -410,7 +464,8 @@
       "level": 10,
       "coins": 4100,
       "items": { "lemon_jam": 12, "cotton_cloth": 6, "wood": 57, "stone": 47 },
-      "skills": { "crafting": 5, "foraging": 10, "ranching": 10 }
+      "skills": { "crafting": 5, "foraging": 10, "ranching": 10 },
+      "gift": { "sapling_apple": 1 }
     },
     {
       "level": 11,
@@ -428,7 +483,8 @@
       "level": 13,
       "coins": 17000,
       "items": { "goat_milk": 48, "apple_juice": 17, "wood": 78, "stone": 65 },
-      "skills": { "cooking": 14, "foraging": 12 }
+      "skills": { "cooking": 14, "foraging": 12 },
+      "gift": { "sapling_avocado": 1 }
     },
     {
       "level": 14,
@@ -455,6 +511,21 @@
       "crop_sweet_potato": 10,
       "crop_strawberry": 8,
       "crop_melon": 27,
+      "crop_pea": 6,
+      "crop_lettuce": 14,
+      "crop_beet": 8,
+      "crop_tomato": 6,
+      "crop_soybean": 4,
+      "crop_onion": 5,
+      "crop_cotton": 6,
+      "crop_grape": 6,
+      "crop_chili": 6,
+      "crop_tea": 8,
+      "crop_sunflower": 8,
+      "crop_artichoke": 20,
+      "fruit_lemon": 10,
+      "fruit_apple": 15,
+      "fruit_avocado": 40,
       "wood": 2,
       "wild_herb": 1,
       "stone": 2,
@@ -487,6 +558,18 @@
       "seed_sweet_potato": 15,
       "seed_strawberry": 17,
       "seed_melon": 20,
+      "seed_pea": 7,
+      "seed_lettuce": 8,
+      "seed_beet": 9,
+      "seed_tomato": 8,
+      "seed_soybean": 8,
+      "seed_onion": 10,
+      "seed_cotton": 12,
+      "seed_grape": 14,
+      "seed_chili": 12,
+      "seed_tea": 15,
+      "seed_sunflower": 20,
+      "seed_artichoke": 25,
       "rod_reed": 80,
       "rod_carbon": 600,
       "bait_worm": 2,
@@ -538,7 +621,7 @@
       "sheep_pen": { "min_level": 5 }
     },
     "repeat": { "mult": 1.25, "exempt": ["cottage", "well"] },
-    "demolish": { "refund": 0.2 }
+    "demolish": { "refund": 0.2, "sapling": 0.2 }
   },
   "land": {
     "start": 120,
@@ -713,6 +796,10 @@
     },
     "fish_weights": { "fish_seabass": 2 },
     "fish_needs": {
+      "fish_mackerel": { "rod": "rod_carbon" },
+      "fish_trout": { "rod": "rod_carbon" },
+      "fish_arctic_char": { "rod": "rod_carbon" },
+      "fish_seabass": { "rod": "rod_carbon" },
       "fish_koi": { "rod": "rod_reed" },
       "fish_catfish": { "bait": "bait_worm" },
       "fish_sturgeon": { "rod": "rod_carbon" },
@@ -729,10 +816,10 @@
       "bait_lure": { "shift": [-15, -5, 20, 5], "wait": 1 }
     },
     "goods": {
-      "rod_reed": { "max_owned": 1 },
-      "rod_carbon": { "max_owned": 1, "min_level": 4 },
-      "bait_worm": { "daily": 30 },
-      "bait_lure": { "daily": 10, "min_level": 4 }
+      "rod_reed": { "max_owned": 1, "fishing": 11 },
+      "rod_carbon": { "max_owned": 1, "fishing": 5 },
+      "bait_worm": { "daily": 30, "fishing": 13 },
+      "bait_lure": { "daily": 10, "fishing": 3 }
     },
     "reel": {
       "step_ms": 50,
@@ -1039,11 +1126,13 @@
       "mining": { "open": 1, "shown": 7, "max_level": 5, "xp": [10, 23, 39, 60, 87, 120, 160, 220, 290, 380, 500, 650, 840, 1100, 1400, 1800, 2300, 3000, 3900] },
       "smelting": { "xp": [30, 70, 120, 180, 260, 360, 480, 620, 800, 1000, 1250, 1550, 1900, 2300, 2800, 3400, 4100, 4900, 5800] }
     },
-    "farming": { "crop_carrot": 1, "crop_wheat": 1, "crop_potato": 1, "crop_cabbage": 2, "crop_corn": 2, "crop_pumpkin": 5, "crop_pineapple": 6, "crop_sweet_potato": 6, "crop_strawberry": 8, "crop_melon": 10 },
+    "farming": { "crop_carrot": 1, "crop_wheat": 1, "crop_potato": 1, "crop_cabbage": 2, "crop_corn": 2, "crop_pumpkin": 5, "crop_pineapple": 6, "crop_sweet_potato": 6, "crop_strawberry": 8, "crop_melon": 10,
+      "crop_pea": 2, "crop_lettuce": 3, "crop_beet": 4, "crop_tomato": 4, "crop_soybean": 4, "crop_onion": 5, "crop_cotton": 7, "crop_grape": 9,
+      "crop_chili": 11, "crop_tea": 12, "crop_sunflower": 14, "crop_artichoke": 16 },
     "products": { "egg": [1, 3], "milk": [3, 6], "wool": [6, 6] },
     "gather": { "tree": ["foraging", 1], "flower": ["foraging", 1], "rock": ["mining", 1] },
     "clear": { "weed": ["foraging", 1], "bush": ["foraging", 1], "tree": ["foraging", 1], "stone": ["mining", 1] },
-    "fishing": { "xp": 8, "fish": { "fish_crucian": 1, "fish_carp": 1, "fish_mullet": 1, "fish_perch": 3, "fish_bass": 3, "fish_mackerel": 5, "fish_trout": 5, "fish_arctic_char": 7, "fish_seabass": 9, "fish_koi": 11, "fish_catfish": 13, "fish_sturgeon": 15, "fish_eel": 17, "fish_salmon": 19 } },
+    "fishing": { "xp": 8, "xp_by_level": { "1": 8, "3": 9, "5": 10, "7": 11, "9": 12, "11": 13, "13": 14, "15": 15, "17": 16, "19": 17 }, "fish": { "fish_crucian": 1, "fish_carp": 1, "fish_mullet": 1, "fish_perch": 3, "fish_bass": 3, "fish_mackerel": 5, "fish_trout": 5, "fish_arctic_char": 7, "fish_seabass": 9, "fish_koi": 11, "fish_catfish": 13, "fish_sturgeon": 15, "fish_eel": 17, "fish_salmon": 19 } },
     "cooking": { "xp": 10, "daily": 12, "tiers": { "1": 1, "2": 3, "3": 10 } }
   }
 }

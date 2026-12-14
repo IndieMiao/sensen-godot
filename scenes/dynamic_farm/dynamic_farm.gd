@@ -1183,7 +1183,11 @@ func save_layout() -> void:
 		var saved: bool = read.get("ok", false) and _layout_saved(command, ParcelFarm.normalize(read.get("farm")))
 		if saved: box.late = false
 		reply = {"ok": true} if saved else {"ok": false, "code": "NETWORK"}
-	if is_instance_valid(arrange): arrange.saving = false
+	if is_instance_valid(arrange):
+		arrange.saving = false
+		# Given up on but still out (SEN-C-800 V-2849): no more editing until it answers, so a late success cannot take
+		# changes made after it; Cancel still lets the draft go.
+		arrange.waiting = box.late and not box.done
 	_finish_save(arrange, reply, before, from)
 
 ## A Save's answer shown (save_layout): saved, the mode ends; not reached, the draft stays with SAVE_FAILED; refused, the
@@ -1214,14 +1218,15 @@ func _finish_save(arrange: Control, reply: Dictionary, before: Dictionary, from:
 	var refused = reply.get("detail", {}).get("building") if reply.get("detail") is Dictionary else null
 	if refused is int or refused is float: arrange.ring(int(refused))
 
-## The Save's send; one answering after it was given up on (`late`) is shown then, unless the mode has moved on to
-## another Save.
+## The Save's send; one answering after it was given up on (`late`) is shown then (the edit mode held still meanwhile,
+## `waiting`), unless the mode is gone.
 func _send_layout(command: Dictionary, box: Dictionary) -> void:
 	box.reply = await _farming.send_silent(command)
 	box.done = true
 	var arrange = box.arrange
-	if box.late and is_instance_valid(arrange) and not arrange.saving and (box.reply.has("farm") or box.reply.get("ok", false)):
-		_finish_save(arrange, box.reply, box.before, box.from)
+	if not box.late or not is_instance_valid(arrange) or arrange.saving: return
+	arrange.waiting = false
+	if box.reply.has("farm") or box.reply.get("ok", false): _finish_save(arrange, box.reply, box.before, box.from)
 
 ## Whether `farm` (the parcel read back) has `command`'s layout: each moved building where it was put, the demolished gone.
 static func _layout_saved(command: Dictionary, farm: Dictionary) -> bool:

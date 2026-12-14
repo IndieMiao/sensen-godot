@@ -414,7 +414,7 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
     const out = await deps.store.updateFarm(p.id, b!.base_version as number, (farm, parcel): FarmOutcome => {
       if (geo && (geometry ? parcel.dataset_version !== geometry.dataset_version || parcel.parcel_id !== geometry.parcel_id
         : geo.covers(parcel.dataset_version))) return { ok: false, index: 0, code: 'PARCEL_CHANGED' };
-      return applyFarmCommands(deps.rules, farm, commands, at, { parcel_id: parcel.parcel_id, cast_seed: castSeed, pizza_seed: castSeed, claimed_at: parcel.claimed_at,
+      return applyFarmCommands(deps.rules, farm, commands, at, { parcel_id: parcel.parcel_id, cast_seed: castSeed, pizza_seed: castSeed, fertilizer_seed: castSeed, claimed_at: parcel.claimed_at,
         geometry, ...(geometry ? { yard: planYard(geometry, deps.yardRecipe!) } : {}), retired: geo?.retired(parcel.dataset_version) ?? false,
         ...(deps.wardrobe ? { wardrobe: deps.wardrobe } : {}), debug_coins: deps.debugCoins === true });
     }, at);

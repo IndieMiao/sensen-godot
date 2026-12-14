@@ -4,7 +4,8 @@ extends SceneTree
 ## greyed), the empty coop's Demolish question (what comes back, the egg on its way lost), the coop demolished in the
 ## draft (its dashed place and restore marker, `Cancel · Save`), the well's Move preview, the well put down in the coop's
 ## place (its amber dot, the restore marker grey), `Discard changes?`, a Save that could not reach the server, a Save the
-## server refused (the farm changed; the coop's marker ringed red), and the yard saved. Scripted state, not touch or device
+## server refused (the farm changed; the coop's marker ringed red), a lemon tree's Demolish question (a fifth of its sapling's
+## price, its ripe lemons; owner SEN-Q-1296 A), and the yard saved. Scripted state, not touch or device
 ## evidence.
 ##   godot --path . --script res://tools/dev/dynamic_farm/edit_mode_shots.gd -- <out>
 ## The save lives in <out>/save and is removed first.
@@ -78,6 +79,14 @@ func _run() -> void:
 	saved.farm.drops = [{"id": 1, "item": "egg", "amount": 1, "building": empty_coop, "animal": 0, "spot": 1, "ready_at": now - 60000},
 		{"id": 2, "item": "egg", "amount": 1, "building": empty_coop, "animal": 1, "spot": 4, "ready_at": now + 3600000}]
 	saved.farm.drop_seq = 2
+	# A lemon tree (SEN-C-775) next to the well, hung once, for its Demolish question (owner SEN-Q-1296 A).
+	var tree := 0
+	for b: Dictionary in saved.farm.buildings:
+		if b.type == "well":
+			tree = saved.farm.buildings.reduce(func(m, x): return maxi(m, int(x.id)), 0) + 1
+			saved.farm.buildings.append({"id": tree, "type": "lemon_tree", "model": "lemon_tree", "x": int(b.x) - 3, "y": int(b.y),
+				"width": 2, "depth": 2, "rotation": 0, "built_at": now - 86400000 * 3, "fruit_day": ParcelFarm.day_index(ParcelFarm.rules(), now) - 1})
+			break
 	store._save(saved.farm, int(saved.version) + 1)
 	farming = await _open()
 	var well := 0
@@ -133,6 +142,15 @@ func _run() -> void:
 	await _settled()
 	await _frames(5)
 	await _shot("09-save-refused")
+	if tree != 0:
+		arrange.select(tree)
+		await _frames(20)
+		if arrange.demolish_key != null:
+			arrange.demolish_key.pressed.emit()
+			await _frames(20)
+			await _shot("11-tree-demolish-ask")
+		arrange.close_card()
+		await _frames(5)
 	# The draft again, saved.
 	arrange.select(empty_coop)
 	await _frames(10)

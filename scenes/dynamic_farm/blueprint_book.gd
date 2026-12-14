@@ -26,6 +26,8 @@ const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Building = preload("res://modules/dynamic_farm/farm_building.gd")
 ## A card's grey key when the type is at its limit (as Scott's key words it).
 const LEVEL_NEEDED := "Farm Lv%d needed"
+## SEN-C-775 (C-775#48): a fruit tree's sapling below its Farming level (the server's SKILL_LOW), PM's words (C-775#43).
+const FARMING_NEEDED := "Farming Lv%d needed"
 ## SEN-C-776: the paper's badge (how many stand on this parcel) and the grey key when the land is used up; copy for PM (C-45).
 const BUILT := "%d built"
 const LAND_FULL := "Land full"
@@ -68,10 +70,12 @@ var _list: VBoxContainer
 var _thumbs: Callable
 
 ## The book's cards for the save `farm` (C-228, SEN-C-227 README §3): every type of `rules.buildings`, in that order,
-## whose blueprint the farm keeps (SEN-C-776: from the start or claimed) and that has art here, as {type, name, count
+## whose blueprint the farm keeps (SEN-C-776: from the start or claimed; SEN-C-775: a fruit tree whose sapling the bag
+## holds) and that has art here, as {type, name, count
 ## (standing on this parcel), materials: [{item, name, icon, have, need}], reason}. `materials` is this parcel's price for
 ## one more: a COINS tile first when it costs coins, then its materials (ParcelFarm.building_price). `reason` is "" when
-## it can be placed, the level that allows one more (`Farm Lv3 needed`) when the type is at its limit, LAND_FULL when the
+## it can be placed, the level that allows one more (`Farm Lv3 needed`) when the type is at its limit, a sapling's Farming level
+## (`Farming Lv6 needed`, SEN-C-775) below it, LAND_FULL when the
 ## parcel's land (core cells `core`, < 1 the rules' default) has no room for its footprint, else PLACE when something is
 ## short (C-704: the grey verb, the gap is on the tiles; gap() still words it). A type at a limit no level raises (the
 ## cottage once built) is left out: nothing could place it. `name_of` and `icon_of` (item id -> String / Texture2D) name
@@ -83,13 +87,18 @@ static func entries_for(rules: Dictionary, farm: Dictionary, name_of: Callable, 
 	var level := ParcelFarm.farm_level(farm)
 	var out := []
 	for type: String in types:
-		if not ParcelFarm.blueprint_owned(rules, farm, type) or Building.kind(type).is_empty(): continue
+		var tree: bool = (types[type] as Dictionary).has("sapling")
+		if (tree and int(bag.get(types[type].blueprint, 0)) <= 0) or (not tree and not ParcelFarm.blueprint_owned(rules, farm, type)) \
+				or Building.kind(type).is_empty(): continue
 		var standing := ParcelFarm.standing(farm, type)
 		var reason := ""
 		if standing >= ParcelFarm.building_max(rules, type, level):
 			var from := level_allowing(rules, type, standing + 1)
 			if from <= 0: continue
 			reason = LEVEL_NEEDED % from
+		var sapling: Dictionary = types[type].get("sapling", {})
+		if reason == "" and not sapling.is_empty() and ParcelFarm.Skills.level(rules, farm, "farming") < int(sapling.farming):
+			reason = FARMING_NEEDED % int(sapling.farming)
 		var price := ParcelFarm.building_price(rules, type, standing)
 		var materials := []
 		if int(price.coins) > 0:

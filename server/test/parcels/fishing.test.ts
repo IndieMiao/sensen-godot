@@ -13,9 +13,19 @@ import { loadParcelRules, parseParcelRules } from '../../src/parcels/rules.js';
 const shipped = loadParcelRules(DEFAULT_CONTENT_DIR);
 /**
  * 下面的用例只看钓鱼本身，用的是 1 级农场：规则里把钓鱼改成农场 1 级就开（SEN-C-754 R6 的开放等级单独测，见“opens at farm Lv2”）。
- * 共用用例（fishing_cases.json）的农场都在 2 级以上，用哪份规则结果都一样。
+ * SEN-C-775（R40）起规则表按钓鱼等级开鱼和竿饵、5 级起的鱼要碳素竿；这些 C-232 / C-310 的用例测的是投竿、抽档、收线本身，
+ * 用 C-310 那张表（每条鱼 1 级就能钓、竿饵按农场等级卖、鱼的条件照 SEN-Q-468），按钓鱼等级的门槛在“R40”里用规则表原样测。
+ * 共用用例（fishing_cases.json）按规则表原样跑。
  */
-const rules = (() => { const r = structuredClone(shipped); r.skills!.list.fishing.open = 1; return r; })();
+const rules = (() => {
+  const r = structuredClone(shipped);
+  r.skills!.list.fishing.open = 1;
+  for (const id of Object.keys(r.skills!.fishing.fish)) r.skills!.fishing.fish[id] = 1;
+  r.fishing!.fish_needs = { fish_koi: { rod: 'rod_reed' }, fish_catfish: { bait: 'bait_worm' }, fish_sturgeon: { rod: 'rod_carbon' },
+    fish_eel: { rod: 'rod_carbon', bait: 'bait_worm' }, fish_salmon: { rod: 'rod_carbon', bait: 'bait_lure' } };
+  r.fishing!.goods = { rod_reed: { max_owned: 1 }, rod_carbon: { max_owned: 1, min_level: 4 }, bait_worm: { daily: 30 }, bait_lure: { daily: 10, min_level: 4 } };
+  return r;
+})();
 const f = rules.fishing as FishingRules;
 const T0 = Date.UTC(2026, 10, 28, 4);
 const PARCEL = 'p-3512001';
@@ -79,15 +89,16 @@ describe('dynamic_farm.json fishing (SEN-C-223 §6, SEN-Q-342)', () => {
       expect(rules.economy.sell_prices[id]).toBe(price);
   });
 
-  it('ships the three rods and two baits: Reed 80, Carbon 600 from Lv4; Worm 2 (30 a day), Spinner 6 (10 a day, Lv4)', () => {
+  it('ships the three rods and two baits: Reed 80 (Fishing 11), Carbon 600 (Fishing 5); Worm 2 (30 a day, Fishing 13), Spinner 6 (10 a day, Fishing 3)', () => {
     expect(f.starter_rod).toBe('rod_starter');
     expect(f.rods.map(r => [r.id, r.hook_bonus_ms, r.band_bonus, r.loss_mult]))
       .toEqual([['rod_starter', 0, 0, 1], ['rod_reed', 400, 0.03, 1], ['rod_carbon', 800, 0.05, 0.9]]);
     expect(Object.fromEntries(['rod_reed', 'rod_carbon', 'bait_worm', 'bait_lure'].map(id => [id, rules.economy.buy_prices[id]])))
       .toEqual({ rod_reed: 80, rod_carbon: 600, bait_worm: 2, bait_lure: 6 });
     expect(rules.economy.buy_prices.rod_starter).toBeUndefined();
-    expect(f.goods).toEqual({ rod_reed: { max_owned: 1 }, rod_carbon: { max_owned: 1, min_level: 4 }, bait_worm: { daily: 30 },
-      bait_lure: { daily: 10, min_level: 4 } });
+    // SEN-C-775 (R40, C-748 final §12): tackle by Fishing level instead of the farm level.
+    expect(shipped.fishing!.goods).toEqual({ rod_reed: { max_owned: 1, fishing: 11 }, rod_carbon: { max_owned: 1, fishing: 5 },
+      bait_worm: { daily: 30, fishing: 13 }, bait_lure: { daily: 10, fishing: 3 } });
     // Worm: bites twice as fast, Fine +10 (60/30/10 → 50/40/10); Spinner: Rare +20 (→ 45/25/30). C-310: Legendary +0 / +5.
     expect(f.baits).toEqual({ bait_worm: { shift: [-10, 10, 0, 0], wait: 0.5 }, bait_lure: { shift: [-15, -5, 20, 5], wait: 1 } });
   });
@@ -752,7 +763,7 @@ describe('C-232 the client runs the same fishing cases (shared fixture)', () => 
   for (const c of shared.cases) {
     it(c.name, () => {
       const frozen = structuredClone(c.farm);
-      const r = applyFarmCommands(rules, c.farm, c.commands, c.now, { parcel_id: shared.parcel_id });
+      const r = applyFarmCommands(shipped, c.farm, c.commands, c.now, { parcel_id: shared.parcel_id });
       expect(r.ok ? { ok: true, bag: r.state.bag, energy: r.state.energy, coins: r.state.coins, fishing: r.state.fishing ?? null }
         : { ok: false, index: r.index, code: r.code, detail: r.detail ?? {} }).toEqual(c.expect);
       expect(c.farm).toEqual(frozen);
@@ -770,8 +781,15 @@ describe('C-232 the client runs the same fishing cases (shared fixture)', () => 
       }
       expect(marks).toEqual(r.marks);
     }
-    for (const x of shared.rolls) for (const rod of f.rods) for (const bait of [null, 'bait_worm', 'bait_lure'])
-      expect(rollRarity(f, x.seed, bait, rod.id)).toBe(x[rod.id][bait ?? 'none']);
+    const g = shipped.fishing!;
+    for (const x of shared.rolls) for (const rod of g.rods) for (const bait of [null, 'bait_worm', 'bait_lure'])
+      expect(rollRarity(g, x.seed, bait, rod.id)).toBe(x[rod.id][bait ?? 'none']);
+    // SEN-C-775: the rolls and Fine picks with the Fishing-level gate.
+    for (const x of shared.gated_rolls) {
+      for (const top of [1, 3, 5, 9, 13]) for (const rod of g.rods) for (const bait of [null, 'bait_worm', 'bait_lure'])
+        expect(rollRarity(g, x.seed, bait, rod.id, { levels: shipped.skills!.fishing.fish, top })).toBe(x[`fishing_${top}`][rod.id][bait ?? 'none']);
+      for (const top of [3, 5, 9]) expect(pickFish(g, x.seed, 2, 'rod_carbon', null, { levels: shipped.skills!.fishing.fish, top })).toBe(x.picks[`fishing_${top}`]);
+    }
   });
 });
 

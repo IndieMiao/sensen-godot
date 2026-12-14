@@ -90,6 +90,14 @@ func _cases() -> void:
 		_check(not ParcelFarm.layout_shape(bad), "save_layout's shape refuses %s" % [bad])
 	_check(ParcelFarm.layout_shape({"moves": [{"building": 1, "x": 1, "y": 1, "rotation": 3}], "demolish": [2]}), "save_layout's shape")
 	_check(Arrange.card_title(coop) == "Coop · Lv 1" and Arrange.card_title(home) == "Cottage", "the card's name line: a shed's level")
+	# Owner SEN-Q-1296 A: a fruit tree gives back a fifth of its sapling's price then (one lemon tree: 800 → 160 coins), and its
+	# ripe fruit comes too (a lemon tree hung once: 3 lemons).
+	var now := 1795435200000
+	var lemon := {"id": 3, "type": "lemon_tree", "model": "lemon_tree", "x": 10, "y": 10, "width": 2, "depth": 2, "rotation": 0,
+		"built_at": now - 86400000 * 2, "fruit_day": ParcelFarm.day_index(rules, now) - 1}
+	var orchard := {"buildings": [lemon], "drops": [], "bag": {}}
+	_check(ParcelFarm.demolish_refusal(rules, lemon).code == "" and ParcelFarm.demolish_returns(rules, orchard, 3, now) == {"coins": 160, "fruit_lemon": 3},
+		"a lemon tree: 160 coins and 3 lemons back: %s" % [ParcelFarm.demolish_returns(rules, orchard, 3, now)])
 
 func _ints(v: Variant) -> Variant:
 	if v is float and v == floorf(v) and absf(v) < 9.0e15: return int(v)
@@ -245,16 +253,18 @@ func _marker_under_bar(arrange: Control, id: int) -> void:
 
 
 ## A store standing in for the server: `send` answers NETWORK, or with `lands` the real store's answer; with `late_s` it
-## answers that much later. Reads are the real store's.
+## answers that much later (with `apply_late` the save is only made then). Reads are the real store's.
 class _Flaky extends RefCounted:
 	var real: RefCounted
 	var late_s := 0.0
 	var lands := false
+	var apply_late := false
 	func _init(real_: RefCounted) -> void: real = real_
 	func read() -> Dictionary: return real.read()
 	func send(base_version: int, commands: Array) -> Dictionary:
-		var out: Dictionary = real.send(base_version, commands) if lands else {"ok": false, "code": "NETWORK", "index": 0}
+		var out: Dictionary = real.send(base_version, commands) if lands and not apply_late else {"ok": false, "code": "NETWORK", "index": 0}
 		if late_s > 0.0: await (Engine.get_main_loop() as SceneTree).create_timer(late_s).timeout
+		if apply_late: out = real.send(base_version, commands)
 		return out
 
 ## Saves the edit mode's draft and waits for the answer.
@@ -562,15 +572,39 @@ func _arrange() -> void:
 	await _save(arrange)
 	_check(scene._arrange == arrange and arrange.moves.has(hens_coop) and arrange.tray.caption == "Couldn't save. Try again.",
 		"no answer and not in the parcel read: not saved")
+	# V-2849: that Save is still out: the draft holds still until it answers (no picking; Save only says it could not).
+	var version_out: int = int(store._load().version)
+	arrange.tray.caption = ""
+	arrange.select(hens_coop)
+	arrange.tray.confirmed.emit()
+	await process_frame
+	_check(arrange.waiting and arrange.card == null and not arrange.saving and arrange.tray.caption == "Couldn't save. Try again."
+		and int(store._load().version) == version_out, "still out: nothing picked, nothing sent, the line again")
 	var settle_end := Time.get_ticks_msec() + 900
 	while Time.get_ticks_msec() < settle_end: await process_frame
+	_check(not arrange.waiting and arrange.moves.has(hens_coop) and scene._arrange == arrange, "it answered (not reached): editing again, the draft kept")
 	flaky.lands = true
 	await _save(arrange)
 	_check(scene._arrange == null and Building.at_of(_state_of(hens_coop)) == hens_to, "no answer but in the parcel read: saved, the mode ends")
 	settle_end = Time.get_ticks_msec() + 900
 	while Time.get_ticks_msec() < settle_end: await process_frame
+	# Saved only after the parcel was read: the late success is shown then, with nothing edited meanwhile to lose.
+	arrange = await _edit()
+	arrange.put(hens_coop, Building.at_of(hens_was), int(hens_was.rotation))
+	flaky.apply_late = true
+	await _save(arrange)
+	_check(scene._arrange == arrange and arrange.waiting and arrange.tray.caption == "Couldn't save. Try again.", "applied late: first not found")
+	settle_end = Time.get_ticks_msec() + 900
+	while Time.get_ticks_msec() < settle_end: await process_frame
+	_check(scene._arrange == null and Building.at_of(_state_of(hens_coop)) == Building.at_of(hens_was),
+		"the late success ends the mode, the coop where it was put")
+	flaky.apply_late = false
 	farming.store = store
 	scene.save_wait_ms = scene.SAVE_WAIT_MS
+	# Back where the later checks expect it.
+	arrange = await _edit()
+	arrange.put(hens_coop, hens_to, hens_turn)
+	await _save(arrange)
 	# The connection lost in the mode with changes: it ends, nothing saved; `Changes not saved` once it is back.
 	arrange = await _edit()
 	var hens_now := _state_of(hens_coop)

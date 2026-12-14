@@ -102,6 +102,9 @@ var moves := {}
 var demolished: Array[int] = []
 ## Save is out: nothing answers until the host's `saved`.
 var saving := false
+## SEN-C-800 (V-2849): a Save given up on (no answer in time, not in the parcel read) is still out: the draft holds still
+## (no picking, moving or demolishing; Save says it could not save) until it answers; Cancel can still let it go.
+var waiting := false
 ## The card's text column (name, then the facts) while the building's card is up.
 var _text: VBoxContainer
 var _press := Vector2.ZERO
@@ -264,6 +267,9 @@ func _refresh_tray() -> void:
 
 func _on_tray_confirmed() -> void:
 	if saving: return
+	if waiting:
+		tray.caption = SAVE_FAILED
+		return
 	if not has_changes():
 		done.emit()
 		return
@@ -302,6 +308,7 @@ func _place_markers() -> void:
 
 ## Selects building `id` and opens its card (`id` 0 folds it).
 func select(id: int) -> void:
+	if waiting: return
 	if id == 0 or not markers.has(id) or demolished.has(id):
 		close_card()
 		return
@@ -552,7 +559,7 @@ func ask_discard() -> void:
 ## card; a drag pans. While Save is out the scene takes no touch.
 func _unhandled_input(event: InputEvent) -> void:
 	if not visible: return
-	if saving:
+	if saving or waiting:
 		if event is InputEventScreenTouch or event is InputEventScreenDrag or event is InputEventMouseButton:
 			get_viewport().set_input_as_handled()
 		return
@@ -627,7 +634,7 @@ func _end(at: Vector2) -> void:
 ## A tap at `screen`: the marker under it (a restore marker restores), else the building on that cell, else nothing (the
 ## card folds).
 func tap(screen: Vector2) -> void:
-	if saving: return
+	if saving or waiting: return
 	for id: int in markers:
 		var m: Control = markers[id]
 		if m.visible and Rect2(m.position, m.size).has_point(screen):

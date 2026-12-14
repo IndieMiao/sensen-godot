@@ -3,12 +3,21 @@ extends "res://tools/dev/dynamic_farm/style_shots.gd"
 ## (SEN-C-788, SEN-C-789) are judged on. The product scene (dressing_room.tscn) with the player in the default look,
 ## facing the camera: the whole figure as the room frames it on entering, and close on the three parts a tab frames
 ## (head and hair, the top, the lower legs and shoes). No server, no sign-in, no shop.
-##   tools/dev/dynamic_farm/dressing_shots.sh <new empty dir>
+##   tools/dev/dynamic_farm/dressing_shots.sh <new empty dir> [--looks <looks list>]
 ## which runs
 ##   godot --path . --rendering-method mobile --script res://tools/dev/dynamic_farm/dressing_shots.gd -- <new empty dir>
+##     [<looks list>]
 ## Writes dress_1_full.png (1080×2400), dress_2_head.png, dress_3_top.png, dress_4_feet.png (1080×1080) and shots.json
 ## (each camera, the framing's box and the figure's rect in the picture, each picture's SHA-256), and prints STYLE_SHOT
 ## lines. With --headless it builds the same scene and cameras and writes shots.json without pictures.
+##
+## SEN-C-801 (the owner, SEN-Q-1270: try the styles on changed parts, not only the default look): then the same four
+## pictures of every look in the looks list (LOOKS unless one is given; parse_looks says what it holds), named
+## dress_<look>_1_full.png and so on, each look entering the room as a player who saved it does (the look saved in the
+## output's outfit store first, a new room and SubViewport). The default look always comes first, as before, so its four
+## pictures stay what they were. Every look has the default look's cameras (the room frames a box that does not depend
+## on the outfit, DressingCamera.reframe); a camera that differs fails the run, as does a figure not wearing its look.
+## shots.json lists each look's parts under `looks`: the slots it changes and the whole outfit worn.
 ##
 ## dress_1_full is the phone's screen: the scene drawn into a 1080×2400 SubViewport whose 2D runs at the project's
 ## stretch (360×640 canvas_items, expand: 360×800 here), so the room lays out its sheet and frames the figure as there
@@ -35,8 +44,16 @@ const DRESS_SHOTS := [
 	{"name": "dress_3_top", "slot": &"cloth", "region": "TORSO"},
 	{"name": "dress_4_feet", "slot": &"shoes", "region": "FEET"},
 ]
+## SEN-C-801: the looks pictured after the default one when no list is given.
+const LOOKS := "res://tools/dev/dynamic_farm/dressing_looks.json"
+## The look worn when nothing is saved; not a name in the list.
+const DEFAULT_LOOK := "default"
+## A look's name, part of its pictures' names: lower case letters and digits, words joined by single underscores.
+const LOOK_NAME := "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
 
 var room: Node3D
+## Each picture's camera in the default look, by its DRESS_SHOTS name: the other looks' must be the same.
+var cameras := {}
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
@@ -51,28 +68,33 @@ func _run() -> void:
 		quit(2)
 		return
 	headless = DisplayServer.get_name() == "headless"
-	report = {"scene": ROOM_SCENE, "shots": {}, "renderer": RenderingServer.get_current_rendering_method(),
-		"adapter": RenderingServer.get_video_adapter_name()}
-	view = SubViewport.new()
-	view.name = "DressingShots"
-	view.size = SIZE
-	view.size_2d_override = _canvas_size(SIZE)
-	view.size_2d_override_stretch = true
-	view.own_world_3d = true
-	view.msaa_3d = int(ProjectSettings.get_setting("rendering/anti_aliasing/quality/msaa_3d", 0)) as Viewport.MSAA
-	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	root.add_child(view)
-	var close_canvas := _canvas_size(CLOSE_SIZE)
-	report.size = {"full": [SIZE.x, SIZE.y], "close": [CLOSE_SIZE.x, CLOSE_SIZE.y]}
-	report.canvas = {"full": [view.size_2d_override.x, view.size_2d_override.y], "close": [close_canvas.x, close_canvas.y]}
-	report.msaa_3d = view.msaa_3d
 	var avatar := root.get_node_or_null("Avatar")
 	if avatar == null:
 		printerr("dressing_shots: no Avatar service")
 		quit(1)
 		return
+	var looks_path: String = args[1] if args.size() > 1 else LOOKS
+	if not FileAccess.file_exists(looks_path):
+		printerr("dressing_shots: no looks list %s" % looks_path)
+		quit(2)
+		return
+	var parsed := parse_looks(FileAccess.get_file_as_string(looks_path), avatar.catalog, avatar.slot_table)
+	if parsed.has("error"):
+		printerr("dressing_shots: %s: %s" % [looks_path, parsed.error])
+		quit(2)
+		return
+	report = {"scene": ROOM_SCENE, "shots": {}, "renderer": RenderingServer.get_current_rendering_method(),
+		"adapter": RenderingServer.get_video_adapter_name(), "looks_list": looks_path, "looks": []}
+	var full_canvas := _canvas_size(SIZE)
+	var close_canvas := _canvas_size(CLOSE_SIZE)
+	report.size = {"full": [SIZE.x, SIZE.y], "close": [CLOSE_SIZE.x, CLOSE_SIZE.y]}
+	report.canvas = {"full": [full_canvas.x, full_canvas.y], "close": [close_canvas.x, close_canvas.y]}
+	report.msaa_3d = int(ProjectSettings.get_setting("rendering/anti_aliasing/quality/msaa_3d", 0))
 	avatar.store.base_dir = out.path_join("save/avatar")
-	var ok := await _dress()
+	var ok := await _dress({"name": DEFAULT_LOOK, "note": "", "parts": {}}, avatar)
+	for look: Dictionary in parsed.looks:
+		if not ok: break
+		ok = await _dress(look, avatar)
 	var f := FileAccess.open(out.path_join("shots.json"), FileAccess.WRITE)
 	f.store_string(JSON.stringify(report, "  ", false))
 	f.close()
@@ -87,7 +109,78 @@ static func _canvas_size(px: Vector2i) -> Vector2i:
 	var scale := minf(px.x / base.x, px.y / base.y)
 	return Vector2i(roundi(px.x / scale), roundi(px.y / scale))
 
-func _dress() -> bool:
+## SEN-C-801: the looks list's looks, in its order, each {name, note, parts: {slot: part id}}; or {error}. The list:
+##   {"looks": [{"name": "dark", "note": "what it is for", "parts": {"hairHat": "hairhat41", "cloth": "cloth28"}}]}
+## A look is the default look with `parts` worn in their slots instead. Every part is one a player wears in this game
+## without a download: in `catalog` (the denylist applied), of that slot in `slot_table`, neither NPC-only nor a pack
+## part (the room here has no server and no packs). Each look changes at least one slot from the default look; its name
+## (LOOK_NAME) is its own and not "default"; nothing else is in the list or a look. An empty list: the default look
+## only.
+static func parse_looks(text: String, catalog, slot_table) -> Dictionary:
+	var data = JSON.parse_string(text)
+	if not data is Dictionary or data.keys() != ["looks"] or not data.looks is Array:
+		return {"error": "not a looks list ({\"looks\": [...]})"}
+	var name_re := RegEx.create_from_string(LOOK_NAME)
+	var defaults: Dictionary = slot_table.default_config().slots
+	var names := {DEFAULT_LOOK: true}
+	var looks := []
+	for entry in data.looks:
+		if not entry is Dictionary or not entry.get("name") is String:
+			return {"error": "a look without a name: %s" % JSON.stringify(entry)}
+		var name: String = entry.name
+		if name_re.search(name) == null:
+			return {"error": "look name \"%s\": lower case letters and digits, words joined by _" % name}
+		if names.has(name): return {"error": "look name \"%s\" is taken" % name}
+		names[name] = true
+		for key in entry:
+			if not key in ["name", "note", "parts"]: return {"error": "look %s: unknown key \"%s\"" % [name, key]}
+		if not entry.get("note", "") is String: return {"error": "look %s: the note is not text" % name}
+		if not entry.get("parts") is Dictionary or entry.parts.is_empty():
+			return {"error": "look %s: no parts" % name}
+		var parts := {}
+		for key in entry.parts:
+			var slot := StringName(key)
+			if slot_table.slot(slot) == null: return {"error": "look %s: no slot \"%s\"" % [name, key]}
+			var id = entry.parts[key]
+			var meta = catalog.part(id) if id is String else null
+			if meta == null or meta.slot != slot:
+				return {"error": "look %s: %s is not a %s part" % [name, JSON.stringify(id), key]}
+			if meta.npc_only or meta.unreleased:
+				return {"error": "look %s: %s is not a part a player wears without a download" % [name, id]}
+			parts[slot] = id
+		if parts.keys().all(func(slot): return defaults.get(slot, "") == parts[slot]):
+			return {"error": "look %s is the default look" % name}
+		looks.append({"name": name, "note": entry.get("note", ""), "parts": parts})
+	return {"looks": looks}
+
+## A picture's file name without .png: the default look's as before SEN-C-801 (dress_1_full), another look's with its
+## name after dress_ (dress_dark_1_full).
+static func picture_name(look: String, shot: String) -> String:
+	return shot if look == DEFAULT_LOOK else "dress_%s_%s" % [look, shot.trim_prefix("dress_")]
+
+## The look `look` (parse_looks) in its four pictures: saved for the room to start from (the default look: nothing
+## saved), then a new SubViewport and room. The figure must wear it, and every camera be the default look's.
+func _dress(look: Dictionary, avatar: Node) -> bool:
+	var config: AvatarConfig = avatar.slot_table.default_config()
+	for slot in look.parts: config.slots[slot] = look.parts[slot]
+	if look.name != DEFAULT_LOOK and avatar.store.save_outfit(avatar.user_id, config) != OK:
+		printerr("dressing_shots: could not save the look %s" % look.name)
+		return false
+	view = SubViewport.new()
+	view.name = "DressingShots"
+	view.size = SIZE
+	view.size_2d_override = _canvas_size(SIZE)
+	view.size_2d_override_stretch = true
+	view.own_world_3d = true
+	view.msaa_3d = int(ProjectSettings.get_setting("rendering/anti_aliasing/quality/msaa_3d", 0)) as Viewport.MSAA
+	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(view)
+	var ok := await _dress_room(look, config)
+	view.queue_free()
+	for i in 3: await process_frame
+	return ok
+
+func _dress_room(look: Dictionary, config: AvatarConfig) -> bool:
 	room = (load(ROOM_SCENE) as PackedScene).instantiate()
 	room.shop = load(WARDROBE_SHOP).new()
 	view.add_child(room)
@@ -100,7 +193,15 @@ func _dress() -> bool:
 		return false
 	for i in SETTLE_FRAMES: await process_frame
 	if not await _steady_rig(rig): return false
-	report.outfit = rig.current_config().slots.duplicate()
+	var worn: AvatarConfig = rig.current_config()
+	if not config.changed_slots(worn).is_empty():
+		printerr("dressing_shots: the look %s wore %s, not %s"
+			% [look.name, JSON.stringify(worn.slots), JSON.stringify(config.slots)])
+		return false
+	var changed := {}
+	for slot in look.parts: changed[String(slot)] = look.parts[slot]
+	var entry := {"name": look.name, "note": look.note, "changed": changed, "outfit": worn.slots, "pictures": []}
+	report.looks.append(entry)
 	(room.get_node("UI") as CanvasLayer).visible = false
 	var ok := true
 	for shot: Dictionary in DRESS_SHOTS:
@@ -130,10 +231,17 @@ func _dress() -> bool:
 		else:
 			marks = _dress_marks(shot.region)
 		var at := Vector4(cam.position.x, cam.position.y, cam.position.z, cam.v_offset)
-		ok = await _capture(shot.name, marks) and ok
+		var name := picture_name(look.name, shot.name)
+		ok = await _capture(name, look.name, marks) and ok
 		if Vector4(cam.position.x, cam.position.y, cam.position.z, cam.v_offset) != at:
-			printerr("dressing_shots: the room moved the camera while %s was drawn" % shot.name)
+			printerr("dressing_shots: the room moved the camera while %s was drawn" % name)
 			return false
+		var lens := [cam.global_transform, cam.fov, cam.v_offset]
+		if look.name == DEFAULT_LOOK: cameras[shot.name] = lens
+		elif lens != cameras.get(shot.name):
+			printerr("dressing_shots: %s's camera is not the default look's %s" % [name, shot.name])
+			return false
+		entry.pictures.append(name)
 	room.queue_free()
 	for i in 3: await process_frame
 	return ok
@@ -177,11 +285,12 @@ func _dress_marks(region_name: String) -> Dictionary:
 
 ## Lets the draw settle and saves the viewport's pixels (style_shots.gd's _shoot without hiding every CanvasLayer:
 ## the room's paper and scenery are one).
-func _capture(name: String, marks: Dictionary) -> bool:
+func _capture(name: String, look: String, marks: Dictionary) -> bool:
 	var cam: Camera3D = room.cam
 	for i in SETTLE_FRAMES: await process_frame
-	var shot := {"camera": {"origin": _v(cam.global_position), "rotation_deg": _v(cam.global_rotation_degrees),
-		"fov": cam.fov, "v_offset": snappedf(cam.v_offset, 0.0001)}, "in_frame": marks}
+	var shot := {"look": look, "camera": {"origin": _v(cam.global_position),
+		"rotation_deg": _v(cam.global_rotation_degrees), "fov": cam.fov, "v_offset": snappedf(cam.v_offset, 0.0001)},
+		"in_frame": marks}
 	if not headless:
 		await RenderingServer.frame_post_draw
 		await RenderingServer.frame_post_draw

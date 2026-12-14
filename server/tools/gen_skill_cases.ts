@@ -2,6 +2,7 @@
  * SEN-C-754：生成技能经验的共用用例 tests/dynamic_farm/fixtures/skill_cases.json，两端各跑一遍，都要等于文件里记的结果
  * （server/test/parcels/skills.test.ts、tests/dynamic_farm/test_parcel_skills.gd）：收获、外围采集、清院子杂物和刷出来的东西、
  * 捡蛋给的经验，统一衰减、卡在下一级农场门槛上 ×3、第一次另给 10、等级和上限、升级后门槛跟着变、旧存档没有技能。
+ * SEN-C-775：种子按种植等级卖（不再看农场等级），新作物、果树（农场到树苗的等级才算“能做”）进了种植的内容；牛棚蓝图 3 级、羊圈 5 级。
  * 改了 skills.ts、farm.ts 的经验来源或 dynamic_farm.json 的 skills、farm_levels 后重新生成，再逐条核对差异：
  *   pnpm --dir server exec tsx tools/gen_skill_cases.ts
  */
@@ -46,16 +47,18 @@ const add = (name: string, f: ParcelFarmState, commands: FarmCommand[], now = T0
 add('the first carrot: its 3 sowing Energy and 10 for the first; an old save has no skills yet', ripe(farm(1), 'crop_carrot', ['1,1']), harvest('1,1'));
 add('two carrots: the first bonus once', ripe(farm(1), 'crop_carrot', ['1,1', '2,1']), harvest('1,1', '2,1'));
 add('stuck below the next level\'s Farming 2 (farm Lv2): ×3, not discounted', ripe(farm(2), 'crop_wheat', ['1,1', '2,1']), harvest('1,1', '2,1'));
-add('Farming 3 at farm Lv15: a carrot is one below the newest reachable crop (corn, Lv2): 80 %',
+add('Farming 3 at farm Lv15: a carrot is two below the newest reachable crop (lettuce, Lv3, SEN-C-775): 50 %',
   (() => { const s = ripe(farm(15, { farming: 3 }), 'crop_carrot', ['1,1']); s.skills!.firsts = ['crop_carrot']; return s; })(), harvest('1,1'));
 add('Farming 6 at farm Lv15: the newest reachable crop is the pineapple (Lv6): a carrot is five below, 1 ÷ 7.25; the pineapple 100 %',
   (() => { const s = ripe(ripe(farm(15, { farming: 6 }), 'crop_carrot', ['1,1']), 'crop_pineapple', ['2,1']); s.skills!.firsts = ['crop_carrot', 'crop_pineapple']; return s; })(),
   harvest('1,1', '2,1'));
-add('R3: Farming 8 on a farm at Lv4: the pumpkin is the newest it can sow (pineapple waits for Lv5), not discounted',
+add('R3: Farming 8 on a farm at Lv4: seeds sell by Farming level (SEN-C-775), so the strawberry (Lv8) is reachable: a pumpkin is three below (31 %)',
   (() => { const s = ripe(farm(4, { farming: 8 }), 'crop_pumpkin', ['1,1']); s.skills!.firsts = ['crop_pumpkin']; return s; })(), harvest('1,1'));
-add('R3: the same with a pineapple seed in the bag: the pineapple is the newest, the pumpkin one below (80 %)',
-  (() => { const s = ripe(farm(4, { farming: 8 }, { seed_pineapple: 1 }), 'crop_pumpkin', ['1,1']); s.skills!.firsts = ['crop_pumpkin']; return s; })(), harvest('1,1'));
-add('R3: Ranching 6 on a Lv2 farm, no sheep pen and its blueprint at Lv3: milk is the newest',
+add('R3: Farming 13 on a farm at Lv12: the avocado tree (Lv13) waits for farm Lv13, so tea (Lv12) is the newest: not discounted',
+  (() => { const s = ripe(farm(12, { farming: 13 }), 'crop_tea', ['1,1']); s.skills!.firsts = ['crop_tea']; return s; })(), harvest('1,1'));
+add('R3: the same at farm Lv13: the avocado tree is reachable, tea one below (80 %)',
+  (() => { const s = ripe(farm(13, { farming: 13 }), 'crop_tea', ['1,1']); s.skills!.firsts = ['crop_tea']; return s; })(), harvest('1,1'));
+add('R3: Ranching 6 on a Lv2 farm, no barn or sheep pen and their blueprints at Lv3 and Lv5 (SEN-C-775): milk is not discounted',
   (() => { const s = farm(2, { ranching: 6 }); s.drops = [{ id: 3, item: 'milk', amount: 1, building: 1, animal: 0, spot: 0, ready_at: T0 - 1 }]; s.drop_seq = 3; return s; })(),
   [{ type: 'pick_up', drop: 3 }]);
 add('enough to level up: Farming 1 → 2 at 72', (() => { const s = ripe(farm(1), 'crop_melon', ['1,1']); s.skills = { xp: { farming: 60 }, firsts: [] }; return s; })(),
