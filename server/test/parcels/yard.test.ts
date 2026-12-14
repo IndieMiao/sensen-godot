@@ -257,6 +257,8 @@ describe('farm commands with the server yard (C-354)', () => {
         { type: 'clear_obstacle', cell: '10,10', role: 'weed' },
         // SEN-C-776：扩地按这块地的核心格算，也要几何。
         { type: 'expand_land' },
+        // SEN-C-800：编辑模式的 Save 按这块地的几何核对挪过的建筑。
+        { type: 'save_layout', moves: [{ building: 1, x: 10, y: 10, rotation: 0 }], demolish: [] },
       ];
       expect(new Set(spatial.map(c => c.type))).toEqual(new Set(SPATIAL_COMMANDS));
       for (const c of spatial) expect(apply(farm(), [c], r4), c.type).toMatchObject({ ok: false, index: 0, code: 'DATASET_RETIRED' });

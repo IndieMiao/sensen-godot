@@ -2352,6 +2352,23 @@ func eat_selected() -> void:
 	await send(eat.command)
 	_show_selected()
 
+## SEN-C-800: one command whose caller says how it went (the edit mode's Save: above its bar, not in a toast): the store's
+## reply replaces the local farm either way, nothing is announced.
+func send_silent(command: Dictionary) -> Dictionary:
+	busy = true
+	var result: Dictionary = await store.send(farm_version, [command])
+	busy = false
+	if is_inside_tree(): _adopt(result)
+	return result
+
+## SEN-C-800: the save read now, a send still out or not (the edit mode's Save with no answer, SEN-C-783 README §4);
+## a read save is applied.
+func read_now() -> Dictionary:
+	if store == null: return {"ok": false, "code": "NETWORK"}
+	var result: Dictionary = await store.read()
+	if is_inside_tree() and result.get("ok", false): _adopt(result)
+	return result
+
 ## Reads the save again (C-224: back from the cottage, whose commands moved the save on) and applies it. SEN-C-598: the
 ## phone's record too, which the cottage's phone button may have moved on.
 func reload() -> void:

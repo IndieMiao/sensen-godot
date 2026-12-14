@@ -1,27 +1,30 @@
 extends SceneTree
-## C-229 (0.4.7; design SEN-C-227 D-555 README §5, figure 3; owner SEN-Q-344 D1–D3): moving built buildings and storing
-## them back into blueprints. First the client copy of the rules against the server on the shared cases
-## (fixtures/arrange_cases.json, also run by server/test/parcels/farm.test.ts). Then the real scene on the local save:
-## the book's Arrange key (only while a building stands) starts the arrange mode — the farming UI away (key, quick bar,
-## phone; C-302: the book is the bag's Blueprints page, no Blueprints key), one marker per building, one `Done`. The coop's card says `3 Hens` and `1 Egg on the ground`
-## and, an egg still on its way, greys Store with `Ready in …` (D2); the cottage's has Move only (D3). The well is
-## stored (the question lists its blueprint; D1): it goes, its blueprint is in the bag, the mode stays. The coop is
-## moved: its own preview starts where it stands, `Move` its key, its old outline dashed; Cancel leaves it; moved
-## elsewhere it stands there with its hens and both eggs. Back folds the card, then ends the mode; Done ends it too.
-## Reopened, everything is where it was left. C-247 (V-779): an egg laid with the card up shows on it at once; the
-## Energy countdown goes on under the Move preview; the cottage moved over the player leaves them where the camera
-## sees them, not behind its roof. C-254 (V-798): a building panned up to the top bar keeps its marker just under the
-## bar (LOCK-06 as it was), still tappable, and loses it once up behind the bar.
-## SEN-C-776 (owner SEN-Q-1245 rules 7–8: no storing, demolishing gives back a fifth): no Store on the cards (Move only);
-## behind `demolish_entry` (the edit mode's, SEN-C-783) the Demolish key's question lists what comes back (a fifth of
-## building it again: 1 Stone) and the well goes, its blueprint kept for good.
-## The farm is Lv2 (its coop has hens: R25) with the welcome gift's Timber and Stone for the coop and the well.
+## C-229 (0.4.7; design SEN-C-227 D-555 README §5, figure 3; owner SEN-Q-344 D1–D3) moving built buildings, and SEN-C-800
+## the edit mode (design SEN-C-783 v3, owner SEN-Q-1264 A, SEN-Q-1254 A): moving, turning and demolishing kept on the phone
+## as a draft until one Save. First the client copy of the rules against the server on the shared cases
+## (fixtures/arrange_cases.json, also run by server/test/parcels/farm.test.ts) and the draft's reads. Then the real scene
+## on the local save: the book's Arrange key (only while a building stands) starts the mode — the farming UI away (key,
+## quick bar, phone), one marker per building, one `Done`; one finger pans, two pinch. A coop with hens: `Coop · Lv 1`,
+## `3 Hens`, Demolish greyed `Has animals` (until SEN-C-784); the cottage: Move only. The empty coop with an egg laid and
+## one on its way: Demolish asks (`Demolish Coop?`, a fifth of building it again and the laid egg back, `1 Egg on its way
+## will be lost`); demolished it shrinks away in the draft only, its place dashed with a restore marker that brings it back.
+## The well moved (its own preview; a finger off it pans; Cancel leaves it) into the demolished coop's place: the amber dot,
+## the restore marker grey (`Space taken`). Cancel and Back ask `Discard changes?`; Discard puts everything back. Save sends
+## it all at once: the coop gone (2 Timber, 1 Stone and the laid egg in the bag, the egg on its way lost), the well where it
+## was put; the cottage moved over the player leaves them where the camera sees them. A Save the server refuses (the
+## farm changed) puts the save's buildings back with `Couldn't save · Your farm changed`; one that cannot reach it keeps
+## the draft with `Couldn't save. Try again.`; one with no answer reads the parcel. The connection lost ends the mode
+## (`Changes not saved` once back). C-247 (V-779): an egg laid with the card up shows on it at once; the Energy countdown
+## goes on under the Move preview. C-254 (V-798): a building panned up to the top bar keeps its marker just under the bar
+## (LOCK-06 as it was), still tappable, and loses it once up behind the bar.
+## The farm is Lv2 (its coops have hens: R25) with Timber and Stone for two coops and the well.
 ## Run in the private preview project (README), optionally with `-- <farm.json>`.
 const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fixture = preload("res://tests/dynamic_farm/selection_fixtures.gd")
 const Building = preload("res://modules/dynamic_farm/farm_building.gd")
+const Arrange = preload("res://scenes/dynamic_farm/building_arrange.gd")
 const CASES := "res://tests/dynamic_farm/fixtures/arrange_cases.json"
 var checks := 0
 var failures := 0
@@ -64,17 +67,29 @@ func _cases() -> void:
 		var want := JSON.stringify(_ints(c.expect), "", true)
 		_check(JSON.stringify(_ints(got), "", true) == want, "arrange case '%s': %s, server %s" % [c.name, JSON.stringify(_ints(got)), want])
 		_check(JSON.stringify(farm, "", true) == frozen, "arrange case '%s': the input save is untouched" % c.name)
-	# The scene's reads: what Store gives back, and why it waits.
+	# The scene's reads: what Demolish gives back and loses, why it waits, the draft.
 	var coop := {"id": 2, "type": "coop", "model": "chicken_yard", "x": 20, "y": 40, "width": 7, "depth": 5, "rotation": 0, "built_at": 0,
 		"animals": ["hen_white", "hen_brown", "hen_white"]}
-	var state := {"buildings": [coop, {"id": 1, "type": "cottage", "model": "cottage", "x": 40, "y": 40, "width": 3, "depth": 3, "rotation": 0,
-		"built_at": 0}], "drops": [{"id": 1, "item": "egg", "amount": 1, "building": 2, "animal": 0, "spot": 1, "ready_at": 1000},
+	var home := {"id": 1, "type": "cottage", "model": "cottage", "x": 40, "y": 40, "width": 3, "depth": 3, "rotation": 0, "built_at": 0}
+	var state := {"buildings": [coop, home], "drops": [{"id": 1, "item": "egg", "amount": 1, "building": 2, "animal": 0, "spot": 1, "ready_at": 1000},
 		{"id": 2, "item": "egg", "amount": 1, "building": 2, "animal": 1, "spot": 2, "ready_at": 5000}]}
-	_check(ParcelFarm.store_refusal(rules, state, 2, 2000) == {"code": "PRODUCING", "detail": {"ready_at": 5000}}, "an egg on its way: PRODUCING until 5000")
-	_check(ParcelFarm.store_refusal(rules, state, 2, 5000).code == "", "both laid: it can be stored")
-	_check(ParcelFarm.store_refusal(rules, state, 1, 0).code == "CANNOT_STORE", "the cottage never")
-	_check(ParcelFarm.store_returns(rules, state, 2) == {"wood": 2, "stone": 1, "egg": 2},
-		"SEN-C-776: the coop gives back a fifth of building it again (2 Timber, 1 Stone) and both eggs")
+	_check(ParcelFarm.demolish_refusal(rules, coop) == {"code": "HAS_ANIMALS", "detail": {"building": 2, "animals": 3}},
+		"SEN-C-800: a coop with hens is not demolished yet (SEN-C-784)")
+	_check(ParcelFarm.demolish_refusal(rules, coop.merged({"animals": []}, true)).code == "", "an empty coop can be")
+	_check(ParcelFarm.demolish_refusal(rules, home).code == "CANNOT_DEMOLISH", "the cottage never")
+	_check(ParcelFarm.demolish_returns(rules, state, 2, 2000) == {"wood": 2, "stone": 1, "egg": 1},
+		"the coop gives back a fifth of building it again (2 Timber, 1 Stone) and the egg laid")
+	_check(ParcelFarm.demolish_lost(state, 2, 2000) == {"egg": 1} and ParcelFarm.demolish_lost(state, 2, 5000).is_empty(),
+		"SEN-Q-1254 A: the egg on its way is lost, none once laid")
+	var drafted := ParcelFarm.layout_draft(state, {1: {"x": 30, "y": 30, "rotation": 1}}, [2])
+	_check(drafted.buildings.size() == 1 and int(drafted.buildings[0].x) == 30 and int(drafted.buildings[0].rotation) == 1
+		and int(drafted.house.x) == 30 and drafted.drops.is_empty() and state.buildings.size() == 2 and int(home.x) == 40,
+		"the draft: the cottage moved, the coop and its eggs gone; the save untouched")
+	for bad in [{"moves": [], "demolish": []}, {"moves": [{"building": 2, "x": 1, "y": 1, "rotation": 0}], "demolish": [2]},
+			{"moves": [{"building": 2, "x": 1, "y": 1}], "demolish": []}, {"moves": [], "demolish": [0]}, {"demolish": [2]}]:
+		_check(not ParcelFarm.layout_shape(bad), "save_layout's shape refuses %s" % [bad])
+	_check(ParcelFarm.layout_shape({"moves": [{"building": 1, "x": 1, "y": 1, "rotation": 3}], "demolish": [2]}), "save_layout's shape")
+	_check(Arrange.card_title(coop) == "Coop · Lv 1" and Arrange.card_title(home) == "Cottage", "the card's name line: a shed's level")
 
 func _ints(v: Variant) -> Variant:
 	if v is float and v == floorf(v) and absf(v) < 9.0e15: return int(v)
@@ -147,16 +162,11 @@ func _place(type: String) -> bool:
 ## Waits for the preview to end and the reply to land.
 func _settled() -> void:
 	var deadline := Time.get_ticks_msec() + 5000
-	while (scene._placement != null or scene._sending) and Time.get_ticks_msec() < deadline: await process_frame
+	while (scene._placement != null or scene._sending or (scene._arrange != null and scene._arrange.saving)) \
+			and Time.get_ticks_msec() < deadline: await process_frame
 	for _i in 3: await process_frame
 
-## The step-out before C-247: the nearest clear point in rings of 0.1 m, wherever the camera is.
-func _nearest_clear(from: Vector3) -> Variant:
-	for ring in range(1, 40):
-		for k in 32:
-			var q := from + Vector3.FORWARD.rotated(Vector3.UP, TAU * k / 32.0) * ring * 0.1
-			if scene._walk.clear_position(q): return q
-	return null
+func home_of() -> int: return _id_of("cottage")
 
 func _id_of(type: String) -> int:
 	for b: Dictionary in scene.buildings_state():
@@ -233,120 +243,196 @@ func _marker_under_bar(arrange: Control, id: int) -> void:
 		"C-254: panned back, the marker is where it was: %s, was %s" % [marker.position + marker.size * 0.5, start_pos])
 	await process_frame
 
-func _arrange() -> void:
-	var store := LocalStore.new(raw.block_id, dir)
-	await _seed(store, {"hoe_starter": 1, "pail": 1, "wood": 10, "stone": 8, "crop_carrot": 2})
-	var farming := await _open(store)
-	# No building yet: the book has no Arrange key.
-	scene.open_book()
+
+## A store standing in for the server: `send` answers NETWORK, or with `lands` the real store's answer; with `late_s` it
+## answers that much later. Reads are the real store's.
+class _Flaky extends RefCounted:
+	var real: RefCounted
+	var late_s := 0.0
+	var lands := false
+	func _init(real_: RefCounted) -> void: real = real_
+	func read() -> Dictionary: return real.read()
+	func send(base_version: int, commands: Array) -> Dictionary:
+		var out: Dictionary = real.send(base_version, commands) if lands else {"ok": false, "code": "NETWORK", "index": 0}
+		if late_s > 0.0: await (Engine.get_main_loop() as SceneTree).create_timer(late_s).timeout
+		return out
+
+## Saves the edit mode's draft and waits for the answer.
+func _save(arrange: Control) -> void:
+	arrange.tray.confirmed.emit()
 	await process_frame
-	_check(scene.book_open() and scene._book.arrange_key == null, "no building stands: the book has no Arrange key")
-	scene.close_book()
-	for type in ["coop", "well", "cottage"]: _check(await _place(type), "the %s is placed" % type)
-	_check(scene.buildings_state().size() == 3, "three buildings stand: %s" % [scene.buildings_state()])
-	# An egg laid and one on its way in the coop.
-	await _close()
-	var now := int(Time.get_unix_time_from_system() * 1000.0)
-	var saved: Dictionary = store._load()
-	var coop_id := 0
-	for b: Dictionary in saved.farm.buildings:
-		if b.type == "coop":
-			coop_id = int(b.id)
-			# SEN-C-600: placed with one hen; two more as if bought at Scott's.
-			b.animals = ["hen_white", "hen_brown", "hen_white"]
-	saved.farm.drops = [{"id": 1, "item": "egg", "amount": 1, "building": coop_id, "animal": 0, "spot": 1, "ready_at": now - 60000},
-		{"id": 2, "item": "egg", "amount": 1, "building": coop_id, "animal": 1, "spot": 4, "ready_at": now + 600000}]
-	saved.farm.drop_seq = 2
-	store._save(saved.farm, int(saved.version) + 1)
-	farming = await _open(store)
-	_check(farming.farm.drops.size() == 2, "the coop's two eggs are in the save")
-	# The book's Arrange key; the mode takes the screen.
+	await _settled()
+
+## A free spot for the preview `p` near where it starts, other than there.
+func _spot_for(p) -> Variant:
+	var start: Vector2i = p.at
+	for r in range(2, 30):
+		for dy in range(-r, r + 1):
+			for dx in [-r, r]:
+				for cell in [start + Vector2i(dx, dy), start + Vector2i(dy, dx)]:
+					p.move_to(cell)
+					if p.reason == "": return cell
+	return null
+
+## Opens the edit mode from the book's Arrange key.
+func _edit() -> Control:
 	scene.open_book()
 	await process_frame
 	_check(scene._book.arrange_key != null and scene._book.arrange_key.label == "Arrange", "a building stands: the book has Arrange")
 	scene._book.arrange_key.pressed.emit()
 	await process_frame
 	await process_frame
-	var arrange = scene._arrange
-	_check(arrange != null and not scene.book_open() and not farming.bag_open(), "Arrange: the bag goes, the arrange mode is on")
+	return scene._arrange
+
+func _arrange() -> void:
+	var store := LocalStore.new(raw.block_id, dir)
+	await _seed(store, {"hoe_starter": 1, "pail": 1, "wood": 20, "stone": 13, "crop_carrot": 2})
+	var farming := await _open(store)
+	# No building yet: the book has no Arrange key.
+	scene.open_book()
+	await process_frame
+	_check(scene.book_open() and scene._book.arrange_key == null, "no building stands: the book has no Arrange key")
+	scene.close_book()
+	for type in ["coop", "well", "cottage", "coop"]: _check(await _place(type), "the %s is placed" % type)
+	_check(scene.buildings_state().size() == 4, "four buildings stand: %s" % [scene.buildings_state()])
+	# The first coop empty with an egg laid and one on its way; the second with three hens (as if bought, SEN-C-600).
+	await _close()
+	var now := int(Time.get_unix_time_from_system() * 1000.0)
+	var saved: Dictionary = store._load()
+	var empty_coop := 0
+	var hens_coop := 0
+	for b: Dictionary in saved.farm.buildings:
+		if b.type != "coop": continue
+		if empty_coop == 0:
+			empty_coop = int(b.id)
+			b.animals = []
+		else:
+			hens_coop = int(b.id)
+			b.animals = ["hen_white", "hen_brown", "hen_white"]
+	saved.farm.drops = [{"id": 1, "item": "egg", "amount": 1, "building": empty_coop, "animal": 0, "spot": 1, "ready_at": now - 60000},
+		{"id": 2, "item": "egg", "amount": 1, "building": empty_coop, "animal": 1, "spot": 4, "ready_at": now + 600000},
+		{"id": 3, "item": "egg", "amount": 1, "building": hens_coop, "animal": 0, "spot": 2, "ready_at": now + 600000}]
+	saved.farm.drop_seq = 3
+	store._save(saved.farm, int(saved.version) + 1)
+	farming = await _open(store)
+	_check(farming.farm.drops.size() == 3, "the coops' three eggs are in the save")
+	var bag_before: Dictionary = farming.farm.bag.duplicate()
+	var arrange: Control = await _edit()
+	_check(arrange != null and not scene.book_open() and not farming.bag_open(),
+		"Arrange: the bag goes, the edit mode is on")
 	_check(not farming._keys.visible and not farming._bar.visible and not farming.phone_button.visible,
 		"the action key, quick bar and phone are away (M-16)")
-	_check(arrange.tray.visible and arrange.tray.confirm == "Done" and arrange.tray.cancel == "", "the bottom has one Done")
-	_check(arrange.markers.size() == 3, "one marker per building: %d" % arrange.markers.size())
+	_check(arrange.tray.visible and arrange.tray.confirm == "Done" and arrange.tray.cancel == "", "nothing changed: the bottom has one Done")
+	_check(arrange.markers.size() == 4, "one marker per building: %d" % arrange.markers.size())
+	var shown := []
 	for id: int in arrange.markers:
 		var m: Control = arrange.markers[id]
 		# Approximate: a marker sits at its building's projected point, a fractional position, and a Control's size is
 		# kept as offset_bottom - offset_top in float32, so it can read 44.00001 at some points (C-249).
-		_check(m.visible and m.size.is_equal_approx(Vector2(44, 44)), "building %d's marker shows, its hit area 44: %s" % [id, m.size])
-	await _marker_under_bar(arrange, _id_of("coop"))
-	# The coop: its facts, Store waiting for the egg (D2).
-	arrange.select(coop_id)
+		_check(m.size.is_equal_approx(Vector2(44, 44)), "building %d's marker's hit area is 44: %s" % [id, m.size])
+		if m.visible: shown.append(id)
+	# C-254: a marker whose building is up behind the top bar hides; those in view show.
+	_check(shown.size() >= 3 and shown.has(home_of()) and shown.has(empty_coop), "the buildings in view show their markers: %s" % [shown])
+	await _marker_under_bar(arrange, empty_coop)
+	# The owner on SEN-Q-1264: one finger on open ground pans the camera, two pinch.
+	var mid: Vector2 = scene.get_viewport().get_visible_rect().size * 0.5
+	var focus_was: Vector3 = scene._focus
+	var zoom_was: float = scene.zoom()
+	arrange._begin(mid)
+	arrange._drag(mid + Vector2(0, 60))
+	arrange._end(mid + Vector2(0, 60))
+	_check(scene._focus.distance_to(focus_was) > 0.1 and arrange.card == null, "one finger dragged on the scene pans, picks nothing")
+	scene.camera_gesture(mid, mid, 1.3)
+	_check(not is_equal_approx(scene.zoom(), zoom_was), "two fingers pinch: the zoom changes (%.2f -> %.2f)" % [zoom_was, scene.zoom()])
+	scene._focus = focus_was
+	scene._zoom = zoom_was
+	scene._place_camera()
 	await process_frame
-	_check(arrange.card != null and arrange.facts == ["3 Hens", "1 Egg on the ground"], "the coop's card: %s" % [arrange.facts])
-	# SEN-C-776 (owner SEN-Q-1245 rule 7: no storing): Move only; Demolish waits for the edit mode (SEN-C-783).
-	_check(arrange.store_key == null and arrange.move_key != null and arrange.card.find_child("Store", true, false) == null,
-		"no Store on the card, Move only")
-	# The Demolish key behind its switch (the edit mode's to take in): it waits for the egg as Store did (D2).
-	arrange.demolish_entry = true
-	arrange.select(coop_id)
+	# The coop with hens: its level, facts and a grey Demolish (SEN-C-784 not yet).
+	arrange.select(hens_coop)
 	await process_frame
-	_check(arrange.store_key != null and arrange.store_key.reason.begins_with("Ready in") and arrange.move_key.label == "Move",
-		"an egg on its way: Store reads %s; Move is there" % (arrange.store_key.reason if arrange.store_key != null else "?"))
-	arrange.store_key.pressed.emit()
+	var title: Label = arrange.card.find_child("Name", true, false)
+	_check(title != null and title.text == "Coop · Lv 1" and arrange.facts == ["3 Hens"],
+		"the hens' coop: %s, %s" % [title.text if title != null else "?", arrange.facts])
+	_check(arrange.card.find_child("Store", true, false) == null and arrange.demolish_key != null and arrange.demolish_key.label == "Demolish"
+		and arrange.demolish_key.reason == "Has animals" and arrange.move_key != null, "no Store; Demolish greyed `Has animals`; Move")
+	arrange.demolish_key.pressed.emit()
 	await process_frame
-	_check(not arrange.asking and scene.buildings_state().size() == 3, "the grey Store asks nothing and sends nothing")
-	# C-247: the egg on its way is laid while the card is up: the facts say so within the second, Store turns back.
+	_check(arrange.asking == "" and not arrange.has_changes(), "the grey Demolish asks nothing")
+	# The cottage: Move only.
+	var home := _id_of("cottage")
+	arrange.tap(arrange.markers[home].position + Vector2(22, 22))
+	await process_frame
+	_check(arrange.selected == home and arrange.demolish_key == null and arrange.move_key != null, "a tap on the cottage's marker: its card, Move only")
+	# The empty coop: its egg laid; C-247: the one on its way laid with the card up shows within the second.
+	arrange.select(empty_coop)
+	await process_frame
+	_check(arrange.facts == ["1 Egg on the ground"] and arrange.demolish_key.reason == "", "the empty coop: %s, Demolish open" % [arrange.facts])
 	for d: Dictionary in farming.farm.drops:
 		if int(d.id) == 2: d.ready_at = farming.server_now() - 1
 	arrange._process(1.0)
 	var lines: Array = arrange.card.find_children("Fact*", "Label", true, false).map(func(l: Label): return l.text)
-	_check(arrange.facts == ["3 Hens", "2 Egg on the ground"] and lines == arrange.facts,
-		"C-247: laid with the card up, the facts update at once: %s, shown %s" % [arrange.facts, lines])
-	_check(arrange.store_key != null and arrange.store_key.reason == "", "C-247: laid, Store is no longer grey")
-	# The cottage: Move only (D3).
-	var home := _id_of("cottage")
-	arrange.tap(arrange.markers[home].position + Vector2(22, 22))
+	_check(arrange.facts == ["2 Egg on the ground"] and lines == arrange.facts, "C-247: laid with the card up, the facts update at once: %s" % [lines])
+	for d: Dictionary in farming.farm.drops:
+		if int(d.id) == 2: d.ready_at = now + 600000
+	arrange._process(1.0)
+	# Demolish asks first (README §5 ②).
+	arrange.demolish_key.pressed.emit()
 	await process_frame
-	_check(arrange.selected == home and arrange.store_key == null and arrange.move_key != null, "a tap on the cottage's marker: its card, Move only")
-	# The well: stored (D1), the mode stays.
-	var well := _id_of("well")
-	arrange.select(well)
-	await process_frame
-	_check(arrange.store_key != null and arrange.store_key.reason == "" and arrange.store_key.text == "Demolish", "the well can be demolished")
-	arrange.store_key.pressed.emit()
-	await process_frame
-	_check(arrange.asking and arrange.card.name == "StoreCard" and arrange.returns == ["1 %s" % farming.item_name("stone")],
-		"Demolish asks first, listing what comes back (a fifth: 1 Stone): %s" % [arrange.returns])
+	var timber: String = farming.item_name("wood")
+	var stone: String = farming.item_name("stone")
+	var egg: String = farming.item_name("egg")
+	_check(arrange.asking == "demolish" and arrange.card.name == "DemolishCard" and arrange.returns == ["2 %s" % timber, "1 %s" % stone, "1 %s" % egg],
+		"Demolish asks, listing what comes back (a fifth of the second coop's price, the egg laid): %s" % [arrange.returns])
+	_check(arrange.lost == ["1 %s on its way will be lost" % egg], "and what is on its way and will be lost: %s" % [arrange.lost])
 	var question: Label = arrange.card.find_child("Question", true, false)
-	_check(question != null and question.text == "Demolish Well?", "the question reads Demolish Well?")
-	_check(scene.close_modal() and not arrange.asking and arrange.selected == well, "Back goes from the question to the well's card")
-	arrange.store_key.pressed.emit()
+	_check(question != null and question.text == "Demolish Coop?", "the question reads Demolish Coop?")
+	_check(scene.close_modal() and arrange.asking == "" and arrange.selected == empty_coop, "Back goes from the question to the coop's card")
+	arrange.demolish_key.pressed.emit()
 	await process_frame
-	(arrange.card.find_child("StoreConfirm", true, false) as UiCommandButton).pressed.emit()
-	var deadline := Time.get_ticks_msec() + 5000
-	while scene._sending and Time.get_ticks_msec() < deadline: await process_frame
-	for _i in 3: await process_frame
-	_check(_id_of("well") == 0 and farming.farm.bag.get("stone") == 1 and not farming.farm.bag.has("blueprint_well"),
-		"the well is demolished: gone, 1 Stone back, its blueprint kept (not an item)")
-	_check(scene._arrange == arrange and arrange.markers.size() == 2 and arrange.card == null, "the mode stays, two markers left")
-	var leaving: Node = scene.find_child("Building%dLeaving" % well, false, false)
-	_check(leaving != null or scene.find_child("Building%d" % well, false, false) == null, "the well's model shrinks away")
-	# The coop: Move, then Cancel.
-	var before := _state_of(coop_id)
-	arrange.select(coop_id)
+	(arrange.card.find_child("DemolishConfirm", true, false) as UiCommandButton).pressed.emit()
+	await process_frame
+	_check(arrange.demolished == [empty_coop] and store._load().farm.buildings.size() == 4, "demolished in the draft only: the save still has all four")
+	_check(not ParcelFarm.buildings_of(scene.layout_farm()).any(func(b): return int(b.id) == empty_coop) and not scene._buildings.has(empty_coop)
+		and scene.find_child("Building%dLeaving" % empty_coop, false, false) != null, "the coop shrinks away from the scene")
+	_check(scene._demolished_marks.has(empty_coop) and (scene._demolished_marks[empty_coop] as Array).size() > 0, "its place keeps a dashed outline")
+	_check(arrange.markers.has(empty_coop) and arrange.markers[empty_coop].restore and arrange.markers[empty_coop].visible, "and a restore marker")
+	_check(arrange.tray.cancel == "Cancel" and arrange.tray.confirm == "Save", "changed: the bottom is Cancel · Save")
+	# The restore marker brings it back; demolished again.
+	arrange.tap(arrange.markers[empty_coop].position + Vector2(22, 22))
+	await process_frame
+	_check(arrange.demolished.is_empty() and scene._buildings.has(empty_coop) and not scene._demolished_marks.has(empty_coop)
+		and arrange.tray.confirm == "Done", "the restore marker brings the coop back; nothing changed again")
+	arrange.select(empty_coop)
+	await process_frame
+	arrange.demolish_key.pressed.emit()
+	await process_frame
+	(arrange.card.find_child("DemolishConfirm", true, false) as UiCommandButton).pressed.emit()
+	await process_frame
+	# The well: Move, a finger off the preview pans, Cancel leaves it.
+	var well := _id_of("well")
+	var well_was := _state_of(well)
+	arrange.select(well)
 	await process_frame
 	arrange.move_key.pressed.emit()
 	await process_frame
 	var p = scene._placement
-	_check(p != null and scene._moving == coop_id and not arrange.visible, "Move: the coop's own preview, the arrange UI away")
-	_check(p != null and p._bar.confirm == "Move" and p.at == Building.at_of(before) and p.rotation_steps == int(before.rotation),
-		"it starts where the coop stands, turned as it is, its key Move")
-	_check(p != null and p.reason == "", "its own cells are free for it: %s" % (p.reason if p != null else "?"))
-	_check(p != null and p.origin_dashes().size() > 0, "the old place has its dashed outline (%d dashes)" % (p.origin_dashes().size() if p != null else 0))
-	_check(scene._placing_chip.visible and scene._placing_name.text == "Coop", "the chip names the coop")
-	var yard = farming.livestock._yards.get(coop_id)
-	_check(not scene._buildings[coop_id].node.visible and yard != null and not yard.root.visible,
-		"the coop and its hens hide behind the preview")
+	_check(p != null and scene._moving == well and not arrange.visible and p.pan_off_preview, "Move: the well's own preview, the edit UI away")
+	_check(p != null and p._bar.confirm == "Move" and p.at == Building.at_of(well_was) and p.reason == "" and p.origin_dashes().size() > 0,
+		"it starts where the well stands, its key Move, its old place dashed")
+	var off: Vector2 = scene.screen_point(Building.center(scene._walk, p.at + Vector2i(8, 8), Vector2i.ONE), 0.0)
+	var at_was: Vector2i = p.at
+	focus_was = scene._focus
+	_check(not p.on_preview(off), "a point well away is off the preview")
+	p._press(off)
+	p._drag(off + Vector2(30, 40))
+	_check(p.at == at_was and scene._focus.distance_to(focus_was) > 0.05, "a finger off the preview pans; the well stays (%s)" % [p.at])
+	p._finger = -1
+	p._panning = false
+	scene._focus = focus_was
+	scene._place_camera()
+	var on: Vector2 = scene.screen_point(Building.center(scene._walk, p.at, Vector2i.ONE), 0.0)
+	_check(p.on_preview(on), "the well's own cell is on the preview")
 	# C-247: the Energy chip's `+1 in m:ss` counts on under the preview (the clock moved 5 s on).
 	farming.farm.energy = {"value": 10, "at": farming.server_now(), "rested_on": null}
 	for _i in 2: await process_frame
@@ -361,51 +447,34 @@ func _arrange() -> void:
 	farming.farm.erase("energy")
 	p._bar.cancelled.emit()
 	await process_frame
-	_check(scene._placement == null and scene._arrange != null and arrange.visible and _state_of(coop_id) == before,
-		"Cancel: back in the arrange mode, the coop where it was")
-	_check(scene._buildings[coop_id].node.visible and yard.root.visible, "Cancel: the coop and its hens show again")
-	# Moved elsewhere.
-	arrange.select(coop_id)
+	_check(scene._placement == null and arrange.visible and _state_of(well) == well_was and not arrange.moves.has(well),
+		"Cancel: back in the edit mode, the well where it was")
+	# Moved into the demolished coop's place (README §5 ③: its cells are free in the draft).
+	arrange.select(well)
 	await process_frame
 	arrange.move_key.pressed.emit()
 	await process_frame
 	p = scene._placement
-	var start: Vector2i = p.at
-	var found := false
-	for r in range(2, 30):
-		for dy in range(-r, r + 1):
-			for dx in [-r, r]:
-				for cell in [start + Vector2i(dx, dy), start + Vector2i(dy, dx)]:
-					if found: break
-					p.move_to(cell)
-					found = p.reason == ""
-	_check(found and p.at != start, "the coop fits somewhere else (%s)" % [p.at])
-	var to: Vector2i = p.at
-	var turn: int = p.rotation_steps
+	var coop_cells: Array = ParcelFarm.building_footprint(_state_of(empty_coop))
+	var into: Vector2i = coop_cells[coop_cells.size() / 2]
+	p.move_to(into)
+	_check(p.reason == "", "the well fits where the coop stood (demolished in the draft): %s" % p.reason)
 	p._bar.confirmed.emit()
-	await _settled()
-	var moved := _state_of(coop_id)
-	_check(Building.at_of(moved) == to and int(moved.rotation) == turn and moved.animals == before.animals,
-		"the coop stands at %s with its hens: %s" % [to, moved])
-	_check(farming.farm.drops.size() == 2 and farming.farm.drops.all(func(d): return int(d.building) == coop_id), "both eggs go with it")
-	_check(scene._buildings[coop_id].node.visible and farming.livestock._yards[coop_id].root.visible, "moved, the coop and its hens show")
-	_check(scene._arrange == arrange and arrange.visible and scene._placement == null, "back in the arrange mode")
-	# C-247: the cottage moved over the player, who stands by its back wall: they step out where the camera sees them,
-	# not behind its roof (the nearest clear point, as before, was behind it).
+	await process_frame
+	_check(scene._placement == null and arrange.moves.get(well, {}) == {"x": into.x, "y": into.y, "rotation": 0}
+		and Building.at_of(_state_of(well)) == Building.at_of(well_was), "put down in the draft only; the save keeps the well where it was")
+	_check(scene._buildings.has(well) and Building.at_of(scene._buildings[well].state) == into, "the scene shows the well at its new place")
+	_check(arrange.markers[well].changed and not arrange.markers[hens_coop].changed, "its marker has the amber dot")
+	_check(arrange.markers[empty_coop].grey, "the coop's restore marker greys: the well stands there")
+	_check(not arrange.restore(empty_coop) and arrange.demolished == [empty_coop] and arrange.tray.caption == "Space taken",
+		"the restore marker brings nothing back: `Space taken`")
+	# The cottage moved over the player (the draft lets it, README §5); the player steps out after Save.
 	arrange.select(home)
 	await process_frame
 	arrange.move_key.pressed.emit()
 	await process_frame
 	p = scene._placement
-	var home_start: Vector2i = p.at
-	var spot = null
-	for r in range(3, 30):
-		for dy in range(-r, r + 1):
-			for dx in [-r, r]:
-				for cell in [home_start + Vector2i(dx, dy), home_start + Vector2i(dy, dx)]:
-					if spot != null: break
-					p.move_to(cell)
-					if p.reason == "": spot = cell
+	var spot = _spot_for(p)
 	_check(spot != null, "C-247: the cottage fits elsewhere (%s)" % [spot])
 	var back: Vector3 = scene._camera.global_basis.z
 	var far := Vector3(-back.x, 0.0, -back.z).normalized()
@@ -414,42 +483,113 @@ func _arrange() -> void:
 	_check(scene._walk.clear_position(stand), "C-247: the player can stand there before the cottage comes")
 	scene._walk.position = stand
 	scene._actor.position = stand
+	var turn: int = p.rotation_steps
 	p._bar.confirmed.emit()
-	await _settled()
-	# The landing pop (Fence.POP_S) over, the cottage at its full size for the sight checks.
+	await process_frame
+	_check(scene._walk.position.distance_to(stand) < 0.01, "in the draft the cottage stands over the player, who stays (README §5)")
+	# Cancel and Back ask first; Keep editing keeps it all.
+	arrange.tray.cancelled.emit()
+	await process_frame
+	_check(arrange.asking == "discard" and arrange.card.name == "DiscardCard"
+		and (arrange.card.find_child("Question", true, false) as Label).text == "Discard changes?", "Cancel asks Discard changes?")
+	(arrange.card.find_child("KeepEditing", true, false) as UiCommandButton).pressed.emit()
+	await process_frame
+	_check(arrange.card == null and arrange.has_changes() and scene._arrange == arrange, "Keep editing: the draft stays")
+	_check(scene.close_modal() and arrange.asking == "discard", "Back with changes asks too")
+	_check(scene.close_modal() and arrange.card == null and scene._arrange == arrange, "Back again keeps editing")
+	# Save: all at once.
+	var version: int = int(store._load().version)
+	await _save(arrange)
+	var after: Dictionary = store._load()
+	_check(int(after.version) == version + 1 and scene._arrange == null and farming._keys.visible, "Save: one save, the mode ends, the farming UI is back")
+	var standing := {}
+	for b: Dictionary in after.farm.buildings: standing[int(b.id)] = b
+	_check(not standing.has(empty_coop) and standing.has(hens_coop) and Building.at_of(standing[well]) == into
+		and Building.at_of(standing[home]) == spot and int(standing[home].rotation) == turn, "saved: the coop gone, the well in its place, the cottage moved")
+	_check(int(after.farm.bag.get("wood", 0)) - int(bag_before.get("wood", 0)) == 2 and int(after.farm.bag.get("stone", 0)) - int(bag_before.get("stone", 0)) == 1
+		and int(after.farm.bag.get("egg", 0)) - int(bag_before.get("egg", 0)) == 1, "a fifth back (2 Timber, 1 Stone) and the laid egg in the bag")
+	_check(after.farm.drops.size() == 1 and int(after.farm.drops[0].building) == hens_coop, "the egg on its way is lost; the hens' egg stays")
+	_check(scene._demolished_marks.is_empty() and not scene._buildings.has(empty_coop), "the outline goes with the mode")
 	var pop_end := Time.get_ticks_msec() + int(float(load("res://scenes/p0/p0_fence.gd").POP_S) * 1000.0) + 300
 	while Time.get_ticks_msec() < pop_end: await process_frame
-	var standing := _state_of(home)
-	_check(Building.at_of(standing) == spot, "C-247: the cottage stands over where the player stood: %s" % [standing])
 	var now_at: Vector3 = scene._actor.position
 	_check(now_at.distance_to(stand) > 0.01 and scene._walk.clear_position(now_at) and now_at.distance_to(stand) < 6.0,
-		"C-247: the player stepped out to a clear point %.2f m away" % now_at.distance_to(stand))
+		"C-247: saved, the player stepped out to a clear point %.2f m away" % now_at.distance_to(stand))
 	_check(scene.seen(now_at), "C-247: the camera sees the player there (not behind the roof): %s" % [now_at])
-	var nearest: Variant = _nearest_clear(stand)
-	_check(nearest != null and not scene.seen(nearest),
-		"C-247 control: the nearest clear point (the old step-out) is hidden behind the cottage: %s" % [nearest])
-	# Back folds the card, then ends the mode.
-	arrange.select(home)
+	# Discard: everything back as saved.
+	arrange = await _edit()
+	var hens_was := _state_of(hens_coop)
+	arrange.select(hens_coop)
 	await process_frame
-	_check(scene.close_modal() and arrange.card == null and scene._arrange != null, "Back folds the card")
-	_check(scene.close_modal() and scene._arrange == null, "Back again ends the mode")
+	arrange.move_key.pressed.emit()
 	await process_frame
-	_check(farming._keys.visible and farming._bar.visible and farming._bar.blueprints == 0,
-		"the farming UI is back; nothing to pay for another well or coop: no disc")
-	# Done ends it too.
-	scene.open_book()
+	p = scene._placement
+	var hens_to = _spot_for(p)
+	var hens_turn: int = p.rotation_steps
+	p._bar.confirmed.emit()
 	await process_frame
-	scene._book.arrange_key.pressed.emit()
+	_check(hens_to != null and arrange.moves.has(hens_coop) and Building.at_of(scene._buildings[hens_coop].state) == hens_to,
+		"the hens' coop moved in the draft")
+	_check(scene.close_modal() and arrange.asking == "discard", "Back asks Discard changes?")
+	(arrange.card.find_child("Discard", true, false) as UiCommandButton).pressed.emit()
 	await process_frame
-	scene._arrange.tray.confirmed.emit()
+	_check(scene._arrange == null and Building.at_of(scene._buildings[hens_coop].state) == Building.at_of(hens_was)
+		and _state_of(hens_coop) == hens_was and int(store._load().version) == version + 1, "Discard: the mode ends, the coop where it was, nothing sent")
+	# A Save refused (the farm changed meanwhile): the save's buildings back, the line above the bar, the mode stays.
+	arrange = await _edit()
+	arrange.put(hens_coop, hens_to, hens_turn)
 	await process_frame
-	_check(scene._arrange == null and farming._keys.visible, "Done ends the arrange mode")
+	var other: Dictionary = store._load()
+	store._save(other.farm, int(other.version) + 1)
+	await _save(arrange)
+	_check(scene._arrange == arrange and not arrange.has_changes() and arrange.tray.caption == "Couldn't save · Your farm changed"
+		and arrange.tray.confirm == "Done", "refused: the draft goes, `Couldn't save · Your farm changed`, Done: %s" % arrange.tray.caption)
+	_check(Building.at_of(scene._buildings[hens_coop].state) == Building.at_of(hens_was), "the coop stands where the server has it")
+	arrange.select(hens_coop)
+	await process_frame
+	_check(arrange.tray.caption == "", "the line goes with the next thing done")
+	arrange.close_card()
+	# A Save that cannot reach the server: the draft and Cancel · Save stay, the line says try again.
+	var flaky := _Flaky.new(store)
+	farming.store = flaky
+	arrange.put(hens_coop, hens_to, hens_turn)
+	await _save(arrange)
+	_check(scene._arrange == arrange and arrange.moves.has(hens_coop) and arrange.tray.caption == "Couldn't save. Try again."
+		and arrange.tray.confirm == "Save", "not reached: the draft stays, `Couldn't save. Try again.`")
+	# No answer in time: the parcel is read; not saved there, the same line; saved there, the mode ends.
+	scene.save_wait_ms = 100
+	flaky.late_s = 0.6
+	await _save(arrange)
+	_check(scene._arrange == arrange and arrange.moves.has(hens_coop) and arrange.tray.caption == "Couldn't save. Try again.",
+		"no answer and not in the parcel read: not saved")
+	var settle_end := Time.get_ticks_msec() + 900
+	while Time.get_ticks_msec() < settle_end: await process_frame
+	flaky.lands = true
+	await _save(arrange)
+	_check(scene._arrange == null and Building.at_of(_state_of(hens_coop)) == hens_to, "no answer but in the parcel read: saved, the mode ends")
+	settle_end = Time.get_ticks_msec() + 900
+	while Time.get_ticks_msec() < settle_end: await process_frame
+	farming.store = store
+	scene.save_wait_ms = scene.SAVE_WAIT_MS
+	# The connection lost in the mode with changes: it ends, nothing saved; `Changes not saved` once it is back.
+	arrange = await _edit()
+	var hens_now := _state_of(hens_coop)
+	arrange.put(hens_coop, Building.at_of(hens_was), int(hens_was.rotation))
+	scene._on_room_connection(false)
+	await process_frame
+	_check(scene._arrange == null and _state_of(hens_coop) == hens_now and Building.at_of(scene._buildings[hens_coop].state) == Building.at_of(hens_now),
+		"connection lost: the mode ends, the draft gone")
+	scene._on_room_connection(true)
+	_check(farming._toast.current_text() == "Changes not saved", "back: `Changes not saved` (%s)" % farming._toast.current_text())
+	# Done with nothing changed ends it.
+	arrange = await _edit()
+	arrange.tray.confirmed.emit()
+	await process_frame
+	_check(scene._arrange == null and farming._keys.visible, "Done ends the edit mode")
 	await _close()
-	# Reopened: as left.
+	# Reopened: as saved.
 	farming = await _open(store)
-	var reopened := _state_of(coop_id)
-	_check(Building.at_of(reopened) == to and int(reopened.rotation) == turn and _id_of("well") == 0 and _id_of("cottage") == home,
-		"reopened: the coop where it was moved, the cottage, no well")
-	_check(farming.farm.bag.get("stone") == 1 and farming.farm.drops.size() == 2, "reopened: the Stone back and both eggs")
-	_check(scene._buildings.size() == 2, "reopened: two buildings drawn")
+	_check(_id_of("well") == well and Building.at_of(_state_of(well)) == into and Building.at_of(_state_of(home)) == spot
+		and Building.at_of(_state_of(hens_coop)) == hens_to and not scene._buildings.has(empty_coop), "reopened: as saved")
+	_check(scene._buildings.size() == 3, "reopened: three buildings drawn")
 	await _close()
