@@ -29,7 +29,7 @@ extends P0FishingPanel
 ## It extends P0FishingPanel for its look only: the gauge kept off the player's box (player_rect, set by the pier each
 ## frame) and the Hook key's pop; nothing of the P0 runtime (rt stays null).
 ## SEN-C-796: a cast at a locked fishing spot is refused `Fishing Lv7 needed` / `Carbon Rod needed`; a catch at a spot with
-## coins per cast says them after the fish (`Got Salmon ×1 · +14 coins`, last.coins).
+## coins per cast says them after the fish (`Got Salmon ×1 · +14 coins`, one `· +1 coin`; last.coins).
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
@@ -67,6 +67,7 @@ const LINES := {
 	"spot_level": "Fishing Lv%d needed",
 	"spot_rod": "%s needed",
 	"spot_coins": "%s · +%d coins",
+	"spot_coin": "%s · +%d coin",   # C-796#21: one coin is singular
 }
 ## C-347: how long a settled cast stays before the panel stows (P0's on_catch): the landed fish's arc (1.25 s), the
 ## ripples of one that got away, a line in before the bite.
@@ -462,7 +463,7 @@ func _settled(result: Dictionary) -> void:
 				_last = {"outcome": "caught", "fish_id": fish, "tier": tier}
 				model["outcome"] = "caught"
 				var text := caught_text(gains(_bag_before, _bag(), fish))
-				if int(last.get("coins", 0)) > 0: text = LINES.spot_coins % [text, int(last.coins)]   # SEN-C-796: the spot's coins
+				if int(last.get("coins", 0)) > 0: text = coins_text(text, int(last.coins))   # SEN-C-796: the spot's coins
 				_outcome = {"text": text, "icon": ParcelItems.icon_of(fish), "fish": fish, "refusal": ""}
 			"cancelled":
 				_last = {"outcome": "cancelled"}
@@ -502,6 +503,10 @@ static func gains(before: Variant, after: Dictionary, fish: String) -> Array:
 		if n > 0: out.append([str(item), n])
 	out.sort_custom(func(a: Array, b: Array) -> bool: return a[0] == fish and b[0] != fish)
 	return out if not out.is_empty() else [[fish, 1]]
+
+## SEN-C-796: a catch's line with the spot's coins after it: "… · +2 coins", one "… · +1 coin" (C-45, C-796#21).
+static func coins_text(text: String, coins: int) -> String:
+	return (LINES.spot_coin if coins == 1 else LINES.spot_coins) % [text, coins]
 
 ## The catch's line: "Got Pond Crucian ×1" (more gains joined).
 static func caught_text(items: Array) -> String:

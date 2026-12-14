@@ -6,7 +6,8 @@ extends "res://tests/dynamic_farm/test_parcel_pier.gd"
 ##   - a tap on the water by a locked spot walks to the nearest open one (C-297's rule among open spots only), a tap by an
 ##     open one fishes there; the cast names a point in that spot;
 ##   - the panel's lines: a locked spot's refusal (`Fishing Lv9 needed`, `Carbon Rod needed`), and a catch at Deep Water
-##     (×1.15; 0.9 coins carried in the save, so any fish pays) says its coins after the fish and the save has them.
+##     (×1.15; 0.9 coins carried in the save, so any fish pays) says its coins after the fish (`+1 coin`, `+2 coins`) and
+##     the save has them.
 ## On helpers of test_parcel_pier.gd, in a file of its own (the CI per-file limit).
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_parcel_pier_spots.gd
 
@@ -120,7 +121,12 @@ func _catch(pier: Node3D, store: FlakyStore) -> void:
 	var last: Dictionary = fs.last if fs.last is Dictionary else {}
 	_check(str(last.get("result", "")) == "landed" and int(last.get("coins", 0)) >= 1 and int(saved.coins) == coins_before + int(last.coins),
 		"the first bite lands at Deep Water and pays its coins per cast (%s, %d → %d)" % [last, coins_before, int(saved.coins)])
-	_check(str(said.get("text", "")).ends_with(" · +%d coins" % int(last.get("coins", 0))) and str(said.text).begins_with("Got "),
+	var n := int(last.get("coins", 0))
+	_check(str(said.get("text", "")).ends_with(" · +%d %s" % [n, "coin" if n == 1 else "coins"]) and str(said.text).begins_with("Got "),
 		"the catch's line says its coins after the fish (%s)" % said.get("text", ""))
+	# C-796#21 (C-45): one coin is singular.
+	var P = pier.panel
+	_check(P.coins_text("Got Pond Crucian ×1", 1) == "Got Pond Crucian ×1 · +1 coin" and P.coins_text("Got Silver Sturgeon ×1", 12) == "Got Silver Sturgeon ×1 · +12 coins",
+		"the coins after the fish: +1 coin, +12 coins")
 	await _until(func() -> bool: return false, 0.2)
 	_check(pier.spot_tags.signs.deep_water.tag.visible, "the signs are back once the panel stows")
