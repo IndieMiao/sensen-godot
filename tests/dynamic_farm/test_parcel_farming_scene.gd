@@ -1555,8 +1555,9 @@ func _bag_drawer(farming: Node) -> void:
 		"the Items page lists the bag without its blueprints (C-302 R2): %s" % [ids])
 	_check(farming._slots.get_child_count() == 9 and farming._slots.columns == 3, "three rows of three round slots")
 	farming._bag_slots.seed_carrot.tapped.emit("seed_carrot")
-	_check(farming._picked_name.text == "Carrot Seeds ×3" and farming.bag_selected == "seed_carrot"
-		and farming._bag_slots.seed_carrot.state == UiBagSlot.State.SELECTED, "a tapped slot is selected and named")
+	# SEN-C-775 (R3): a seed's line says how much Farming its harvest gives now.
+	_check(farming._picked_name.text == "Carrot Seeds ×3 · High XP" and farming.bag_selected == "seed_carrot"
+		and farming._bag_slots.seed_carrot.state == UiBagSlot.State.SELECTED, "a tapped slot is selected and named (%s)" % farming._picked_name.text)
 	await create_timer(0.35).timeout
 	_check(not farming._bar.visible, "the quick bar is hidden while the bag is open (M-16)")
 	var panel: UiModalPanel = farming._bag
@@ -1991,7 +1992,8 @@ func _feeder_yields_to_tapped_cell() -> void:
 		await process_frame
 	await to_feeder.call()
 	_check(not farming.livestock.feeder_near(scene._actor.position, farming.get_script().FEED_REACH_M).is_empty()
-		and [farming._key.verb, farming._key.cost] == ["Feed", "1 Energy"], "by the feeder, nothing tapped: Feed")
+		and [farming._key.verb, farming._key.cost] == ["Feed", "2 Energy"], "by the feeder, nothing tapped: Feed, both carrots at once (SEN-C-775: %s)"
+		% [[farming._key.verb, farming._key.cost]])
 	_check(await _key(farming, well_cell) == ["Fill", "2 Energy", UiSceneAction.State.DEFAULT], "by the feeder, the well tapped: Fill")
 	var energy: int = farming.energy_value()
 	await _press(farming, well_cell)
@@ -2012,8 +2014,15 @@ func _feeder_yields_to_tapped_cell() -> void:
 	farming._key.pressed_down.emit()
 	var deadline := Time.get_ticks_msec() + 30000
 	while farming.busy and Time.get_ticks_msec() < deadline: await process_frame
-	_check(farming.farm.bag.get("crop_carrot", 0) == 1 and farming.energy_value() == energy - 1 and farming.farm.pail_water == 3,
-		"Feed pressed: a carrot and 1 Energy, the hens fed")
+	_check(farming.farm.bag.get("crop_carrot", 0) == 0 and farming.energy_value() == energy - 2 and farming.farm.pail_water == 3
+		and ParcelFarm.drops_in(farming.farm, int(coops[0].id)).size() == 2, "Feed pressed: two carrots and 2 Energy, two eggs on their way")
+	# A carrot more, as if harvested.
+	var more: Dictionary = store._load()
+	more.farm.bag.crop_carrot = 1
+	store._save(more.farm, int(more.version) + 1)
+	scene.queue_free()
+	await process_frame
+	farming = await _open(store)
 	# C-175: away from the coop, a tap on its floor offers the nearest feeder's Feed; the press walks up to it and feeds.
 	var away = null
 	for cell: Dictionary in data.cells:
@@ -2107,11 +2116,21 @@ func _barn_key_and_cold_milk() -> void:
 	_check(placed.get("ok", false), "the barn stands (%s)" % [placed.get("code", "no room")])
 	if not placed.get("ok", false): return
 	var barn: Dictionary = ParcelFarm.buildings_of(farming.farm).filter(func(b): return b.type == "barn")[0]
-	# SEN-C-600: the barn comes with one cow and its ground holds 4 (Q-957); a full ground takes four cows, as if bought.
-	var ground: int = int(farming.rules.buildings.barn.livestock.max_ground)
-	var spots := _milk_spots(farming, int(barn.id), start, ground)
-	_check(spots.size() == ground, "%d of the barn's spots lie out of reach of the start and the feeder (%s)" % [ground, spots])
-	if spots.size() < ground: return
+	# SEN-C-775 (R15): the barn stands empty at farm Lv1; one cow as if bought. Four cows (buy.max) fill its trough with
+	# 20 milk (R16: 10 hours of 2-hour meals each), laid on four spots away from the start and the feeder.
+	var bought: Dictionary = store._load()
+	for b: Dictionary in bought.farm.buildings:
+		if b.type == "barn": b.animals = ["cow"]
+	store._save(bought.farm, int(bought.version) + 1)
+	scene.queue_free()
+	await process_frame
+	farming = await _open(store)
+	var cows: int = int(farming.rules.buildings.barn.livestock.buy.max)
+	var ground: int = ParcelFarm.trough_cap(farming.rules.buildings.barn.livestock, cows)
+	var spots := _milk_spots(farming, int(barn.id), start, cows)
+	_check(spots.size() == cows and ground == 20, "%d of the barn's spots lie out of reach of the start and the feeder (%s); %d milk fill it"
+		% [cows, spots, ground])
+	if spots.size() < cows: return
 	var to_feeder := func(opened: Node) -> bool:
 		var wait := Time.get_ticks_msec() + 30000
 		while (opened.busy or not opened.loaded()) and Time.get_ticks_msec() < wait: await process_frame
@@ -2151,11 +2170,11 @@ func _barn_key_and_cold_milk() -> void:
 	for b: Dictionary in full.buildings:
 		if b.type == "barn":
 			b.animals = []
-			for i in ground: b.animals.append("cow")
+			for i in cows: b.animals.append("cow")
 	var due: int = int(Time.get_unix_time_from_system() * 1000.0) + shift[0] + 900000
 	full.drops = []
-	for i in ground: full.drops.append({"id": i + 1, "item": "milk", "amount": 1, "building": int(barn.id), "animal": i, "spot": spots[i],
-		"ready_at": due})
+	for i in ground: full.drops.append({"id": i + 1, "item": "milk", "amount": 1, "building": int(barn.id), "animal": i % cows,
+		"spot": spots[i % cows], "ready_at": due})
 	full.drop_seq = ground
 	store._save(full, farming.farm_version + 1)
 	scene.queue_free()

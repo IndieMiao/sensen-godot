@@ -35,6 +35,10 @@ extends "res://scenes/dynamic_farm/shop_panel.gd"
 ## shelf · divider · `Bag` · the grid, scrolling in the panel (a row and a half at least, on a short screen) · the picked
 ## stack's card at the foot, the fixed decision area. On a screen under 700 high the shelf shows 2½ rows past three. The
 ## top stays where the panel opened; the card coming and going moves the foot. Rows, words, keys and states unchanged.
+## SEN-C-775 (batch 2; LOCK-15 reused as it stands): the twelve new seeds are rows like the others; every seed waits for its
+## Farming level (`skills.farming`, grey `Farming Lv4 needed`), the tackle for its Fishing level (`Fishing Lv5 needed`), both
+## before the coins as the server checks. The fruit tree saplings are one-off rows (no stepper) from their farm level on,
+## priced as the server prices the next one (×1.1 a tree of that kind), `Farming Lv6 needed` until Farming is there.
 
 signal sell_requested(item_id: String, count: int)
 signal buy_requested(item_id: String, count: int)
@@ -42,6 +46,7 @@ signal buy_requested(item_id: String, count: int)
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
+const Skills = preload("res://modules/dynamic_farm/parcel_skills.gd")
 const ROW_H := 58.0
 ## C-232: up to this many shelf rows stand open; more scroll in a shelf ROWS_SHOWN rows high (the half row says it scrolls).
 const SHELF_ROWS := 3
@@ -101,7 +106,12 @@ func _init(farm_: Dictionary, prices_: Dictionary, npc: Dictionary, portrait: Te
 	shelf.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	shelf.add_theme_constant_override(&"separation", 0)
 	shelf_scroll.add_child(shelf)
-	for id in buy_prices:
+	# SEN-C-775: the saplings after the plain price list (their price grows with the trees; ParcelFarm.sapling_price).
+	var shelf_ids_ := buy_prices.keys()
+	for type: String in ParcelFarm.rules().get("buildings", {}):
+		var b: Dictionary = ParcelFarm.rules().buildings[type]
+		if b.has("sapling") and not shelf_ids_.has(b.blueprint): shelf_ids_.append(b.blueprint)
+	for id in shelf_ids_:
 		var row := UiShopRow.new()
 		row.name = "Buy_%s" % id
 		row.custom_minimum_size.x = 0.0   # the panel's 312, not the drawer's 336
@@ -306,14 +316,16 @@ func row_of(id: String) -> UiShopRow:
 ## How many of `id` the coins cover (the stepper's top), at least 1 so the row still draws its stepper; C-232: no more than
 ## the day's bait limit leaves.
 func affordable(id: String) -> int:
-	var each := int(buy_prices.get(id, 0))
+	var each := unit_price(id)
 	var top := clampi(int(farm.get("coins", 0)) / each, 1, _MAX_STEP) if each > 0 else 1
 	var left := Fishing.can_buy(ParcelFarm.rules(), farm, id, int(now_ms.call()))
 	return clampi(left, 1, top) if left >= 0 else top
 
 ## C-232: whether the shelf shows `id` now: always, unless it is tackle (fishing.goods) and the player has not been to the
 ## pier yet, or a rod already owned.
+## SEN-C-775: a sapling from its farm level on.
 func on_shelf(id: String) -> bool:
+	if not ParcelFarm.sapling_tree(ParcelFarm.rules(), id).is_empty(): return level_needed(id) == 0
 	var g: Dictionary = ParcelFarm.rules().get("fishing", {}).get("goods", {}).get(id, {})
 	if g.is_empty(): return true
 	if farm.get("fishing", {}).get("gifted_at") == null: return false
@@ -343,7 +355,7 @@ func short_screen() -> bool:
 ## C-232 tackle: the effect on the third line; below its farm level `Farm Lv4 needed`, the day's baits bought `Sold out
 ## today`, both before the coins (the server checks them first).
 func buy_spec(id: String, qty := 1) -> Dictionary:
-	var each := int(buy_prices.get(id, 0))
+	var each := unit_price(id)
 	qty = maxi(1, qty)
 	var short := each * qty - int(farm.get("coins", 0))
 	var button := {id = &"buy", label = "Buy", kind = &"secondary", payload = {}} if short <= 0 \
@@ -352,18 +364,46 @@ func buy_spec(id: String, qty := 1) -> Dictionary:
 	var level := level_needed(id)
 	var rules := ParcelFarm.rules()
 	var g: Dictionary = rules.get("fishing", {}).get("goods", {}).get(id, {})
+	var skill := skill_needed(id)
 	if level > 0:
 		button = {id = &"buy", label = "Farm Lv%d needed" % level, kind = &"unavailable", payload = {}}
 	elif g.has("min_level") and ParcelFarm.farm_level(farm) < int(g.min_level):
 		button = {id = &"buy", label = "Farm Lv%d needed" % int(g.min_level), kind = &"unavailable", payload = {}}
+	elif not skill.is_empty():
+		button = {id = &"buy", label = "%s Lv%d needed" % [Skills.NAMES[skill.skill], int(skill.need)], kind = &"unavailable", payload = {}}
 	elif g.has("daily") and Fishing.can_buy(rules, farm, id, int(now_ms.call())) == 0:
 		button = {id = &"buy", label = "Sold out today", kind = &"unavailable", payload = {}}
 	var facts := ["Bag ×%d" % int(farm.get("bag", {}).get(id, 0))]
 	var effect := tackle_effect(id)
 	if effect != "": facts.append(effect)
+	# SEN-C-775 (R3): a seed's row says how much Farming its harvest gives now (`High XP` / `Mid XP` / `Low XP`); a seed
+	# still locked by a level shows only that (C-775#43).
+	var crop := ""
+	for c: String in rules.get("crops", {}): if str(rules.crops[c].seed) == id: crop = c
+	var tag := Skills.xp_tag(rules, farm, crop) if level == 0 and skill.is_empty() else ""
+	if tag != "": facts.append(tag)
 	return {id = id, title = ParcelItems.name_of(id), icon = ParcelItems.icon_of(id), info = false, facts = facts,
 		price = {each = each, total = each * qty, text = "%d coins" % (each * qty), line = ""},
 		buttons = [button]}
+
+## Coins for one `id`: the price list's, a sapling's next price (SEN-C-775), 0 when neither.
+func unit_price(id: String) -> int:
+	var tree := ParcelFarm.sapling_tree(ParcelFarm.rules(), id)
+	return ParcelFarm.sapling_price(ParcelFarm.rules(), farm, tree) if not tree.is_empty() else int(buy_prices.get(id, 0))
+
+## SEN-C-775: the skill level `id` waits for, {skill, need} ({} when there): a seed's Farming level, a sapling's Farming
+## level, a rod's or bait's Fishing level (server farm.ts buy, fishing.ts goodsRefusal).
+func skill_needed(id: String) -> Dictionary:
+	var rules := ParcelFarm.rules()
+	var need := ParcelFarm.seed_skill(rules, id)
+	var skill := "farming"
+	var tree := ParcelFarm.sapling_tree(rules, id)
+	if not tree.is_empty(): need = int(rules.buildings[tree].sapling.farming)
+	var g: Dictionary = rules.get("fishing", {}).get("goods", {}).get(id, {})
+	if g.has("fishing"):
+		need = int(g.fishing)
+		skill = "fishing"
+	return {"skill": skill, "need": need} if Skills.level(rules, farm, skill) < need else {}
 
 ## C-232: a rod's or bait's effect, as PM finalised it on C-232#28 (C-45 ③: no numbers): the rods by their place in the
 ## rules, worst to best `Short` / `Longer` / `Longest bite window`; the baits P0's `Faster bites` / `More Rare fish`; "".
@@ -387,15 +427,18 @@ func _show_row(id: String) -> void:
 	# C-232: a rod is one-off (no stepper), as P0's counter_buy.
 	var g: Dictionary = ParcelFarm.rules().get("fishing", {}).get("goods", {}).get(id, {})
 	var spec := buy_spec(id, qty)
-	row.show_spec(spec, int(g.get("max_owned", 0)) == 1, top)
+	# SEN-C-775: a sapling is one at a time too.
+	row.show_spec(spec, int(g.get("max_owned", 0)) == 1 or not ParcelFarm.sapling_tree(ParcelFarm.rules(), id).is_empty(), top)
 	if row.buy != null and row.buy.is_unavailable():
 		# C-261: only `Need N more coins` flashes the coins; a farm level's or the day's limit's key only shakes.
 		var coins_short := bool((spec.buttons as Array).front().get("coins_short", false))
 		row.buy.unavailable_pressed.connect(func(_r: String): refuse(row.buy, coins_short))
 
-## The farm level `id`'s seed waits for (C-231, its crop's `min_level`), or 0 when the farm is there.
+## The farm level `id`'s seed waits for (C-231, its crop's `min_level`; SEN-C-775: a sapling's), or 0 when the farm is there.
 func level_needed(id: String) -> int:
 	var level := ParcelFarm.seed_level(ParcelFarm.rules(), id)
+	var tree := ParcelFarm.sapling_tree(ParcelFarm.rules(), id)
+	if not tree.is_empty(): level = int(ParcelFarm.rules().buildings[tree].sapling.min_level)
 	return level if ParcelFarm.farm_level(farm) < level else 0
 
 ## MS-02: the grey key shakes and the Coins number flashes `action/danger` (120); the key's own text says why.

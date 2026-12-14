@@ -89,6 +89,9 @@ static func action(rules: Dictionary, data: Dictionary, path: Dictionary, obstac
 	if not data.by_cell.has(cell): return {}
 	var well = well_cells(rules, state).get(cell)
 	if well != null: return fill_action(rules, state, well)
+	# SEN-C-775 (R14): a fruit tree's cells pick it.
+	var tree = tree_cells(rules, state).get(cell)
+	if tree != null: return pick_action(rules, state, tree, now)
 	var key := ParcelFarm.key(cell)
 	if obstacles.has(cell):
 		var anchor := ParcelFarm.key(obstacles[cell])
@@ -168,6 +171,24 @@ static func well_cells(rules: Dictionary, state: Dictionary) -> Dictionary:
 		for at in ParcelFarm.building_footprint(well): cells[at] = int(well.id)
 	return cells
 
+## SEN-C-775: the cells under the fruit trees, as {Vector2i: the tree's building id}.
+static func tree_cells(rules: Dictionary, state: Dictionary) -> Dictionary:
+	var cells := {}
+	for b in ParcelFarm.buildings_of(state):
+		if b is Dictionary and rules.get("buildings", {}).get(str(b.get("type", "")), {}).has("fruit"):
+			for at in ParcelFarm.building_footprint(b): cells[at] = int(b.id)
+	return cells
+
+## SEN-C-775 (R14): the key at a fruit tree: Pick takes what hangs ripe (`pick_fruit`, 1 Energy); nothing ripe, it says when
+## the next turn ripens it (`ripe_in_ms`).
+static func pick_action(rules: Dictionary, state: Dictionary, tree: int, now: int) -> Dictionary:
+	var b := {}
+	for x in ParcelFarm.buildings_of(state):
+		if x is Dictionary and int(x.id) == tree: b = x
+	if ParcelFarm.fruits_hanging(rules, b, now) < 1:
+		return {"verb": "pick", "refusal": NOT_RIPE, "building": tree, "command": {}, "ripe_in_ms": ParcelFarm.fruit_ready_at(rules, b) - now}
+	return {"verb": "pick", "refusal": "", "building": tree, "command": {"type": "pick_fruit", "building": tree}}
+
 ## The key at a well: Fill draws a full pail (`draw_water`), refused without a pail or with the pail full.
 static func fill_action(rules: Dictionary, state: Dictionary, well: int) -> Dictionary:
 	var water: Dictionary = rules.watering
@@ -185,13 +206,26 @@ static func water_action(rules: Dictionary, state: Dictionary, key: String) -> D
 ## C-302 (SEN-C-294 R4, owner SEN-Q-462): the second action on `cell` beside the main key (action), {} when it has none.
 ## Tilled soil, sown or not, offers Flatten (C-292) while the bag holds the hoe; not where the main key has other work
 ## (the door row, a well, a yard obstacle), nor off the parcel.
+## SEN-C-775 (R14; LOCK-02's capsule reused): a sown cell not fertilized yet offers Fertilize instead while Farming is at the
+## fertilizer's level and the coins cover it; fertilized (or short of either), Flatten as before.
 static func second_action(rules: Dictionary, data: Dictionary, obstacles: Dictionary, state: Dictionary, cell: Vector2i) -> Dictionary:
 	if not data.by_cell.has(cell) or door_row(state).has(cell) or well_cells(rules, state).has(cell): return {}
 	if obstacles.has(cell) and ParcelFarm.key(obstacles[cell]) not in state.cleared: return {}
 	var key := ParcelFarm.key(cell)
 	if not (state.crops.get(key) is Dictionary or key in state.tilled): return {}
+	var fertilize := fertilize_action(rules, state, key)
+	if not fertilize.is_empty(): return fertilize
 	if int(state.bag.get(rules.till_tool, 0)) <= 0: return {}
 	return flatten_action(rules, state, key)
+
+## SEN-C-775: Fertilize on a sown cell ({} when it cannot be: no crop, fertilized, Farming below the fertilizer's level or
+## short of its coins); free of Energy.
+static func fertilize_action(rules: Dictionary, state: Dictionary, key: String) -> Dictionary:
+	var fz: Dictionary = rules.get("fertilizer", {})
+	var crop = state.crops.get(key)
+	if fz.is_empty() or not crop is Dictionary or crop.get("fertilized") == true: return {}
+	if ParcelFarm.Skills.level(rules, state, "farming") < int(fz.farming) or int(state.get("coins", 0)) < int(fz.coins): return {}
+	return {"verb": "fertilize", "refusal": "", "command": {"type": "fertilize", "cell": key}}
 
 ## C-292: Flatten on tilled soil (the second action since C-302): free, turns the cell back into plain ground. `crop` names
 ## the crop on it ("" for none): it goes too, no seed back, so the press asks first and only then sends `crop: true`.

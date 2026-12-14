@@ -33,6 +33,14 @@ const KINDS := {
 		"profile": {"solid": true, "shape": "box", "center_xz_m": [0.0, 0.0225], "size_xz_m": [1.75, 1.725], "height_m": 1.1}},
 	"well": {"asset": "well", "name": "Well",
 		"profile": {"solid": true, "shape": "box", "center_xz_m": [0.035, 0.0], "size_xz_m": [0.8, 0.66], "height_m": 0.9}},
+	# SEN-C-775 (R14): the fruit trees on 2×2 stand as the farm's round trees (tree_0..2, about 1.85 m across) until their own art;
+	# the player stops at the trunk only.
+	"lemon_tree": {"asset": "tree_0", "name": "Lemon Tree",
+		"profile": {"solid": true, "shape": "box", "center_xz_m": [0.0, 0.0], "size_xz_m": [0.35, 0.35], "height_m": 1.2}},
+	"apple_tree": {"asset": "tree_1", "name": "Apple Tree",
+		"profile": {"solid": true, "shape": "box", "center_xz_m": [0.0, 0.0], "size_xz_m": [0.35, 0.35], "height_m": 1.2}},
+	"avocado_tree": {"asset": "tree_2", "name": "Avocado Tree",
+		"profile": {"solid": true, "shape": "box", "center_xz_m": [0.0, 0.0], "size_xz_m": [0.35, 0.35], "height_m": 1.2}},
 }
 const HOME := ParcelFarm.HOME_BUILDING
 const OUTSIDE := "Outside your yard"
