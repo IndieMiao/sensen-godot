@@ -16,7 +16,6 @@ extends Node2D
 ## under the toppings, and a scorch over the top where it is past right. The whole node turns with the peel (`rotation`).
 
 const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
-const Art = preload("res://scenes/dynamic_farm/pizza_art.gd")
 const PIECES := "res://assets/pizzeria/service/pieces/%s.tres"
 ## The sauce and cheese layers' visible disc spans this much of their art square; the layer is sized so that disc covers
 ## the dough inside its rim (RIM of its radius). The dough's own disc fills DOUGH_DISC of its art square.
@@ -42,10 +41,12 @@ const SAUCE_LOOKS := {
 }
 ## The sauces' looks by their code (the rules' order: tomato, cream, SEN-C-781's pesto).
 const SAUCE_ORDER := ["tomato", "cream", "pesto"]
-## SEN-C-781: a drawn stroke's look by ingredient: [colour, its edge, width in dough radii] (bacon a strip, the balsamic a
-## thin drizzle, the crust a golden band round the rim); placeholders until the art card.
-const LINE_LOOKS := {"bacon": [Color("C9524A"), Color("F3D9C4"), 0.09], "balsamic": [Color("3E2119"), Color("6B3A2E"), 0.03],
-	"cheese_crust": [Color("F7E7A6"), Color("C98F2E"), 0.12]}
+## C-808: cooked edge, body and filling follow the actual stroke. Width in dough radii.
+const LINE_LOOKS := {
+	"bacon": [Color("973C30"), Color("C9524A"), Color("FFD0A8"), 0.09],
+	"balsamic": [Color("6B3A2E"), Color("3E2119"), Color("93543B"), 0.03],
+	"cheese_crust": [Color("B96B2D"), Color("EFC25A"), Color("FFE5A0"), 0.12],
+}
 ## How far the drawn edge wobbles either side of the painted line, in sample value (0.5 is the line): the sauce's
 ## smeared, the cheese's scattered more (SEN-C-473#20).
 const SAUCE_RAGGED := 0.3
@@ -217,7 +218,7 @@ static func noise_texture() -> Texture2D:
 
 func piece(id: String) -> Texture2D:
 	if not _textures.has(id):
-		_textures[id] = load(PIECES % id) if ResourceLoader.exists(PIECES % id) else Art.placeholder(id)
+		_textures[id] = load(PIECES % id) if ResourceLoader.exists(PIECES % id) else null
 	return _textures[id]
 
 ## A paint layer: `mode` 0 the sauce (coloured by the shader; the art only sizes it), 1 the art's texture (the cheese);
@@ -457,6 +458,7 @@ class Pieces extends Node2D:
 		for p: Dictionary in dough.work.pieces:
 			if int(p.i) == lifted: continue
 			if p.k == "line":
+				draw_set_transform(Vector2.ZERO)  # Stroke points are in dough space, even after a rotated topping.
 				_line(p)
 				continue
 			var at: Vector2 = dough.from_dough(Vector2(p.x, p.y))
@@ -473,11 +475,29 @@ class Pieces extends Node2D:
 		var pts := PackedVector2Array()
 		for j in range(0, p.pts.size() - 1, 2): pts.append(dough.from_dough(Vector2(p.pts[j], p.pts[j + 1])))
 		if pts.size() < 2: return
-		var look: Array = LINE_LOOKS.get(str(p.id), [Color("C9524A"), Color("8A3530"), 0.06])
+		var look: Array = LINE_LOOKS.get(p.id, LINE_LOOKS.bacon)
 		var a := 0.55 if p.get("u") == true else 1.0
-		var w: float = dough.radius * float(look[2])
-		draw_polyline(pts, Color(look[1], a), w + 3.0, true)
-		draw_polyline(pts, Color(look[0], a), w, true)
+		var w: float = dough.radius * float(look[3])
+		var edge := Color(look[0], a)
+		var body := Color(look[1], a)
+		var filling := Color(look[2], a)
+		draw_polyline(pts, edge, w + 3.0, true)
+		draw_polyline(pts, body, w, true)
+		if p.id == "balsamic":
+			for tip in [pts[0], pts[-1]]:
+				draw_circle(tip, w * 0.64, body, true, -1.0, true)
+			draw_polyline(pts, filling, w * 0.22, true)
+		elif p.id == "cheese_crust":
+			draw_polyline(pts, filling, w * 0.52, true)
+		else:
+			# Marbling bends along the rasher, independently of how often the input was sampled.
+			var fat := PackedVector2Array()
+			var distance := 0.0
+			for i in pts.size():
+				if i > 0: distance += pts[i].distance_to(pts[i - 1])
+				var normal := pts[maxi(0, i - 1)].direction_to(pts[mini(i + 1, pts.size() - 1)]).orthogonal()
+				fat.append(pts[i] + normal * w * (0.16 + 0.13 * sin(distance * 1.8 / maxf(w, 1.0))))
+			draw_polyline(fat, filling, w * 0.24, true)
 
 ## The cuts across the pizza and the dashed guide lines not cut yet (C-435 §5).
 class Cuts extends Node2D:
