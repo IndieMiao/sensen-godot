@@ -608,9 +608,10 @@ func _first_visit() -> void:
 	var walk = scene._walk
 	# Clear a tree (a 2×2 block) on a cell other than its anchor: C-236 (SEN-Q-345 Q4) it is chopped, three chops with the
 	# key held, and only the last one sends the one `clear_obstacle`; C-290: it names the tree's role, 3 Energy for 2 Timber.
+	# SEN-C-793: one in the land, so the ground under it tills once it is gone.
 	var tree := {}
 	for item: Dictionary in farming._core_plan.layout:
-		if item.solid and item.get("cells", []).size() > 1:
+		if item.solid and item.get("cells", []).size() > 1 and (item.cells as Array).all(func(c): return Space.in_land(farming._data, c)):
 			tree = item
 			break
 	_check(not tree.is_empty(), "the fixture has a tree")
@@ -2211,7 +2212,8 @@ func _free_row(data: Dictionary, farming: Node, n: int) -> Array:
 	var obstacles: Dictionary = farming.obstacle_cells()
 	var free := func(at: Vector2i) -> bool:
 		return data.by_cell.has(at) and data.by_cell[at].zone == "core" and not farming._path.has(at) and not obstacles.has(at) \
-			and not house.has(at) and not Space.door_row(farming.farm).has(at) and (at - data.spawn).length() > 3
+			and not house.has(at) and not Space.door_row(farming.farm).has(at) and (at - data.spawn).length() > 3 \
+			and Space.in_land(farming._data, at)
 	for cell: Dictionary in data.cells:
 		var row: Array = []
 		for dx in n: row.append(Vector2i(cell.x + dx, cell.y))
@@ -2312,7 +2314,8 @@ func _free_cell(data: Dictionary, farming: Node, except: Array = []) -> Vector2i
 	var obstacles: Dictionary = farming.obstacle_cells()
 	for cell: Dictionary in data.cells:
 		var at := Vector2i(cell.x, cell.y)
-		if cell.zone == "core" and not farming._path.has(at) and not obstacles.has(at) and not house.has(at) and not ParcelFarm.key(at) in farming.farm.tilled:
+		if cell.zone == "core" and not farming._path.has(at) and not obstacles.has(at) and not house.has(at) and not ParcelFarm.key(at) in farming.farm.tilled \
+				and Space.in_land(farming._data, at):   # SEN-C-793: inside the land the farm drew
 			var apart := true
 			for other: Vector2i in except: apart = apart and (absi(other.x - at.x) > 2 or absi(other.y - at.y) > 2)
 			if apart: return at

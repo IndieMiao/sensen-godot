@@ -69,8 +69,8 @@ static func _mark_core(data: Dictionary, into: Dictionary, center: Vector2i, rad
 ## inside the land; without it (a preview, a visit) nothing more is checked.
 static func till_refusal(data: Dictionary, path: Dictionary, state: Dictionary, cell: Vector2i) -> String:
 	if not Data.permits(data, cell, "till"): return OUTSIDE
-	if not in_land(data, cell): return OUTSIDE_LAND
 	if ParcelFarm.building_cells(state).has(cell): return HOUSE
+	if not in_land(data, cell): return OUTSIDE_LAND
 	if path.has(cell): return PATH
 	return ""
 
