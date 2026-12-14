@@ -2115,7 +2115,7 @@ func _barn_key_and_cold_milk() -> void:
 	_check(placed.get("ok", false), "the barn stands (%s)" % [placed.get("code", "no room")])
 	if not placed.get("ok", false): return
 	var barn: Dictionary = ParcelFarm.buildings_of(farming.farm).filter(func(b): return b.type == "barn")[0]
-	# SEN-C-775 (R15): the barn stands empty at farm Lv1; one cow as if bought. Four cows (buy.max) fill its trough with
+	# SEN-C-775 (R15): the barn stands empty at farm Lv1; one cow as if bought. Four cows (a Lv1 barn's capacity) fill its trough with
 	# 20 milk (R16: 10 hours of 2-hour meals each), laid on four spots away from the start and the feeder.
 	var bought: Dictionary = store._load()
 	for b: Dictionary in bought.farm.buildings:
@@ -2124,7 +2124,8 @@ func _barn_key_and_cold_milk() -> void:
 	scene.queue_free()
 	await process_frame
 	farming = await _open(store)
-	var cows: int = int(farming.rules.buildings.barn.livestock.buy.max)
+	# SEN-C-795: a Lv1 barn holds `capacity` (4); buy.max is a Lv3 one's.
+	var cows: int = int(farming.rules.buildings.barn.livestock.capacity)
 	var ground: int = ParcelFarm.trough_cap(farming.rules.buildings.barn.livestock, cows)
 	var spots := _milk_spots(farming, int(barn.id), start, cows)
 	_check(spots.size() == cows and ground == 20, "%d of the barn's spots lie out of reach of the start and the feeder (%s); %d milk fill it"

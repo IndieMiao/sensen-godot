@@ -141,7 +141,7 @@ import { emptyKitchen, kitchenCommand, kitchenOf, parseKitchenCommand, sellPrice
 import { fishingCommand, fishingOf, goodsRefusal, parseFishingCommand, type FishingCommand, type FishingState } from './fishing.js';
 import { parsePizzaCommand, pizzaCommand, pizzaOf, settlePizza, type PizzaCommand, type PizzaState } from './pizza.js';
 import { buildingMax, clearDropOf, FISH_ANY, gatherSourceOf, HOME_BUILDING, MAX_BUILDINGS, nextAnimal, nextFarmLevel, ownCells, saplingTree, seedLevel,
-  seedSkill, troughCap, type Cutout, type LivestockRule, type ParcelRules } from './rules.js';
+  seedSkill, troughCap, houseBonus, houseCapacity, houseLevelOf, nextHouseLevel, upgradesCost, type Cutout, type LivestockRule, type ParcelRules } from './rules.js';
 import { onClear, onFruit, onGather, onHarvest, onPickUp, openRefusal, skillLevel, skillsOf, skillShort, type SkillState } from './skills.js';
 import { markIdle, obstacleCells, parseYard, regrowFieldsOf, settleRegrow, wildClearOf, type RegrowState, type WildState, type YardMap } from './regrow.js';
 import { cellFlags, CORE, GAME_CELL_M, flagsAt, outerPool, PATH, type ParcelGeometry } from './geometry.js';
@@ -184,6 +184,11 @@ export interface BuildingState extends HouseState {
   cutouts?: Cutout[];
   /** SEN-C-775：果树从哪个玩家日（energy.ts dayIndex）起数熟了几次（种下、收过的那天）；不是果树没有。 */
   fruit_day?: number;
+  /**
+   * SEN-C-795（R17 每栋单独升，SEN-Q-1254 A）：养殖建筑这一座的等级，升过级才有（2 起）；没有按 1 级（新盖的、老存档）。
+   * 读的时候过 rules.ts houseLevelOf（不成形按 1，超过规则最高一级按最高）。
+   */
+  level?: number;
 }
 /**
  * 地上的一个掉落物（C-154）：id 在本块地永不复用；item × amount 是捡到什么；building / animal / spot 是哪栋建筑里哪只动物
@@ -320,6 +325,8 @@ export type FarmCommand =
   | { type: 'pick_fruit'; building: number }
   /** SEN-C-600：在 Scott 处给编号为 building 的养殖建筑买 1 只动物。 */
   | { type: 'buy_animal'; building: number }
+  /** SEN-C-795：把编号为 building 的养殖建筑升一级（只升这一座、只付这一座的钱）。 */
+  | { type: 'upgrade_building'; building: number }
   /** C-154：捡起地上的掉落物 drop（掉落物 id）。 */
   | { type: 'pick_up'; drop: number }
   /** C-151：在编号为 building 的井旁把水桶打满。 */
@@ -653,6 +660,11 @@ export function rebaseFarm(rules: ParcelRules, state: ParcelFarmState, now: numb
     if (rules.buildings[b.type].sapling) s.bag[rules.buildings[b.type].blueprint] = (s.bag[rules.buildings[b.type].blueprint] ?? 0) + 1;
   }
   for (const [type, n] of counts) refundPrice(s, buildingsCost(rules, type, n));
+  // SEN-C-795：升过级的，升级花的也原样退回（重新盖了再升正好够）。
+  for (const b of s.buildings) {
+    const l = Object.hasOwn(rules.buildings, b.type) ? rules.buildings[b.type].livestock : undefined;
+    if (l) refundPrice(s, upgradesCost(l, houseLevelOf(l, b)));
+  }
   for (const d of s.drops) {
     const b = s.buildings.find(x => x.id === d.building);
     const rule = b && Object.hasOwn(rules.buildings, b.type) ? rules.buildings[b.type].livestock : undefined;
@@ -780,7 +792,7 @@ export function parseFarmCommands(raw: unknown): FarmCommand[] | null {
           || (c.count !== undefined && !(Number.isInteger(c.count) && (c.count as number) >= 1 && (c.count as number) <= MAX_FEED_COUNT))) return null;
         out.push(c.count === undefined ? { type: 'feed', building: c.building as number } : { type: 'feed', building: c.building as number, count: c.count as number });
         break;
-      case 'buy_animal': case 'pick_fruit':
+      case 'buy_animal': case 'pick_fruit': case 'upgrade_building':
         if (!Number.isInteger(c.building) || (c.building as number) < 1 || (c.building as number) > MAX_ID) return null;
         out.push({ type: c.type, building: c.building as number });
         break;
@@ -1030,7 +1042,8 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         const mine = s.drops.filter(d => d.building === b.id);
         const waiting = mine.filter(d => d.ready_at > now);
         if (waiting.length) return fail('PRODUCING', { ready_at: Math.max(...waiting.map(d => d.ready_at)) });
-        refundPrice(s, demolishRefund(rules, b.type, s.buildings.filter(x => x.type === b.type).length));
+        // SEN-C-795：升过级的，升级花的也退 1/5（按这座的等级）。
+        refundPrice(s, demolishRefund(rules, b.type, s.buildings.filter(x => x.type === b.type).length, b.level ?? 1));
         for (const d of mine) s.bag[d.item] = (s.bag[d.item] ?? 0) + d.amount;
         // SEN-C-600：买过的动物不丢，再摆这一类时带回。
         stashAnimals(s, b, rule.livestock?.animals.length ?? 0);
@@ -1351,7 +1364,9 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         if (!rule || !Array.isArray(b.animals)) return fail('NOT_LIVESTOCK', { building: c.building });
         if (!rule.buy) return fail('NOT_FOR_SALE', { building: c.building });
         const herd = b.animals ?? [];
-        if (herd.length >= rule.buy.max) return fail('ANIMAL_LIMIT', { building: c.building, max: rule.buy.max });
+        // SEN-C-795（细则 3）：这一座住得下几只看这一座的等级。
+        const room = Math.min(rule.buy.max, houseCapacity(rule, houseLevelOf(rule, b)));
+        if (herd.length >= room) return fail('ANIMAL_LIMIT', { building: c.building, max: room });
         const next = nextAnimal(rule, herd.length);
         if (!next) return fail('NOT_FOR_SALE', { building: c.building });
         if (!herd.length && rule.open && s.level < rule.open.level)
@@ -1366,6 +1381,26 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         if (next.feed > 0) take(s.bag, rule.feed, next.feed);
         s.coins -= next.coins;
         b.animals = [...herd, next.animal];
+        break;
+      }
+      case 'upgrade_building': {
+        // SEN-C-795（R17 每栋单独升，SEN-Q-1254 A，SEN-C-771 第 2 版细则 1）：只升这一座、只付这一座的钱，价钱照规则 livestock.levels，
+        // 不随座数涨、不加占地。按顺序升（要三级先得是二级）；到农场等级才能升；先核材料再核金币（同 upgrade_farm），不花体力。
+        // 升完马上生效（住得下的只数、加成从下一份喂的起算），正在产的那份不动。“在自家地上挑一座”由客户端限定。
+        const b = s.buildings.find(x => x.id === c.building);
+        if (!b) return fail('NO_BUILDING', { building: c.building });
+        const rule = Object.hasOwn(rules.buildings, b.type) ? rules.buildings[b.type].livestock : undefined;
+        if (!rule?.levels?.length) return fail('NOT_UPGRADABLE', { building: c.building });
+        const level = houseLevelOf(rule, b);
+        const next = nextHouseLevel(rule, level);
+        if (!next) return fail('BUILDING_MAX_LEVEL', { building: c.building, level });
+        if (s.level < next.farm_level) return fail('CONDITION_NOT_MET', { level: s.level, min_level: next.farm_level });
+        for (const [item, need] of Object.entries(next.materials))
+          if ((s.bag[item] ?? 0) < need) return fail('NOT_ENOUGH', { item, have: s.bag[item] ?? 0, need });
+        if (s.coins < next.coins) return fail('NOT_ENOUGH_COINS', { coins: s.coins, need: next.coins });
+        for (const [item, need] of Object.entries(next.materials)) take(s.bag, item, need);
+        s.coins -= next.coins;
+        b.level = level + 1;
         break;
       }
       case 'pick_up': {
@@ -1505,12 +1540,22 @@ function queueMeals(rules: ParcelRules, s: ParcelFarmState, b: BuildingState, ru
     for (let i = 1; i < busy.length; i++) if (Math.max(now, busy[i]) < Math.max(now, busy[animal])) animal = i;
     const start = Math.max(now, busy[animal]);
     const id = ++s.drop_seq;
-    const drop: DropState = { id, item: rule.product, amount: rule.amount, building: b.id, animal, spot: freeSpot(rule.spots.length, mine, id),
+    const drop: DropState = { id, item: rule.product, amount: rule.amount + houseExtra(rule, b, id), building: b.id, animal, spot: freeSpot(rule.spots.length, mine, id),
       ready_at: start + mealSeconds(rule, s, start) * 1000 };
     s.drops.push(drop);
     mine.push(drop);
     busy[animal] = drop.ready_at;
   }
+}
+
+/**
+ * SEN-C-795（细则 6）：升过级的这一座喂的一份多下几个：amount × 加成百分数的整数部分照给，零头按这一座和这一份的编号掷（hash32，
+ * 客户端同一套），期望值正好多这么多（二级 15%、三级 30%：一个蛋的那份每 100 份约多 15 / 30 个）。只给住在这一座里的，卖价不变。
+ */
+export function houseExtra(rule: LivestockRule, b: BuildingState, dropId: number): number {
+  const total = rule.amount * houseBonus(rule, houseLevelOf(rule, b));
+  if (total <= 0) return 0;
+  return Math.floor(total / 100) + (hash32(`house:${b.id}:${dropId}`) % 100 < total % 100 ? 1 : 0);
 }
 
 /**
