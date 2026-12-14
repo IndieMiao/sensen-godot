@@ -260,6 +260,17 @@ func _market() -> void:
 	counter.select("crop_carrot")
 	var spec: Dictionary = counter.spec("crop_carrot")
 	_check(spec.facts == ["12 each"] and spec.buttons[1].label == "Sell All · 36 coins", "the card reads like the main counter's")
+	# SEN-C-831 (final plan R18): an input good (wheat flour) has only Sell, no Sell All; a good no recipe takes (bread) keeps both.
+	var shown: Dictionary = counter.farm
+	counter.farm = shown.duplicate(true)
+	counter.farm.bag.merge({"wheat_flour": 4, "bread": 2}, true)
+	var flour: Dictionary = counter.spec("wheat_flour")
+	var bread: Dictionary = counter.spec("bread")
+	counter.farm = shown
+	_check(flour.buttons.size() == 1 and flour.buttons[0].id == &"sell" and flour.buttons[0].payload == {"count": 1},
+		"an input good's card has Sell only (%s)" % [flour.buttons])
+	_check(bread.buttons.size() == 2 and bread.buttons[1].label == "Sell All · %d coins" % (2 * int(counter.prices.get("bread", 0))),
+		"a finished good keeps Sell All (%s)" % [bread.buttons])
 	await town.sell("crop_carrot", 1)
 	_check(town.farm.coins == 12 and town.farm.bag.crop_carrot == 2 and counter.coins.value == "12", "selling one carrot: +12 coins")
 	_check(counter.keeper_bar.line == "Thanks! +12 coins", "Jasmine thanks")

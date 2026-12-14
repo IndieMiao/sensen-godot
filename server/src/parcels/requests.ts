@@ -27,6 +27,10 @@
  *   一次交清；报酬 = 交上去的每件按自己的售价加起来 + 完成奖。别的格抽单时也先避开组合单要的模板。
  *   当天抽了几张组合单记在 board.combo_day / combo_today（只在抽到过组合单后才有，旧存档没有按 0 读）。
  *
+ * - 加工品（SEN-C-831，最终版 SEN-C-748 第 8 节 R18“日常委托和组合单开始要加工品”，等级不够做的不出）：模板写 goods: true 的，抽到时
+ *   从这个农场现在做得出的加工品里（processing.ts makeableGoods：加工建筑盖着、技能到配方等级、原料有来源）按 hash32(…:g) 挑一样，
+ *   单子的 item 就是那样加工品；一样都做不出时这个模板不出。组合单里的这一样按 hash32(…:g:<模板>) 挑。件数、完成奖照模板的分档。
+ *
  * 抽单不用随机数：每次抽单由（首次进入时间、格子、抽单时刻、单号）的 32 位哈希决定，抽单时刻是这一格的补位时刻
  * 或换单时刻，不是读档的时刻，所以读档（在副本上补位）看到的单子和下一条命令补位抽到的是同一张、同一个编号。
  * 客户端 modules/dynamic_farm/parcel_farm.gd 照同一套规则和哈希再算一遍，两边按 tests/dynamic_farm/fixtures/request_cases.json 对账。
@@ -38,15 +42,18 @@
 import { dayKey, nextRollover } from './energy.js';
 import type { ParcelFarmState } from './farm.js';
 import { dishId, parseDish, sellPrice } from './kitchen.js';
+import { makeableGoods } from './processing.js';
 import type { ParcelRules } from './rules.js';
 
 /**
  * 一种单子：要的物品（必须是 Jasmine 收的，sell_prices 里有），或 group（C-237：kitchen.groups 里的一组，组里都是 Jasmine 收的），
- * 或 dish_tier（C-237：这一档的任意一道菜），三者写一个；building：这块地上有这类建筑才出（鸡蛋要鸡场）；
+ * 或 dish_tier（C-237：这一档的任意一道菜），或 goods: true（SEN-C-831：现在做得出的任意一样加工品），四者写一个；building：这块地上有这类建筑才出（鸡蛋要鸡场）；
  * habit：近期钓过鱼、做过菜才出（C-237）；tiers：这种单子自己的件数和完成奖分档（可选，没有就看 requests.item_tiers 里
  * 这种物品的，再没有用 requests.tiers）。
  */
-export interface RequestTemplate { item?: string; group?: string; dish_tier?: number; building?: string; habit?: RequestHabit; tiers?: RequestTier[] }
+export interface RequestTemplate {
+  item?: string; group?: string; dish_tier?: number; goods?: true; building?: string; habit?: RequestHabit; tiers?: RequestTier[];
+}
 /** C-237：抽单时刻往前 recent_seconds 内钓到过鱼 / 出锅过菜，并且累计钓到 / 出锅 min 条（道）。 */
 export interface RequestHabit { of: 'fishing' | 'cooking'; min: number; recent_seconds: number }
 export const HABITS = ['fishing', 'cooking'] as const;
@@ -117,8 +124,8 @@ export const emptyBoard = (): BoardState => ({ slots: [], seq: 0, day: null, don
  * requests 的边界：1–8 格，补位 0 秒–30 天，换单 1 小时–30 天，每天 1–100 单、完成奖 0–100000，地板价 1–100%；
  * 档从 1 级起、等级递增，件数 1–999 且下限不大于上限（公共、按物品、按模板的都一样）；模板至少一个，物品是 Jasmine 收的，
  * building 是已有的建筑类型。C-237：item、group、dish_tier 只写一个，group 是 kitchen.groups 里的、组里都是 Jasmine 收的，
- * dish_tier 是 1–9 且有这一档的菜；habit 的 of 是 fishing 或 cooking，min 0–100000，recent_seconds 1 小时–30 天。
- * 没有 requests 等于没有委托板。
+ * dish_tier 是 1–9 且有这一档的菜；habit 的 of 是 fishing 或 cooking，min 0–100000，recent_seconds 1 小时–30 天。SEN-C-831：goods 只能写 true
+ * （没有 processing 时它抽不到）。没有 requests 等于没有委托板。
  */
 export function parseRequestRules(r: ParcelRules, fail: (what: string) => never): void {
   const q = r.requests;
@@ -136,7 +143,8 @@ export function parseRequestRules(r: ParcelRules, fail: (what: string) => never)
   }
   if (!isMap(q.templates) || !Object.keys(q.templates).length) fail('requests.templates 不能为空');
   for (const [id, t] of Object.entries(q.templates)) {
-    if (!isId(id) || !isMap(t) || [t.item, t.group, t.dish_tier].filter(x => x !== undefined).length !== 1) fail(`requests.templates.${id} 不对`);
+    if (!isId(id) || !isMap(t) || [t.item, t.group, t.dish_tier, t.goods].filter(x => x !== undefined).length !== 1) fail(`requests.templates.${id} 不对`);
+    if (t.goods !== undefined && t.goods !== true) fail(`requests.templates.${id}.goods 不对`);
     if (t.item !== undefined && !(isId(t.item) && Object.hasOwn(r.economy.sell_prices, t.item))) fail(`requests.templates.${id} 不对`);
     if (t.group !== undefined && !(isId(t.group) && !`@${t.group}`.startsWith(DISH_TIER_PREFIX) && isMap(r.kitchen?.groups)
       && Array.isArray(r.kitchen.groups[t.group]) && r.kitchen.groups[t.group].every(x => isId(x) && Object.hasOwn(r.economy.sell_prices, x))))
@@ -168,9 +176,16 @@ function parseCombo(q: RequestRules, fail: (what: string) => never): void {
   }
 }
 
-/** 这种单子的单子上记的 item：物品编号，或 @组名、@dish_tier_<档>（C-237）。 */
+/** 这种单子的单子上记的 item：物品编号，或 @组名、@dish_tier_<档>（C-237）。加工品模板（SEN-C-831）的 item 抽单时才定，见 drawnItem。 */
 export const templateItem = (t: RequestTemplate): string =>
   t.item ?? (t.group !== undefined ? `@${t.group}` : `${DISH_TIER_PREFIX}${t.dish_tier}`);
+
+/** 抽到的这种单子记的 item：加工品模板（SEN-C-831）从现在做得出的加工品里按 hash32(key) 挑一样，别的照 templateItem。 */
+function drawnItem(rules: ParcelRules, s: ParcelFarmState, t: RequestTemplate, key: string): string {
+  if (!t.goods) return templateItem(t);
+  const goods = makeableGoods(rules, s);
+  return goods[hash32(key) % goods.length];
+}
 
 /**
  * 能交这张单的物品，按交的先后：物品编号就是它自己；@组名 是 kitchen.groups 里那一组（按组里的先后）；@dish_tier_<档> 是这一档的
@@ -295,18 +310,24 @@ export function habitMet(s: ParcelFarmState, h: RequestHabit, at: number): boole
   return total >= h.min && last !== null && at - last < h.recent_seconds * 1000;
 }
 
-/** at 时刻能抽的模板，按配置先后：没写 building 的或玩家哪块地上有这类建筑的，并且没写 habit 的或够 habit 的（C-237）。 */
+/**
+ * at 时刻能抽的模板，按配置先后：没写 building 的或玩家哪块地上有这类建筑的，并且没写 habit 的或够 habit 的（C-237）；
+ * 加工品模板（SEN-C-831）要现在至少做得出一样加工品。
+ */
 export function eligibleTemplates(rules: ParcelRules, s: ParcelFarmState, at: number): string[] {
   const q = rules.requests!;
+  let goods: boolean | undefined;
   return Object.keys(q.templates).filter(id => {
-    const { building: b, habit: h } = q.templates[id];
-    return (b === undefined || s.buildings.some(x => x.type === b) || Boolean(s.other_buildings?.includes(b))) && (h === undefined || habitMet(s, h, at));
+    const { building: b, habit: h, goods: g } = q.templates[id];
+    if (g) goods ??= makeableGoods(rules, s).length > 0;
+    return (b === undefined || s.buildings.some(x => x.type === b) || Boolean(s.other_buildings?.includes(b))) && (h === undefined || habitMet(s, h, at))
+      && (!g || goods === true);
   });
 }
 
 /**
  * 第 slot 格在 at 时刻抽一张：可抽的模板里先去掉别的格（含这一格刚过期的那张）正挂着的，都去掉了就不去；
- * 件数和完成奖按现在的农场等级。没有可抽的模板返回 null（这一格空着，等有了再抽）。编号取 board.seq + 1。
+ * 件数和完成奖按现在的农场等级；加工品模板按 hash32(…:g) 挑一样（SEN-C-831）。没有可抽的模板返回 null（这一格空着，等有了再抽）。编号取 board.seq + 1。
  */
 function draw(rules: ParcelRules, s: ParcelFarmState, slot: number, at: number): BoardRequest | null {
   const q = rules.requests!, b = s.board;
@@ -323,7 +344,7 @@ function draw(rules: ParcelRules, s: ParcelFarmState, slot: number, at: number):
   const tier = tierFor(q, s.level, template);
   const qty = tier.qty[0] + (hash32(`${seed}:q`) % (tier.qty[1] - tier.qty[0] + 1));
   b.seq += 1;
-  return { id: b.seq, template, item: templateItem(q.templates[template]), qty, bonus: tier.bonus, drawn_at: at, status: 'open' };
+  return { id: b.seq, template, item: drawnItem(rules, s, q.templates[template], `${seed}:g`), qty, bonus: tier.bonus, drawn_at: at, status: 'open' };
 }
 
 /**
@@ -331,7 +352,7 @@ function draw(rules: ParcelRules, s: ParcelFarmState, slot: number, at: number):
  * 要农场到 combo.min_level 级、可抽的模板至少 min_kinds 种、别的格没有组合单、抽单时刻那个玩家日还没抽满 daily_max 张，
  * 再看 hash32(…:c) % 100 < chance_percent。种数 k 在 min_kinds 到 min(可抽种数, max_kinds) 之间按 hash32(…:k) 取；
  * 每个模板按 hash32(…:p:<模板>) 排先后（相同按配置先后），先排别的格没在要的，再排在要的，取前 k 个，按配置先后列出；
- * 每样件数照 combo.qty，没写的照这个模板现在等级的分档，按 hash32(…:q:<模板>) 取。
+ * 每样件数照 combo.qty，没写的照这个模板现在等级的分档，按 hash32(…:q:<模板>) 取；加工品那一样按 hash32(…:g:<模板>) 挑（SEN-C-831）。
  */
 function drawCombo(rules: ParcelRules, s: ParcelFarmState, slot: number, at: number, open: string[], taken: Set<string>, seed: string):
   BoardRequest | null {
@@ -349,7 +370,7 @@ function drawCombo(rules: ParcelRules, s: ParcelFarmState, slot: number, at: num
   const chosen = new Set(order.slice(0, k));
   const parts = open.filter(id => chosen.has(id)).map(id => {
     const [lo, hi] = c.qty?.[id] ?? tierFor(q, s.level, id).qty;
-    return { template: id, item: templateItem(q.templates[id]), qty: lo + (hash32(`${seed}:q:${id}`) % (hi - lo + 1)) };
+    return { template: id, item: drawnItem(rules, s, q.templates[id], `${seed}:g:${id}`), qty: lo + (hash32(`${seed}:q:${id}`) % (hi - lo + 1)) };
   });
   b.seq += 1;
   b.combo_day = day;

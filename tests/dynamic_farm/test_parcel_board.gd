@@ -66,10 +66,14 @@ func _rules() -> void:
 		"egg": band.call([2, 3], [3, 5], 20), "milk": band.call([1, 2], [2, 3], 20), "wool": band.call([1, 2], [2, 3], 20)},
 		"rules: SEN-Q-281's counts and bonuses by item (%s)" % [q.item_tiers])
 	_check(q.tiers == band.call([3, 5], [5, 8], 10), "rules: the shared tiers (for an item with none of its own)")
-	_check(q.templates.keys() == ["fresh_greens", "timber_run", "stone_order", "egg_basket", "fresh_milk", "wool_bundle", "fresh_catch", "home_cooking"]
+	_check(q.templates.keys() == ["fresh_greens", "timber_run", "stone_order", "egg_basket", "fresh_milk", "wool_bundle", "fresh_catch", "home_cooking",
+			"workshop_goods"]
 		and q.templates.egg_basket == {"item": "egg", "building": "coop"} and q.templates.fresh_milk == {"item": "milk", "building": "barn"}
 		and q.templates.wool_bundle == {"item": "wool", "building": "sheep_pen"},
-		"rules: carrots, timber, stone, eggs with a coop, milk with a barn (C-192), wool with a sheep pen (C-182), fish and dishes (C-237), in the file's order")
+		"rules: carrots, timber, stone, eggs with a coop, milk with a barn (C-192), wool with a sheep pen (C-182), fish and dishes (C-237), goods (SEN-C-831), in the file's order")
+	# SEN-C-831 (final plan R18, SEN-Q-1349 A): any good the farm can make now, 1–2 / 2–3 from Lv8, +20.
+	_check(q.templates.workshop_goods == {"goods": true, "tiers": [{"level": 1, "qty": [1, 2], "bonus": 20}, {"level": 8, "qty": [2, 3], "bonus": 20}]},
+		"rules: the goods request (%s)" % [q.templates.workshop_goods])
 	# C-237 (SEN-C-223 §7, SEN-Q-342): any common fish 2–3 / 3–5 for +10, any tier-1 dish 1–2 / 2–3 for +20; 5 landed (cooked) and one in 3 days.
 	_check(q.templates.fresh_catch == {"group": "common_fish", "habit": {"of": "fishing", "min": 5, "recent_seconds": 72 * 3600},
 		"tiers": band.call([2, 3], [3, 5], 10)} and q.templates.home_cooking == {"dish_tier": 1,
@@ -79,7 +83,7 @@ func _rules() -> void:
 	# six the lower half of their Lv4 band, fish and dishes their template's Lv4 tier.
 	_check(q.combo == {"template": "combo_order", "min_level": 4, "chance_percent": 20, "daily_max": 1, "min_kinds": 2, "max_kinds": 8,
 		"bonus": 40, "qty": {"fresh_greens": [5, 6], "timber_run": [6, 8], "stone_order": [6, 8], "egg_basket": [3, 4], "fresh_milk": [2, 2],
-		"wool_bundle": [2, 2]}}, "rules: the combo order (%s)" % [q.combo])
+		"wool_bundle": [2, 2], "workshop_goods": [1, 2]}}, "rules: the combo order (%s)" % [q.combo])
 	var rules := ParcelFarm.rules()
 	_check(["crop_carrot", "wood", "stone", "egg", "milk", "wool"].map(func(i): return ParcelFarm.floor_price(rules, i)) == [12, 2, 2, 20, 45, 30],
 		"prices 12 / 2 / 2 / 20 / 45 / 30, Jasmine's own")
@@ -109,6 +113,8 @@ func _rules() -> void:
 	_check(bad.call(func(r): r.templates["x"] = {"group": "common_fish", "habit": {"of": "hunting", "min": 5, "recent_seconds": 3600}}),
 		"rules: an unknown habit refused")
 	_check(not bad.call(func(r): r.templates["x"] = {"group": "vegetable"}), "rules: any vegetable is a group too")
+	_check(bad.call(func(r): r.templates.workshop_goods.goods = 1), "rules: goods other than `true` refused (SEN-C-831)")
+	_check(bad.call(func(r): r.templates.workshop_goods.item = "egg"), "rules: goods and an item both refused")
 	# C-696: the combo order's bounds, as the server's parseCombo.
 	_check(not bad.call(func(r): r.erase("combo")), "rules: no combo orders is fine")
 	_check(bad.call(func(r): r.combo.template = "fresh_greens"), "rules: a combo named as a template refused")
@@ -263,6 +269,16 @@ func _model() -> void:
 		and not ParcelFarm.eligible_templates(rules, keen, T0 + 72 * H).has("fresh_catch") and not ParcelFarm.eligible_templates(rules, keen, T0 + 72 * H).has("home_cooking")
 		and not ParcelFarm.eligible_templates(rules, _welcomed(), T0).has("fresh_catch") and not ParcelFarm.eligible_templates(rules, _welcomed(), T0).has("home_cooking"),
 		"rules: fish and dish requests only within 3 days of the last catch / dish, never for a farm that never fished or cooked")
+	# SEN-C-831: goods requests only for a farm that can make one; the row is named after the good and pays its price.
+	var mill := _board_farm({"wheat_flour": 1})
+	mill.level = 3
+	_check(not ParcelFarm.eligible_templates(rules, mill, T0).has("workshop_goods"), "rules: no goods request without a workshop")
+	mill.buildings.append({"id": 5, "type": "mill", "model": "mill", "x": 30, "y": 20, "width": 3, "depth": 3, "rotation": 0, "built_at": T0})
+	_check(ParcelFarm.eligible_templates(rules, mill, T0).has("workshop_goods"), "rules: a mill at Lv3 can make wheat flour, so goods requests come")
+	mill.board.slots[1].req = {"id": 2, "template": "workshop_goods", "item": "wheat_flour", "qty": 2, "bonus": 20, "drawn_at": T0, "status": "accepted"}
+	var g: Dictionary = Board.model(rules, mill, T0 + H).cards[1]
+	_check(g.title == "Wheat Flour" and g.needs[0].name == "Wheat Flour" and g.needs[0].have == 1 and g.needs[0].need == 2 and g.reward == "44 coins"
+		and g.reason == "Deliver" and Board.noun_of("wheat_flour") == "wheat flour", "model: a tracked goods request, 1 of 2 wheat flour, 2 × 12 + 20 (%s)" % [g])
 
 ## A local store whose read waits until `release` is emitted (a phone's first read took 4–9 s, V-861).
 class SlowStore extends RefCounted:
