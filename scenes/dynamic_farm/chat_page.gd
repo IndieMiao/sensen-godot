@@ -47,6 +47,12 @@ extends Control
 ##   rows carry the nonce they were sent with — or an `ok` naming an id already shown is not shown twice.
 ## - This sign-in's chat mute is shared (ParcelFriends.muted_until / `muted`): muted in the room or by the server's push
 ##   while this is open, the field is the grey strip at once; a MUTED here tells the room's chat bar.
+## C-828 (SEN-C-826 §3, the owner's SEN-Q-1329): opened from a room (its name card's friend icon), the chat is the
+## private chat drawer, not the full page: the channel drawer's shell (`surface/paper`, top radius 20, DRAWER_H high,
+## `scrim/drawer` over the room above it, a tap there closing it), its top row the friend's face (28), name and a green
+## dot while online, and `Close`; the messages, the field, sending and its refusals are the page's own (one conversation,
+## one server). With the keyboard up the drawer rises with it, under the room's top. The Friends page's `Message` keeps
+## the full page.
 
 signal closed
 ## A Block kept from here (the room's chat hides that person's lines, as after the room's own Block).
@@ -85,6 +91,13 @@ const REPORT_LIMIT := "Report limit reached · try tomorrow"
 
 const TOP_H := 56.0
 const FACE := 36.0
+## C-828: the drawer (opened from a room): its height, the face in its top row, its top corners, the online dot.
+const DRAWER_H := 480.0
+const DRAWER_FACE := 28.0
+const DRAWER_RADIUS := 20
+const ONLINE_DOT := 8.0
+const DRAWER_NAME_MAX := 200.0
+const CLOSE := "Close"
 const BAR_H := 64.0
 ## SEN-C-582 (V-2068 ①; D-1388 3D / 3E, README §2 “Toast”): the toasts are the dark pill (the Friends page's, C-561), one
 ## line as wide as its sentence, its bottom edge this far over the field bar (and with it over the keyboard).
@@ -103,6 +116,13 @@ const _CONFIRM_TITLE_W := 294.0
 
 var friends: Node
 var handle := ""
+## C-828: the private chat drawer over a room (else the full page).
+var as_drawer := false
+## C-828: the drawer's panel and scrim, its online dot; its top edge as last placed.
+var drawer_panel: Panel
+var scrim: ColorRect
+var online_dot: Control
+var _drawer_top := -1.0
 var who := ""
 var safe_top := 0.0
 var safe_bottom := 0.0
@@ -166,7 +186,7 @@ var _taken := {}           # SEN-C-581: nonce → {m, ready_at}: a message a ref
 ## `toast` shows the terms' failed read; `terms_host` holds the terms card (default `host`): taken away, the card answers
 ## Not now.
 static func open_over(host: Control, friends_: Node, handle_: String, safe_top_ := 0.0, safe_bottom_ := 0.0,
-		toast_: ToastLayer = null, terms_host: Control = null) -> Control:
+		toast_: ToastLayer = null, terms_host: Control = null, drawer_ := false) -> Control:
 	if friends_ == null or not is_instance_valid(host) or friends_.relation(handle_) != "friend": return null
 	if not AgeGate.chat_allowed(): return null
 	var terms: RefCounted = friends_.chat_terms()
@@ -176,11 +196,12 @@ static func open_over(host: Control, friends_: Node, handle_: String, safe_top_ 
 		var ok: bool = await terms.call("ensure", holder)
 		if not ok or (terms_host != null and (not is_instance_valid(terms_host) or not terms_host.is_inside_tree())) \
 				or not is_instance_valid(host) or not host.is_inside_tree() or friends_.relation(handle_) != "friend": return null
-	var page: Control = (load("res://scenes/dynamic_farm/chat_page.gd") as GDScript).new(friends_, handle_, safe_top_, safe_bottom_)
+	var page: Control = (load("res://scenes/dynamic_farm/chat_page.gd") as GDScript).new(friends_, handle_, safe_top_, safe_bottom_, drawer_)
 	host.add_child(page)
 	return page
 
-func _init(friends_: Node = null, handle_ := "", safe_top_ := 0.0, safe_bottom_ := 0.0) -> void:
+func _init(friends_: Node = null, handle_ := "", safe_top_ := 0.0, safe_bottom_ := 0.0, drawer_ := false) -> void:
+	as_drawer = drawer_
 	friends = friends_
 	handle = handle_
 	safe_top = safe_top_
@@ -191,11 +212,13 @@ func _init(friends_: Node = null, handle_ := "", safe_top_ := 0.0, safe_bottom_ 
 	auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	var bg := ColorRect.new()
-	bg.color = UiTokens.COLOR_SURFACE_PAPER
-	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	add_child(bg)
+	if as_drawer: _build_drawer()
+	else:
+		var bg := ColorRect.new()
+		bg.color = UiTokens.COLOR_SURFACE_PAPER
+		bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		add_child(bg)
 	_build_top()
 	scroll = TouchScrollContainer.new()
 	scroll.name = "Scroll"
@@ -225,6 +248,7 @@ func _init(friends_: Node = null, handle_ := "", safe_top_ := 0.0, safe_bottom_ 
 	_place_bottom(safe_bottom)
 
 func _ready() -> void:
+	if as_drawer: _place_drawer(drawer_top(0.0))
 	if friends != null:
 		friends.changed.connect(_friends_changed)
 		friends.dm_received.connect(_on_dm)
@@ -254,6 +278,48 @@ func back() -> void:
 		return
 	closed.emit()
 
+# ---------------------------------------------------------------- the drawer (C-828)
+## The scrim over the room (a tap closes the drawer) and the drawer's paper with its top corners round.
+func _build_drawer() -> void:
+	scrim = ColorRect.new()
+	scrim.name = "Scrim"
+	scrim.color = UiTokens.COLOR_SCRIM_DRAWER
+	scrim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	scrim.mouse_filter = Control.MOUSE_FILTER_STOP
+	scrim.gui_input.connect(func(e: InputEvent):
+		if (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT and e.pressed) or (e is InputEventScreenTouch and e.pressed):
+			scrim.accept_event()
+			if _menu.is_empty() and stack.is_empty(): closed.emit())
+	add_child(scrim)
+	drawer_panel = Panel.new()
+	drawer_panel.name = "Drawer"
+	drawer_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	drawer_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = UiTokens.COLOR_SURFACE_PAPER
+	sb.corner_radius_top_left = DRAWER_RADIUS
+	sb.corner_radius_top_right = DRAWER_RADIUS
+	sb.anti_aliasing = true
+	drawer_panel.add_theme_stylebox_override(&"panel", sb)
+	add_child(drawer_panel)
+
+## The drawer's top edge: DRAWER_H under the screen's foot, risen by the keyboard's height `kb` while it is up, never over
+## the room's top (safe_top and a margin).
+func drawer_top(kb: float) -> float:
+	var view_h := size.y if size.y > 0.0 else get_viewport_rect().size.y
+	return maxf(safe_top + float(UiTokens.SPACE_PAGE), view_h - DRAWER_H - maxf(0.0, kb))
+
+func _place_drawer(top_y: float) -> void:
+	if not as_drawer or is_equal_approx(top_y, _drawer_top): return
+	_drawer_top = top_y
+	drawer_panel.offset_top = top_y
+	scrim.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	scrim.offset_top = 0.0
+	scrim.offset_bottom = top_y
+	top.offset_top = top_y + 4.0
+	top.offset_bottom = top_y + 4.0 + TOP_H
+	scroll.offset_top = top_y + 4.0 + TOP_H
+
 # ---------------------------------------------------------------- the top bar
 func _build_top() -> void:
 	top = Control.new()
@@ -278,8 +344,11 @@ func _build_top() -> void:
 	top.add_child(row)
 	var back_key := _BackKey.new()
 	back_key.pressed.connect(back)
-	row.add_child(back_key)
-	face = FriendUi.Face.new(FACE, handle, null)
+	if as_drawer:   # C-828: no ‹; the face, the name, its dot and Close
+		row.offset_left = float(UiTokens.SPACE_PAGE)
+		row.offset_right = -float(UiTokens.SPACE_PAGE)
+	else: row.add_child(back_key)
+	face = FriendUi.Face.new(DRAWER_FACE if as_drawer else FACE, handle, null)
 	row.add_child(face)
 	var names := VBoxContainer.new()
 	names.name = "Names"
@@ -298,16 +367,49 @@ func _build_top() -> void:
 	names.add_child(status_label)
 	more_key = FriendUi.MoreKey.new()
 	more_key.pressed.connect(open_more)
-	row.add_child(more_key)
+	if not as_drawer:
+		row.add_child(more_key)
+		return
+	# C-828: the name and its green dot on one line, `Close` at the right
+	names.remove_child(name_label)
+	var name_line := HBoxContainer.new()
+	name_line.name = "NameLine"
+	name_line.add_theme_constant_override(&"separation", 6)
+	names.add_child(name_line)
+	names.move_child(name_line, 0)
+	name_label.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	# a Label that may cut asks no width of its own: as wide as the name, at most what the row leaves (then …)
+	var name_font := name_label.get_theme_font(&"font") if name_label.has_theme_font_override(&"font") else UiKit.font(&"extrabold")
+	name_label.custom_minimum_size.x = minf(ceilf(name_font.get_string_size(who, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x) + 2.0, DRAWER_NAME_MAX)
+	name_line.add_child(name_label)
+	online_dot = Control.new()
+	online_dot.name = "OnlineDot"
+	online_dot.custom_minimum_size = Vector2(ONLINE_DOT, ONLINE_DOT)
+	online_dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	online_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	online_dot.draw.connect(func(): online_dot.draw_circle(Vector2(ONLINE_DOT, ONLINE_DOT) * 0.5, ONLINE_DOT * 0.5, UiPalette.primary(), true, -1.0, true))
+	online_dot.visible = false
+	name_line.add_child(online_dot)
+	status_label.visible = false
+	var close_key := UiNavButton.new(CLOSE, true)
+	close_key.name = "Close"
+	close_key.chevron = false
+	close_key.pressed.connect(back)
+	row.add_child(close_key)
 
 ## The face's dot and the line under the name follow the friend's presence; no longer friends (3H), neither shows
 ## (SEN-C-582: the design note's sentence, on every way the chat learns it).
 func _friends_changed() -> void:
 	if friends == null: return
 	var online = friends.online_of(handle) if not gone else null
-	face.set("online", online)
-	status_label.text = (ONLINE if online else OFFLINE) if online is bool else ""
-	status_label.visible = online is bool
+	if as_drawer:   # C-828: the green dot after the name, none on the face
+		online_dot.visible = online == true
+		status_label.text = (ONLINE if online else OFFLINE) if online is bool else ""
+		status_label.visible = false
+	else:
+		face.set("online", online)
+		status_label.text = (ONLINE if online else OFFLINE) if online is bool else ""
+		status_label.visible = online is bool
 	if friends.read and friends.relation(handle) != "friend" and not gone: no_longer_friends()
 
 # ---------------------------------------------------------------- the field
@@ -855,6 +957,7 @@ func _process(_dt: float) -> void:
 		_refresh_send()
 	if muted_until != 0 and not gone and (not muted() or strip_label.text != muted_text()): _refresh_field()   # over, or its day changed
 	var kb := keyboard_height() if field.has_focus() else 0.0
+	if as_drawer: _place_drawer(drawer_top(kb))
 	_place_bottom(maxf(safe_bottom, kb))
 	if loaded and more and not _loading and scroll.scroll_vertical <= 4 and scroll.get_v_scroll_bar().max_value > scroll.size.y:
 		load_older()
