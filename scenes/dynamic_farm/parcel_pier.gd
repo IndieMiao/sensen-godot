@@ -538,8 +538,7 @@ func _warm_splash() -> void:
 	fx.connect("warmed", warm.queue_free)
 	fx.call("warm")
 
-## C-364: the bay binds its own reflection texture in _ready(), so use that instance's
-## active material, not the scene subresource. The imported promenade shares one finish.
+## Warm the flat bay and the shared finish of the imported promenade.
 func _warm_pier_surfaces(warm: Node3D) -> void:
 	var bay := pier.get_node_or_null("Bay") as MeshInstance3D
 	var promenade := pier.get_node_or_null("Promenade")

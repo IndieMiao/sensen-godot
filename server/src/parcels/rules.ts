@@ -186,6 +186,13 @@ export interface WateringRules {
   well: string; pail: string; pail_uses: number;
   /** SEN-C-777（R20，C-748 最终版第 8 节“大水壶：一壶浇 6 格，少回井”）：背包里有 item（工作台做的大水壶）时一桶装 uses 次。没有这一项等于没有。 */
   big?: { item: string; uses: number };
+  /**
+   * SEN-C-830（R20 洒水器；最终版第 6 节“浇水另扣体力……洒水器 ¼”）：背包里有 item 时一桶装 uses 次（打一桶的体力照旧，每格 ¼）。
+   * 一按浇几格在 processing.tools.water（客户端拆命令）。没有这一项等于没有。
+   */
+  sprinkler?: { item: string; uses: number };
+  /** SEN-C-830（R20 水泵水管；第 6 节“水泵水管不扣”）：背包里有 item 时浇水不用桶里的水，不用回井打水。没有这一项等于没有。 */
+  pump?: { item: string };
 }
 /**
  * 农场升到 level 级（C-152，照 P0 家园等级）：花 coins 金币和 items 里的材料（按列出的先后核对，先缺的先报）。
@@ -390,6 +397,9 @@ export function parseParcelRules(raw: unknown): ParcelRules {
   const w = r.watering;
   if (!w || !isId(w.well) || !isId(w.pail) || !count(w.pail_uses, 1, 99)) fail('watering 不对');
   if (w.big !== undefined && (!w.big || typeof w.big !== 'object' || !isId(w.big.item) || !count(w.big.uses, w.pail_uses, 99))) fail('watering.big 不对');
+  if (w.sprinkler !== undefined && (!w.sprinkler || typeof w.sprinkler !== 'object' || !isId(w.sprinkler.item)
+    || !count(w.sprinkler.uses, w.pail_uses, 99))) fail('watering.sprinkler 不对');
+  if (w.pump !== undefined && (!w.pump || typeof w.pump !== 'object' || !isId(w.pump.item))) fail('watering.pump 不对');
   if (!Object.hasOwn(r.buildings, w.well)) fail(`watering.well ${w.well} 不在 buildings 里`);
   if (!r.grants || typeof r.grants !== 'object' || Array.isArray(r.grants)) fail('grants 缺失');
   for (const [id, items] of Object.entries(r.grants)) {
@@ -657,11 +667,19 @@ export function nextAnimal(l: LivestockRule, have: number): { coins: number; fee
   return { coins: p.coins, feed: p.feed, animal: looks[(have - 1) % looks.length], ranching: p.ranching ?? 0 };
 }
 
-/** SEN-C-777（R20）：这个农场打一桶水能浇几格：背包里有大水壶（watering.big）按它的，否则 pail_uses。 */
+/**
+ * SEN-C-777（R20）：这个农场打一桶水能浇几格：背包里有大水壶（watering.big）、洒水器（watering.sprinkler，SEN-C-830）的按其中最多的，
+ * 否则 pail_uses。
+ */
 export function pailUses(rules: ParcelRules, bag: Record<string, number>): number {
-  const big = rules.watering.big;
-  return big && (bag[big.item] ?? 0) > 0 ? big.uses : rules.watering.pail_uses;
+  let uses = rules.watering.pail_uses;
+  for (const can of [rules.watering.big, rules.watering.sprinkler]) if (can && (bag[can.item] ?? 0) > 0) uses = Math.max(uses, can.uses);
+  return uses;
 }
+
+/** SEN-C-830（R20）：背包里有水泵水管（watering.pump）：浇水不用桶里的水。 */
+export const hasPump = (rules: ParcelRules, bag: Record<string, number>): boolean =>
+  Boolean(rules.watering.pump) && (bag[rules.watering.pump!.item] ?? 0) > 0;
 
 /** SEN-C-795：养殖建筑最高几级（一级加 levels 的项数不超过它）。 */
 export const MAX_HOUSE_LEVEL = 9;

@@ -1,25 +1,23 @@
 extends "res://tests/dynamic_farm/test_parcel_pier.gd"
 ## C-372 (C-364#109, advice 1): the pier water's way in, on the real parcel_pier and a local save (on helpers of
-## test_parcel_pier.gd). C-364's warm_check.gd, kept as a regression test:
+## test_parcel_pier.gd). C-364's warm_check.gd, kept as a regression test; SEN-C-833 (owner SEN-C-764#40, LOCK-24 pier
+## water 2026-12-14, project memory art/flat-toon-style) made the bay flat paint with white shores and no mirror:
 ##   samples   C-359's FishingWarm draws the water and the pier's timber with the very mesh and material the pier shows
-##             (the Bay's own per-view material, not the scene's unbound subresource; one of the promenade's pieces' own
-##             mesh and finish), subpixel, casting no shadow, and lets them go with the warm-up;
-##   delayed   the reflection's second render target (BayReflectionCapture) is not there as the pier goes in: it is made
-##             only after a drawn frame (the main view with the warm-up in it), and the water turns its reflection on
-##             only a draw after that;
-##   bounded   the capture stays within bay_reflection's BUDGET, and BUDGET within C-364's 384×512 ceiling (the P0 pond's),
-##             whatever the window: a phone's portrait, a small and a large window, landscape.
-## Run under both renderers (bay_reflection binds a static sun mask only where the sun casts shadows, which ParcelPier
-## turns off under GL Compatibility):
+##             (the bay's flat bay_water material, the one the scene binds to its mesh, no per-view copy; one of the
+##             promenade's pieces' own mesh and finish), subpixel, casting no shadow, and lets them go with the warm-up;
+##   no mirror the bay has no reflection script, its shader no mirror inputs, and no second render target or camera
+##             (SubViewport, Camera3D besides the pier's own) is ever made: not as the pier goes in, not after its
+##             frames are drawn, not as the window changes (a phone's portrait, a small and a large window, landscape).
+## Run under both renderers (the bay draws the same flat material under each):
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_parcel_pier_water.gd
 ##   godot --headless --rendering-method gl_compatibility --path . --script res://tests/dynamic_farm/test_parcel_pier_water.gd
 ## A headless run draws nothing and never sends frame_post_draw (SGODOT-460): there the test draws each frame itself, after
 ## every node's _process as the engine's own loop would (HeadlessDraw), so the order checked is the same.
 
-const BayReflection = preload("res://scenes/aquatic_park/bay_reflection.gd")
+const WATER_SHADER := "res://scenes/aquatic_park/bay_water.gdshader"
 const FINISH_SHADER := "res://assets/aquatic_park/pier_finish.gdshader"
-## SEN-C-364's budget: the reflection's capture no larger than the P0 pond's (384×512).
-const CEILING := Vector2i(384, 512)
+## The old mirror's inputs (C-364's reflection script, removed in SEN-C-833): none of them is left in the flat water.
+const MIRROR_UNIFORMS: Array[String] = ["pier_reflection", "have_mirror", "use_sun_mask"]
 
 ## A headless run's draw: once each frame, after every other node's _process (as the main loop draws after them all).
 class HeadlessDraw extends Node:
@@ -44,17 +42,30 @@ func _run() -> void:
 	var size := root.size
 	root.size = Vector2i(360, 800)   # a 20:9 phone (1080×2400) in the game's 360-wide view
 	await _way_in()
-	await _bounded()
+	await _windows()
 	root.size = size
 	if _drawer: _drawer.free()
 	_finish(router, real_router)
 
-## The bay's capture, or null before it is made.
-func _capture(bay: MeshInstance3D) -> SubViewport:
-	return bay.get_node_or_null("BayReflectionCapture") as SubViewport
+## Every render target and camera the pier's world has made besides the pier's own camera: [] for a mirrorless bay.
+func _extra_views(pier: Node3D) -> Array[Node]:
+	var found: Array[Node] = []
+	found.append_array(pier.find_children("*", "SubViewport", true, false))
+	for camera: Node in pier.find_children("*", "Camera3D", true, false):
+		if camera != pier.cam: found.append(camera)
+	return found
 
-func _mirror_on(bay: MeshInstance3D) -> bool:
-	return bay.material_override.get_shader_parameter("have_mirror") == true
+## The flat bay: no script, the scene's own material on its mesh (no override, no per-view copy), bay_water with its
+## contact field and none of the mirror's inputs.
+func _flat(bay: MeshInstance3D) -> bool:
+	var surface := bay.get_active_material(0) as ShaderMaterial
+	if bay.get_script() != null or bay.material_override != null or surface == null: return false
+	if surface != bay.mesh.surface_get_material(0) or surface.shader == null or surface.shader.resource_path != WATER_SHADER:
+		return false
+	if not surface.get_shader_parameter("contact_field") is Texture2D: return false
+	for uniform: Dictionary in surface.shader.get_shader_uniform_list():
+		if uniform.name in MIRROR_UNIFORMS: return false
+	return true
 
 func _way_in() -> void:
 	var pier := _open_pier(_flaky("water_way_in"))
@@ -63,15 +74,13 @@ func _way_in() -> void:
 	var warm: Node3D = pier.cam.get_node_or_null("FishingWarm")
 	var water := warm.get_node_or_null("BaySurface") as MeshInstance3D if warm else null
 	var finish := warm.get_node_or_null("PierFinish") as MeshInstance3D if warm else null
-	var surface: ShaderMaterial = bay.material_override
-	_check(bay.get_script() == BayReflection and surface != null and surface == bay.surface and bay.get_active_material(0) == surface,
-		"samples: the bay draws its own per-view material (material_override, bay_reflection's surface)")
+	var surface := bay.get_active_material(0)
+	_check(_flat(bay), "samples: the bay draws the scene's flat bay_water material, with no reflection script or mirror input (%s)"
+		% surface)
 	_check(water != null and finish != null, "samples: the warm-up draws the water and the pier's timber on the way in")
 	if water != null:
 		_check(water.mesh == bay.mesh and water.material_override == surface and water.get_active_material(0) == surface,
 			"samples: the water sample is the bay's very mesh and material")
-		_check(water.material_override != bay.mesh.surface_get_material(0),
-			"samples: … not the scene's unbound water subresource (%s)" % bay.mesh.surface_get_material(0))
 	if finish != null:
 		var same: MeshInstance3D = null
 		for piece: MeshInstance3D in promenade.find_children("*", "MeshInstance3D", true, false):
@@ -84,71 +93,55 @@ func _way_in() -> void:
 		_check(sample.visible and sample.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			and sample.scale.x * sample.mesh.get_aabb().size.length() <= 0.000101,
 			"samples: %s is drawn subpixel (%.6f m across) and casts no shadow" % [sample.name, sample.scale.x * sample.mesh.get_aabb().size.length()])
-	# As the pier goes in: no second render target yet, the bay not processing, the reflection off.
-	_check(_capture(bay) == null, "delayed: no capture viewport as the pier goes in")
-	_check(not bay.is_processing(), "delayed: the bay waits for a drawn frame before it processes")
-	_check(not _mirror_on(bay), "delayed: the water's reflection is off until its capture has drawn")
-	# Then frame by frame: the draws, the capture's making and the reflection's turning on, in order.
-	var log: Array[String] = []
+	_check(_extra_views(pier).is_empty(), "no mirror: no second render target or camera as the pier goes in (%s)" % [_extra_views(pier)])
+	# Then frame by frame until the warm-up has drawn and gone: never a second view, the samples in the first drawn frame.
+	var made: Array[String] = []
 	var warm_drawn := [false]
+	var draws := [0]
 	var gone: WeakRef = weakref(warm)
-	# Connected before the bay's own _enable_texture: what a draw drew with, before anything after it turns the mirror on.
+	var sample: WeakRef = weakref(water)   # freed with the warm-up: never captured itself
 	var on_draw := func() -> void:
-		if _mirror_on(bay) and not "mirror" in log: log.append("mirror")
-		log.append("draw")
-		if log.count("draw") == 1: warm_drawn[0] = gone.get_ref() != null and water != null and water.is_visible_in_tree()
+		draws[0] += 1
+		if draws[0] == 1:
+			var drawn := sample.get_ref() as MeshInstance3D
+			warm_drawn[0] = gone.get_ref() != null and drawn != null and drawn.is_visible_in_tree()
 	RenderingServer.frame_post_draw.connect(on_draw)
-	bay.child_entered_tree.connect(func(node: Node) -> void: if node.name == "BayReflectionCapture": log.append("capture"))
+	var watch := func(node: Node) -> void:
+		if pier.is_ancestor_of(node) and (node is SubViewport or (node is Camera3D and node != pier.cam)):
+			made.append(str(node.get_path()))
+	pier.get_tree().node_added.connect(watch)
 	var draws_at := _draws
 	var frames := 0
-	while frames < 240 and not (_mirror_on(bay) and gone.get_ref() == null):
+	# The warm-up goes with the splash's own warm-up; then a few more drawn frames, as the old mirror waited a draw.
+	while frames < 240 and not (gone.get_ref() == null and draws[0] >= 4):
 		await process_frame
 		frames += 1
-		if _mirror_on(bay) and not "mirror" in log: log.append("mirror")
 	RenderingServer.frame_post_draw.disconnect(on_draw)
-	print("%s way in: %s (%d frames)" % [summary, " ".join(log), frames])
-	_check(_draws > draws_at, "delayed: frames were drawn (%d)" % (_draws - draws_at))
-	var made := log.find("capture")
-	var on := log.find("mirror")
-	_check(made > 0 and log.slice(0, made).has("draw"), "delayed: the capture is made only after a drawn frame (%s)" % " ".join(log))
-	_check(warm_drawn[0], "delayed: that first drawn frame had the warm-up's samples in it")
-	_check(on > made and log.slice(made, on).has("draw"), "delayed: the reflection turns on only after the capture has drawn (%s)" % " ".join(log))
+	pier.get_tree().node_added.disconnect(watch)
+	print("%s way in: %d draws (%d frames), made %s" % [summary, draws[0], frames, made])
+	_check(_draws > draws_at, "samples: frames were drawn (%d)" % (_draws - draws_at))
+	_check(warm_drawn[0], "samples: the first drawn frame had the warm-up's samples in it")
 	_check(gone.get_ref() == null, "samples: the warm-up and its samples go once drawn")
-	var capture := _capture(bay)
-	_check(capture != null and surface.get_shader_parameter("pier_reflection") == capture.get_texture(),
-		"delayed: the water reads that capture's texture")
-	_check(bay.material_override == surface and bay.get_active_material(0) == surface, "samples: the bay keeps the material the warm-up drew")
-	var compat := RenderingServer.get_current_rendering_method() == "gl_compatibility"
-	var mask := float(surface.get_shader_parameter("use_sun_mask"))
-	_check(is_equal_approx(mask, 0.0 if compat else 1.0),
-		"renderer: the baked sun mask is on only where the sun casts shadows (%s: mask %.3f)" % [RenderingServer.get_current_rendering_method(), mask])
+	_check(made.is_empty() and _extra_views(pier).is_empty(),
+		"no mirror: no second render target or camera made after drawn frames (%s)" % [made])
+	_check(_flat(bay) and bay.get_active_material(0) == surface, "samples: the bay keeps the material the warm-up drew")
+	print("%s renderer=%s bay %s" % [summary, RenderingServer.get_current_rendering_method(), WATER_SHADER])
 	await _until_read(pier)
 	await _drop(pier)
 
-## The capture within budget at every window, resized while the pier is open (bay_reflection resizes its capture).
-func _bounded() -> void:
-	var budget: Vector2i = BayReflection.BUDGET
-	_check(budget.x <= CEILING.x and budget.y <= CEILING.y, "bounded: the budget %s is within the card's %s" % [budget, CEILING])
-	var pier := _open_pier(_flaky("water_bounded"))
+## The window changing while the pier is open: still the same flat material, still no second view (the old mirror
+## resized a capture to each window; there is none to resize).
+func _windows() -> void:
+	var pier := _open_pier(_flaky("water_windows"))
 	var bay := pier.pier.get_node("Bay") as MeshInstance3D
 	await _until_read(pier)
+	var surface := bay.get_active_material(0)
 	for window: Vector2i in [Vector2i(360, 800), Vector2i(450, 800), Vector2i(1080, 2400), Vector2i(2400, 1080), Vector2i(200, 200), Vector2i(360, 800)]:
 		root.size = window
-		var frame := Vector2.ZERO
-		var at := Vector2i.ZERO
-		var waited := 0
-		# The capture follows a new frame at the next update (at most every bay_reflection.INTERVAL).
-		while waited < 120:
-			await process_frame
-			waited += 1
-			frame = bay.get_viewport().get_visible_rect().size
-			var capture := _capture(bay)
-			at = capture.size if capture else Vector2i.ZERO
-			if capture and is_equal_approx(bay.last_frame.x, frame.x) and is_equal_approx(bay.last_frame.y, frame.y): break
-		var want := Vector2i((frame * minf(budget.x / frame.x, budget.y / frame.y)).round()).max(Vector2i(2, 2))
-		print("%s window %s view %s capture %s" % [summary, window, frame, at])
-		_check(at == want, "bounded: window %s (view %s): the capture %s fills the budget at the view's shape (%s)" % [window, frame, at, want])
-		_check(at.x > 0 and at.x <= budget.x and at.y <= budget.y and at.x <= CEILING.x and at.y <= CEILING.y,
-			"bounded: window %s: the capture %s within %s and %s" % [window, at, budget, CEILING])
-	_check(pier.pier.get_node("Bay").find_children("*", "SubViewport", true, false).size() == 1, "bounded: one capture, resized, never another")
+		for i in 8: await process_frame
+		var frame := bay.get_viewport().get_visible_rect().size
+		print("%s window %s view %s" % [summary, window, frame])
+		_check(_extra_views(pier).is_empty(), "no mirror: window %s (view %s): no second render target or camera (%s)"
+			% [window, frame, _extra_views(pier)])
+		_check(_flat(bay) and bay.get_active_material(0) == surface, "windows: window %s: the bay keeps its flat material" % window)
 	await _drop(pier)

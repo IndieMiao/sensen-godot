@@ -301,13 +301,24 @@ static func eaten_today(state: Dictionary, day_key: String) -> int:
 	return int(meals.get("energy", 0)) if meals.get("day") == day_key else 0
 
 ## An item's price at Jasmine's: the rules' sell price, a dish its recipe's price of its quality; -1 when not sold.
-static func sell_price(rules: Dictionary, item: String) -> int:
+## SEN-C-830 (R20 the gold bell collar, server sellPrice): given the seller's `bag`, a price-raising tool in it (`processing.sell_bonus`)
+## adds its percent to its goods, rounded to whole coins; without `bag` the plain price (a request's floor and the like).
+static func sell_price(rules: Dictionary, item: String, bag = null) -> int:
 	var prices: Dictionary = rules.get("economy", {}).get("sell_prices", {})
-	if prices.has(item): return int(prices[item])
+	if prices.has(item):
+		var percent := sell_bonus_percent(rules, item, bag) if bag is Dictionary else 0
+		return roundi(float(prices[item]) * (100 + percent) / 100.0) if percent > 0 else int(prices[item])
 	var dish := parse_dish(item)
 	var recipes: Dictionary = rules.get("kitchen", {}).get("recipes", {})
 	if dish.is_empty() or not recipes.has(dish.recipe): return -1
 	return int(recipes[dish.recipe].sell[dish.quality])
+
+## SEN-C-830 (server sellBonusPercent): the percent the price-raising tools in `bag` add to `item` (`processing.sell_bonus`), 0 none.
+static func sell_bonus_percent(rules: Dictionary, item: String, bag: Dictionary) -> int:
+	var percent := 0
+	for b: Dictionary in rules.get("processing", {}).get("sell_bonus", []):
+		if int(bag.get(b.item, 0)) > 0 and item in b.goods: percent += int(b.percent)
+	return percent
 
 ## The ingredients a recipe takes from the bag: {take: {item: n}, chosen: {@group: item}}, or {code, detail} (server
 ## ingredientsFor): named ones as they are; a group's the `pick` (BAD_PICK when not in it), else the cheapest with enough,

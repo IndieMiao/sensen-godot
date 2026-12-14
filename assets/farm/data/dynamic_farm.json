@@ -257,7 +257,9 @@
     "well": "well",
     "pail": "pail",
     "pail_uses": 3,
-    "big": { "item": "big_can", "uses": 6 }
+    "big": { "item": "big_can", "uses": 6 },
+    "sprinkler": { "item": "sprinkler", "uses": 12 },
+    "pump": { "item": "water_pump" }
   },
   "grants": {
     "watering": {
@@ -853,8 +855,11 @@
     "traps": { "item": "fish_trap", "bait": "bait_pea", "seconds": 28800, "fish": 3, "xp": 4 },
     "tools": {
       "harvest": [{ "item": "sickle", "cells": 3 }, { "item": "sickle_2", "cells": 4 }, { "item": "copper_sickle", "cells": 5 }, { "item": "gold_sickle", "cells": 9 }],
-      "sow": [{ "item": "seed_bag", "cells": 3 }]
+      "sow": [{ "item": "seed_bag", "cells": 3 }],
+      "water": [{ "item": "sprinkler", "cells": 9 }]
     },
+    "feeding": { "item": "feed_bucket", "portions": 3 },
+    "sell_bonus": [{ "item": "gold_bell_collar", "goods": ["milk"], "percent": 15 }],
     "upgrades": {
       "queue": { "hours": 16, "coins": 3000, "items": { "wood": 20, "stone": 20 }, "min_level": 10, "skills": { "cooking": 11 } },
       "feeder": { "hours": 16, "coins": 2000, "items": { "wood": 20, "stone": 10 }, "min_level": 7, "skills": { "ranching": 9 } }

@@ -36,6 +36,7 @@ extends Node3D
 ## SEN-C-775 (batch 2): the twelve new crops have no art of their own yet; each grows as the nearest existing crop, tinted (C-309's
 ## way, BATCH_2), until their stage libraries come.
 
+const SOIL_PAINT = preload("res://assets/dynamic_farm/kitchen_garden/tilled.tres")
 const GARDEN = preload("res://assets/dynamic_farm/kitchen_garden/carrot_stages.glb")
 ## C-231: each crop's stage library and its six plant meshes in stage order (sowing .. maturity), C-230's names.
 const CROPS := {
@@ -85,8 +86,8 @@ const MATURE := 6
 const CARROT := "crop_carrot"
 const DRY := "dry"
 const WET := "wet"
-## Multipliers on the same painted earth.
-const SOIL_COLORS := {DRY: Color.WHITE, WET: Color(0.56, 0.51, 0.49)}
+## Matte chips for the tilled surface and its watering transition.
+const SOIL_COLORS := {DRY: Color("ae6d3f"), WET: Color("67341f")}
 ## Mesh names in stage order. Stage zero uses the soil layer, never a second copy.
 const PLANTS := [&"Sowing", &"Emergence", &"LeafGrowth", &"Shoulders", &"Thickening", &"Maturity"]
 const SWAY_SHADER = preload("res://modules/dynamic_farm/crop_sway.gdshader")
@@ -221,9 +222,10 @@ func _init(point: Callable, cell_m: float) -> void:
 	var earth := (library.get_node("Tilled") as MeshInstance3D).mesh
 	_soil[DRY] = _layer(earth)
 	_soil[WET] = _layer(earth)
-	var wet := _wet_soil(earth)
+	var wet := _soil_paint(WET)
 	_earth = earth
-	_dry_material = earth.surface_get_material(0) as StandardMaterial3D
+	_dry_material = _soil_paint(DRY)
+	_soil[DRY].material_override = _dry_material
 	_soil[WET].material_override = wet
 	_wet_material = wet
 	library.free()
@@ -464,15 +466,14 @@ static func water_looks() -> Array[GeometryInstance3D]:
 	var library := GARDEN.instantiate()
 	var earth := (library.get_node("Tilled") as MeshInstance3D).mesh
 	library.free()
-	return [_fade_block(earth, _wet_soil(earth)), _drops(1.0)]
+	return [_fade_block(earth, _soil_paint(WET)), _drops(1.0)]
 
-## The wet soil's material: the dry earth's, darker (SOIL_COLORS) and glossier.
-static func _wet_soil(earth: Mesh) -> StandardMaterial3D:
-	var wet := earth.surface_get_material(0).duplicate() as StandardMaterial3D
-	wet.albedo_color = SOIL_COLORS[WET]
-	wet.roughness = 0.36
-	wet.metallic_specular = 0.48
-	return wet
+## Both batches and the temporary watered block use the same matte finish.
+## Only the pigment changes through the existing wetting animation.
+static func _soil_paint(state: String) -> StandardMaterial3D:
+	var material := SOIL_PAINT.duplicate() as StandardMaterial3D
+	material.albedo_color = SOIL_COLORS[state]
+	return material
 
 ## A watered cell's own soil block for its fade, drawn with `material`.
 static func _fade_block(earth: Mesh, material: StandardMaterial3D) -> MeshInstance3D:

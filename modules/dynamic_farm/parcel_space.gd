@@ -198,18 +198,21 @@ static func pick_action(rules: Dictionary, state: Dictionary, tree: int, now: in
 		return {"verb": "pick", "refusal": NOT_RIPE, "building": tree, "command": {}, "ripe_in_ms": ParcelFarm.fruit_ready_at(rules, b) - now}
 	return {"verb": "pick", "refusal": "", "building": tree, "command": {"type": "pick_fruit", "building": tree}}
 
-## The key at a well: Fill draws a full pail (`draw_water`), refused without a pail or with the pail full.
+## The key at a well: Fill draws a full pail (`draw_water`), refused without a pail or with the pail full (SEN-C-830: or with the
+## water pump, whose water needs no pail drawn; the server's PAIL_FULL).
 static func fill_action(rules: Dictionary, state: Dictionary, well: int) -> Dictionary:
 	var water: Dictionary = rules.watering
 	var refusal := NO_PAIL if int(state.bag.get(water.pail, 0)) <= 0 \
-		else PAIL_FULL if int(state.get("pail_water", 0)) >= ParcelFarm.pail_uses(rules, state.bag) else ""
+		else PAIL_FULL if int(state.get("pail_water", 0)) >= ParcelFarm.pail_uses(rules, state.bag) or ParcelFarm.has_pump(rules, state.bag) \
+		else ""
 	return {"verb": "fill", "refusal": refusal, "building": well,
 		"command": {"type": "draw_water", "building": well} if refusal.is_empty() else {}}
 
-## The key on a sown, unwatered crop: Water uses one from the pail, refused without a pail or with it empty.
+## The key on a sown, unwatered crop: Water uses one from the pail, refused without a pail or with it empty (SEN-C-830: never
+## empty with the water pump).
 static func water_action(rules: Dictionary, state: Dictionary, key: String) -> Dictionary:
 	var refusal := NO_PAIL if int(state.bag.get(rules.watering.pail, 0)) <= 0 \
-		else PAIL_EMPTY if int(state.get("pail_water", 0)) <= 0 else ""
+		else PAIL_EMPTY if int(state.get("pail_water", 0)) <= 0 and not ParcelFarm.has_pump(rules, state.bag) else ""
 	return {"verb": "water", "refusal": refusal, "command": {"type": "water", "cell": key} if refusal.is_empty() else {}}
 
 ## C-302 (SEN-C-294 R4, owner SEN-Q-462): the second action on `cell` beside the main key (action), {} when it has none.

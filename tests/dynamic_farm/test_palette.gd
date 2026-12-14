@@ -9,6 +9,10 @@ const Scenery = preload("res://modules/dynamic_farm/farm_scenery.gd")
 const Shade = preload("res://modules/dynamic_farm/farm_shade.gd")
 const Palette = preload("res://modules/dynamic_farm/farm_palette.gd")
 const Art = preload("res://modules/farm/farm_art.gd")
+const Kit = preload("res://modules/dynamic_farm/parcel_fieldkit.gd")
+## SEN-C-833: scenery batches paint with parcel_paint in one of the scenery finishes, at their own mesh's height.
+const PAINT_SHADER := "res://modules/dynamic_farm/parcel_paint.gdshader"
+const SCENERY_FINISHES := [Kit.Finish.MEADOW, Kit.Finish.CONIFER, Kit.Finish.BROADLEAF, Kit.Finish.ROCK]
 const Fixture = preload("res://tests/dynamic_farm/selection_fixtures.gd")
 var failures := 0
 var checks := 0
@@ -100,8 +104,9 @@ func _run() -> void:
 		for root: Node in [art.root, core.root]:
 			for node: MultiMeshInstance3D in root.find_children("*", "MultiMeshInstance3D", true, false):
 				instances += node.multimesh.instance_count
-				if node.material_override != Art.material(): unknown += 1
-		_check(instances == art.instances + core.instances and unknown == 0, "every instance drawn once with the shared material")
+				if not _painted(node): unknown += 1
+		_check(instances == art.instances + core.instances and unknown == 0,
+			"every instance drawn once, each batch with the flat paint (%d not)" % unknown)
 		var again_walk := Walk.new(data)
 		var again := Scenery.plan(data, again_walk)
 		Shade.enforce_budget(again, data, again_walk)
@@ -135,6 +140,14 @@ func _floats(values: Variant) -> PackedFloat32Array:
 		for v: Vector2 in values: out.append_array([v.x, v.y])
 		return out
 	return PackedFloat32Array(values)
+
+## SEN-C-833: a scenery batch's flat paint: parcel_paint, a scenery finish, its height the batch mesh's own top.
+func _painted(node: MultiMeshInstance3D) -> bool:
+	var paint := node.material_override as ShaderMaterial
+	if paint == null or paint.shader == null or paint.shader.resource_path != PAINT_SHADER: return false
+	var top := maxf(node.multimesh.mesh.get_aabb().end.y, 0.001)
+	return int(paint.get_shader_parameter("surface_kind")) in SCENERY_FINISHES \
+		and is_equal_approx(float(paint.get_shader_parameter("height_m")), top)
 
 ## One row per drawn instance: position and its model's vertex colours.
 func _signature(roots: Array) -> Array[String]:

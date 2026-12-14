@@ -91,11 +91,11 @@ static func model(type: String, base: Vector2i, cell_m: float) -> Node3D:
 		# Keep the exact authored doors, shutters, winch and stone courses. Only
 		# the loose dressing is joined into a single additional opaque surface.
 		if type in ["well", "cottage"]:
+			standing.material_override = Kit.paint(Kit.Finish.WELL if type == "well" else Kit.Finish.COTTAGE, standing.mesh)
 			var dressing := MeshInstance3D.new()
 			dressing.name = "FootprintProps"
 			dressing.mesh = Kit.mesh("WellPails" if type == "well" else "CottageSill")
-			dressing.material_override = Art.material()
-			dressing.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			dressing.material_override = Kit.paint(Kit.Finish.MEADOW, dressing.mesh)
 			standing.add_child(dressing)
 		return standing
 	if k.get("livestock", false): return Livestock.model(type, base, cell_m)

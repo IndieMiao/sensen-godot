@@ -102,7 +102,7 @@ describe('dynamic_farm.json batch 4 (SEN-C-777)', () => {
     expect([rules.economy.buy_prices.copper_ingot, rules.economy.buy_prices.iron_ingot]).toEqual([60, 120]);
     // The tools' reach (the client splits a press into this many harvest / sow commands) and the big watering can's 6.
     expect(p.tools).toEqual({ harvest: [{ item: 'sickle', cells: 3 }, { item: 'sickle_2', cells: 4 }, { item: 'copper_sickle', cells: 5 },
-      { item: 'gold_sickle', cells: 9 }], sow: [{ item: 'seed_bag', cells: 3 }] });
+      { item: 'gold_sickle', cells: 9 }], sow: [{ item: 'seed_bag', cells: 3 }], water: [{ item: 'sprinkler', cells: 9 }] });
     expect([rules.watering.big, pailUses(rules, {}), pailUses(rules, { big_can: 1 })]).toEqual([{ item: 'big_can', uses: 6 }, 3, 6]);
     expect(p.queue_hours).toBe(10);
     expect(p.upgrades).toEqual({

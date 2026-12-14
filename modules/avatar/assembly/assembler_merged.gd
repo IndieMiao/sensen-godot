@@ -43,7 +43,7 @@ func _assemble(rig: AvatarRig, parts: Dictionary, generation: int, attempt: int)
 			skeleton.remove_child(mi)
 			mi.queue_free()
 		return
-	var result := _merge(mesh_defs, skeleton)
+	var result := _merge(mesh_defs, skeleton, parts)
 	if result.has("error"):
 		# The merged mesh, if any, is the previous outfit: the parts stand in for it until a merge succeeds.
 		if mi:
@@ -64,6 +64,7 @@ func _assemble(rig: AvatarRig, parts: Dictionary, generation: int, attempt: int)
 	# Godot 4.7 起 MeshInstance3D.skeleton 默认为空 NodePath，必须显式绑定
 	mi.skeleton = mi.get_path_to(skeleton)
 	mi.mesh = result.mesh
+	if Finish.finish(rig) == &"sun": mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	mi.skin = result.skin
 	if attempt > 0: print("AVATAR_MERGE_RECOVERED ", JSON.stringify({"attempt": attempt + 1}))
 
@@ -87,6 +88,7 @@ func _show_unmerged(skeleton: Skeleton3D, defs: Array) -> void:
 		mi.skeleton = mi.get_path_to(skeleton)
 		mi.mesh = def.mesh
 		mi.skin = def.skin
+		Finish.dress(mi, def.slot, Finish.finish(skeleton))
 		mi.set_meta("part_id", def.id)
 
 func _clear_unmerged(skeleton: Skeleton3D) -> void:
@@ -96,7 +98,8 @@ func _clear_unmerged(skeleton: Skeleton3D) -> void:
 			child.queue_free()
 
 ## 返回 {"mesh": ArrayMesh, "skin": Skin}，读回的面不可用时返回 {"error": String}
-func _merge(defs: Array, skeleton: Skeleton3D) -> Dictionary:
+func _merge(defs: Array, skeleton: Skeleton3D, parts: Dictionary = {}) -> Dictionary:
+	var style := Finish.finish(skeleton)
 	var canonical := Skin.new()
 	var bind_by_bone := {}
 	var buckets := {}  # key -> {material: Material, list: Array[surface arrays]}
@@ -115,9 +118,11 @@ func _merge(defs: Array, skeleton: Skeleton3D) -> Dictionary:
 					bones[j] = remap[bones[j]]
 				arrays[Mesh.ARRAY_BONES] = bones
 			var mat := mesh.surface_get_material(s)
+			var contact: bool = style == &"close" and def.id == "body00" and s == 0 \
+					and Finish.skin_contacts(arrays, parts)
 			var key := _bucket_key(mat, arrays)
 			if not buckets.has(key):
-				buckets[key] = {"material": mat, "list": []}
+				buckets[key] = {"material": Finish.paint(mat, def.slot, style, contact), "list": []}
 				bucket_order.append(key)
 			buckets[key].list.append(arrays)
 	var merged := ArrayMesh.new()
