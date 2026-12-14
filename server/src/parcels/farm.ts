@@ -148,7 +148,7 @@ import { cellFlags, CORE, GAME_CELL_M, flagsAt, outerPool, PATH, type ParcelGeom
 import { outfitRefusal, parseOutfit, partPrice, partsBoughtOf, type WardrobeCatalog } from './wardrobe.js';
 import type { Appearance } from '../p0/online/appearance.js';
 import { blueprintLevel, blueprintOwned, buildingPrice, buildingsCost, demolishRefund, type BuildingPrice } from './blueprints.js';
-import { coreCountOf, landArea, landCap, landStepsOf, nextLandOffer, type LandRules } from './land.js';
+import { coreCountOf, inLandZone, landArea, landCap, landStepsOf, landTargets, landZone, nextLandOffer, type LandRect, type LandRules } from './land.js';
 
 /** SEN-C-778：这个玩家日（YYYY-MM-DD，同体力的 day）在无人小摊买过的限量东西各几个。 */
 export interface ShopBought { day: string; counts: Record<string, number> }
@@ -537,6 +537,27 @@ export function landAreaOf(rules: ParcelRules, s: ParcelFarmState, geometry?: Pa
   return landArea(l, landCapOf(l, s, geometry), landStepsOf(s));
 }
 
+/**
+ * SEN-C-793（R29）：这块地开垦区的范围（land.ts landZone）：有地块几何、规则里有 land 时才有，否则 null（不限范围）。
+ * 能开垦格 = 核心区、不在保护通道上。同一块几何按上限和买了几块记下来，不重算。
+ */
+export function landZoneOf(rules: ParcelRules, s: ParcelFarmState, geometry?: ParcelGeometry): LandRect[] | null {
+  const l = rules.land;
+  if (!l || !geometry) return null;
+  const targets = landTargets(l, landCapOf(l, s, geometry), landStepsOf(s));
+  const key = `${l.depth}|${targets.join(',')}`;
+  let known = zones.get(geometry);
+  if (!known) zones.set(geometry, known = new Map());
+  let zone = known.get(key);
+  if (!zone) {
+    zone = landZone({ width: geometry.width, height: geometry.height, spawn: geometry.spawn,
+      usable: (x, y) => { const f = flagsAt(geometry, x, y); return (f & CORE) !== 0 && (f & PATH) === 0; } }, targets, l.depth);
+    known.set(key, zone);
+  }
+  return zone;
+}
+const zones = new WeakMap<ParcelGeometry, Map<string, LandRect[]>>();
+
 /** SEN-C-776：再用 need 格会不会超出开垦区；超了返回 NO_LAND 的细节，不超（或不限）返回 null。 */
 function landRefusal(rules: ParcelRules, s: ParcelFarmState, need: number, ctx?: FarmContext): Record<string, unknown> | null {
   const area = landAreaOf(rules, s, ctx?.geometry);
@@ -910,14 +931,14 @@ function overlapped(s: ParcelFarmState, cells: string[], except?: number): strin
  * 一栋建筑能不能放在它记的位置、朝向上（place_building 和 C-229 move_building 共用）：外框不出格子上限（OUT_OF_BOUNDS），
  * 不压别的建筑（BUILDING_OVERLAP，移动时不算它自己 except），不压开垦格和作物（CELL_OCCUPIED）。能放返回 null。
  */
-function spotRefusal(s: ParcelFarmState, building: Placed, except?: number, ctx?: FarmContext): { code: string; detail?: Record<string, unknown> } | null {
+function spotRefusal(rules: ParcelRules, s: ParcelFarmState, building: Placed, except?: number, ctx?: FarmContext): { code: string; detail?: Record<string, unknown> } | null {
   const [x1, y1] = farCorner(building);
   if (x1 >= MAX_COORD || y1 >= MAX_COORD) return { code: 'OUT_OF_BOUNDS' };
   const f = footprint(building);
-  // C-37：先看在不在核心区（同客户端 OUTSIDE 在 TAKEN 之前）。
+  // C-37：先看在不在核心区（同客户端 OUTSIDE 在 TAKEN 之前）；SEN-C-793：再看在不在开垦区（同客户端 OUTSIDE_LAND）。
   if (ctx?.geometry) {
-    const outside = groundRefusal(s, ctx, f);
-    if (outside?.code === 'NOT_CORE') return outside;
+    const outside = groundRefusal(rules, s, ctx, f);
+    if (outside?.code === 'NOT_CORE' || outside?.code === 'OUTSIDE_LAND') return outside;
   }
   const overlap = overlapped(s, f, except);
   if (overlap.length) return { code: 'BUILDING_OVERLAP', detail: { cells: overlap } };
@@ -925,20 +946,25 @@ function spotRefusal(s: ParcelFarmState, building: Placed, except?: number, ctx?
   // C-307：刷出来的东西也不能压（先清掉）。
   const covered = [...s.tilled, ...Object.keys(s.crops), ...Object.keys(s.wild ?? {})].filter(cell => mine.has(cell));
   if (covered.length) return { code: 'CELL_OCCUPIED', detail: { cells: [...new Set(covered)].sort() } };
-  return groundRefusal(s, ctx, f);
+  return groundRefusal(rules, s, ctx, f);
 }
 
 /**
  * C-37（Q-40 住宅、Q-39 开垦）：cells 能不能拿来盖建筑或开垦，只在服务端有这块地的几何时查：都在核心区（NOT_CORE），
  * 不压没清的院子原有杂物（OBSTACLE，清过的不算；C-354 起按服务端摆的 ctx.yard，不按存档里客户端报的），
- * 不在保护通道上（ON_PATH）。
- * 顺序同客户端（farm_building.gd reason、parcel_space.gd till_refusal：先核心区、再占用、再通道）。能用返回 null。
+ * 不在保护通道上（ON_PATH）。SEN-C-793（R29）：规则里有 land 时还要在开垦区的范围里（OUTSIDE_LAND，landZoneOf）。
+ * 顺序同客户端（farm_building.gd reason、parcel_space.gd till_refusal：先核心区、再开垦区、再占用、再通道）。能用返回 null。
  */
-function groundRefusal(s: ParcelFarmState, ctx: FarmContext | undefined, cells: string[]): { code: string; detail?: Record<string, unknown> } | null {
+function groundRefusal(rules: ParcelRules, s: ParcelFarmState, ctx: FarmContext | undefined, cells: string[]): { code: string; detail?: Record<string, unknown> } | null {
   const geometry = ctx?.geometry;
   if (!geometry) return null;
   const outside = cells.filter(cell => !(cellFlags(geometry, cell) & CORE));
   if (outside.length) return { code: 'NOT_CORE', detail: { cells: outside.sort() } };
+  const zone = landZoneOf(rules, s, geometry);
+  if (zone) {
+    const away = cells.filter(cell => { const [x, y] = cell.split(',').map(Number); return !inLandZone(zone, x, y); });
+    if (away.length) return { code: 'OUTSIDE_LAND', detail: { cells: away.sort() } };
+  }
   const props = obstacleCells(s, ctx!.yard);
   const blocked = cells.filter(cell => props.has(cell));
   if (blocked.length) return { code: 'OBSTACLE', detail: { cells: blocked.sort() } };
@@ -1017,7 +1043,7 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         if (rule.livestock) building.animals = empty ? [] : [...rule.livestock.animals];
         if (rule.cutouts?.length) building.cutouts = rule.cutouts.map(r => [...r] as Cutout);
         if (rule.fruit) building.fruit_day = dayIndex(rules, now);
-        const spot = spotRefusal(s, building, undefined, ctx);
+        const spot = spotRefusal(rules, s, building, undefined, ctx);
         if (spot) return fail(spot.code, spot.detail);
         // SEN-C-600：这一类收回过、记着买过的动物的，带回来（不论规则现在带几只；SEN-C-775：开没开放都带回，买过的不等开放）。
         if (rule.livestock) building.animals = unstashAnimals(s, type) ?? building.animals;
@@ -1033,7 +1059,7 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         const b = s.buildings.find(x => x.id === c.building);
         if (!b) return fail('NO_BUILDING', { building: c.building });
         const moved = { ...b, x: c.x, y: c.y, rotation: c.rotation };
-        const spot = spotRefusal(s, moved, b.id, ctx);
+        const spot = spotRefusal(rules, s, moved, b.id, ctx);
         if (spot) return fail(spot.code, spot.detail);
         b.x = c.x;
         b.y = c.y;
@@ -1108,7 +1134,7 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         if (s.tilled.length >= MAX_CELLS) return fail('TOO_MANY_CELLS');
         {
           // C-37（Q-39）：只在核心区的合法空格开垦：外围、地块外、没清的原有杂物、保护通道上拒绝。
-          const ground = groundRefusal(s, ctx, [c.cell]);
+          const ground = groundRefusal(rules, s, ctx, [c.cell]);
           if (ground) return fail(ground.code, ground.detail);
           // SEN-C-776（R29）：开垦区满了不能再开垦（先去 Scott 那里扩地）。
           const fits = landRefusal(rules, s, 1, ctx);

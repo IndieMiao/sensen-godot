@@ -14,6 +14,8 @@ extends SceneTree
 ##     yard refuses building, tilling and clearing exactly where the client does. The server does not lay out the outer
 ##     groves first; that is the same because the cells they take (walk.reserved) are never beside a core cell, where a
 ##     prop's ring could reach them (C-354#36; server/test/parcels/yard.test.ts covers the ring-around-a-hole case).
+##   - SEN-C-793: the land's rectangles (ParcelLand.zone_of) for every number of steps bought are the server's
+##     (farm.ts landZoneOf), so tilling and building are refused outside the land where the server refuses them.
 const Data = preload("res://modules/dynamic_farm/farm_data.gd")
 const Walk = preload("res://modules/dynamic_farm/farm_walk.gd")
 const Scenery = preload("res://modules/dynamic_farm/farm_scenery.gd")
@@ -21,6 +23,8 @@ const Shade = preload("res://modules/dynamic_farm/farm_shade.gd")
 const Gather = preload("res://modules/dynamic_farm/parcel_gather.gd")
 const Space = preload("res://modules/dynamic_farm/parcel_space.gd")
 const Regrow = preload("res://modules/dynamic_farm/parcel_regrow.gd")
+const Land = preload("res://modules/dynamic_farm/parcel_land.gd")
+const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const CASES := "res://tests/dynamic_farm/fixtures/geometry_cases.json"
 const FIXTURES := "res://tests/dynamic_farm/fixtures/"
 const RULES := "res://assets/farm/data/dynamic_farm.json"
@@ -48,6 +52,7 @@ func _run() -> void:
 	var objects := 0
 	var props := 0
 	var grove_cells := 0
+	var lands := 0
 	for file: String in cases.farms:
 		var want: Dictionary = cases.farms[file]
 		var data := Data.decode(JSON.parse_string(FileAccess.get_file_as_string(FIXTURES + file)))
@@ -67,6 +72,14 @@ func _run() -> void:
 		_check(_rows_equal(yard.core, want.core) and _rows_equal(yard.keep, want.path), "%s: the yard map's core and path are the table's" % file)
 		_check(_rows_equal(yard.props, want.yard), "%s: the same yard props as the server lays out (%d of %d)" % [file, yard.props.size(), want.yard.size()])
 		props += yard.props.size()
+		var land: Dictionary = ParcelFarm.rules().land
+		var path := Space.protected_path(data)
+		var zones := []
+		for steps in (land.steps as Array).size() + 1:
+			zones.append(Land.zone_of(land, data, path, {"land_steps": steps}).map(func(r: Rect2i): return [r.position.x, r.position.y, r.end.x, r.end.y]))
+		var shipped: Array = (want.land as Array).map(func(z: Array): return z.map(func(r: Array): return r.map(func(n): return int(n))))
+		_check(zones == shipped, "%s: the land's rectangles are the server's for 0–%d steps" % [file, zones.size() - 1])
+		lands += zones.size()
 		var beside := 0
 		for cell: Vector2i in walk.reserved:
 			grove_cells += 1
@@ -95,6 +108,7 @@ func _run() -> void:
 	_check(objects > 0 and worst <= reach, "a gather is never sent from farther than reach_m (%.2f of %.2f m)" % [worst, reach])
 	_check(props > 0, "the farms have yard props (%d)" % props)
 	_check(grove_cells > 0, "the groves took cells to check (%d)" % grove_cells)
+	_check(lands == (cases.farms as Dictionary).size() * 8, "every farm's land checked for 0–7 steps (%d)" % lands)
 	print("SERVER_GEOMETRY objects=%d props=%d worst_m=%.2f checks=%d failures=%d" % [objects, props, worst, checks, failures])
 	quit(1 if failures else 0)
 
