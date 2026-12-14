@@ -253,7 +253,8 @@ describe('parcel economy (C-58)', () => {
     // R28 (owner SEN-Q-1231 "1.5x 改为1.25x"): ×1.25 a building more on one parcel, not for the cottage and wells;
     // demolishing gives back a fifth (owner SEN-Q-1245 rule 8).
     expect(rules.economy.repeat).toEqual({ mult: 1.25, exempt: ['cottage', 'well'] });
-    expect(rules.economy.demolish).toEqual({ refund: 0.2 });
+    // SEN-C-800 (owner SEN-Q-1296 A): a fruit tree gives back a fifth of its sapling's price.
+    expect(rules.economy.demolish).toEqual({ refund: 0.2, sapling: 0.2 });
     // Coins start at 0, separate from the main farm.
     expect(emptyFarm()).toMatchObject({ coins: 0, sales: 0, gathered: {}, blueprints_claimed: {} });
   });
@@ -2177,19 +2178,18 @@ describe('C-231 the client runs the same crop cases (shared fixture)', () => {
 });
 
 /**
- * C-229（0.4.7 已盖建筑的移动和收回，设计稿 SEN-C-227 D-555 README §5，所有者 SEN-Q-344 D1–D3）：
- * move_building 挪位置和朝向，占地校验同 place_building（不算它自己原来的格），动物、掉落物、计时都跟着建筑；
- * store_building 收回成蓝图：蓝图和规则材料全退，地上已下的产物进背包；小屋不收，喂过还没下的不收。
- * 两条都不能刷蓝图或材料、不能丢产物：来回收、摆多少次，背包里的东西加起来不变。
+ * C-229（0.4.7 已盖建筑的移动，设计稿 SEN-C-227 D-555 README §5，所有者 SEN-Q-344 D1–D3）：
+ * move_building 挪位置和朝向，占地校验同 place_building（不算它自己原来的格），动物、掉落物、计时都跟着建筑。
+ * SEN-C-776（所有者 SEN-Q-1245：“不能收起”“拆掉退1/5 原价和材料”）：拆掉退再盖回来的价的 1/5（四舍五入），蓝图一直留着。
+ * SEN-C-800（编辑模式，设计稿 SEN-C-783 第 3 版，所有者 SEN-Q-1264、SEN-Q-1254 A）：store_building 下线，Save 一条 save_layout
+ * 发这块地全部改动，按最终布局整体判；正在产的那份没了、照样能拆；小屋不能拆。SEN-C-816：棚里有动物也能拆，动物进背包。
  */
-/**
- * C-229 的移动和收回。SEN-C-776（所有者 SEN-Q-1245：“不能收起”“拆掉退1/5 原价和材料”）：store_building 改成拆掉，退再盖回来的价的
- * 1/5（四舍五入），蓝图一直留着；买过的动物记下，再盖这一类时带回。
- */
-describe('moving and demolishing a building (C-229, SEN-C-776)', () => {
+describe('moving and demolishing a building (C-229, SEN-C-776, SEN-C-800)', () => {
   const at = (building: string, x: number, y: number, rotation = 0): FarmCommand => ({ type: 'place_building', building, x, y, rotation });
   const move = (building: number, x: number, y: number, rotation = 0): FarmCommand => ({ type: 'move_building', building, x, y, rotation });
-  const store = (building: number): FarmCommand => ({ type: 'store_building', building });
+  const layout = (moves: [number, number, number, number?][], demolish: number[] = []): FarmCommand =>
+    ({ type: 'save_layout', moves: moves.map(([building, x, y, rotation]) => ({ building, x, y, rotation: rotation ?? 0 })), demolish });
+  const demolish = (...ids: number[]): FarmCommand => layout([], ids);
   const tryIt = (state: ParcelFarmState, commands: FarmCommand[], now = T0) => applyFarmCommands(rules, state, commands, now);
   const MIN = 60_000;
   /** 8 级、养殖 8 级，小屋、鸡场、牛棚、羊圈、井都盖好（id 1–5，金币木石正好用完），开垦区扩满，包里有饲料。 */
@@ -2215,45 +2215,80 @@ describe('moving and demolishing a building (C-229, SEN-C-776)', () => {
     expect(farm).toEqual(frozen);
   };
 
-  it('parses only well-formed commands', () => {
-    expect(parseFarmCommands([move(3, 1, 2, 3), store(4)])).toEqual([move(3, 1, 2, 3), store(4)]);
+  it('parses only well-formed commands; store_building is gone (SEN-C-800)', () => {
+    expect(parseFarmCommands([move(3, 1, 2, 3), layout([[3, 1, 2, 3], [4, 5, 6]], [5])])).toEqual([move(3, 1, 2, 3),
+      { type: 'save_layout', moves: [{ building: 3, x: 1, y: 2, rotation: 3 }, { building: 4, x: 5, y: 6, rotation: 0 }], demolish: [5] }]);
+    // Only the fields it knows are kept.
+    expect(parseFarmCommands([{ type: 'save_layout', moves: [{ building: 2, x: 1, y: 1, rotation: 0, parcel: 'p-other' }], demolish: [], parcel: 'p' }]))
+      .toEqual([layout([[2, 1, 1, 0]])]);
+    const many = Array.from({ length: 65 }, (_, i) => i + 1);
     for (const bad of [{ type: 'move_building', building: 0, x: 1, y: 1, rotation: 0 }, { type: 'move_building', building: 1, x: -1, y: 1, rotation: 0 },
       { type: 'move_building', building: 1, x: 1, y: 1, rotation: 4 }, { type: 'move_building', building: 1, x: 1, y: 1 },
-      { type: 'move_building', building: '1', x: 1, y: 1, rotation: 0 }, { type: 'store_building' }, { type: 'store_building', building: 1.5 },
-      { type: 'store_building', building: 2 ** 31 }])
+      { type: 'move_building', building: '1', x: 1, y: 1, rotation: 0 }, { type: 'store_building', building: 1 },
+      { type: 'save_layout', moves: [], demolish: [] }, { type: 'save_layout', moves: [] }, { type: 'save_layout', demolish: [1] },
+      { type: 'save_layout', moves: [{ building: 1, x: 1, y: 1 }], demolish: [] }, { type: 'save_layout', moves: [{ building: 1, x: 1024, y: 1, rotation: 0 }], demolish: [] },
+      { type: 'save_layout', moves: [null], demolish: [] }, { type: 'save_layout', moves: [], demolish: [0] }, { type: 'save_layout', moves: [], demolish: [1.5] },
+      { type: 'save_layout', moves: [], demolish: [2 ** 31] }, { type: 'save_layout', moves: [], demolish: [2, 2] },
+      { type: 'save_layout', moves: [{ building: 2, x: 1, y: 1, rotation: 0 }], demolish: [2] },
+      { type: 'save_layout', moves: [{ building: 2, x: 1, y: 1, rotation: 0 }, { building: 2, x: 5, y: 1, rotation: 0 }], demolish: [] },
+      { type: 'save_layout', moves: [], demolish: many }])
       expect(parseFarmCommands([bad])).toBeNull();
   });
 
   it('moves and turns any building, the cottage too; its own old cells do not count; nothing is spent', () => {
     const s = yard();
-    const moved = run(s, [move(ID.coop, 21, 41, 1), move(ID.cottage, 41, 40, 3), move(ID.well, 60, 60, 2)]);
-    expect(moved.buildings.find(b => b.id === ID.coop)).toMatchObject({ type: 'coop', x: 21, y: 41, rotation: 1, width: 7, depth: 5, built_at: T0,
-      animals: ['hen_white', 'hen_brown', 'hen_white'] });
-    expect(moved.house).toMatchObject({ x: 41, y: 40, rotation: 3 });
-    expect(moved.buildings.map(b => b.id)).toEqual([1, 2, 3, 4, 5]);
-    expect(moved.bag).toEqual(s.bag);
-    expect(moved.energy).toEqual(s.energy);
+    for (const commands of [[move(ID.coop, 21, 41, 1), move(ID.cottage, 41, 40, 3), move(ID.well, 60, 60, 2)],
+      [layout([[ID.coop, 21, 41, 1], [ID.cottage, 41, 40, 3], [ID.well, 60, 60, 2]])]]) {
+      const moved = run(s, commands);
+      expect(moved.buildings.find(b => b.id === ID.coop)).toMatchObject({ type: 'coop', x: 21, y: 41, rotation: 1, width: 7, depth: 5, built_at: T0,
+        animals: ['hen_white', 'hen_brown', 'hen_white'] });
+      expect(moved.house).toMatchObject({ x: 41, y: 40, rotation: 3 });
+      expect(moved.buildings.map(b => b.id)).toEqual([1, 2, 3, 4, 5]);
+      expect(moved.bag).toEqual(s.bag);
+      expect(moved.coins).toBe(s.coins);
+      expect(moved.energy).toEqual(s.energy);
+    }
     // The barn keeps its cutout (C-202) where it goes.
-    const barn = run(s, [move(ID.barn, 22, 22, 2)]).buildings.find(b => b.id === ID.barn)!;
+    const barn = run(s, [layout([[ID.barn, 22, 22, 2]])]).buildings.find(b => b.id === ID.barn)!;
     expect(barn).toMatchObject({ x: 22, y: 22, rotation: 2, cutouts: [[0, 0, 2, 2]] });
   });
 
-  it('a move onto another building, tilled soil, a crop or off the grid is refused and the save does not change', () => {
+  it('judges the final layout as a whole: two buildings swap places, one moves into another\'s old or demolished spot (SEN-C-800)', () => {
+    const s = yard();
+    // The cottage (3×3 at 40,40) and the well (1×1 at 50,50) swap: one by one the cottage would land on the well.
+    refusedUnchanged(s, [move(ID.cottage, 49, 49)], { code: 'BUILDING_OVERLAP', detail: { cells: ['50,50'] } });
+    const swapped = run(s, [layout([[ID.cottage, 49, 49], [ID.well, 41, 41]])]);
+    expect(swapped.buildings.find(b => b.id === ID.cottage)).toMatchObject({ x: 49, y: 49 });
+    expect(swapped.buildings.find(b => b.id === ID.well)).toMatchObject({ x: 41, y: 41 });
+    expect(swapped.house).toMatchObject({ x: 49, y: 49 });
+    // The well goes where the demolished coop stood, in the same Save.
+    const over = run(s, [layout([[ID.well, 22, 42]], [ID.coop])]);
+    expect(over.buildings.map(b => b.id)).toEqual([1, 3, 4, 5]);
+    expect(over.buildings.find(b => b.id === ID.well)).toMatchObject({ x: 22, y: 42 });
+  });
+
+  it('a final layout with any building on another, tilled soil, a crop or off the grid is refused whole, naming that building', () => {
     const s = run(yard(), [{ type: 'till', cell: '60,60' }]);
-    refusedUnchanged(s, [move(ID.well, 41, 41)], { code: 'BUILDING_OVERLAP', detail: { cells: ['41,41'] } });
-    refusedUnchanged(s, [move(ID.cottage, 58, 58)], { code: 'CELL_OCCUPIED', detail: { cells: ['60,60'] } });
-    refusedUnchanged(s, [move(ID.coop, 1020, 10)], { code: 'OUT_OF_BOUNDS' });
-    refusedUnchanged(s, [move(99, 70, 70)], { code: 'NO_BUILDING', detail: { building: 99 } });
-    // An earlier move in the batch is not kept when a later one is refused.
+    refusedUnchanged(s, [layout([[ID.well, 41, 41]])], { index: 0, code: 'BUILDING_OVERLAP', detail: { cells: ['41,41'], building: ID.well } });
+    refusedUnchanged(s, [layout([[ID.cottage, 58, 58]])], { code: 'CELL_OCCUPIED', detail: { cells: ['60,60'], building: ID.cottage } });
+    refusedUnchanged(s, [layout([[ID.coop, 1020, 10]])], { code: 'OUT_OF_BOUNDS', detail: { building: ID.coop } });
+    refusedUnchanged(s, [layout([[99, 70, 70]])], { code: 'NO_BUILDING', detail: { building: 99 } });
+    refusedUnchanged(s, [layout([], [98])], { code: 'NO_BUILDING', detail: { building: 98 } });
+    // Two moved onto each other; a good move and a demolish in the same Save are not kept either.
+    refusedUnchanged(s, [layout([[ID.well, 70, 70], [ID.cottage, 69, 69]])], { code: 'BUILDING_OVERLAP' });
+    refusedUnchanged(s, [layout([[ID.well, 70, 70], [ID.cottage, 19, 19]], [ID.coop])], { index: 0, code: 'BUILDING_OVERLAP',
+      detail: { building: ID.cottage } });
+    // The old command still checks one by one: an earlier move in the batch is not kept when a later one is refused.
     refusedUnchanged(s, [move(ID.well, 70, 70), move(ID.cottage, 19, 19)], { index: 1, code: 'BUILDING_OVERLAP' });
   });
 
   it('animals, drops on the ground and drops on their way go with the building; the timer runs on; they are picked up there', () => {
     const fed = run(yard(), [{ type: 'feed', building: ID.coop }, { type: 'feed', building: ID.sheep_pen }]);
     const laid = run(fed, [{ type: 'feed', building: ID.coop }], T0 + 3 * MIN);
-    const moved = run(laid, [move(ID.coop, 60, 30, 2), move(ID.sheep_pen, 70, 40, 1)], T0 + 3 * MIN);
+    const moved = run(laid, [layout([[ID.coop, 60, 30, 2], [ID.sheep_pen, 70, 40, 1]])], T0 + 3 * MIN);
     expect(moved.drops).toEqual(laid.drops);
     expect(moved.drop_seq).toBe(laid.drop_seq);
+    expect(moved.buildings.find(b => b.id === ID.sheep_pen)!.animals).toEqual(laid.buildings.find(b => b.id === ID.sheep_pen)!.animals);
     const egg = moved.drops.find(d => d.building === ID.coop && d.ready_at <= T0 + 3 * MIN)!;
     const picked = run(moved, [{ type: 'pick_up', drop: egg.id }], T0 + 3 * MIN);
     expect(picked.bag.egg).toBe(1);
@@ -2264,7 +2299,7 @@ describe('moving and demolishing a building (C-229, SEN-C-776)', () => {
 
   it('demolishing gives back a fifth of what building it again costs (SEN-C-776); the blueprint stays; the animals go into the bag (SEN-C-816)', () => {
     const s = yard();
-    const gone = run(s, [store(ID.barn), store(ID.sheep_pen), store(ID.coop), store(ID.well)]);
+    const gone = run(s, [demolish(ID.barn, ID.sheep_pen, ID.coop, ID.well)]);
     expect(gone.buildings.map(b => b.type)).toEqual(['cottage']);
     // A fifth, .5 up: barn 120 coins, 4 Timber, 2 Stone; pen 240, 3, 3; coop 2 Timber, 1 Stone; well 1 Stone.
     expect(gone.coins - s.coins).toBe(120 + 240);
@@ -2274,8 +2309,9 @@ describe('moving and demolishing a building (C-229, SEN-C-776)', () => {
     expect(gone.house).toEqual(s.house);
     // SEN-C-816 (SEN-Q-1254 A): every animal of the houses taken down is in the bag, the pen's one sheep too.
     expect(gone.bag_animals).toEqual(Object.fromEntries(s.buildings.filter(b => b.animals?.length).map(b => [b.type, b.animals])));
-    // Again, anywhere, at the full price: the new houses go down empty (the coop's starting hen only for a player with no
-    // chicken, the quota), the animals stay in the bag until placed.
+    expect(gone.stored_animals).toBeUndefined();
+    // Again, anywhere, at the full price: the new houses go down empty (no animal for building, SEN-C-816), the animals stay in
+    // the bag until placed.
     const again = run({ ...gone, coins: 1800, bag: { ...gone.bag, wood: 45, stone: 33 } },
       [at('barn', 60, 20, 1), at('sheep_pen', 80, 20), at('coop', 60, 40), at('well', 20, 60)]);
     expect(again.buildings.find(b => b.type === 'sheep_pen')!.animals).toEqual([]);
@@ -2290,68 +2326,70 @@ describe('moving and demolishing a building (C-229, SEN-C-776)', () => {
     const worth = (f: ParcelFarmState) => [f.coins, f.bag.wood ?? 0, f.bag.stone ?? 0];
     let last = worth(s);
     for (let i = 0; i < 5; i++) {
-      s = run(s, [store(s.buildings.find(b => b.type === 'barn')!.id)]);
+      s = run(s, [demolish(s.buildings.find(b => b.type === 'barn')!.id)]);
       s = run(s, [at('barn', 60 + i, 20, i % 4)]);
-      s = run(s, [move(s.buildings.find(b => b.type === 'barn')!.id, 70, 30 + i, (i + 1) % 4)]);
+      s = run(s, [layout([[s.buildings.find(b => b.type === 'barn')!.id, 70, 30 + i, (i + 1) % 4]])]);
       // Each round: the barn back for 600, 20, 10 against 120, 4, 2 given.
       const now = worth(s);
       expect(now).toEqual([last[0] - 480, last[1] - 16, last[2] - 8]);
       last = now;
     }
-    // The same building twice in one batch: the second finds nothing, the whole batch is refused.
-    refusedUnchanged(s, [store(ID.coop), store(ID.coop)], { index: 1, code: 'NO_BUILDING' });
-    // Demolished, it cannot be moved.
-    refusedUnchanged(s, [store(ID.coop), move(ID.coop, 80, 80)], { index: 1, code: 'NO_BUILDING' });
+    // Demolished, it cannot be moved after.
+    refusedUnchanged(s, [demolish(ID.coop), move(ID.coop, 80, 80)], { index: 1, code: 'NO_BUILDING' });
   });
 
-  it('laid drops go into the bag when stored; drops still on their way refuse it (D2) without losing feed or product', () => {
+  it('laid drops go into the bag; a drop still on its way is lost and does not stop it (SEN-Q-1254 A)', () => {
     const fed = run(yard(), [{ type: 'feed', building: ID.coop }, { type: 'feed', building: ID.barn }]);
-    // On their way: refused with the last one's time, nothing changes.
-    refusedUnchanged(fed, [store(ID.coop)], { code: 'PRODUCING', detail: { ready_at: T0 + 2 * MIN } }, T0 + MIN);
-    refusedUnchanged(fed, [store(ID.barn)], { code: 'PRODUCING', detail: { ready_at: T0 + 120 * MIN } }, T0 + 119 * MIN);
     const twice = run(fed, [{ type: 'feed', building: ID.coop }], T0 + MIN);
-    refusedUnchanged(twice, [store(ID.coop)], { code: 'PRODUCING', detail: { ready_at: T0 + 3 * MIN } }, T0 + 2 * MIN);
-    // Laid: the eggs and the milk go into the bag with the fifth given back; their drops are gone, the ids never come back.
-    const stored = run(twice, [store(ID.coop), store(ID.barn)], T0 + 120 * MIN);
-    expect(stored.bag.egg).toBe(2);
-    expect(stored.bag.milk).toBe(1);
-    expect(stored.drops).toEqual([]);
-    expect(stored.drop_seq).toBe(twice.drop_seq);
-    expect(stored.bag.crop_carrot).toBe(twice.bag.crop_carrot);
-    expect(stored.bag.crop_corn).toBe(twice.bag.crop_corn);
-    const placed = run({ ...stored, bag: { ...stored.bag, wood: 8, stone: 4 } }, [at('coop', 20, 40), { type: 'place_animal', building: 6 }, { type: 'feed', building: 6 }],
-      T0 + 120 * MIN);
+    // T0 + 2 min: the coop's first egg laid, the second on its way; the barn's milk (2 h, SEN-C-775) on its way.
+    const gone = run(twice, [demolish(ID.coop, ID.barn)], T0 + 2 * MIN);
+    expect(gone.bag.egg).toBe(1);
+    expect(gone.bag.milk).toBeUndefined();
+    expect(gone.drops).toEqual([]);
+    expect(gone.drop_seq).toBe(twice.drop_seq);
+    // The feed it ate is not given back.
+    expect(gone.bag.crop_carrot).toBe(twice.bag.crop_carrot);
+    expect(gone.bag.crop_corn).toBe(twice.bag.crop_corn);
+    // All laid by then: everything into the bag.
+    const later = run(twice, [demolish(ID.coop, ID.barn)], T0 + 120 * MIN);
+    expect([later.bag.egg, later.bag.milk]).toEqual([2, 1]);
+    // SEN-C-816: the hens back into a new coop from the bag.
+    const placed = run({ ...later, bag: { ...later.bag, wood: 8, stone: 4 } }, [at('coop', 20, 40), { type: 'place_animal', building: 6 },
+      { type: 'feed', building: 6 }], T0 + 120 * MIN);
     expect(placed.drops.map(d => d.id)).toEqual([twice.drop_seq + 1]);
   });
 
-  it('the cottage is never stored (D3); an unknown building or a type the rules dropped is refused', () => {
+  it('the cottage is never demolished; a house with animals is, its animals into the bag (SEN-C-816); an unknown building or type is refused', () => {
     const s = yard();
-    refusedUnchanged(s, [store(ID.cottage)], { code: 'CANNOT_STORE', detail: { building: ID.cottage } });
-    refusedUnchanged(s, [store(42)], { code: 'NO_BUILDING', detail: { building: 42 } });
+    refusedUnchanged(s, [demolish(ID.cottage)], { code: 'CANNOT_DEMOLISH', detail: { building: ID.cottage } });
+    // C-800's HAS_ANIMALS is gone: three hens, and the pen's one sheep (SEN-Q-1254 A), go into the bag.
+    expect(run(s, [demolish(ID.well, ID.coop)]).bag_animals).toEqual({ coop: ['hen_white', 'hen_brown', 'hen_white'] });
+    expect(run(s, [demolish(ID.sheep_pen)]).bag_animals).toEqual({ sheep_pen: ['sheep'] });
+    refusedUnchanged(s, [demolish(42)], { code: 'NO_BUILDING', detail: { building: 42 } });
     const odd = structuredClone(s);
     odd.buildings.push({ id: 9, type: 'silo', model: 'silo', x: 90, y: 90, width: 2, depth: 2, rotation: 0, built_at: T0 });
-    refusedUnchanged(odd, [store(9)], { code: 'UNKNOWN_BUILDING', detail: { building: 'silo' } });
+    refusedUnchanged(odd, [demolish(9)], { code: 'UNKNOWN_BUILDING', detail: { building: 'silo' } });
   });
 
   it('moving and demolishing cost no Energy, even at 0', () => {
     const s = yard();
     s.energy = { value: 0, at: T0, rested_on: null };
-    const out = run(s, [move(ID.well, 70, 70), store(ID.well)]);
+    const out = run(s, [move(ID.well, 70, 70), layout([[ID.cottage, 60, 60, 1]], [ID.well])]);
     expect(out.energy!.value).toBe(0);
   });
 
-  it('a stored well takes the watering with it: no well, no water; the pail keeps what it holds', () => {
+  it('a demolished well takes the watering with it: no well, no water; the pail keeps what it holds', () => {
     let s = yard();
     s.bag.pail = 1;
     s = run(s, [{ type: 'draw_water', building: ID.well }]);
-    s = run(s, [store(ID.well)]);
+    s = run(s, [demolish(ID.well)]);
     expect(s.pail_water).toBe(3);
     expect(tryIt(s, [{ type: 'draw_water', building: ID.well }])).toMatchObject({ ok: false, code: 'NO_WELL' });
   });
 });
 
 /**
- * C-229：客户端和服务端同一套移动和收回规则。tests/dynamic_farm/fixtures/arrange_cases.json 的每个用例在这里按服务端跑，
+ * C-229：客户端和服务端同一套移动和拆掉规则（SEN-C-800：编辑模式的 save_layout）。tests/dynamic_farm/fixtures/arrange_cases.json 的每个用例在这里按服务端跑，
  * 在 tests/dynamic_farm/test_building_arrange.gd 里按客户端 parcel_farm.gd 跑，两边结果都要等于文件里记的结果。
  */
 describe('C-229 the client runs the same move and demolish cases (shared fixture, SEN-C-776)', () => {

@@ -78,7 +78,7 @@ describe('SEN-C-816 bag_animals in the save', () => {
         rotation: 0, built_at: T0, animals: hens }] };
     for (let i = 0; i < 4; i++) {
       const id = s.buildings.find(b => b.type === 'coop')!.id;
-      const r = applyFarmCommands(rules, s, [{ type: 'store_building', building: id },
+      const r = applyFarmCommands(rules, s, [{ type: 'save_layout', moves: [], demolish: [id] },
         { type: 'place_building', building: 'coop', x: 20, y: 20, rotation: 0 }], T0);
       if (!r.ok) throw new Error(`${r.code} @${r.index}`);
       s = r.state;

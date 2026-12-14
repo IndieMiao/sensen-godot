@@ -151,30 +151,39 @@ describe('×1.25 a building more on the same parcel (R28)', () => {
 });
 
 describe('demolishing gives back a fifth (owner SEN-Q-1245 rule 8)', () => {
+  /** SEN-C-800：拆掉走编辑模式的 Save（save_layout）。 */
+  const demolish = (...ids: number[]): FarmCommand => ({ type: 'save_layout', moves: [], demolish: ids });
+  /** 棚里有动物的先不让拆（SEN-C-784 之前，HAS_ANIMALS）：这里按空棚算钱。 */
+  const emptied = (s: ParcelFarmState): ParcelFarmState => ({ ...s, buildings: s.buildings.map(b => b.animals ? { ...b, animals: [] } : b) });
+
   it('a fifth of what building it again would cost, whichever one goes; the parcel\'s count drops by one', () => {
-    let s = run(rich(3), [{ type: 'claim_blueprint', blueprint: 'barn' }, place('barn', 1, 20), place('barn', 15, 20), place('barn', 30, 20)]);
+    let s = emptied(run(rich(3), [{ type: 'claim_blueprint', blueprint: 'barn' }, place('barn', 1, 20), place('barn', 15, 20), place('barn', 30, 20)]));
     const ids = s.buildings.map(b => b.id);
     // 3 barns: building it again is the 3rd's price (938, 31, 16) → 188 coins, 6 Timber, 3 Stone.
     expect(demolishRefund(rules, 'barn', 3)).toEqual({ coins: 188, materials: { wood: 6, stone: 3 } });
-    const one = run(s, [{ type: 'store_building', building: ids[0] }]);
+    const one = run(s, [demolish(ids[0])]);
     expect(spent(one, s)).toEqual({ coins: 188, wood: 6, stone: 3 });
     // Then the 2nd's price (750, 25, 13) → 150, 5, 3; then the 1st's (600, 20, 10) → 120, 4, 2.
-    const two = run(one, [{ type: 'store_building', building: ids[2] }]);
+    const two = run(one, [demolish(ids[2])]);
     expect(spent(two, one)).toEqual({ coins: 150, wood: 5, stone: 3 });
-    const three = run(two, [{ type: 'store_building', building: ids[1] }]);
+    const three = run(two, [demolish(ids[1])]);
     expect(spent(three, two)).toEqual({ coins: 120, wood: 4, stone: 2 });
+    // All three in one Save (SEN-C-800) give back the same, one after another.
+    expect(spent(run(s, [demolish(...ids)]), s)).toEqual({ coins: 188 + 150 + 120, wood: 6 + 5 + 4, stone: 3 + 3 + 2 });
     // Built again it asks for the first price: demolishing never makes the next one cheaper than its place in the count.
     expect(spent(three, run(three, [place('barn', 1, 20)]))).toEqual({ coins: 600, wood: 20, stone: 10 });
     s = three;
   });
 
-  it('a well gives back 1 Stone, a coop 2 Timber and 1 Stone; the cottage is never demolished', () => {
-    const s = run(rich(2), [{ type: 'place_house', x: 40, y: 40 }, place('well', 1, 1), place('coop', 5, 5)]);
+  it('a well gives back 1 Stone, an empty coop 2 Timber and 1 Stone; the cottage is never demolished', () => {
+    const s = run(rich(1), [{ type: 'place_house', x: 40, y: 40 }, place('well', 1, 1), place('coop', 5, 5)]);
     const well = s.buildings.find(b => b.type === 'well')!.id, coop = s.buildings.find(b => b.type === 'coop')!.id;
-    expect(spent(run(s, [{ type: 'store_building', building: well }]), s)).toEqual({ coins: 0, wood: 0, stone: 1 });
-    expect(spent(run(s, [{ type: 'store_building', building: coop }]), s)).toEqual({ coins: 0, wood: 2, stone: 1 });
-    expect(tryAt(s, [{ type: 'store_building', building: s.buildings.find(b => b.type === 'cottage')!.id }]))
-      .toMatchObject({ ok: false, code: 'CANNOT_STORE' });
+    // Lv1: Ranching not open, the coop stands empty (R25).
+    expect(s.buildings.find(b => b.id === coop)!.animals).toEqual([]);
+    expect(spent(run(s, [demolish(well)]), s)).toEqual({ coins: 0, wood: 0, stone: 1 });
+    expect(spent(run(s, [demolish(coop)]), s)).toEqual({ coins: 0, wood: 2, stone: 1 });
+    const cottage = s.buildings.find(b => b.type === 'cottage')!.id;
+    expect(tryAt(s, [demolish(cottage)])).toEqual({ ok: false, index: 0, code: 'CANNOT_DEMOLISH', detail: { building: cottage } });
   });
 });
 

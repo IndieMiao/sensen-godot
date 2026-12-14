@@ -1540,8 +1540,11 @@
    },
    "commands": [
     {
-     "type": "store_building",
-     "building": 1
+     "type": "save_layout",
+     "moves": [],
+     "demolish": [
+      1
+     ]
     }
    ],
    "now": 1795406400000,
@@ -1640,8 +1643,11 @@
    },
    "commands": [
     {
-     "type": "store_building",
-     "building": 3
+     "type": "save_layout",
+     "moves": [],
+     "demolish": [
+      3
+     ]
     }
    ],
    "now": 1795406400000,
@@ -1845,8 +1851,11 @@
    },
    "commands": [
     {
-     "type": "store_building",
-     "building": 1
+     "type": "save_layout",
+     "moves": [],
+     "demolish": [
+      1
+     ]
     },
     {
      "type": "place_building",

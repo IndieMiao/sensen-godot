@@ -663,7 +663,7 @@ for (const [name, enabled, makeStores] of makers) {
       expect(home.json().parcel.farm).toMatchObject({ house: { x: 30, y: 30, rotation: 3 }, buildings: [{ type: 'well' }, { type: 'cottage' }] });
     });
 
-    it('C-229 move and demolish: the well moves and is demolished once for a fifth back (SEN-C-776); a replay or a cottage store is refused and keeps the save', async () => {
+    it('C-229 move and demolish: the well moves and is demolished once for a fifth back (SEN-C-776, SEN-C-800 Save); a replay or the cottage is refused and keeps the save', async () => {
       const ada = await account(app, 'Ada');
       await claim(app, ada, A);
       await enter(app, ada);
@@ -679,25 +679,30 @@ for (const [name, enabled, makeStores] of makers) {
         house: { x: 31, y: 30, rotation: 1 } });
       expect((await command(app, ada, v + 1, [{ type: 'move_building', building: 1, x: 24, y: 22, rotation: 5 }])).statusCode).toBe(400);
       const saved = await mine(app, ada);
-      const cottage = await command(app, ada, v + 1, [{ type: 'store_building', building: 2 }]);
+      const cottage = await command(app, ada, v + 1, [{ type: 'save_layout', moves: [], demolish: [2] }]);
       expect(cottage.statusCode).toBe(422);
-      expect(cottage.json()).toMatchObject({ code: 'CANNOT_STORE', parcel: { farm_version: v + 1 } });
+      expect(cottage.json()).toMatchObject({ code: 'CANNOT_DEMOLISH', parcel: { farm_version: v + 1 } });
+      // The retired store_building is not a command any more (SEN-C-800).
+      expect((await command(app, ada, v + 1, [{ type: 'store_building', building: 1 }])).statusCode).toBe(400);
+      // SEN-C-800: one Save judged as the final layout: the well and the cottage swap is fine, the well onto the cottage is not.
+      const onto = await command(app, ada, v + 1, [{ type: 'save_layout', moves: [{ building: 1, x: 31, y: 31, rotation: 0 }], demolish: [] }]);
+      expect(onto.json()).toMatchObject({ code: 'BUILDING_OVERLAP', detail: { building: 1 } });
       expect((await command(app, ada, v + 1, [{ type: 'move_building', building: 1, x: 31, y: 31, rotation: 0 }])).json()).toMatchObject({ code: 'BUILDING_OVERLAP' });
       expect(await mine(app, ada)).toEqual(saved);
-      const stored = await command(app, ada, v + 1, [{ type: 'store_building', building: 1 }]);
+      const stored = await command(app, ada, v + 1, [{ type: 'save_layout', moves: [], demolish: [1] }]);
       expect(stored.statusCode).toBe(200);
       expect(stored.json().parcel.farm.buildings).toEqual([expect.objectContaining({ id: 2, type: 'cottage' })]);
       // A fifth of the well's 2 Timber and 4 Stone: 1 Stone back (8 + 4 Timber, 4 Stone left after the well).
       expect(stored.json().parcel.farm.bag).toMatchObject({ wood: 8, stone: 5 });
       // The same request again: its base_version no longer matches, so nothing is given twice.
-      const replay = await command(app, ada, v + 1, [{ type: 'store_building', building: 1 }]);
+      const replay = await command(app, ada, v + 1, [{ type: 'save_layout', moves: [], demolish: [1] }]);
       expect(replay.statusCode).toBe(409);
       expect((await mine(app, ada)).farm.bag).toMatchObject({ wood: 8, stone: 5 });
       const again = await command(app, ada, v + 2, [{ type: 'place_building', building: 'well', x: 10, y: 10, rotation: 2 }]);
       expect(again.statusCode).toBe(200);
       expect(again.json().parcel.farm.bag).toMatchObject({ wood: 6, stone: 1 });
       // Someone without a parcel cannot move or store anything.
-      expect((await command(app, await account(app, 'Bob'), 0, [{ type: 'store_building', building: 1 }])).json().code).toBe('NO_PARCEL');
+      expect((await command(app, await account(app, 'Bob'), 0, [{ type: 'save_layout', moves: [], demolish: [1] }])).json().code).toBe('NO_PARCEL');
     });
 
     it('C-58 sell: too few is refused; a sale takes from the bag and pays the configured price, server-side only', async () => {
