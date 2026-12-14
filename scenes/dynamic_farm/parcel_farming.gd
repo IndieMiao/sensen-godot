@@ -155,6 +155,11 @@ const LAND_EDGE_COLOR := Color(1.0, 0.97, 0.86)
 const LAND_FILL_COLOR := Color(1.0, 0.97, 0.86, 0.16)
 ## SEN-C-776: the server's NO_LAND (a till or a building past the parcel's land) says where more comes from; copy for PM.
 const LAND_FULL_TOAST := "Land full · Expand at Scott's"
+## SEN-C-779: a bought second or third parcel never grows, so its NO_LAND / OUTSIDE_LAND toast stops before Scott's (PM, C-779#162).
+static func land_toast(code: String, state: Dictionary) -> String:
+	if ParcelFarm.bought(state): return "Land full" if code == "NO_LAND" else "Outside land"
+	return LAND_FULL_TOAST if code == "NO_LAND" else OUTSIDE_LAND_TOAST
+
 ## The server's pail refusals (C-151), when its state disagreed with the key's: shown as the key would have said.
 const POUR_REFUSALS := {"PAIL_EMPTY": Space.PAIL_EMPTY, "PAIL_FULL": Space.PAIL_FULL, "NO_PAIL": Space.NO_PAIL}
 ## Crop stages follow server time; redraw them this often.
@@ -1462,10 +1467,8 @@ func send(command: Dictionary, hold_s := 0.0, announce := true) -> Dictionary:
 		if result.get("code") != "NO_COFFEE": _toast.show_toast(Coffee.DRINK_FAILED, ToastLayer.Severity.REFUSED)
 	elif result.get("code") in POUR_REFUSALS:
 		_toast.show_toast(REFUSALS[POUR_REFUSALS[result.code]], ToastLayer.Severity.REFUSED)
-	elif result.get("code") == "NO_LAND":
-		_toast.show_toast(LAND_FULL_TOAST, ToastLayer.Severity.REFUSED)
-	elif result.get("code") == "OUTSIDE_LAND":
-		_toast.show_toast(OUTSIDE_LAND_TOAST, ToastLayer.Severity.REFUSED)
+	elif result.get("code") in ["NO_LAND", "OUTSIDE_LAND"]:
+		_toast.show_toast(land_toast(str(result.code), farm), ToastLayer.Severity.REFUSED)
 	else:
 		_toast.show_toast("That didn't work.", ToastLayer.Severity.REFUSED)
 	return result

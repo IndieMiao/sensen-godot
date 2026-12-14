@@ -158,6 +158,12 @@ func _outside_land() -> void:
 	_check(Building.reason(data, Vector2i(1, 1), Vector2i(2, 2), 0, {}, {}, {}) in ["", Building.PATH] \
 		and Building.reason(data, Vector2i(2, 2), Vector2i(2, 2), 0, {}, {}, {}) == Building.OUTSIDE_LAND,
 		"building: the footprint inside the land, not reaching out of it")
+	# The server's refusals' toasts: the first parcel points to Scott's; a bought one never grows (SEN-C-779, PM C-779#162).
+	var Farming: GDScript = load("res://scenes/dynamic_farm/parcel_farming.gd")
+	var bought := {"bought": {"nth": 1, "cells": 200}}
+	_check(Farming.land_toast("NO_LAND", {}) == "Land full · Expand at Scott's" and Farming.land_toast("OUTSIDE_LAND", {}) == "Outside land · Expand at Scott's"
+		and Farming.land_toast("NO_LAND", bought) == "Land full" and Farming.land_toast("OUTSIDE_LAND", bought) == "Outside land",
+		"land toasts: Scott's on the first parcel only")
 
 func _card_line() -> void:
 	var Map: GDScript = load("res://scenes/dynamic_farm/dynamic_farm_map.gd")
