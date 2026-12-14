@@ -1852,11 +1852,10 @@
   "Coop needed@animals": "需要鸡舍",
   "Barn needed@animals": "需要牛棚",
   "Sheep Pen needed@animals": "需要羊圈",
-  "Coop full@animals": "鸡舍已满",
-  "Barn full@animals": "牛棚已满",
-  "Sheep Pen full@animals": "羊圈已满",
-  "Chicken added@animals": "买到一只鸡",
-  "Cow added@animals": "买到一头奶牛",
-  "Sheep added@animals": "买到一只羊",
+  "Max reached@animals": "已达上限",
+  "Chicken added to Bag@animals": "买到一只鸡，已放进背包",
+  "Cow added to Bag@animals": "买到一头奶牛，已放进背包",
+  "Sheep added to Bag@animals": "买到一只羊，已放进背包",
+  "Gift: Chicken added to Bag@animals": "升级送你一只鸡，已放进背包",
   "Couldn't buy. Try again.@animals": "购买失败，请重试。"
 }

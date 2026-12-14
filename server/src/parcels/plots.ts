@@ -36,8 +36,8 @@ export const PLOT_FIELDS = ['buildings', 'cleared', 'tilled', 'crops', 'gathered
   'land_steps', 'land_cap',
   // SEN-C-779：买来的地（new_plots.ts）。
   'bought'] as const;
-/** 拼扁平农场时临时加上的字段（别的地块上的建筑类型），写回时丢掉。 */
-const DERIVED = new Set<string>(['house', 'plots', 'other_buildings']);
+/** 拼扁平农场时临时加上的字段（别的地块上的建筑类型、SEN-C-816 别的地块上的棚里各种动物几只），写回时丢掉。 */
+const DERIVED = new Set<string>(['house', 'plots', 'other_buildings', 'other_animals']);
 
 /** 存档里没有要读写的那块地（SEN-C-779：不再回落到第一块地）。 */
 export class PlotMissing extends Error {
@@ -94,7 +94,7 @@ export function saveOf(raw: unknown, homeParcelId: string): FarmSave | null {
 
 /**
  * 存档里一块地的扁平农场：人身上的东西加这块地上的东西，建筑去掉 parcel，house 按建筑重算；别的地块上有建筑的，类型记进
- * other_buildings。旧格式原样返回副本（它本来就是第一块地的扁平农场）；不成形的原样返回。一块地都没有时地上是空的；
+ * other_buildings，棚里的动物按种数进 other_animals（SEN-C-816 名额按人算）。旧格式原样返回副本（它本来就是第一块地的扁平农场）；不成形的原样返回。一块地都没有时地上是空的；
  * 有地但没有这块（SEN-C-779）抛 PlotMissing。不改入参。
  */
 export function farmFor(raw: unknown, parcelId: string): ParcelFarmState {
@@ -112,10 +112,15 @@ export function farmFor(raw: unknown, parcelId: string): ParcelFarmState {
   flat.buildings = buildings;
   flat.house = homeOf(buildings.filter(isObject));
   const elsewhere = new Set<string>();
+  const animals: Record<string, number> = {};
   for (const [j, other] of raw.plots.entries())
     if (j !== i && isObject(other) && Array.isArray(other.buildings))
-      for (const b of other.buildings) if (isObject(b) && typeof b.type === 'string') elsewhere.add(b.type);
+      for (const b of other.buildings) if (isObject(b) && typeof b.type === 'string') {
+        elsewhere.add(b.type);
+        if (Array.isArray(b.animals) && b.animals.length) animals[b.type] = (animals[b.type] ?? 0) + b.animals.length;
+      }
   if (elsewhere.size) flat.other_buildings = [...elsewhere].sort();
+  if (Object.keys(animals).length) flat.other_animals = animals;
   return flat as unknown as ParcelFarmState;
 }
 

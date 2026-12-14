@@ -728,11 +728,17 @@ func _upgrade() -> void:
 		"what changes as `from → to`, Land +30, Ranching and Fishing open, no gift at Lv2 (%s)" % [card.rows if card != null else []])
 	_check(town.toast.current_text() != "Farm Lv2", "no level toast any more: the card says it")
 	_check(sheet.title.text == "Farm Lv1 → Lv2", "the sheet keeps its level while the card shows")
+	# SEN-C-816 (design SEN-C-784 §3, G1): Lv2's hen goes into the bag; its toast waits for the card to go.
+	_check(town.farm.get("bag_animals", {}) == {"coop": ["hen_white"]} and store.read().farm.get("bag_animals", {}) == {"coop": ["hen_white"]},
+		"Lv2 gives a hen into the bag (%s)" % [town.farm.get("bag_animals", {})])
+	_check(town.toast.current_text() != "Gift: Chicken added to Bag", "the gift's toast is not over the card")
 	card.primary_pressed.emit()
 	_check(town.level_card == null and sheet.title.text == "Farm Lv2 → Lv3" and sheet.button.reason == "", "OK closes it: the sheet moves on to Lv3")
+	_check(town.toast.current_text() == "Gift: Chicken added to Bag", "then: Gift: Chicken added to Bag (%s)" % town.toast.current_text())
 	await town.upgrade()
 	# SEN-C-776 (R23): no well blueprint as a level reward any more.
-	_check(town.farm.level == 3 and town.farm.bag == {} and town.farm.coins == 0, "Lv3: its price taken, nothing given")
+	_check(town.farm.level == 3 and town.farm.bag == {} and town.farm.coins == 0 and town.farm.get("bag_animals", {}) == {"coop": ["hen_white"]},
+		"Lv3: its price taken, nothing given (no second hen)")
 	card = town.level_card
 	_check(card != null and card.event == "Farm Lv3" and card.strip == "" and card.rows.size() == 3 and card.rows[1].label == "Land"
 		and card.rows[1].value == "+40" and card.rows[2].label == "Cooking",

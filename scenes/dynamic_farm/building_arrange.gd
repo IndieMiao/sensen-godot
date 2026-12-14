@@ -20,8 +20,8 @@ extends Control
 ## (`Demolish Coop?`: what comes into the bag, the fifth of building it again and the drops laid; in grey what is on its
 ## way and will be lost) with `Cancel` / `Demolish`; demolished, the building shrinks away, its place keeps a dashed
 ## outline (the host's) and a restore marker (a counter-clockwise arrow) that brings it back, grey while another building
-## stands there (a tap shakes it and says why above the bar). A shed with animals greys Demolish (`Has animals`) until
-## SEN-C-784 brings animals into the bag (PM's default on SEN-C-800). The bottom is `Done` while nothing changed, else
+## stands there (a tap shakes it and says why above the bar). SEN-C-816: a shed with animals is demolished too, its animals
+## going into the bag (a row on the question, `3 Hens`; C-800's grey `Has animals` is gone). The bottom is `Done` while nothing changed, else
 ## `Cancel · Save`; `Save` asks the host to send the whole draft (`command`), and while it is out nothing answers.
 ## `Cancel` (or Back) with changes asks `Discard changes?` (`Keep editing` / `Discard`). The host shows a failed Save above
 ## the bar (`caption`, until the next thing done) and rings a refused building's marker red for RING_MS.
@@ -74,7 +74,6 @@ const SAVE := "Save"
 const DEMOLISH_ASK := "Demolish %s?"
 const ON_GROUND := "%d %s on the ground"
 const LOST := "%d %s on its way will be lost"
-const HAS_ANIMALS := "Has animals"
 const LEVEL := "%s · Lv %d"
 const DISCARD_ASK := "Discard changes?"
 const KEEP_EDITING := "Keep editing"
@@ -464,12 +463,10 @@ func _fill_card() -> void:
 		return
 	demolish_key = null
 	var refusal := ParcelFarm.demolish_refusal(ParcelFarm.rules(), b)
-	if refusal.code in ["", "HAS_ANIMALS"]:
+	if refusal.code == "":
 		demolish_key = UiCommandButton.new(DEMOLISH, UiCommandButton.Kind.SECONDARY)
 		demolish_key.name = "Demolish"
-		demolish_key.reason = HAS_ANIMALS if refusal.code == "HAS_ANIMALS" else ""
 		demolish_key.activated.connect(_ask_demolish)
-		demolish_key.unavailable_pressed.connect(func(_r: String): UiMotion.shake(demolish_key))
 	move_key = UiCommandButton.new(MOVE, UiCommandButton.Kind.PRIMARY)
 	move_key.name = "Move"
 	var id := selected
@@ -551,8 +548,8 @@ static func animal_line(animals: Array) -> String:
 	var names: Array = ANIMALS.get(str(animals[0]), [str(animals[0]), str(animals[0])])
 	return "%d %s" % [animals.size(), names[0] if animals.size() == 1 else names[1]]
 
-## Demolish's question (README §5 ②): `Demolish Coop?`, what comes into the bag (the fifth back, the drops laid), what is
-## on its way and will be lost in grey, Cancel / Demolish.
+## Demolish's question (README §5 ②): `Demolish Coop?`, what comes into the bag (the fifth back, the drops laid; SEN-C-816:
+## its animals), what is on its way and will be lost in grey, Cancel / Demolish.
 func _ask_demolish() -> void:
 	var b := building()
 	if b.is_empty() or saving: return
@@ -576,6 +573,18 @@ func _ask_demolish() -> void:
 		row.add_theme_constant_override(&"separation", 8)
 		var icon: Texture2D = UiArt.COIN if coins else host.item_icon(item)
 		if icon != null: row.add_child(UiKit.icon(icon, 28))
+		row.add_child(UiKit.label(line, UiTokens.STYLE_BODY_B14))
+		col.add_child(row)
+	# SEN-C-816: its animals go into the bag (`3 Hens`, with the first one's picture).
+	var animals: Array = b.get("animals", []) if b.get("animals") is Array else []
+	if not animals.is_empty():
+		var line := animal_line(animals)
+		returns.append(line)
+		var row := HBoxContainer.new()
+		row.name = "Animals"
+		row.add_theme_constant_override(&"separation", 8)
+		var picture: Texture2D = host.animal_picture(str(animals[0])) if host.has_method(&"animal_picture") else null
+		if picture != null: row.add_child(UiKit.icon(picture, 28))
 		row.add_child(UiKit.label(line, UiTokens.STYLE_BODY_B14))
 		col.add_child(row)
 	lost = []

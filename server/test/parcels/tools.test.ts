@@ -47,11 +47,12 @@ function sownField(s: ParcelFarmState, n: number): ParcelFarmState {
 const waters = (from: number, n: number): FarmCommand[] => Array.from({ length: n }, (_, i) => ({ type: 'water', cell: `${from + i},1` }));
 const well = (s: ParcelFarmState): number => s.buildings.find(b => b.type === 'well')!.id;
 const draw = (s: ParcelFarmState): FarmCommand => ({ type: 'draw_water', building: well(s) });
-/** 一座鸡舍，开局的那只母鸡住着。 */
+/** 一座鸡舍，开局的那只母鸡住着（SEN-C-816：棚盖下是空的，从背包放进去）。 */
 function coopFarm(bag: Record<string, number>): ParcelFarmState {
   let s = veteran(4, { ranching: 3 }, { wood: 99, stone: 99 });
-  s = { ...s, blueprints_claimed: { ...s.blueprints_claimed, coop: T0 } };
+  s = { ...s, blueprints_claimed: { ...s.blueprints_claimed, coop: T0 }, bag_animals: { coop: rules.buildings.coop.livestock!.animals.slice(0, 1) } };
   s = run(s, [{ type: 'place_building', building: 'coop', x: 4, y: 4, rotation: 0 }], T0, roomy);
+  s = run(s, [{ type: 'place_animal', building: coop(s).id }], T0, roomy);
   return { ...s, bag: { ...s.bag, ...bag } };
 }
 const coop = (s: ParcelFarmState): BuildingState => s.buildings.find(b => b.type === 'coop')!;

@@ -48,7 +48,7 @@ function richFarm(): ParcelFarmState {
   f.energy = { value: 80, at: T0, rested_on: null };
   f.requests_done = 5;
   f.welcomed_at = T0;
-  f.stored_animals = { barn: [['cow', 'cow']] };
+  f.bag_animals = { barn: ['cow', 'cow'] };
   f.parts_bought = { hat_straw: T0 };
   return f;
 }
@@ -68,7 +68,7 @@ describe('plots.ts: the save by parcel (SEN-C-752)', () => {
     for (const key of PLOT_FIELDS) expect(save).not.toHaveProperty(key);
     expect(save).not.toHaveProperty('house');
     expect(save).toMatchObject({ v: 1, bag: flat.bag, coins: 120, sales: 4, level: 3, pail_water: 2, energy: flat.energy, board: flat.board,
-      kitchen: flat.kitchen, requests_done: 5, welcomed_at: T0, stored_animals: flat.stored_animals, parts_bought: flat.parts_bought });
+      kitchen: flat.kitchen, requests_done: 5, welcomed_at: T0, bag_animals: flat.bag_animals, parts_bought: flat.parts_bought });
     for (const key of Object.keys(plot)) expect(['parcel_id', ...PLOT_FIELDS]).toContain(key);
   });
 
@@ -124,13 +124,16 @@ describe('plots.ts: the save by parcel (SEN-C-752)', () => {
     expect(after.plots[1].buildings.map(b => [b.type, b.parcel])).toEqual([['coop', SECOND]]);
     expect(after.coins).toBe(20);
     // Home: same ground as before, the coins spent on the other parcel; the coop over there is listed for the request board (SEN-C-779).
-    expect(farmFor(after, HOME)).toEqual({ ...home, coins: 20, other_buildings: ['coop'] });
+    // SEN-C-816: so are its animals, by kind, for the quota per player.
+    expect(farmFor(after, HOME)).toEqual({ ...home, coins: 20, other_buildings: ['coop'], other_animals: { coop: 1 } });
     expect(farmFor(after, SECOND).other_buildings).toEqual(['coop', 'cottage', 'well']);
+    expect(farmFor(after, SECOND).other_animals).toEqual({ coop: 2 });
     // SEN-C-779: a parcel the save does not have is an error, not the first parcel (C-752 V-2761); writing it is too.
     expect(() => farmFor(after, 'p-999')).toThrow(PlotMissing);
     expect(() => saveFor(after, 'p-999', second)).toThrow(PlotMissing);
-    // other_buildings is never saved.
+    // other_buildings and other_animals are never saved.
     expect(JSON.stringify(saveFor(after, HOME, farmFor(after, HOME)))).not.toContain('other_buildings');
+    expect(JSON.stringify(saveFor(after, SECOND, farmFor(after, SECOND)))).not.toContain('other_animals');
   });
 
   it('counts one type of building on one parcel only (R28): another parcel starts again from none', () => {
