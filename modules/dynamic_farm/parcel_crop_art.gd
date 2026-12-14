@@ -67,7 +67,9 @@ const BATCH_2 := {"crop_pea": ["crop_wheat", Color(0.62, 1.0, 0.55)], "crop_lett
 	"crop_soybean": ["crop_wheat", Color(0.8, 0.95, 0.6)], "crop_onion": ["crop_carrot", Color(1.0, 0.95, 0.85)],
 	"crop_cotton": ["crop_wheat", Color(1.0, 1.0, 0.95)], "crop_grape": ["crop_melon", Color(0.75, 0.6, 0.95)],
 	"crop_chili": ["crop_strawberry", Color(1.0, 0.6, 0.5)], "crop_tea": ["crop_cabbage", Color(0.55, 0.8, 0.5)],
-	"crop_sunflower": ["crop_corn", Color(1.0, 0.95, 0.5)], "crop_artichoke": ["crop_cabbage", Color(0.7, 0.85, 0.75)]}
+	"crop_sunflower": ["crop_corn", Color(1.0, 0.95, 0.5)], "crop_artichoke": ["crop_cabbage", Color(0.7, 0.85, 0.75)],
+	# SEN-C-780 (R41): the golden pumpkin grows as the pumpkin, tinted gold, until its own art.
+	"crop_golden_pumpkin": ["crop_pumpkin", Color(1.0, 0.85, 0.35)]}
 ## The same geometry serves several crops. Pigments belong to the crop, UV islands
 ## belong to its mesh library. In order: foliage, ripe body, cool return on the body.
 const PIGMENTS := {
@@ -85,6 +87,8 @@ const PIGMENTS := {
 	"crop_corn": ["86b248", "ffcc36", "df9027"],
 	"crop_sunflower": ["7eaa45", "ffab04", "d87321"],
 	"crop_pumpkin": ["7fac47", "ff9831", "d85e30"],
+	# SEN-C-780: the golden pumpkin keeps the pumpkin's leaves, a gold body (placeholder until its own art).
+	"crop_golden_pumpkin": ["7fac47", "ffd23f", "d9a21f"],
 	"crop_potato": ["89b348", "ebbe74", "b77e45"],
 	"crop_pineapple": ["4c996f", "ffbe38", "d98026"],
 	"crop_sweet_potato": ["7caf4a", "cf6277", "954461"],

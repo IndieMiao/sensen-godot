@@ -12,6 +12,7 @@ import path from 'node:path';
 import { DEFAULT_CONTENT_DIR } from '../../../server/src/domain/content.js';
 import { applyFarmCommands, grant, type FarmCommand, type ParcelFarmState } from '../../../server/src/parcels/farm.js';
 import { loadParcelRules } from '../../../server/src/parcels/rules.js';
+import { isRare } from '../../../server/src/parcels/rare.js';
 
 const rules = loadParcelRules(DEFAULT_CONTENT_DIR);
 const OUT = path.join(DEFAULT_CONTENT_DIR, '..', '..', '..', 'tests', 'dynamic_farm', 'fixtures', 'crop_cases.json');
@@ -34,6 +35,8 @@ const base = (level: number, change: Farm = {}): Farm => ({
 
 const cases: [string, Farm, FarmCommand[], number][] = [];
 for (const [crop, c] of Object.entries(rules.crops)) {
+  // SEN-C-780: the golden pumpkin's seed is a rare material, not at Jasmine's (its cases are in rare_cases.ts).
+  if (isRare(rules, c.seed)) continue;
   const level = rules.skills!.farming[crop] ?? 1;
   const name = crop.replace('crop_', '');
   const sown = { ...base(level), crops: { '1,1': { crop, planted_at: T0, ripe_at: T0 + c.grow_seconds * 1000, watered_at: T0 } } };

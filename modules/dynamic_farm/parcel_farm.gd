@@ -184,6 +184,8 @@ const Skills = preload("res://modules/dynamic_farm/parcel_skills.gd")
 const Land = preload("res://modules/dynamic_farm/parcel_land.gd")
 ## SEN-C-777: processing, the workbench and the two upgrades (server processing.ts).
 const Processing = preload("res://modules/dynamic_farm/parcel_processing.gd")
+## SEN-C-780: rare materials, their rolls and pity (server rare.ts).
+const Rare = preload("res://modules/dynamic_farm/parcel_rare.gd")
 ## SEN-C-779: the second and third parcel (server new_plots.ts).
 const Plots = preload("res://modules/dynamic_farm/parcel_plots.gd")
 ## SEN-C-776: the most coins a first building may ask (server rules.ts MAX_BUILDING_COINS).
@@ -377,6 +379,10 @@ static func parse_rules(raw: Variant) -> Dictionary:
 	var processing = Processing.parse(raw.get("processing"), parsed.buildings, Skills.SKILLS, parsed.economy.sell_prices)
 	if processing == null: return {}
 	parsed["processing"] = processing
+	# SEN-C-780: no `rare`, no rare materials ({}); out of the server's bounds (rare.ts parseRareRules), the rules are refused.
+	var rare = Rare.parse(raw.get("rare"), int(parsed.skills.get("max_level", 99)), parsed.economy.sell_prices)
+	if rare == null: return {}
+	parsed["rare"] = rare
 	return parsed
 
 ## C-197 `seed_aid` with the server's bounds: a crop's seed that Jasmine sells (its price is what "no coins" means),
@@ -1056,6 +1062,8 @@ static func normalize(raw: Variant) -> Dictionary:
 		state.shop_bought = {"day": shop.day, "counts": counts}
 	# SEN-C-754: the skills' experience, kept only when the save has it (as the server reads it, skillsOf).
 	if raw.has("skills"): state.skills = Skills.skills_of(raw.skills)
+	# SEN-C-780: the rare materials' counts, kept only when the save has them (as the server reads them, rareOf).
+	if raw.has("rare"): state.rare = Rare.rare_of(raw.rare)
 	# C-290: the drops yard clearing has given, per role, kept only when the save has them; malformed entries are dropped.
 	if raw.get("cleared_drops") is Dictionary:
 		state.cleared_drops = {}
@@ -1478,6 +1486,13 @@ static func energy_cost(rule_set: Dictionary, command: Dictionary, bag: Dictiona
 	# SEN-C-775 (R16): a meal each; SEN-C-830: with the feed bucket, Processing.feed_energy.
 	if command.get("type") == "feed": return Processing.feed_energy(rule_set, int(command.get("count", 1)), bag)
 	return int(rule_set.energy.costs.get(command.get("type", ""), 0))
+
+## SEN-C-780 (server farm.ts sow): the Farming level sowing `crop` takes — its graph level when its seed is a rare material (the
+## golden pumpkin's gold seed, 11), else 0 (C-231: a seed in the bag sows at any level; the level only gates buying it).
+static func sow_need(rule_set: Dictionary, crop: String) -> int:
+	var rule = rule_set.get("crops", {}).get(crop)
+	if not rule is Dictionary or not Rare.is_rare(rule_set, str(rule.seed)): return 0
+	return int(rule_set.get("skills", {}).get("farming", {}).get(crop, 0))
 
 ## C-290: what clearing a yard obstacle of `role` gives ({item, amount, energy, max_objects}), {} when the role is not
 ## given or has no drop (the server's clearDropOf).
@@ -2381,7 +2396,7 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 					_spend(rule_set, next, now, cost)
 					next.cleared.append(cell)
 					# SEN-C-754: a point a point of Energy, weeds, bushes and trees Foraging, stones Mining (no kind, none).
-					Skills.on_clear(rule_set, next, command.get("role"), cost)
+					Skills.on_clear(rule_set, next, command.get("role"), cost, parcel_id)
 					if not drop.is_empty():
 						var given: Dictionary = next.get("cleared_drops", {})
 						if int(given.get(command.role, 0)) < int(drop.max_objects):
@@ -2403,7 +2418,7 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 				else:
 					_spend(rule_set, next, now, cost)
 					next.wild.erase(cell)
-					Skills.on_clear(rule_set, next, kind.clear if kind is Dictionary else null, cost)
+					Skills.on_clear(rule_set, next, kind.clear if kind is Dictionary else null, cost, parcel_id)
 					if not drop.is_empty(): next.bag[drop.item] = int(next.bag.get(drop.item, 0)) + int(drop.amount)
 			"till":
 				if int(next.bag.get(rule_set.till_tool, 0)) <= 0:
@@ -2450,6 +2465,10 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 				elif int(next.bag.get(crop_rule.seed, 0)) <= 0:
 					failure = "NO_SEED"
 					detail = {"item": crop_rule.seed}
+				elif sow_need(rule_set, crop) > Skills.level(rule_set, next, "farming"):
+					# SEN-C-780: a rare material as the seed (the golden pumpkin's gold seed) wants the crop's Farming level.
+					failure = "SKILL_LOW"
+					detail = {"skill": "farming", "level": Skills.level(rule_set, next, "farming"), "need": sow_need(rule_set, crop)}
 				elif short: failure = "NO_ENERGY"
 				else:
 					_spend(rule_set, next, now, cost)
@@ -2507,7 +2526,7 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 					amount += fertilizer_bonus(rule_set, cell, planted)
 					next.bag[planted.crop] = int(next.bag.get(planted.crop, 0)) + amount
 					# SEN-C-754: the crop's sowing Energy as Farming experience; the first of a crop 10 more.
-					Skills.on_harvest(rule_set, next, planted.crop)
+					Skills.on_harvest(rule_set, next, planted.crop, parcel_id)
 			"sell":
 				# The price is the rules' only (the server ignores any price in a request).
 				var item: String = command.item
@@ -2626,7 +2645,7 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 				if failure.is_empty():
 					_spend(rule_set, next, now, cost)
 					# SEN-C-754: trees and flowers Foraging, rocks Mining, a point a point of Energy.
-					Skills.on_gather(rule_set, next, str(Gather.rules().get("kind_of", {}).get(o.model, "")), cost)
+					Skills.on_gather(rule_set, next, str(Gather.rules().get("kind_of", {}).get(o.model, "")), cost, parcel_id)
 			"feed":
 				# SEN-C-775 (R16): `count` meals (1 when not given) into the trough, each queued for the animal free soonest.
 				var n := int(command.get("count", 1))
@@ -2692,7 +2711,7 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 					var got := fruits_hanging(rule_set, b, now) * int(fruit.amount)
 					next.bag[fruit.item] = int(next.bag.get(fruit.item, 0)) + got
 					b.fruit_day = fruit_day_after_pick(rule_set, b, now)
-					Skills.on_fruit(rule_set, next, str(b.type), got)
+					Skills.on_fruit(rule_set, next, str(b.type), got, parcel_id)
 			"upgrade_building":
 				# SEN-C-795 (server farm.ts upgrade_building; R17 per building, SEN-Q-1254 A): this one building one level up at the
 				# rules' price, not ×1.25, no land, no Energy; materials then coins taken. Refused in the server's order, nothing taken.
@@ -2784,7 +2803,7 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 					var d: Dictionary = next.drops[at]
 					next.drops.remove_at(at)
 					next.bag[d.item] = int(next.bag.get(d.item, 0)) + int(d.amount)
-					Skills.on_pick_up(rule_set, next, str(d.item))   # SEN-C-754: egg 3, milk 6, wool 6 Ranching
+					Skills.on_pick_up(rule_set, next, str(d.item), parcel_id)   # SEN-C-754: egg 3, milk 6, wool 6 Ranching
 			"upgrade_farm":
 				# At Scott's (the town keeps the key there): materials in the rules' order, then coins; no Energy.
 				var up := next_level(rule_set, int(next.level))

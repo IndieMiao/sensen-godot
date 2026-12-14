@@ -170,8 +170,9 @@ func _bag_and_names() -> void:
 	_check(ParcelItems.name_of("pumpkin_pie") == "Pumpkin Pie" and KitchenCopy.dish_name("pumpkin_pie") == "Pumpkin Pie Slice"
 		and ParcelItems.name_of("blueprint_tea_house") == "Tea Stall Blueprint" and ProcessingCopy.FILL == "Fill Queue"
 		and ProcessingCopy.MADE % [1, "Copper Sickle"] == "+1 Copper Sickle", "copy: Pumpkin Pie / Pumpkin Pie Slice, Tea Stall, Fill Queue, +1")
-	_check((cats.Goods as Array).size() == 37 and (cats.Goods as Array).has("wheat_flour") and (cats.Goods as Array).has("alpaca_blanket"),
-		"bag: the Goods page holds the 37 goods")
+	# SEN-C-780: and the three the workbench makes from rare materials for selling (test_rare.gd).
+	_check((cats.Goods as Array).size() == 40 and (cats.Goods as Array).has("wheat_flour") and (cats.Goods as Array).has("alpaca_blanket"),
+		"bag: the Goods page holds the 37 goods and the 3 rare ones")
 	_check((cats.tools as Array).has("sickle") and (cats.tools as Array).has("fish_trap") and not (cats.tools as Array).has("bait_pea"),
 		"bag: tools and fish traps lead All, bait does not")
 	_check((cats.Materials as Array).has("copper_ingot") and (cats.Materials as Array).has("iron_ingot"), "bag: ingots are materials")
