@@ -193,8 +193,8 @@ func _flow() -> void:
 	var ids: Array = arrange.markers.keys()
 	arrange.select(int(ids[0]))
 	await process_frame
-	_check(arrange.card != null and arrange.card.find_child("Name", true, false).text == "Coop · Lv1" and arrange.upgrade_key != null
-		and arrange.upgrade_key.reason == "" and arrange.move_key == null, "a coop's card: `Coop · Lv1`, Upgrade (no Move)")
+	_check(arrange.card != null and arrange.card.find_child("Name", true, false).text == "Coop · Lv 1" and arrange.upgrade_key != null
+		and arrange.upgrade_key.reason == "" and arrange.move_key == null, "a coop's card: `Coop · Lv 1`, Upgrade (no Move)")
 	_check(arrange.upgrade_tiles.size() == 3, "its price: Coins, Timber, Stone")
 	await process_frame
 	var folded: Array = arrange.upgrade_tiles.map(func(t): return t.stacked())

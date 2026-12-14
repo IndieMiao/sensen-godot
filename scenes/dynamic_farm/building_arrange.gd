@@ -21,7 +21,7 @@ extends Control
 ## it again, the laid drops, the animals kept for the next one) stay behind `demolish_entry`, off. Copy for PM (C-45).
 ## SEN-C-795 (R17 per building, SEN-C-771 v2 §8 entry 甲; LOCK-01's modal edit exception reused): the blueprint page's upgrade card
 ## opens this mode to pick which building goes up (`pick`): only the buildings that can go to that level have markers, a tap on
-## another one does nothing; the card's name says its level (`Coop · Lv1`), its facts the animals, then the level's price as
+## another one does nothing; the card's name says its level (`Coop · Lv 1`), its facts the animals, then the level's price as
 ## NEED-TILE S (LOCK-10) and `Upgrade` (grey while something is short, the amber tile showing it), which asks the host
 ## (`upgrade_requested`). With only one to pick its card is up at once. A livestock building's card names its level in the
 ## arrange mode too. Copy for PM (C-45).
@@ -61,7 +61,7 @@ const CANCEL := "Cancel"
 const STORE_ASK := "Demolish %s?"
 const ON_GROUND := "%d %s on the ground"
 ## SEN-C-795: a livestock building's name with its level, and the pick card's key.
-const LEVEL := "%s · Lv%d"
+const LEVEL := "%s · Lv %d"
 const UPGRADE := "Upgrade"
 ## The animals' names, one and many (README §6 `4 Sheep`).
 const ANIMALS := {"hen_white": ["Hen", "Hens"], "hen_brown": ["Hen", "Hens"], "cow": ["Cow", "Cows"], "sheep": ["Sheep", "Sheep"]}
@@ -344,7 +344,7 @@ func _fill_upgrade(col: VBoxContainer) -> void:
 	move_key = null
 	store_key = null
 
-## The card's name line: the type's name, a livestock building's with its level (SEN-C-795, `Coop · Lv1`, PM's C-795#34).
+## The card's name line: the type's name, a livestock building's with its level (SEN-C-795, `Coop · Lv 1`, PM Office C-795#52: as SEN-C-800).
 static func card_name(b: Dictionary) -> String:
 	var name_ := str(Building.kind(str(b.type)).get("name", b.type))
 	var rule := ParcelFarm.livestock_of(ParcelFarm.rules(), b)

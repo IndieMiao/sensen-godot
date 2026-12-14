@@ -1,6 +1,6 @@
 extends SceneTree
 ## SEN-C-795 captures (R17 per building, SEN-C-771 v2 §8 entry 甲) on a local save, not the server: the bag's Blueprints page with
-## the Coop Lv2 card (two Lv1 coops here), the pick mode with only those two marked, a picked coop's card (`Coop · Lv1`, its
+## the Coop Lv2 card (two Lv1 coops here), the pick mode with only those two marked, a picked coop's card (`Coop · Lv 1`, its
 ## price, Upgrade), the toast and the page after one went to Lv2 (Coop Lv2 and Lv3 cards, short of coins: grey), and the Animals
 ## sheet's count for the Lv2 coop. Scripted state; not touch or device evidence.
 ##   xvfb-run -a godot --path "$QA" --resolution 540x1170 --script res://tools/dev/dynamic_farm/house_level_shots.gd -- <farm.json> <out>
