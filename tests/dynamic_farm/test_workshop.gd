@@ -218,6 +218,30 @@ func _farm() -> void:
 		"the left not tilled: the row runs right, not up (%s)" % [farming.tool_extras(c, sow)])
 	farming.farm.tilled.erase(ParcelFarm.key(c + Vector2i.RIGHT))
 	_check(farming.tool_extras(c, sow).is_empty(), "neither side tilled: the tapped cell alone, the one beyond a gap not sown")
+	# SEN-C-830 (R20 “一组盖住种地的格子”): the sprinkler waters the dry sown cells of the 3×3 around the pressed one (sides, then
+	# corners), never further out, and no more than the pail holds; with the pump the pail is not counted.
+	var dry := {"crop": "crop_carrot", "planted_at": now - HOUR_MS, "ripe_at": 9007199254740991, "watered_at": null}
+	farming.farm.crops = {}
+	for dy in range(-2, 3):
+		for dx in range(-2, 3):
+			farming.farm.tilled.append(ParcelFarm.key(c + Vector2i(dx, dy)))
+			farming.farm.crops[ParcelFarm.key(c + Vector2i(dx, dy))] = dry.duplicate()
+	farming.farm.crops[ParcelFarm.key(c + Vector2i.RIGHT)].watered_at = now - 1000
+	farming.farm.bag.pail = 1
+	farming.farm.pail_water = 12
+	var pour := {"verb": "water", "command": {"type": "water", "cell": ParcelFarm.key(c)}}
+	_check(farming.tool_extras(c, pour).is_empty(), "no sprinkler: one cell a Water")
+	farming.farm.bag.sprinkler = 1
+	var wet: Array = farming.tool_extras(c, pour)
+	var ring := []
+	for at: Vector2i in [Vector2i.UP, Vector2i.LEFT, Vector2i.DOWN, Vector2i(-1, -1), Vector2i(1, -1), Vector2i(-1, 1), Vector2i(1, 1)]:
+		ring.append({"type": "water", "cell": ParcelFarm.key(c + at)})
+	_check(wet == ring, "the sprinkler: the 7 dry ones of the 3×3 with it, not the watered right one nor the ring beyond (%s)" % [wet])
+	farming.farm.pail_water = 4
+	_check(farming.tool_extras(c, pour).size() == 3, "4 left in the pail: the pressed cell and 3 more")
+	farming.farm.bag.water_pump = 1
+	farming.farm.pail_water = 0
+	_check(farming.tool_extras(c, pour).size() == 7, "the pump: the pail is not counted")
 	farming.farm = kept
 	# The workbench: Craft the scythe.
 	farming.open_workshop(4)
