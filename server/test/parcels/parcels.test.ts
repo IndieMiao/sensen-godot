@@ -1519,7 +1519,7 @@ describe.skipIf(!DSN)('PgStore: dynamic farm parcels across processes and restar
     const v = await withCarrots(app, ada, A);
     // SEN-C-776: the coop's blueprint is there from the start (nothing to claim); the gift's Timber and Stone build it.
     expect((await command(app, ada, v, [{ type: 'sell', item: 'crop_carrot', count: 1 },
-      { type: 'place_building', building: 'coop', x: 22, y: 22, rotation: 1 }, { type: 'feed', building: 2 }])).statusCode).toBe(200);
+      { type: 'place_building', building: 'coop', x: 22, y: 22, rotation: 1 }, ...stock(2), { type: 'feed', building: 2 }])).statusCode).toBe(200);
     const saved = await mine(app, ada);
     await app.close();
     await before.end();
