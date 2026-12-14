@@ -14,7 +14,12 @@ extends RefCounted
 ##   the inputs of the rest back (demolish_jobs).
 ## - The workbench (R20): `craft` {building, craft, count} makes `crafts` at once at the `crafts_at` building: the farm at `min_level`,
 ##   Crafting at `crafting`, the items taken, `xp` Crafting each (the first 10 more, `craft:<id>`). One with `nth` is the n-th of its
-##   item (tools 1, fish traps 1–3): made one at a time when the bag holds n − 1, so a tool is made (and pays) once.
+##   item (tools 1, fish traps 1–3): made one at a time and only once (and pays once). SEN-C-830 (V-2898 point 2): made or not is
+##   the first-make record (`craft:<id>` in skills.firsts), not the bag's count, so a tool that later leaves the bag stays made; the
+##   n-th wants the (n − 1)-th made first. Before C-830 a save's bag holding them counts as made too (crafted).
+## - The tools' effects (R20, SEN-C-830): sickles, the seed bag and the sprinkler work `tools` cells a press; the big can's and the
+##   sprinkler's pail and the pump's water are the farm's `watering`; the feed bucket is `feeding` (feed_energy); the gold bell
+##   collar is `sell_bonus` (Kitchen.sell_price with the bag).
 ## - The auto feeder (R37, `upgrades.feeder`): a trough with `trough_hours` holds its `hours` (16) once bought.
 ## - The pier's fish traps (R20, R37; `traps`): as many slots as fish traps in the bag. `set_trap` {trap} takes a pea bait and fixes
 ##   its `fish` fish at once (each picked evenly from the fish the Fishing level reaches that need no rod or bait, by the server's
@@ -27,6 +32,8 @@ const Skills = preload("res://modules/dynamic_farm/parcel_skills.gd")
 const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
 const SKILLS := ["cooking", "crafting"]
 const UPGRADES := ["queue", "feeder"]
+## The verbs `tools` work (server TOOL_VERBS).
+const TOOL_VERBS := ["harvest", "sow", "water"]
 const COMMANDS := ["process", "collect_goods", "craft", "buy_farm_upgrade", "set_trap", "collect_trap"]
 ## The most fish trap slots (server MAX_TRAPS).
 const MAX_TRAPS := 8
@@ -37,7 +44,7 @@ const MAX_ID := 2147483647
 
 ## The rules' `processing` with the server's bounds (processing.ts parseProcessingRules), whole numbers made ints: {} when absent,
 ## null when out of them. `buildings` are the rules' (parsed) building types.
-static func parse(raw: Variant, buildings: Dictionary, skill_ids: Array) -> Variant:
+static func parse(raw: Variant, buildings: Dictionary, skill_ids: Array, sell_prices: Dictionary = {}) -> Variant:
 	if raw == null: return {}
 	if not raw is Dictionary or not _whole(raw.get("queue_hours"), 1, 24 * 7) or not raw.get("xp") is Dictionary \
 			or not _whole(raw.xp.get("base"), 0, 1000) or not _whole(raw.xp.get("per_seconds"), 60, 86400) \
@@ -79,11 +86,24 @@ static func parse(raw: Variant, buildings: Dictionary, skill_ids: Array) -> Vari
 		out.tools = {}
 		for verb in raw.tools:
 			var list = raw.tools[verb]
-			if verb not in ["harvest", "sow"] or not list is Array or list.is_empty(): return null
+			if verb not in TOOL_VERBS or not list is Array or list.is_empty(): return null
 			out.tools[verb] = []
 			for t in list:
 				if not t is Dictionary or not _is_id(t.get("item")) or not _whole(t.get("cells"), 2, 9): return null
 				out.tools[verb].append({"item": str(t.item), "cells": int(t.cells)})
+	# SEN-C-830 (R20): the feed bucket's portions a meal's Energy covers; the gold bell collar's price rise.
+	if raw.has("feeding"):
+		var f = raw.feeding
+		if not f is Dictionary or not _is_id(f.get("item")) or not _whole(f.get("portions"), 2, 99): return null
+		out.feeding = {"item": str(f.item), "portions": int(f.portions)}
+	if raw.has("sell_bonus"):
+		if not raw.sell_bonus is Array: return null
+		out.sell_bonus = []
+		for b in raw.sell_bonus:
+			if not b is Dictionary or not _is_id(b.get("item")) or not b.get("goods") is Array or b.goods.is_empty() \
+					or not (b.goods as Array).all(func(g): return _is_id(g) and sell_prices.has(g)) or not _whole(b.get("percent"), 1, 1000):
+				return null
+			out.sell_bonus.append({"item": str(b.item), "goods": (b.goods as Array).map(func(g): return str(g)), "percent": int(b.percent)})
 	if raw.has("traps"):
 		var t = raw.traps
 		if not t is Dictionary or not _is_id(t.get("item")) or not _is_id(t.get("bait")) or not _whole(t.get("seconds"), 60, 7 * 86400) \
@@ -297,7 +317,7 @@ static func is_material(rules: Dictionary, id: String) -> bool:
 		if (r.items as Dictionary).has(id): return true
 	return false
 
-## SEN-C-777 (R20): how many cells one press of `verb` (harvest / sow) works with the best tool for it in the bag (the rules'
+## SEN-C-777 (R20): how many cells one press of `verb` (harvest / sow; SEN-C-830 water, the sprinkler) works with the best tool for it in the bag (the rules'
 ## `tools`), 1 without one. The server sees each cell's own command.
 static func tool_cells(rules: Dictionary, state: Dictionary, verb: String) -> int:
 	var most := 1
@@ -403,9 +423,24 @@ static func demolish_jobs(rules: Dictionary, state: Dictionary, building: Dictio
 		for item: String in j.items: state.bag[item] = int(state.bag.get(item, 0)) + int(j.items[item]) * (int(j.count) - hand)
 	building.erase("jobs")
 
+## SEN-C-830 (V-2898 point 2; server crafted): whether an n-th `craft` is made: `craft:<id>` in the first-make record, or the bag
+## holding its `nth` (a save from before C-830). False for one without `nth`.
+static func crafted(rules: Dictionary, state: Dictionary, craft: String) -> bool:
+	var c: Dictionary = rules.get("processing", {}).get("crafts", {}).get(craft, {})
+	if c.is_empty() or not c.has("nth"): return false
+	return Skills.skills_of(state.get("skills")).firsts.has("craft:%s" % craft) \
+		or int(state.get("bag", {}).get(craft_item(craft, c), 0)) >= int(c.nth)
+
+## The craft making the `nth` of `item`, "" when none (server nthCraft).
+static func _nth_craft(rules: Dictionary, item: String, nth: int) -> String:
+	var crafts: Dictionary = rules.get("processing", {}).get("crafts", {})
+	for id: String in crafts:
+		if int(crafts[id].get("nth", 0)) == nth and craft_item(id, crafts[id]) == item: return id
+	return ""
+
 ## Why `n` of `craft` cannot be made at `building` now (server craftRefusal, the same order), {code: ""} when it can: NOT_WORKBENCH,
 ## UNKNOWN_CRAFT, CONDITION_NOT_MET (Crafting not open; the farm level {level, min_level}), SKILL_LOW, BAD_COUNT (an n-th one: one
-## at a time), ALREADY_OWNED {item}, NEED_PREVIOUS {item, have, need}, NOT_ENOUGH.
+## at a time), ALREADY_OWNED {item} (made), NEED_PREVIOUS {item, have (how many made), need}, NOT_ENOUGH.
 static func craft_refusal(rules: Dictionary, state: Dictionary, building: Dictionary, craft: String, n: int) -> Dictionary:
 	var p: Dictionary = rules.get("processing", {})
 	if not p.has("crafts") or str(p.get("crafts_at", "")) != str(building.get("type", "")):
@@ -422,24 +457,29 @@ static func craft_refusal(rules: Dictionary, state: Dictionary, building: Dictio
 	var bag: Dictionary = state.get("bag", {})
 	if c.has("nth"):
 		if n != 1: return {"code": "BAD_COUNT", "detail": {"craft": craft, "max": 1}}
-		var owned := int(bag.get(item, 0))
-		if owned >= int(c.nth): return {"code": "ALREADY_OWNED", "detail": {"item": item}}
-		if owned < int(c.nth) - 1: return {"code": "NEED_PREVIOUS", "detail": {"item": item, "have": owned, "need": int(c.nth) - 1}}
+		if crafted(rules, state, craft): return {"code": "ALREADY_OWNED", "detail": {"item": item}}
+		var made := 0
+		while made < int(c.nth) - 1:
+			var prev := _nth_craft(rules, item, made + 1)
+			if prev.is_empty() or not crafted(rules, state, prev): break
+			made += 1
+		if made < int(c.nth) - 1: return {"code": "NEED_PREVIOUS", "detail": {"item": item, "have": made, "need": int(c.nth) - 1}}
 	for x: String in c.items:
 		var have := int(bag.get(x, 0))
 		if have < int(c.items[x]) * n: return {"code": "NOT_ENOUGH", "detail": {"item": x, "have": have, "need": int(c.items[x]) * n}}
 	return {"code": "", "detail": {}}
 
-## The craft that makes the next of `item` for the bag now: the n-th one matching what is owned, else one without `nth`; "" when
-## none (all owned).
+## The craft that makes the next of `item` now: the lowest n-th one not made yet (SEN-C-830: by the first-make record, crafted),
+## else one without `nth`; "" when none (all made).
 static func next_craft(rules: Dictionary, state: Dictionary, item: String) -> String:
 	var crafts: Dictionary = rules.get("processing", {}).get("crafts", {})
-	var owned := int(state.get("bag", {}).get(item, 0))
+	var best := ""
 	for id: String in crafts:
 		var c: Dictionary = crafts[id]
 		if craft_item(id, c) != item: continue
-		if not c.has("nth") or int(c.nth) == owned + 1: return id
-	return ""
+		if not c.has("nth"): return id
+		if not crafted(rules, state, id) and (best.is_empty() or int(c.nth) < int(crafts[best].nth)): best = id
+	return best
 
 ## Why `upgrade` cannot be bought now (server farmUpgradeRefusal, the same order), {code: ""} when it can: UNKNOWN_UPGRADE,
 ## ALREADY_BUILT, CONDITION_NOT_MET {level, min_level}, SKILL_LOW {skill, level, need}, NOT_ENOUGH, NOT_ENOUGH_COINS.
@@ -553,7 +593,20 @@ static func command(rules: Dictionary, next: Dictionary, c: Dictionary, now: int
 			var item := craft_item(craft, rule)
 			next.bag[item] = int(next.bag.get(item, 0)) + n
 			for i in n: Skills.earn(rules, next, "crafting", float(rule.xp), int(rule.crafting), "craft:%s" % craft)
+			# SEN-C-830: the first-make record (earn keeps none without skill rules); a tool is made once by it.
+			var st := Skills.skills_of(next.get("skills"))
+			if not st.firsts.has("craft:%s" % craft):
+				st.firsts.append("craft:%s" % craft)
+				next.skills = st
 	return {"code": "", "detail": {}}
+
+## SEN-C-830 (R20, server energy.ts feedEnergy): the Energy `n` meals into a trough cost: `energy.costs.feed` each, or with the feed
+## bucket in the bag (`feeding.item`) one each `feeding.portions` meals, rounded up.
+static func feed_energy(rules: Dictionary, n: int, bag: Dictionary) -> int:
+	var each := int(rules.get("energy", {}).get("costs", {}).get("feed", 0))
+	var tool: Dictionary = rules.get("processing", {}).get("feeding", {})
+	if not tool.is_empty() and int(bag.get(tool.item, 0)) > 0: return each * ceili(float(n) / float(tool.portions))
+	return each * n
 
 static func _take(bag: Dictionary, item: String, n: int) -> void:
 	bag[item] = int(bag.get(item, 0)) - n

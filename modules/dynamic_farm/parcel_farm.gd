@@ -244,6 +244,11 @@ static func parse_rules(raw: Variant) -> Dictionary:
 	if watering.has("big") and (not watering.big is Dictionary or not _is_id(watering.big.get("item")) \
 			or not whole_in(watering.big.get("uses"), int(watering.pail_uses), 99)):
 		return {}
+	# SEN-C-830 (R20): the sprinkler's `sprinkler` {item, uses at least the pail's}, the water pump's `pump` {item}.
+	if watering.has("sprinkler") and (not watering.sprinkler is Dictionary or not _is_id(watering.sprinkler.get("item")) \
+			or not whole_in(watering.sprinkler.get("uses"), int(watering.pail_uses), 99)):
+		return {}
+	if watering.has("pump") and (not watering.pump is Dictionary or not _is_id(watering.pump.get("item"))): return {}
 	if not raw.get("grants") is Dictionary: return {}
 	for id in raw.grants:
 		var items = raw.grants[id]
@@ -270,6 +275,9 @@ static func parse_rules(raw: Variant) -> Dictionary:
 	parsed.energy = energy
 	parsed.watering.pail_uses = int(parsed.watering.pail_uses)
 	if parsed.watering.has("big"): parsed.watering.big = {"item": str(parsed.watering.big.item), "uses": int(parsed.watering.big.uses)}
+	if parsed.watering.has("sprinkler"):
+		parsed.watering.sprinkler = {"item": str(parsed.watering.sprinkler.item), "uses": int(parsed.watering.sprinkler.uses)}
+	if parsed.watering.has("pump"): parsed.watering.pump = {"item": str(parsed.watering.pump.item)}
 	for id in parsed.grants:
 		for item in parsed.grants[id]: parsed.grants[id][item] = int(parsed.grants[id][item])
 	parsed["building_grants"] = building_grants.duplicate(true)
@@ -357,7 +365,7 @@ static func parse_rules(raw: Variant) -> Dictionary:
 	if regrow == null: return {}
 	parsed["regrow"] = regrow
 	# SEN-C-777: no `processing`, no processing ({}); out of the server's bounds (processing.ts), the rules are refused.
-	var processing = Processing.parse(raw.get("processing"), parsed.buildings, Skills.SKILLS)
+	var processing = Processing.parse(raw.get("processing"), parsed.buildings, Skills.SKILLS, parsed.economy.sell_prices)
 	if processing == null: return {}
 	parsed["processing"] = processing
 	return parsed
@@ -1139,6 +1147,9 @@ static func feed_room(rule_set: Dictionary, state: Dictionary, building: Diction
 	var portions := int(state.get("bag", {}).get(rule.feed, 0)) / maxi(1, int(rule.get("feed_amount", 1)))
 	var each := int(rule_set.energy.costs.get("feed", 0))
 	var paid := energy / each if each > 0 else MAX_FEED_COUNT
+	# SEN-C-830: the feed bucket's meals for each feed's Energy (Processing.feed_energy).
+	var bucket: Dictionary = rule_set.get("processing", {}).get("feeding", {})
+	if each > 0 and not bucket.is_empty() and int(state.get("bag", {}).get(bucket.item, 0)) > 0: paid *= int(bucket.portions)
 	return clampi(mini(mini(room, portions), paid), 0, MAX_FEED_COUNT)
 
 ## SEN-C-775 (R15; server farm.ts animalsOpen): the farm at the herd's `open.level` and Ranching at `open.ranching` (no `open`: always).
@@ -1306,11 +1317,18 @@ static func next_level(rule_set: Dictionary, level: int) -> Dictionary:
 		if int(l.level) == level + 1: return l
 	return {}
 
-## SEN-C-777 (R20; server rules.ts pailUses): how many cells a full pail waters: the big watering can's `uses` once it is in
-## the bag, else `pail_uses`.
+## SEN-C-777 (R20; server rules.ts pailUses): how many cells a full pail waters: the most of the big watering can's and (SEN-C-830)
+## the sprinkler's `uses` in the bag, else `pail_uses`.
 static func pail_uses(rule_set: Dictionary, bag: Dictionary) -> int:
-	var big: Dictionary = rule_set.watering.get("big", {})
-	return int(big.uses) if not big.is_empty() and int(bag.get(big.item, 0)) > 0 else int(rule_set.watering.pail_uses)
+	var uses := int(rule_set.watering.pail_uses)
+	for can: Dictionary in [rule_set.watering.get("big", {}), rule_set.watering.get("sprinkler", {})]:
+		if not can.is_empty() and int(bag.get(can.item, 0)) > 0: uses = maxi(uses, int(can.uses))
+	return uses
+
+## SEN-C-830 (R20; server rules.ts hasPump): the water pump in the bag: watering uses none of the pail's water.
+static func has_pump(rule_set: Dictionary, bag: Dictionary) -> bool:
+	var pump: Dictionary = rule_set.watering.get("pump", {})
+	return not pump.is_empty() and int(bag.get(pump.item, 0)) > 0
 
 ## SEN-C-754 (server farm.ts levelItemIds): the bag items a farm level's `item` is taken from, in order: the item itself,
 ## or for FISH_ANY every fish of the fishing rules, cheapest at Jasmine's first, then in the fishing table's order.
@@ -1389,7 +1407,8 @@ static func next_tick_in(rule_set: Dictionary, state: Dictionary, now: int) -> V
 
 ## Energy a command costs: a sown crop's own price, an outer object's kind's (C-236), a yard obstacle's role's (C-290),
 ## `energy.costs` for clearing without a role, tilling and other gathering, else 0.
-static func energy_cost(rule_set: Dictionary, command: Dictionary) -> int:
+## `bag` is the bag before the command (SEN-C-830: the feed bucket's).
+static func energy_cost(rule_set: Dictionary, command: Dictionary, bag: Dictionary = {}) -> int:
 	if command.get("type") == "sow":
 		var crop = rule_set.crops.get(command.get("crop", ""))
 		return int(crop.energy) if crop is Dictionary else 0
@@ -1405,8 +1424,8 @@ static func energy_cost(rule_set: Dictionary, command: Dictionary) -> int:
 	if command.get("type") == "gather":
 		var own := Gather.energy_of(Gather.rules(), command.get("object"))
 		if own >= 0: return own
-	# SEN-C-775 (R16): a meal each.
-	if command.get("type") == "feed": return int(rule_set.energy.costs.get("feed", 0)) * int(command.get("count", 1))
+	# SEN-C-775 (R16): a meal each; SEN-C-830: with the feed bucket, Processing.feed_energy.
+	if command.get("type") == "feed": return Processing.feed_energy(rule_set, int(command.get("count", 1)), bag)
 	return int(rule_set.energy.costs.get(command.get("type", ""), 0))
 
 ## C-290: what clearing a yard obstacle of `role` gives ({item, amount, energy, max_objects}), {} when the role is not
@@ -2189,7 +2208,7 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 		var failure := ""
 		var detail := {}
 		# Energy after a command's own checks, as the server: short -> NO_ENERGY with need / have / next_in.
-		var cost := energy_cost(rule_set, command)
+		var cost := energy_cost(rule_set, command, next.bag)
 		var short: bool = cost > 0 and int(next.energy.value) < cost
 		match command.type:
 			"place_house", "place_building":
@@ -2306,7 +2325,7 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 				elif int(next.bag.get(water.pail, 0)) <= 0:
 					failure = "NO_PAIL"
 					detail = {"item": water.pail}
-				elif int(next.pail_water) >= pail_uses(rule_set, next.bag):
+				elif int(next.pail_water) >= pail_uses(rule_set, next.bag) or has_pump(rule_set, next.bag):
 					failure = "PAIL_FULL"
 					detail = {"water": int(next.pail_water)}
 				elif short: failure = "NO_ENERGY"
@@ -2321,10 +2340,11 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 					detail = {"item": pail}
 				elif planted == null: failure = "NO_CROP"
 				elif not is_dry(planted): failure = "ALREADY_WATERED"
-				elif int(next.pail_water) <= 0: failure = "PAIL_EMPTY"
+				# SEN-C-830 (R20): with the water pump the pail's water is not used.
+				elif int(next.pail_water) <= 0 and not has_pump(rule_set, next.bag): failure = "PAIL_EMPTY"
 				elif not rule_set.crops.has(planted.crop): failure = "UNKNOWN_CROP"
 				else:
-					next.pail_water = int(next.pail_water) - 1
+					if not has_pump(rule_set, next.bag): next.pail_water = int(next.pail_water) - 1
 					planted.watered_at = now
 					planted.ripe_at = now + int(rule_set.crops[planted.crop].grow_seconds) * 1000
 			"harvest":
@@ -2349,7 +2369,8 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 				var item: String = command.item
 				var count := int(command.count)
 				# C-224: a dish at its recipe's price of its quality.
-				var price := Kitchen.sell_price(rule_set, item)
+				# SEN-C-830: the gold bell collar's rise, by the bag.
+				var price := Kitchen.sell_price(rule_set, item, next.bag)
 				var have := int(next.bag.get(item, 0))
 				if price < 0:
 					failure = "NOT_SELLABLE"

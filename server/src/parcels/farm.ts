@@ -168,7 +168,7 @@ import { claimCoffee, drinkCoffee, isCoffeeAt } from './coffee.js';
 import { emptyKitchen, kitchenCommand, kitchenOf, parseDish, parseKitchenCommand, sellPrice, type KitchenCommand, type KitchenState } from './kitchen.js';
 import { fishingCommand, fishingOf, goodsRefusal, parseFishingCommand, type FishingCommand, type FishingState } from './fishing.js';
 import { parsePizzaCommand, pizzaCommand, pizzaOf, settlePizza, type PizzaCommand, type PizzaState } from './pizza.js';
-import { animalQuota, buildingMax, clearDropOf, FISH_ANY, gatherSourceOf, HOME_BUILDING, MAX_BUILDINGS, nextAnimal, nextFarmLevel, MARKET_SHOP, ownCells, pailUses, saplingTree, seedLevel,
+import { animalQuota, buildingMax, clearDropOf, FISH_ANY, gatherSourceOf, hasPump, HOME_BUILDING, MAX_BUILDINGS, nextAnimal, nextFarmLevel, MARKET_SHOP, ownCells, pailUses, saplingTree, seedLevel,
   seedSkill, shopDaily, shopOf, troughCap, houseBonus, houseCapacity, houseLevelOf, nextHouseLevel, upgradesCost, type Cutout, type LivestockRule,
   type ParcelRules } from './rules.js';
 import { onClear, onFruit, onGather, onHarvest, onPickUp, openRefusal, skillLevel, skillsOf, skillShort, type SkillState } from './skills.js';
@@ -1241,7 +1241,7 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
   settlePizza(rules, s, now);
   for (const [index, c] of commands.entries()) {
     const fail = (code: string, detail?: Record<string, unknown>): FarmOutcome => ({ ok: false, index, code, ...(detail ? { detail } : {}) });
-    const cost = energyCost(rules, c);
+    const cost = energyCost(rules, c, s.bag);
     /** 体力够这条命令就扣掉并返回 null，不够返回拒绝。 */
     const pay = (): FarmOutcome | null => {
       if (cost <= 0) return null;
@@ -1414,9 +1414,9 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         const well = s.buildings.find(b => b.id === c.building);
         if (!well || well.type !== rules.watering.well) return fail('NO_WELL', { building: c.building });
         if (!(s.bag[rules.watering.pail] > 0)) return fail('NO_PAIL', { item: rules.watering.pail });
-        // SEN-C-777（R20）：有大水壶一桶装得更多。
+        // SEN-C-777（R20）：有大水壶一桶装得更多。SEN-C-830：有水泵水管不用打水（按满了拒绝，免得白花体力）。
         const uses = pailUses(rules, s.bag);
-        if (s.pail_water >= uses) return fail('PAIL_FULL', { water: s.pail_water });
+        if (s.pail_water >= uses || hasPump(rules, s.bag)) return fail('PAIL_FULL', { water: s.pail_water });
         if ((refused = pay())) return refused;
         s.pail_water = uses;
         break;
@@ -1426,10 +1426,12 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         const crop = s.crops[c.cell];
         if (!crop) return fail('NO_CROP');
         if (!isDry(crop)) return fail('ALREADY_WATERED');
-        if (s.pail_water <= 0) return fail('PAIL_EMPTY');
+        // SEN-C-830（R20）：有水泵水管时不用桶里的水。
+        const piped = hasPump(rules, s.bag);
+        if (!piped && s.pail_water <= 0) return fail('PAIL_EMPTY');
         const grow = rules.crops[crop.crop]?.grow_seconds;
         if (grow === undefined) return fail('UNKNOWN_CROP');
-        s.pail_water -= 1;
+        if (!piped) s.pail_water -= 1;
         crop.watered_at = now;
         crop.ripe_at = now + grow * 1000;
         break;
@@ -1451,7 +1453,8 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
       }
       case 'sell': {
         // 单价只看服务端配置；请求里没有价格字段。C-224：菜按菜谱的三档售价。
-        const price = sellPrice(rules, c.item);
+        // SEN-C-830（R20）：金铃项圈这类按背包里的东西加价（processing.sell_bonus）。
+        const price = sellPrice(rules, c.item, s.bag);
         if (price === undefined) return fail('NOT_SELLABLE', { item: c.item });
         const have = s.bag[c.item] ?? 0;
         if (have < c.count) return fail('NOT_ENOUGH', { item: c.item, have, need: c.count });
