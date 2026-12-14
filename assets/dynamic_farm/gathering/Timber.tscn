@@ -1,5 +1,6 @@
 [gd_scene format=3]
 
+[ext_resource type="Material" path="res://assets/dynamic_farm/gathering/billet.tres" id="billet"]
 [ext_resource type="PackedScene" path="res://assets/dynamic_farm/gathering/Timber.glb" id="geo"]
 
 [sub_resource type="Animation" id="pop"]
@@ -25,5 +26,10 @@ _data = {&"pop": SubResource("pop")}
 
 [node name="Item" parent="." instance=ExtResource("geo")]
 
+[node name="BoundBillets" parent="Item/Timber"]
+material_override = ExtResource("billet")
+
 [node name="AnimationPlayer" type="AnimationPlayer" parent="."]
 libraries/ = SubResource("clips")
+
+[editable path="Item"]

@@ -1,14 +1,14 @@
 /**
  * SEN-C-795（R17 每栋单独升，所有者 SEN-Q-1231“每栋建筑单独升级”、SEN-Q-1254 选 A；SEN-C-771 第 2 版细则 1–3、6、8，第 3.2 节）：
  * 鸡舍、牛棚、羊圈每座各有等级，升哪座付哪座，价钱不随座数涨、不加占地；新盖的从一级起；一座住几只看这座的等级；加成只给这座里的；
- * 拆掉时这座升级花的也退 1/5。
+ * 拆掉时这座升级花的也退 1/5。SEN-C-816：买到的动物进背包（名额按人算，buy.max），一座住几只管的是从背包放进棚（place_animal）。
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONTENT_DIR } from '../../src/domain/content.js';
 import { demolishRefund, upgradeRefund } from '../../src/parcels/blueprints.js';
-import { abandonPlotFarm, applyFarmCommands, emptyFarm, houseExtra, parseFarmCommands, rebaseFarm, welcome, type FarmCommand,
+import { abandonPlotFarm, applyFarmCommands, emptyFarm, houseExtra, ownedAnimals, parseFarmCommands, rebaseFarm, welcome, type FarmCommand,
   type ParcelFarmState } from '../../src/parcels/farm.js';
 import { houseBonus, houseCapacity, houseLevelOf, loadParcelRules, nextHouseLevel, parseParcelRules, upgradesCost,
   type ParcelRules } from '../../src/parcels/rules.js';
@@ -21,6 +21,7 @@ const DAY = 86_400_000;
 const FEED = { coop: 'crop_carrot', barn: 'crop_corn', sheep_pen: 'wild_herb' } as const;
 type Pen = keyof typeof FEED;
 const up = (building: number): FarmCommand => ({ type: 'upgrade_building', building });
+const place = (building: number): FarmCommand => ({ type: 'place_animal', building });
 
 function run(state: ParcelFarmState, commands: FarmCommand[], now = T0, r: ParcelRules = rules): ParcelFarmState {
   const out = applyFarmCommands(r, state, commands, now);
@@ -33,7 +34,7 @@ const refused = (state: ParcelFarmState, commands: FarmCommand[], expected: Reco
   expect(state).toEqual(frozen);
 };
 
-/** 农场 level 级、养殖 15 级，这块地上盖好 n 座 type（编号 1..n，各带开局的那只；空棚买好第一只），金币和材料清零。 */
+/** 农场 level 级、养殖 15 级，这块地上盖好 n 座 type（编号 1..n；SEN-C-816 盖下是空的，各买一只放进去），金币和材料清零。 */
 function farmWith(type: Pen, n: number, level = 15): ParcelFarmState {
   let s = welcome(rules, emptyFarm(), T0 - 3 * DAY)!;
   s.level = level;
@@ -42,10 +43,9 @@ function farmWith(type: Pen, n: number, level = 15): ParcelFarmState {
   s.coins = 1_000_000;
   s.bag = { ...s.bag, wood: 999, stone: 999 };
   for (let i = 0; i < n; i++) s = run(s, [{ type: 'place_building', building: type, x: 2 + i * 14, y: 2, rotation: 0 }], T0, roomy);
-  const first = rules.buildings[type].livestock!.buy!.first!;
   for (const b of s.buildings) if (!b.animals!.length) {
-    s.bag[FEED[type]] = first.feed;
-    s = run(s, [{ type: 'buy_animal', building: b.id }]);
+    s.bag[FEED[type]] = 999;
+    s = run(s, [{ type: 'buy_animal', building: b.id }, place(b.id)]);
   }
   s.coins = 0;
   s.bag = {};
@@ -176,34 +176,33 @@ describe('SEN-C-795 upgrade_building', () => {
 
 describe('SEN-C-795 a building holds what its level allows', () => {
   for (const type of ['coop', 'barn', 'sheep_pen'] as const) {
-    it(`${type}: full at its level\'s capacity; after an upgrade the next ones are bought at the table\'s prices`, () => {
+    it(`${type}: animals from the bag go in up to its level\'s capacity (SEN-C-816 place_animal); the quota is the player\'s buy.max`, () => {
       const l = rules.buildings[type].livestock!;
-      const buy = l.buy!;
+      const look = l.buy!.animals?.[0] ?? l.animals[0];
       let s = farmWith(type, 2);
-      const fill = (state: ParcelFarmState, id: number, to: number): ParcelFarmState => {
-        let t = state;
-        for (let have = t.buildings.find(b => b.id === id)!.animals!.length; have < to; have++) {
-          const p = buy.prices[have - 1];
-          t = run({ ...t, coins: t.coins + p.coins, bag: { ...t.bag, [l.feed]: (t.bag[l.feed] ?? 0) + p.feed } }, [{ type: 'buy_animal', building: id }]);
-        }
-        return t;
-      };
-      const tryOne = (state: ParcelFarmState, id: number) => {
-        const t = { ...state, coins: 100_000, bag: { ...state.bag, [l.feed]: 999 } };
-        return applyFarmCommands(rules, t, [{ type: 'buy_animal', building: id }], T0);
-      };
+      // Bought up to the quota: all of them wait in the bag, however full the houses are.
+      s.bag_animals = { [type]: Array(l.buy!.max - 2).fill(look) };
+      expect(ownedAnimals(s, type)).toBe(l.buy!.max);
+      expect(applyFarmCommands(rules, { ...s, coins: 100_000, bag: { [l.feed]: 999 } }, [{ type: 'buy_animal', building: 1 }], T0))
+        .toMatchObject({ ok: false, code: 'ANIMAL_LIMIT', detail: { building: 1, max: l.buy!.max } });
+      const fill = (state: ParcelFarmState, id: number, to: number): ParcelFarmState =>
+        run(state, Array(to - state.buildings.find(b => b.id === id)!.animals!.length).fill(place(id)));
+      const full = (state: ParcelFarmState, id: number, max: number) =>
+        expect(applyFarmCommands(rules, state, [place(id)], T0)).toEqual({ ok: false, index: 0, code: 'HOUSE_FULL', detail: { building: id, max } });
       s = fill(s, 1, houseCapacity(l, 1));
-      expect(tryOne(s, 1)).toMatchObject({ ok: false, code: 'ANIMAL_LIMIT', detail: { building: 1, max: houseCapacity(l, 1) } });
+      full(s, 1, houseCapacity(l, 1));
       s = run(fund(s, type, 1, 2), [up(1)]);
       s = fill(s, 1, houseCapacity(l, 2));
-      expect(tryOne(s, 1)).toMatchObject({ ok: false, code: 'ANIMAL_LIMIT', detail: { building: 1, max: houseCapacity(l, 2) } });
-      s = run(fund(s, type, 2, 3), [up(1)]);
+      full(s, 1, houseCapacity(l, 2));
+      // A Lv3 house holds the whole quota: the other house's one comes back to the bag and goes in too.
+      s = run(fund(s, type, 2, 3), [up(1), { type: 'stow_animal', building: 2 }]);
       s = fill(s, 1, houseCapacity(l, 3));
-      expect(s.buildings[0].animals).toHaveLength(buy.max);
-      expect(tryOne(s, 1)).toMatchObject({ ok: false, code: 'ANIMAL_LIMIT', detail: { building: 1, max: buy.max } });
+      expect(s.buildings[0].animals).toHaveLength(l.buy!.max);
+      expect(s.bag_animals).toBeUndefined();
+      expect(applyFarmCommands(rules, s, [place(2)], T0)).toMatchObject({ ok: false, code: 'NO_ANIMAL' });
       // The other one is still Lv1: full at Lv1's capacity.
-      s = fill(s, 2, houseCapacity(l, 1));
-      expect(tryOne(s, 2)).toMatchObject({ ok: false, code: 'ANIMAL_LIMIT', detail: { building: 2, max: houseCapacity(l, 1) } });
+      s = run({ ...s, bag_animals: { [type]: Array(houseCapacity(l, 1) + 1).fill(look) } }, Array(houseCapacity(l, 1)).fill(place(2)));
+      full(s, 2, houseCapacity(l, 1));
     });
   }
 });
@@ -251,40 +250,38 @@ describe('SEN-C-795 demolishing an upgraded one gives back a fifth of its upgrad
     expect(demolishRefund(rules, 'barn', 1, 2)).toEqual({ coins: barn.coins + 1000, materials: { wood: barn.materials.wood + 10, stone: barn.materials.stone + 8 } });
     const pen = demolishRefund(rules, 'sheep_pen', 1);
     expect(demolishRefund(rules, 'sheep_pen', 1, 3)).toEqual({ coins: pen.coins + 4000, materials: { wood: pen.materials.wood + 26, stone: pen.materials.stone + 26 } });
-    // SEN-C-800: demolished through the edit mode's save_layout; a shed with animals is not demolished (HAS_ANIMALS), so empty it first.
+    // SEN-C-800: demolished through the edit mode's save_layout; SEN-C-816: its hen goes into the bag.
     const s = run(fund(farmWith('coop', 1), 'coop', 1, 3), [up(1), up(1)]);
-    s.buildings[0].animals = [];
     const gone = run(s, [{ type: 'save_layout', moves: [], demolish: [1] }]);
     expect(gone.coins).toBe(plain.coins + 2280);
     expect(gone.bag).toMatchObject({ wood: (plain.materials.wood ?? 0) + 18, stone: (plain.materials.stone ?? 0) + 12 });
+    expect(gone.bag_animals).toEqual({ coop: s.buildings[0].animals });
   });
 
-  it('V-2873: a Lv3 coop\'s 14 hens kept (a dataset rebase; SEN-C-800 demolishes no shed with animals) come back into a new Lv1 coop only up to 6, the rest kept for the next one', () => {
+  it('SEN-C-816 (in place of V-2873): a Lv3 coop\'s 14 hens go into the bag on a dataset rebase; a new coop is Lv1, goes down empty and takes 6 of them', () => {
     let s = run(fund(farmWith('coop', 1), 'coop', 1, 3), [up(1), up(1)]);
-    const l = rules.buildings.coop.livestock!;
-    for (let have = 1; have < 14; have++) {
-      const p = l.buy!.prices[have - 1];
-      s = run({ ...s, coins: s.coins + p.coins, bag: { ...s.bag, crop_carrot: (s.bag.crop_carrot ?? 0) + p.feed } }, [{ type: 'buy_animal', building: 1 }]);
-    }
+    s = run({ ...s, bag_animals: { coop: Array(13).fill('hen_brown') } }, Array(13).fill(place(1)));
     expect(s.buildings[0].animals).toHaveLength(14);
     s = rebaseFarm(rules, s, T0);
-    expect(s.stored_animals?.coop?.[0]).toHaveLength(14);
+    expect(s.bag_animals?.coop).toHaveLength(14);
+    expect(s).not.toHaveProperty('stored_animals');
     s = run({ ...s, bag: { ...s.bag, wood: 99, stone: 99 } }, [{ type: 'place_building', building: 'coop', x: 2, y: 2, rotation: 0 }], T0, roomy);
     expect(s.buildings[0].level).toBeUndefined();
-    expect(s.buildings[0].animals).toHaveLength(6);
-    expect(s.stored_animals?.coop?.map(h => h.length)).toEqual([8]);
-    s = run(s, [{ type: 'place_building', building: 'coop', x: 16, y: 2, rotation: 0 }], T0, roomy);
-    expect(s.buildings[1].animals).toHaveLength(6);
-    expect(s.stored_animals?.coop?.map(h => h.length)).toEqual([2]);
-    // A dataset rebase keeps them the same way: the next Lv1 coop takes at most 6.
-    const moved = rebaseFarm(rules, s, T0);
-    expect(moved.stored_animals?.coop?.flat()).toHaveLength(14);
+    expect(s.buildings[0].animals).toEqual([]);
+    s = run(s, Array(6).fill(place(1)));
+    expect(applyFarmCommands(rules, s, [place(1)], T0)).toMatchObject({ ok: false, code: 'HOUSE_FULL', detail: { building: 1, max: 6 } });
+    expect(s.bag_animals?.coop).toHaveLength(8);
+    expect(ownedAnimals(s, 'coop')).toBe(14);
   });
 
   it('abandoning a bought plot (SEN-C-779) counts an upgraded building\'s upgrades as a demolish would: a fifth of them back', () => {
     const lv3 = run(fund(farmWith('coop', 1), 'coop', 1, 3), [up(1), up(1)]);
     const plain = abandonPlotFarm(rules, farmWith('coop', 1), T0).refund;
-    const back = abandonPlotFarm(rules, lv3, T0).refund;
+    const gone = abandonPlotFarm(rules, lv3, T0);
+    const back = gone.refund;
+    // SEN-C-816: its hen into the bag (SEN-C-779's 'kept for the next one' replaced).
+    expect(gone.state.bag_animals).toEqual({ coop: lv3.buildings[0].animals });
+    expect(gone.state).not.toHaveProperty('stored_animals');
     expect(back.coins - plain.coins).toBe(2280);
     expect([(back.materials.wood ?? 0) - (plain.materials.wood ?? 0), (back.materials.stone ?? 0) - (plain.materials.stone ?? 0)]).toEqual([18, 12]);
     expect(upgradeRefund(rules, 'coop', 1)).toEqual({ coins: 0, materials: {} });
@@ -311,7 +308,7 @@ describe('SEN-C-795 the client runs the same house level cases (shared fixture)'
     it(c.name, () => {
       const r = applyFarmCommands(rules, structuredClone(c.farm), c.commands, c.now);
       const got = r.ok ? { ok: true, buildings: r.state.buildings, drops: r.state.drops, coins: r.state.coins, bag: r.state.bag,
-        ...(r.state.stored_animals ? { stored_animals: r.state.stored_animals } : {}) }
+        ...(r.state.bag_animals ? { bag_animals: r.state.bag_animals } : {}) }
         : { ok: false, index: r.index, code: r.code, detail: r.detail ?? {} };
       expect(got).toEqual(c.expect);
     });

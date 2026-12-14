@@ -46,6 +46,9 @@ extends "res://tests/dynamic_farm/test_parcel_pier_online.gd"
 ## SEN-C-590: a join with `muted_until` 0 (lifted while away) lets the friends service off too; one without it keeps it.
 ## SEN-C-656: the first Message's terms card (the real gate on a scripted server) over the safety layer takes the phone
 ##   button away, `Not now` whole; Not now and Continue bring it back with its dot as it was (typing keeps it away).
+## C-845 (C-828's V-2948): while fishing the folded chip (on the phone layer, over the safety layer) steps aside under the
+##   name card and the Report drawer opened from typing with real taps, a real tap where it stood types nothing; once
+##   they close (Back) it is back and a real tap on it types again.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_room_chat.gd
 var Chat: GDScript
 var AgeGate: GDScript
@@ -129,6 +132,7 @@ func _run() -> void:
 	await _muted_join(pier, room)
 	await _follow_ups(pier, room)
 	await _fishing_fold(pier, room)
+	await _fold_under_safety(pier, room)
 	root.remove_child(pier)
 	router.stack.erase(pier)
 	pier.free()
@@ -1211,6 +1215,115 @@ func _fishing_fold(pier: Node3D, room: RoomStub) -> void:
 	_check(chat.mode() == "bar" and chat.bar.visible and not chat.chip.visible and not chat.unread
 		and chat.lines.size() == lines_before + 2 and chat.lines.any(func(l): return str(l.text) == "biting yet?"),
 		"the result gone: the dock back, the line that came and the one sent meanwhile in it")
+	panel_script.auto_play = was_auto
+
+## C-845 (C-828's V-2948): the folded chip stands on the pier's phone layer (31), over the safety layer (20): while that
+## layer's name card or Report drawer is up the chip steps aside (as the phone key does), and comes back once they close.
+## Opened the way a finger does while fishing: a real tap on the chip types, a real tap on another's name opens their card,
+## a real long press on their line and a tap on `Report` the drawer; Back closes each (Back off the drawer does not bring
+## typing back: ModalStack.back closes it as it closes any drawer).
+func _fold_under_safety(pier: Node3D, room: RoomStub) -> void:
+	var chat: Control = pier.chat
+	var safety: Control = pier.safety
+	var panel_script: GDScript = load("res://scenes/p0/p0_fishing_panel.gd")
+	var was_auto: bool = panel_script.auto_play
+	panel_script.auto_play = true
+	_join(pier, room)
+	await _frames(3)
+	_said(room, 2, "nice spot")
+	await _frames(2)
+	var spots: Array = _two_spots(pier)
+	# the last line just stowed: a tap on the water is taken once the recast guard (C-347) is past
+	var cast := func() -> bool: return not spots.is_empty() and pier.tap_scene(pier.cam.unproject_position(spots[0]))
+	await _until(cast, REPLY_S)
+	await _until(func() -> bool: return pier.panel.visible and pier.panel.phase == "waiting", WALK_S + REPLY_S)
+	_check(pier.panel.visible and pier.panel.phase == "waiting", "C-845: a tap on the water casts again (%s)" % pier.panel.phase)
+	if not (pier.panel.visible and pier.panel.phase == "waiting"):
+		panel_script.auto_play = was_auto
+		return
+	# Mia on the deck beside the player (her figure for the name card to point at)
+	var mia := _deck(pier, 1.4)
+	var frame := func() -> void: room._frame(_frame(1, [{"id": 1, "x": pier.actor.position.x, "z": pier.actor.position.z}, {"id": 2, "x": mia.x, "z": mia.z}]))
+	await _until(func() -> bool: return pier.crowd.actors.has(2), 3.0, frame)
+	# the bite held off on the panel's own clock while the layers are tried; the line is cancelled after
+	pier.panel.set("_bite_at", float(Time.get_ticks_msec()) + 600000.0)
+	pier.panel.set("_hook_until", float(Time.get_ticks_msec()) + 1200000.0)
+	await _frames(2)
+	var spot: Vector2 = chat.chip.get_global_transform_with_canvas() * (chat.chip.size * 0.5)
+	_check(chat.mode() == "folded" and chat.chip.is_visible_in_tree() and not safety.is_open(),
+		"C-845: fishing, nothing of the safety layer up: the folded chip shows")
+	# the name card: a real tap on the chip types, a real tap on another's name opens their card over the scene
+	await _tap_chip(chat)
+	await _until(func() -> bool: return chat.typing, 1.0)
+	_check(chat.typing, "C-845: no safety layer up: a real tap on the chip types")
+	var theirs: Array = chat.lines.filter(func(l): return int(l.peer) == 2 and not bool(l.mine) and int(l.msg) > 0)
+	var row: Control = chat.typing_row(int(theirs.back().key)) if not theirs.is_empty() else null
+	_check(row != null and row.is_visible_in_tree(), "C-845: Mia's line in the typing screen")
+	if row == null:
+		panel_script.auto_play = was_auto
+		return
+	await _frames(3)   # the typing layer laid out (the strip on its place)
+	var name_at: Vector2 = row.get_global_transform_with_canvas() * Vector2(12.0, row.size.y * 0.5)
+	await _tap_at(name_at)
+	await _frames(2)
+	_check(safety.card != null and safety.card_peer == 2, "C-845: a real tap on her name opens her name card (her figure in: %s)" % pier.crowd.actors.has(2))
+	var blank := Vector2(chat.size.x - 16.0, chat.top_limit + 24.0)
+	await _tap_at(blank)
+	await _frames(2)
+	_check(not chat.typing and chat.mode() == "folded" and safety.card != null and safety.is_open(),
+		"C-845: a real tap on the scene ends typing, the card stays up")
+	_check(not chat.chip.visible and not chat.chip.is_visible_in_tree(), "C-845: the name card up: the folded chip steps aside")
+	await _tap_at(spot)
+	await _frames(2)
+	_check(not chat.typing and safety.card != null, "C-845: a real tap where the chip stood types nothing (at %s)" % spot)
+	_check(pier.is_back_navigation_locked() and safety.card == null and pier.panel.visible, "C-845: Back closes the card, the line still out")
+	await _frames(2)
+	_check(chat.mode() == "folded" and chat.chip.is_visible_in_tree() and not safety.is_open(), "C-845: the card closed: the chip back")
+	await _tap_chip(chat)
+	await _until(func() -> bool: return chat.typing, 1.0)
+	_check(chat.typing, "C-845: the card closed: a real tap on the chip types again")
+	# the Report drawer: a real long press on her line, a real tap on Report (_report's report of her this launch set
+	# aside, else `You already reported this` and no drawer)
+	safety.set("_reported", {})
+	await _frames(3)
+	row = chat.typing_row(int(theirs.back().key))
+	var at: Vector2 = row.get_global_transform_with_canvas() * Vector2(row.size.x - 4.0, row.size.y * 0.5)
+	var down := InputEventMouseButton.new()
+	down.button_index = MOUSE_BUTTON_LEFT
+	down.pressed = true
+	down.position = at
+	down.global_position = at
+	root.push_input(down, true)
+	await _until(func() -> bool: return chat.menu_node() != null, 1.0)
+	var up := down.duplicate() as InputEventMouseButton
+	up.pressed = false
+	root.push_input(up, true)
+	await _frames(1)
+	var item: Control = chat.menu_node().find_child("Report", true, false) if chat.menu_node() != null else null
+	_check(item != null, "C-845: a real long press on her line: the Report menu")
+	if item != null: await _tap_at(item.get_global_transform_with_canvas() * (item.size * 0.5))
+	await _frames(3)
+	var rd: Control = safety.stack.drawer()
+	_check(rd != null and rd.name == "ReportDrawer" and not chat.typing and chat.mode() == "folded",
+		"C-845: a real tap on Report: the Report drawer up, typing ended meanwhile")
+	_check(not chat.chip.visible and not chat.chip.is_visible_in_tree(), "C-845: the Report drawer up: the folded chip steps aside")
+	await _tap_at(spot)
+	await _frames(2)
+	_check(not chat.typing and safety.stack.drawer() == rd, "C-845: a real tap where the chip stood types nothing, the drawer stays")
+	_check(pier.is_back_navigation_locked() and safety.stack.drawer() == null, "C-845: Back closes the drawer")
+	await _frames(2)
+	_check(not chat.typing and chat.mode() == "folded" and chat.chip.is_visible_in_tree() and not safety.is_open(),
+		"C-845: the drawer closed, nothing of the safety layer up: the chip back")
+	await _tap_chip(chat)
+	await _until(func() -> bool: return chat.typing, 1.0)
+	_check(chat.typing, "C-845: a real tap on the chip types once more")
+	await _tap_at(blank)
+	await _frames(2)
+	# the line in: the dock back as it was
+	_check(not chat.typing and pier.is_back_navigation_locked(), "C-845: Back takes the line in")
+	await _until(func() -> bool: return not pier.panel.visible, REPLY_S)
+	await _frames(3)
+	_check(chat.mode() == "bar" and chat.bar.visible and not chat.chip.visible, "C-845: the line in: the dock's row back")
 	panel_script.auto_play = was_auto
 
 ## A press and release through the viewport's hit test at the folded chip's centre (V-2945): what a finger does.

@@ -67,6 +67,7 @@ const SHADERS: Array[String] = [
 	"res://modules/dynamic_farm/target_cell.gdshader",
 	"res://modules/dynamic_farm/crop_sway.gdshader",
 	"res://assets/dynamic_farm/gathering/gather_surface.gdshader",
+	"res://assets/dynamic_farm/gathering/field_props.gdshader",
 	"res://assets/dynamic_farm/gathering/motes/burst.gdshader",
 	"res://assets/dynamic_farm/watering/pour_water.gdshader",
 	"res://modules/fishing/water.gdshader",

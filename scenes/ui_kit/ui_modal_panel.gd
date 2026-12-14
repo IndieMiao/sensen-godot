@@ -211,6 +211,13 @@ func scrolling(part: Control) -> ScrollContainer:
 	_fit()
 	return _scroll
 
+## SEN-C-816: the height the scrolling() part's box has once the panel fits the screen (its content's, or less where it
+## gives way); 0 without one. Fits the panel first, so it is current right after the part's content changed.
+func scroll_height() -> float:
+	if _scroll_box == null: return 0.0
+	_fit()
+	return _scroll_box.custom_minimum_size.y
+
 ## SEN-C-641 (C-640 §2.1): the scrolling() part back at its top, nothing kept in view (a page of it changed).
 func scroll_to_top() -> void:
 	_reveal = null

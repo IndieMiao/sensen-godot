@@ -17,6 +17,8 @@ extends RefCounted
 ## SEN-C-780 (batch 7, LOCK-12 scope on SEN-C-780#5): the rare materials (rules.rare.items) are Materials, but the gold seed,
 ## the golden pumpkin's seed, stays on Seeds (first match); what the workbench makes again and again for selling (a craft
 ## with a sell price and no `nth`: the amber lamp, bell chime, pearl hairpin) is Goods.
+## SEN-C-816 (design SEN-C-784 v5, owner SEN-Q-1283: LOCK-12 reconsidered): a sixth page after Goods, `Animals`, not a filter
+## of the items but the bag's animals and this parcel's houses (bag_animals_page.gd); the item slots hide while it shows.
 const Gather = preload("res://modules/dynamic_farm/parcel_gather.gd")
 
 ## The pages' words (copy per SEN-C-45, C-641#2: just these four words) and each category page's empty line (C-640 §5).
@@ -25,7 +27,8 @@ const SEEDS := "Seeds"
 const MATERIALS := "Materials"
 const FISH := "Fish"
 const GOODS := "Goods"
-const PAGES := [ALL, SEEDS, MATERIALS, FISH, GOODS]
+const ANIMALS := "Animals"
+const PAGES := [ALL, SEEDS, MATERIALS, FISH, GOODS, ANIMALS]
 const EMPTY := {SEEDS: "No seeds", MATERIALS: "No materials", FISH: "No fish", GOODS: "No goods"}
 
 ## {tools: [ids], Seeds: [ids], Materials: [ids], Fish: [ids], Goods: [ids]} from `rules` (ParcelFarm.rules()) and `gather`
@@ -86,6 +89,8 @@ static func page_ids(cats: Dictionary, ids: Array, page: String) -> Array:
 static func slot_count(all_count: int, columns: int, min_slots: int) -> int:
 	return maxi(min_slots, ceili(float(all_count) / columns) * columns)
 
-## The page the bag opens on (C-640 §4): Seeds from the quick bar's Seeds end (`focus` a seed), else All.
-static func page_for(cats: Dictionary, focus: String) -> String:
+## The page the bag opens on (C-640 §4): Seeds from the quick bar's Seeds end (`focus` a seed), else All. SEN-C-816
+## (C-784 §2): with nothing to focus and animals new in the bag (`animals_new`), Animals.
+static func page_for(cats: Dictionary, focus: String, animals_new := false) -> String:
+	if focus.is_empty() and animals_new: return ANIMALS
 	return SEEDS if not focus.is_empty() and (cats.get(SEEDS, []) as Array).has(focus) else ALL

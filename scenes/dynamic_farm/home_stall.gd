@@ -53,6 +53,7 @@ static func prop() -> Node3D:
 	basket.scale = Vector3.ONE * BASKET_SCALE
 	root.add_child(basket)
 	for m: GeometryInstance3D in root.find_children("*", "GeometryInstance3D", true, false):
+		m.material_override = preload("res://assets/dynamic_farm/gathering/stall.tres")
 		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return root
 

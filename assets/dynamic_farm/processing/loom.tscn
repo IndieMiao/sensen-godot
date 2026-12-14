@@ -1,0 +1,9 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/dynamic_farm/processing/loom.glb" id="1_model"]
+[ext_resource type="Material" path="res://assets/dynamic_farm/processing/enamel.tres" id="2_enamel"]
+
+[node name="Loom" instance=ExtResource("1_model")]
+
+[node name="Joinery" parent="." index="0"]
+material_override = ExtResource("2_enamel")
