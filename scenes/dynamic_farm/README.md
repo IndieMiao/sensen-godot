@@ -499,3 +499,19 @@ the way in, its footprint taken out of the walk grid. Jasmine's counter keeps it
 (LOCK-15 unchanged). Tests: `tests/dynamic_farm/test_parcel_town.gd` (the shelves, the limits),
 `test_stalls.gd` (the stalls in the farm and the pier), `test_crops.gd`; the server's in `server/test/parcels/farm.test.ts`
 and `parcels.test.ts`.
+
+## While you were away (SEN-C-829)
+
+Final plan SEN-C-748 §11 R37: back on one's own farm after a while away, one card first says what the farm made meanwhile
+(`modules/dynamic_farm/parcel_away.gd`). The device keeps, per parcel, the server time the owner was last on that farm
+(`user://dynamic_farm_local/away.json`; local only, never in the save): marked on entering, every 30 s while it is open, when
+it is put away (another page over it) or left, and when the app goes to the background. Entering the farm, or the app coming
+back to it, at least the rules' `away.min_minutes` (30) after the mark shows the card; sooner, with no mark (a first entry on
+this device), with nothing made or on another's farm, nothing. What it counts became ready to collect after the mark and is
+still there, as collecting it puts it in the bag: ripe crops (with the fertilizer's share), fruit ripened, a bought parcel's
+line, what the animals laid, the processing buildings' goods and, on the first parcel only, the pier's traps. Nothing is
+collected for the player. The card is the level-up card's look (`UiRewardMoment`: the home over it, `While you were away`, a
+row per item with its icon and `×N`, the most first within crops, fruit, the line, animals, goods and fish; past six rows the
+rest as `Other items` with the bag's icon; no subtitle, SEN-C-829#14) and OK, on the Energy card's layer
+(`energy_modal` `away`): OK, a scrim tap or Back closes it. Tests: `tests/dynamic_farm/test_away_summary.gd`; pictures
+`tools/dev/dynamic_farm/c829_away_shots.gd`.

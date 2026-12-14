@@ -62,17 +62,23 @@ static func instance(asset: String, position := Vector3.ZERO, scale := 1.0) -> M
 
 ## `mesh`: drawn instead of `asset`'s own model (a recoloured or replacement mesh, or one outside ROOT); `asset` then only
 ## names the node.
-static func batch(asset: String, transforms: Array, shadows := true, tints := PackedColorArray(), mesh: Mesh = null) -> MultiMeshInstance3D:
+## When a shader needs the unmodulated vertex colours to identify parts, send the
+## same per-instance tint in INSTANCE_CUSTOM instead of multiplying every vertex.
+static func batch(asset: String, transforms: Array, shadows := true, tints := PackedColorArray(), mesh: Mesh = null,
+		tint_as_data := false) -> MultiMeshInstance3D:
 	var node := MultiMeshInstance3D.new()
 	node.name = asset.to_pascal_case()
 	node.multimesh = MultiMesh.new()
 	node.multimesh.transform_format = MultiMesh.TRANSFORM_3D
-	node.multimesh.use_colors = not tints.is_empty()
+	node.multimesh.use_colors = not tints.is_empty() and not tint_as_data
+	node.multimesh.use_custom_data = not tints.is_empty() and tint_as_data
 	node.multimesh.mesh = mesh if mesh != null else mesh_for(asset)
 	node.multimesh.instance_count = transforms.size()
 	for i in transforms.size():
 		node.multimesh.set_instance_transform(i, transforms[i])
-		if i < tints.size(): node.multimesh.set_instance_color(i, tints[i])
+		if i < tints.size():
+			if tint_as_data: node.multimesh.set_instance_custom_data(i, tints[i])
+			else: node.multimesh.set_instance_color(i, tints[i])
 	node.material_override = ground_material(asset) if asset in ["plot", "path_tile"] else material()
 	if not shadows: node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return node

@@ -10,6 +10,7 @@
  * claimedIds）不变；别的表一张不碰：账号和登录、名字、好友、聊天、屏蔽、举报、禁言、语音封禁、年龄回答、串门设置。
  * 认领行的 farm_version 加一（拿着旧版本号的客户端命令一律版本冲突、重新读档），updated_at 记清档时间；收回存档只换 farm_state。
  * 下次进入自家地块时首次赠品和一次性补发照新玩家重新发（welcomed_at、grants 都清了）。
+ * 清完的老玩家在进农场之前有一次免费重选起步地的机会（SEN-C-805，parcels/repick.ts：看新档的换代号和 welcomed_at，新档没有 repick 记录）。
  *
  * 运维开关（环境变量，命令行同名选项优先；默认值按卡片：所有者答复清档细节前先按“备份、留 30 天、衣柜留着”）：
  * - PARCEL_WIPE_BACKUP=1|0（--backup on|off）：清档前要不要备份。1 时 wipe 必须带 --backup（和库里逐字节相同才清）；0 时 wipe 要写 --no-backup。

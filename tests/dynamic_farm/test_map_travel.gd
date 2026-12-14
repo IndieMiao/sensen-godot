@@ -78,6 +78,9 @@ class Claims extends Node:
 	func bought(_id: String) -> bool: return false # SEN-C-779: no second parcel here
 	func plot_row(_id: String) -> Dictionary: return {}
 	func buyable(_id: String) -> bool: return false
+	var repick := false # SEN-C-805: no re-pick after the farm wipe here
+	var repicking := false
+	func movable(_id: String) -> bool: return false
 	func start() -> void: pass
 	func pause() -> void: pass
 class Router extends Node:

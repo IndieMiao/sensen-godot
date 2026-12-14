@@ -1,6 +1,8 @@
 class_name AvatarAssembler
 extends RefCounted
 
+const Finish = preload("res://modules/avatar/shaders/avatar_finish.gd")
+
 func rebuild(_rig: AvatarRig, _parts: Dictionary) -> void:
 	push_error("AvatarAssembler.rebuild 是抽象方法")
 
@@ -42,6 +44,11 @@ func _sync_sockets(rig: AvatarRig, parts: Dictionary) -> void:
 			inst.rotation_degrees = def.offset_rot_deg
 			inst.scale = def.offset_scale
 		frame.add_child(inst)
+		var style := Finish.finish(rig)
+		if style != &"":
+			if inst is MeshInstance3D: Finish.dress(inst, slot, style)
+			for part in inst.find_children("*", "MeshInstance3D", true, false):
+				Finish.dress(part, slot, style)
 
 ## socket 帧：BoneAttachment3D 与部件实例之间的一层，对应 Unity 侧 AvatarStructureConfig
 ## 里的 *_socket 变换（AvatarIO.LoadSocket 把预制体挂到它下面，再叠加部件自身的偏移）。
