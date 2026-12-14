@@ -545,7 +545,9 @@
       "fish_catfish": 14,
       "fish_sturgeon": 28,
       "fish_eel": 30,
-      "fish_salmon": 32
+      "fish_salmon": 32,
+      "crab": 20,
+      "raisins": 146
     },
     "buy_prices": {
       "seed_carrot": 9,
@@ -651,6 +653,29 @@
       { "level": 7, "cells": 20, "coins": 1500, "items": { "wood": 20, "stone": 16 } },
       { "level": 8, "cells": 20, "coins": 2200, "items": { "wood": 24, "stone": 20 } }
     ]
+  },
+  "new_plots": {
+    "levels": [6, 14],
+    "core_ratio": 0.28,
+    "round_to": 10,
+    "min": 160,
+    "max": 400,
+    "default_core": 717,
+    "min_core": 400,
+    "ref_cells": 200,
+    "prices": [
+      { "coins": 5000, "items": { "wood": 40, "stone": 40 } },
+      { "coins": 30000, "items": { "wood": 80, "stone": 80 } }
+    ],
+    "line_value": [400, 500],
+    "line_batches": 2,
+    "lines": {
+      "crab_pots": { "item": "crab" },
+      "grape_trellis": { "item": "raisins" },
+      "greenhouse": { "item": "crop_tomato" }
+    },
+    "refund": 0.2,
+    "resource_points": {}
   },
   "seed_aid": { "item": "seed_carrot", "amount": 3 },
   "coffee": { "item": "drink_coffee", "cooldown_seconds": 14400, "max_held": 1, "energy": 60 },

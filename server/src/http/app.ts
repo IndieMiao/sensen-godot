@@ -513,6 +513,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   if (deps.parcels && deps.parcelGate) registerParcelGate(app, deps.parcelGate);
   if (deps.parcels) registerParcelRoutes(app, { ...deps.parcels, now: deps.now, analytics: deps.analytics,
     abandoned: (playerId, parcel) => parcelVisits?.abandoned(playerId, parcel),
+    plotAbandoned: (playerId, parcel) => parcelVisits?.plotGone(playerId, parcel),
     // SEN-C-509: parts bought while in a room may be worn there at once (parcelOnline is set below, before any request).
     partsBought: (playerId, parts) => parcelOnline?.bought(playerId, parts) }, { auth, writer });
   // C-526: the chat terms a player agreed to (time and version), kept per player so a new device does not ask again. Every

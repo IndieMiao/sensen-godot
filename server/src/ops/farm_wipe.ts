@@ -352,6 +352,9 @@ export async function wipeFarms(pool: pg.Pool, args: { backupText: string | null
     sameDatabase(database, args.confirmDatabase, backup ?? undefined);
     await lockTables(c);
     const snap = await snapshot(c);
+    // SEN-C-779：清档按行换成扁平的新档，不认买来的第二、三块地（kind = 'plot'，存档在第一块地那一行）。有这样的行时不清，免得留下读不到的地。
+    if (snap.rows.parcel_claims.some(r => r.kind === 'plot'))
+      throw new FarmWipeError('有买来的第二、三块地（parcel_claims.kind = plot），清档还不支持它们，什么都没清');
     if (backup && snap.body !== backup.body)
       throw new FarmWipeError('备份之后地块存档有变化（或备份不是这个库现在的），什么都没清；请重新备份再清');
     const plan = planFrom(snap, database, await affectedPlayers(c), options, prices);

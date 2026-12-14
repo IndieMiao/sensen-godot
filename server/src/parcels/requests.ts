@@ -10,7 +10,8 @@
  *   都没有用公共的 tiers。
  * - 每个玩家日（同体力，energy.day）最多交 daily_max 单，完成奖合计不超过 daily_bonus_max；到上限后照常能接、
  *   能放弃，交单被拒（DAILY_LIMIT）。
- * - 单子只按玩家已有的出：模板写了 building 的（鸡蛋要鸡场），这块地上有这类建筑才抽得到；两格尽量不重样。
+ * - 单子只按玩家已有的出：模板写了 building 的（鸡蛋要鸡场），玩家有这类建筑才抽得到（SEN-C-779 起任一块地上有都算，
+ *   别的地块的记在 other_buildings）；两格尽量不重样。
  * - 累计完成的单数存在 requests_done（羊圈解锁要用，SEN-C-176）。
  * - 菜和鱼的单（C-237，数值表 SEN-C-223 第 7 节，所有者 SEN-Q-342）：模板不写 item，写 group（kitchen.groups 里的一组，
  *   “任意普通鱼”）或 dish_tier（这一档的任意一道菜，任意品质）；单子的 item 记成 @组名 或 @dish_tier_<档>。交单从背包里
@@ -294,12 +295,12 @@ export function habitMet(s: ParcelFarmState, h: RequestHabit, at: number): boole
   return total >= h.min && last !== null && at - last < h.recent_seconds * 1000;
 }
 
-/** at 时刻能抽的模板，按配置先后：没写 building 的或这块地上有这类建筑的，并且没写 habit 的或够 habit 的（C-237）。 */
+/** at 时刻能抽的模板，按配置先后：没写 building 的或玩家哪块地上有这类建筑的，并且没写 habit 的或够 habit 的（C-237）。 */
 export function eligibleTemplates(rules: ParcelRules, s: ParcelFarmState, at: number): string[] {
   const q = rules.requests!;
   return Object.keys(q.templates).filter(id => {
     const { building: b, habit: h } = q.templates[id];
-    return (b === undefined || s.buildings.some(x => x.type === b)) && (h === undefined || habitMet(s, h, at));
+    return (b === undefined || s.buildings.some(x => x.type === b) || Boolean(s.other_buildings?.includes(b))) && (h === undefined || habitMet(s, h, at));
   });
 }
 

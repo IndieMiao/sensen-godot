@@ -201,14 +201,18 @@ static func zone(size: Vector2i, usable: Dictionary, spawn: Vector2i, targets_: 
 
 ## SEN-C-793: the land's rectangles on a decoded parcel `data` (farm_data.gd; its core cells set the cap, as the server's
 ## geometry does) for a save `state` (its land_steps), with `path` the protected path (ParcelSpace.protected_path): the
-## server's farm.ts landZoneOf. [] when the rules have no land.
+## server's farm.ts landZoneOf. [] when the rules have no land. SEN-C-779: a bought second or third parcel (its save's
+## `bought`) is open whole from the start: one base holding its `bought.cells`, no steps.
 static func zone_of(land: Dictionary, data: Dictionary, path: Dictionary, state: Dictionary) -> Array:
 	if land.is_empty() or not data.get("ok", false): return []
 	var usable := {}
 	for cell: Dictionary in data.cells:
 		var at := Vector2i(int(cell.x), int(cell.y))
 		if cell.zone == "core" and not path.has(at): usable[at] = true
-	return zone(data.grid_size, usable, data.spawn, targets(land, cap(land, int(data.counts.core)), steps_of(state)), int(land.depth))
+	var bought = state.get("bought")
+	var targets_ := [int(bought.cells)] if bought is Dictionary and not (bought as Dictionary).is_empty() \
+		else targets(land, cap(land, int(data.counts.core)), steps_of(state))
+	return zone(data.grid_size, usable, data.spawn, targets_, int(land.depth))
 
 ## SEN-C-793: zone_of's rectangles' core cells, as {Vector2i: true}: what `data.land_zone` holds (ParcelSpace.in_land) and
 ## the farm outlines; {} when the rules have no land.

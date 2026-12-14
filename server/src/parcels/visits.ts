@@ -263,6 +263,19 @@ export class ParcelVisits {
     this.leave(owner, parcel && parcel.layer === DEFAULT_LAYER ? farmRoomId(parcel.community_id, parcel.parcel_id) : undefined);
   }
 
+  /**
+   * SEN-C-779 放弃一块买来的地（POST /v1/parcels/mine/plots/abandon 成功后）：只送走这块地房间里的人（访客和农场主自己），删掉这块地的
+   * 农场主记录，正在读的进房和视图作废重读；农场主别的地照旧。房间已经记成别人的（放弃后马上被别人买下、读过了）就不动。
+   */
+  plotGone(owner: string, parcel: Pick<OwnedParcel, 'community_id' | 'layer' | 'parcel_id'>): void {
+    for (const r of this.reading) if (r.owner === null || r.owner === owner) r.stale = true;
+    if (parcel.layer !== DEFAULT_LAYER) return;
+    const id = farmRoomId(parcel.community_id, parcel.parcel_id);
+    if ((this.farms.get(id)?.owner ?? owner) !== owner) return;
+    this.farms.delete(id);
+    for (const m of this.rooms?.members(id, 1) ?? []) this.hub?.evict(m.player, VISIT_ENDED);
+  }
+
   /** 删号：送走它农场房间里的人（含它自己），开关一并删除（存库的由 PostgreSQL 级联或 store.forgetPlayer 删）。 */
   async forget(player: string): Promise<void> {
     this.leave(player);
