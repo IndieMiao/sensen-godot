@@ -22,6 +22,9 @@ extends RefCounted
 ##   (`cooked_at`).
 ## The save's `kitchen` {pots, upgrades, cook_seq, meals, cabinet, cooked, cooked_at} is an optional field on v1: absent, an
 ## empty kitchen.
+## SEN-C-777 (C-748 final §8): the recipes open by tier at the Cooking level `skills.cooking.tiers` gives (1 / 3 / 10: SKILL_LOW
+## below), an upgrade's optional `cooking` level (the spice rack 3, the warming cabinet 6, the wing 10 at farm Lv8) after its farm
+## level, and a recipe's optional `energy` (Beet Soup's 30) over its tier's.
 const CookGames = preload("res://modules/dynamic_farm/cook_games.gd")
 const UPGRADES := ["spice_rack", "warming_cabinet", "extension"]
 const COMMANDS := ["cook", "cook_inputs", "collect_dish", "eat", "buy_kitchen_upgrade", "cabinet_take"]
@@ -51,7 +54,7 @@ static func parse_rules(raw: Variant) -> Dictionary:
 		for u in k.upgrades:
 			var rule = k.upgrades[u]
 			if u not in UPGRADES or not rule is Dictionary or not _count(rule.get("coins"), 0, 1000000000) or not _count(rule.get("min_level"), 1, 1000) \
-					or not rule.get("items") is Dictionary or rule.items.size() > 8:
+					or not rule.get("items") is Dictionary or rule.items.size() > 8 or (rule.has("cooking") and not _count(rule.cooking, 1, 99)):
 				return {}
 			for item in rule.items:
 				if not _is_id(item) or not _count(rule.items[item], 1, 100000): return {}
@@ -134,7 +137,8 @@ static func _games_fit(k: Dictionary) -> bool:
 static func _recipe_fits(k: Dictionary, id: Variant, rec: Variant) -> bool:
 	if not _is_id(id) or not rec is Dictionary or not k.tiers.has(str(rec.get("tier"))) or not _is_id(rec.get("style")) \
 			or not rec.get("items") is Dictionary or rec.items.is_empty() or not rec.get("sell") is Array or rec.sell.size() != 3 \
-			or not (rec.sell as Array).all(func(p): return _count(p, 1, 100000)):
+			or not (rec.sell as Array).all(func(p): return _count(p, 1, 100000)) \
+			or (rec.has("energy") and (not rec.energy is Array or rec.energy.size() != 3 or not (rec.energy as Array).all(func(e): return _count(e, 0, 10000)))):
 		return false
 	for item in rec.items:
 		if not _count(rec.items[item], 1, 99): return false
@@ -239,15 +243,18 @@ static func cabinet_count(state: Dictionary) -> int:
 	return n
 
 ## Why `upgrade` cannot be bought now (server kitchen.ts upgradeRefusal, the same order), {} when it can: UNKNOWN_UPGRADE,
-## ALREADY_BUILT, NO_HOUSE, CONDITION_NOT_MET {level, min_level}, NOT_ENOUGH {item, have, need} in the rules' order,
-## NOT_ENOUGH_COINS {coins, need}.
-static func upgrade_refusal(k: Dictionary, state: Dictionary, upgrade: String, has_home: bool) -> Dictionary:
+## ALREADY_BUILT, NO_HOUSE, CONDITION_NOT_MET {level, min_level}, SEN-C-777 SKILL_LOW {skill, level, need} (Cooking, from `rules`),
+## NOT_ENOUGH {item, have, need} in the rules' order, NOT_ENOUGH_COINS {coins, need}.
+static func upgrade_refusal(k: Dictionary, state: Dictionary, upgrade: String, has_home: bool, rules: Dictionary = {}) -> Dictionary:
 	var rule: Dictionary = k.get("upgrades", {}).get(upgrade, {}) if upgrade in UPGRADES else {}
 	if rule.is_empty(): return {"code": "UNKNOWN_UPGRADE", "detail": {"upgrade": upgrade}}
 	if has_upgrade(state, upgrade): return {"code": "ALREADY_BUILT", "detail": {"upgrade": upgrade}}
 	if not has_home: return {"code": "NO_HOUSE", "detail": {}}
 	var level := int(state.get("level", 1))
 	if level < int(rule.min_level): return {"code": "CONDITION_NOT_MET", "detail": {"level": level, "min_level": int(rule.min_level)}}
+	if rule.has("cooking"):
+		var cooking := Skills.level(rules, state, "cooking")
+		if cooking < int(rule.cooking): return {"code": "SKILL_LOW", "detail": {"skill": "cooking", "level": cooking, "need": int(rule.cooking)}}
 	var bag: Dictionary = state.get("bag", {})
 	for item: String in rule.items:
 		if int(bag.get(item, 0)) < int(rule.items[item]):
@@ -272,10 +279,21 @@ static func meals_today(state: Dictionary, day_key: String) -> Dictionary:
 static func meal_value(k: Dictionary, state: Dictionary, item: String, day_key: String) -> int:
 	var dish := parse_dish(item)
 	if dish.is_empty() or not k.get("recipes", {}).has(dish.recipe): return 0
-	var full := int(k.tiers[str(k.recipes[dish.recipe].tier)].energy[dish.quality])
+	var rec: Dictionary = k.recipes[dish.recipe]
+	var full := int((rec.energy if rec.has("energy") else k.tiers[str(rec.tier)].energy)[dish.quality])
 	var meals: Dictionary = kitchen(state).meals
 	var eaten := int(meals.eaten.get(dish.recipe, 0)) if meals.get("day") == day_key else 0
 	return full if eaten == 0 else (ceili(full / 2.0) if eaten == 1 else 0)
+
+## SEN-C-777: the Cooking level a dish of `tier` needs (skills.cooking.tiers; 1 without skills or a tier there).
+static func tier_level(rules: Dictionary, tier: int) -> int:
+	return int(rules.get("skills", {}).get("cooking", {}).get("tiers", {}).get(str(tier), 1))
+
+## SEN-C-777: why the Cooking level holds `rec` back ({code: SKILL_LOW, detail}), {} when it does not.
+static func skill_refusal(rules: Dictionary, state: Dictionary, rec: Dictionary) -> Dictionary:
+	var need := tier_level(rules, int(rec.tier))
+	var cooking := Skills.level(rules, state, "cooking")
+	return {"code": "SKILL_LOW", "detail": {"skill": "cooking", "level": cooking, "need": need}} if cooking < need else {}
 
 ## Energy eaten today against the cap (0 on a new day).
 static func eaten_today(state: Dictionary, day_key: String) -> int:
@@ -363,6 +381,9 @@ static func apply_command(rules: Dictionary, next: Dictionary, c: Dictionary, no
 			var recipe := str(c.recipe)
 			if not k.recipes.has(recipe): return {"code": "UNKNOWN_RECIPE", "detail": {"recipe": recipe}}
 			var rec: Dictionary = k.recipes[recipe]
+			# SEN-C-777: a tier opens at its Cooking level.
+			var low := skill_refusal(rules, next, rec)
+			if not low.is_empty(): return low
 			if not unlocked(next, rec): return {"code": "LOCKED", "detail": {"upgrade": rec.unlock}}
 			var stoves := stove_count(k, next)
 			var stove := int(c.stove)
@@ -433,7 +454,7 @@ static func apply_command(rules: Dictionary, next: Dictionary, c: Dictionary, no
 		"buy_kitchen_upgrade":
 			# At Scott's (the town keeps the sheet there): the server checks the conditions, takes the materials and coins.
 			var upgrade := str(c.upgrade)
-			var refusal := upgrade_refusal(k, next, upgrade, has_home)
+			var refusal := upgrade_refusal(k, next, upgrade, has_home, rules)
 			if not refusal.is_empty(): return refusal
 			var rule: Dictionary = k.upgrades[upgrade]
 			for item: String in rule.items:

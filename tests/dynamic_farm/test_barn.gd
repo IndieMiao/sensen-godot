@@ -67,7 +67,7 @@ func _rules() -> void:
 	# SEN-C-775 (R15, R16): built empty, the first cow bought (200 coins at farm Lv4 and Ranching 3), a milk in 2 hours, 5 meals a cow.
 	_check(l.animals == [] and l.buy.first == {"coins": 200, "feed": 0} and l.open == {"level": 4, "ranching": 3} and l.feed == "crop_corn" \
 		and l.feed_amount == 5 and l.product == "milk" and l.amount == 1 and l.produce_seconds == 7200 and l.trough_hours == 10 \
-		and l.max_ground == 40 and not l.spots.is_empty() and ParcelFarm.trough_cap(l, 4) == 20,
+		and l.max_ground == 64 and not l.spots.is_empty() and ParcelFarm.trough_cap(l, 4) == 20,
 		"barn: built empty, the first cow bought (SEN-C-775), 5 corn (C-231, SEN-Q-342) give a milk in 2 hours, 5 meals a cow in the trough")
 	_check(rules.buildings.coop.livestock.feed_amount == 1, "coop: a hen still eats one carrot (feed_amount defaults to 1)")
 	_check(rules.economy.blueprints.barn == {"start": false, "min_level": 3} and rules.economy.blueprints.coop.start,
@@ -98,7 +98,7 @@ func _rules() -> void:
 		and not bad.call(func(c): c.buildings.barn.coins = 0), "rules: a first price out of 0–1,000,000 refused")
 	for level in [0, 100, 1.5]:
 		_check(bad.call(func(c): c.economy.blueprints.barn.min_level = level), "rules: a blueprint level %s refused" % [level])
-	_check(not bad.call(func(c): c.economy.blueprints.barn.min_level = 99) and bad.call(func(c): c.economy.blueprints.mill = {"min_level": 2}),
+	_check(not bad.call(func(c): c.economy.blueprints.barn.min_level = 99) and bad.call(func(c): c.economy.blueprints.smelter = {"min_level": 2}),
 		"rules: level 99 parses; a blueprint for no building is refused")
 
 func _cases() -> void:

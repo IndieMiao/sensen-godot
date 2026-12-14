@@ -32,10 +32,15 @@ extends "res://scenes/dynamic_farm/shop_panel.gd"
 ## and what its level holds (`7/10` in a Lv2 coop). Until SEN-C-784's animals in the bag (SEN-C-816).
 
 signal buy_requested(building: int)
+## SEN-C-777 (R37; LOCK-16 reused): the auto feeder's card after the animals' (FarmUpgradeCard); the town sends `buy_farm_upgrade`.
+signal upgrade_requested(upgrade: String)
 
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const Building = preload("res://modules/dynamic_farm/farm_building.gd")
+const FarmUpgradeCard = preload("res://scenes/dynamic_farm/farm_upgrade_card.gd")
+## SEN-C-777: the farm upgrade on this panel.
+const FARM_UPGRADE := "feeder"
 ## The rows, in the sheet's order: the livestock building type and its animal's name.
 const ROWS := [{"type": "coop", "name": "Chicken"}, {"type": "barn", "name": "Cow"}, {"type": "sheep_pen", "name": "Sheep"}]
 ## Player-visible words, as PM finalised them on SEN-C-599#19 (C-45), in English; say() gives the game's language.
@@ -71,6 +76,9 @@ var scroll: ScrollContainer
 ## Each card by building type, and each row's key (tests read them).
 var cards := {}
 var keys := {}
+## SEN-C-777: the auto feeder's card and its key (null once built or without the rule).
+var feeder_card: Control
+var feeder_key: UiCommandButton
 ## type -> Texture2D, the animal's picture (the town's BlueprintThumbs); null draws none.
 var pictures := Callable()
 ## The building id whose purchase is out, 0 when none (`hold`).
@@ -196,6 +204,14 @@ func refresh(farm_: Dictionary) -> void:
 		var card := _card(entry)
 		_list.add_child(card)
 		cards[entry.type] = card
+	# SEN-C-777: the auto feeder last.
+	feeder_card = null
+	feeder_key = null
+	var up := FarmUpgradeCard.model(ParcelFarm.rules(), farm, FARM_UPGRADE)
+	if up.is_empty(): return
+	feeder_card = FarmUpgradeCard.card(up, func(id: String): if holding == 0: upgrade_requested.emit(id))
+	_list.add_child(feeder_card)
+	feeder_key = feeder_card.get_meta(&"key")
 
 ## SEN-C-599#45 ①: `building`'s purchase is out: its key shows three dots, every key is still until refresh().
 func hold(building: int) -> void:

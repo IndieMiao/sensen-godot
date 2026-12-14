@@ -176,6 +176,21 @@ describe('on a bought parcel', () => {
     expect(plotRefund(rules, bought())).toEqual({ coins: 1000, items: { wood: 8, stone: 8 } });
   });
 
+  it('giving it up with a mill at work: its queue as demolished, the flour done in the bag, the one in hand lost, the rest\'s wheat back (SEN-C-777, V-2919)', () => {
+    const s0 = newPlot();
+    s0.blueprints_claimed = { ...s0.blueprints_claimed, mill: 0 };
+    s0.bag.crop_wheat = 30;
+    let s = run(s0, [{ type: 'place_building', building: 'mill', x: 4, y: 4, rotation: 0 }]);
+    s = run(s, [{ type: 'process', building: s.buildings.at(-1)!.id, recipe: 'wheat_flour', count: 5 }], T0 + 1000);
+    expect(s.bag.crop_wheat).toBe(15);
+    // 3 minutes an item: at 7 minutes 2 done, the 3rd in hand, the last 2 not begun.
+    const { state } = abandonPlotFarm(rules, s, T0 + 1000 + 7 * 60_000);
+    expect(state.bag.wheat_flour).toBe(2);
+    expect(state.bag.crop_wheat).toBe(15 + 6);
+    expect(state.skills!.xp.cooking).toBeGreaterThan(withEconomy(s).skills?.xp.cooking ?? 0);
+    expect(state.buildings).toEqual([]);
+  });
+
   it('a building grant on entering looks at every parcel: entering the second parcel first, a barn only on the first still counts (V-2853)', () => {
     const rule = Object.entries(rules.building_grants ?? {}).find(([, r]) => r.building === 'barn');
     expect(rule).toBeDefined();

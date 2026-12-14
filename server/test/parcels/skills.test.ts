@@ -124,10 +124,15 @@ describe('levels and the one decay rule (R2, R3, R11)', () => {
     expect(decayGap(rules, farm(15, { fishing: 6 }), 'fishing', 6, 1)).toBe(4);
     // Below Fishing 5 the Carbon Rod is not sold, so a save at Fishing 4 has perch and bass (3) as its newest.
     expect(decayGap(rules, farm(15, { fishing: 4 }), 'fishing', 6, 1)).toBe(2);
-    // Cooking tiers 1 / 3 / 10, with the kitchen upgrades bought.
-    const kitchen = { ...top, kitchen: { ...top.kitchen, upgrades: { spice_rack: T0, extension: T0 } } };
+    // Cooking tiers 1 / 3 / 10, with the kitchen upgrades bought (a Lv2 farm: no processing building's blueprint yet, SEN-C-777).
+    const lv2 = farm(2);
+    const kitchen = { ...lv2, kitchen: { ...lv2.kitchen, upgrades: { spice_rack: T0, extension: T0 } } };
     expect(decayGap(rules, kitchen, 'cooking', 4, 1)).toBe(2);
     expect(decayGap(rules, kitchen, 'cooking', 12, 3)).toBe(7);
+    // SEN-C-777 (R3): processing recipes are cooking content too: on a Lv15 farm every level 1–17 but 16's has one (Cooking 4: the flour
+    // sack, 4), so Cooking 4 doing Lv1 is gap 3 and Cooking 12 doing Lv3 gap 9.
+    expect(decayGap(rules, top, 'cooking', 4, 1)).toBe(3);
+    expect(decayGap(rules, top, 'cooking', 12, 3)).toBe(9);
   });
 
   it('R3: content the farm cannot do yet (its level, a building, a rod, a kitchen upgrade) does not count; the newest it can is not discounted', () => {
@@ -155,8 +160,15 @@ describe('levels and the one decay rule (R2, R3, R11)', () => {
     const angler = farm(1, { fishing: 19 });
     expect(decayGap(rules, angler, 'fishing', 19, 13)).toBe(6);
     expect(decayGap(rules, farm(1, { fishing: 4 }), 'fishing', 19, 3)).toBe(0);
-    // Cooking 12 without the kitchen wing: tier 3 (10) waits for it, tier 2 (3) is the newest.
-    expect(decayGap(rules, farm(15), 'cooking', 12, 3)).toBe(0);
+    // Cooking 12 without the kitchen wing: tier 3 (10) waits for it, tier 2 (3) is the newest (a Lv2 farm: no processing yet, SEN-C-777).
+    expect(decayGap(rules, farm(2), 'cooking', 12, 3)).toBe(0);
+    // SEN-C-777: a processing building counts from its blueprint's level or once it stands: a Lv3 farm has the mill's recipes (1–6) but not
+    // the oven's (5–13); Cooking 6 doing Lv1 is gap 5. Crafting on a Lv4 farm: the workbench's tools at Crafting 1 and 2 (the loom waits for
+    // Lv9, the candle is Crafting 10), so Crafting 5 doing Lv1 is gap 1; once a loom stands its yarn (4) and cloth (5) count.
+    expect(decayGap(rules, farm(3), 'cooking', 6, 1)).toBe(5);
+    expect(decayGap(rules, farm(4), 'crafting', 5, 1)).toBe(1);
+    const loom = { ...farm(4), buildings: [{ id: 9, type: 'loom', model: 'loom', x: 30, y: 30, width: 3, depth: 3, rotation: 0, built_at: T0 }] };
+    expect(decayGap(rules, loom, 'crafting', 5, 1)).toBe(4);
   });
 
   it('R4: below the next farm level\'s need the skill is not discounted and earns ×3; at the need it decays again', () => {

@@ -82,7 +82,9 @@ func _run() -> void:
 ## The rules' sorting (C-640 §3), and the pages of a bag in its order.
 func _sorting() -> void:
 	var cats := BagPages.categories(ParcelFarm.rules())
-	_check(cats.tools == ["hoe_starter", "pail", "rod_starter", "rod_reed", "rod_carbon"], "tools: hoe, pail, every rod (%s)" % [cats.tools])
+	# SEN-C-777: then the workbench's tools and fish traps (crafts with an `nth`), in the rules' order.
+	_check(cats.tools == ["hoe_starter", "pail", "rod_starter", "rod_reed", "rod_carbon", "sickle", "seed_bag", "big_can", "feed_bucket", "fish_trap",
+		"sickle_2", "sprinkler", "copper_sickle", "water_pump", "gold_bell_collar", "rod_pearl", "gold_sickle"], "tools: hoe, pail, every rod (%s)" % [cats.tools])
 	var seeds: Array = cats.Seeds.duplicate()
 	seeds.sort()
 	# SEN-C-775 (R12, R13): 22 crops; a fruit tree's sapling is its blueprint (the Blueprints page).
@@ -90,7 +92,8 @@ func _sorting() -> void:
 		and seeds.all(func(id): return id.begins_with("seed_")), "Seeds: every crop's seed (%s)" % [seeds])
 	var materials: Array = cats.Materials.duplicate()
 	materials.sort()
-	_check(materials == ["stone", "wild_herb", "wood"], "Materials: Timber, Stone, Wild Herb (%s)" % [materials])
+	# SEN-C-777: the ingots the workbench takes, sold at Jasmine's.
+	_check(materials == ["copper_ingot", "iron_ingot", "stone", "wild_herb", "wood"], "Materials: Timber, Stone, Wild Herb, the ingots (%s)" % [materials])
 	_check(cats.Fish.size() == 14 and cats.Fish.has("fish_crucian") and cats.Fish.has("fish_salmon")
 		and cats.Fish.all(func(id): return id.begins_with("fish_")), "Fish: the pier's 14 fish (%s)" % [cats.Fish])
 	for id in ["bait_worm", "drink_coffee", "crop_carrot", "egg", "dish_carrot_cake"]:
@@ -102,8 +105,9 @@ func _sorting() -> void:
 		and BagPages.page_ids(cats, ids, BagPages.MATERIALS) == ["wood"], "each category page only its own")
 	_check(BagPages.slot_count(0, 3, 9) == 9 and BagPages.slot_count(10, 3, 9) == 12 and BagPages.slot_count(19, 3, 9) == 21,
 		"slots: at least 9, All's items in whole rows")
-	_check(BagPages.PAGES == ["All", "Seeds", "Materials", "Fish"] and BagPages.EMPTY == {"Seeds": "No seeds", "Materials": "No materials", "Fish": "No fish"},
-		"the words (SEN-C-45, C-641#2)")
+	_check(BagPages.PAGES == ["All", "Seeds", "Materials", "Fish", "Goods"]
+		and BagPages.EMPTY == {"Seeds": "No seeds", "Materials": "No materials", "Fish": "No fish", "Goods": "No goods"},
+		"the words (SEN-C-45, C-641#2; SEN-C-777 Goods)")
 
 func _farm() -> void:
 	var raw := Fixture.farm()
@@ -153,8 +157,9 @@ func _farm() -> void:
 	var bag: UiModalPanel = farming._bag
 	_check(bag != null and farming.bag_tab == farming.TAB_ITEMS and farming.bag_page == "All", "the Bag end opens Items on All (%s / %s)" % [farming.bag_tab, farming.bag_page])
 	var row: UiSubTabs = farming._sub_tabs
-	_check(row != null and row.is_visible_in_tree() and row.count() == 4 and row.selected == 0
-		and [0, 1, 2, 3].map(func(i): return row.tab(i).text) == ["All", "Seeds", "Materials", "Fish"], "the second row: All · Seeds · Materials · Fish, All selected")
+	_check(row != null and row.is_visible_in_tree() and row.count() == 5 and row.selected == 0
+		and [0, 1, 2, 3, 4].map(func(i): return row.tab(i).text) == ["All", "Seeds", "Materials", "Fish", "Goods"],
+		"the second row: All · Seeds · Materials · Fish · Goods (SEN-C-777), All selected")
 	_check(row.get_parent() == bag.body and not bag.scroll_part().is_ancestor_of(row) and bag.body.get_children().find(row) < bag.body.get_children().find(bag.scroll_box()),
 		"the row sits on top of the Items page, outside the scrolling slots")
 	var all_ids := _ids(farming)
@@ -171,7 +176,7 @@ func _farm() -> void:
 	_check(slot_size.is_equal_approx(Vector2.ONE * UiTokens.SIZE_PANEL_SLOT), "slots stay Ø%d (%s)" % [UiTokens.SIZE_PANEL_SLOT, slot_size])
 	_check(is_equal_approx(row_rect.size.y, UiTokens.SIZE_TOUCH_MIN) and is_equal_approx(row_rect.size.x, UiTokens.SIZE_PANEL_W - 2 * UiTokens.SIZE_PANEL_PAD),
 		"the row is 44 high across the body (%s)" % [row_rect])
-	for i in 4: _check(row.tab(i).size.x >= UiTokens.SIZE_TOUCH_MIN and is_equal_approx(row.tab(i).size.y, UiTokens.SIZE_TOUCH_MIN),
+	for i in 5: _check(row.tab(i).size.x >= UiTokens.SIZE_TOUCH_MIN and is_equal_approx(row.tab(i).size.y, UiTokens.SIZE_TOUCH_MIN),
 		"%s's touch area ≥ 44×44 (%s)" % [row.tab(i).text, row.tab(i).size])
 	_check(farming._picked_name.text == "", "All: nothing picked, no line")
 
@@ -368,7 +373,7 @@ func _cottage(router: Router) -> void:
 	var bag: UiModalPanel = room._bag
 	var row: UiSubTabs = room._sub_tabs
 	var grid: GridContainer = bag.scroll_part().get_node("BagSlots")
-	_check(row != null and row.is_visible_in_tree() and row.count() == 4 and room.bag_page == "All" and row.get_parent() == bag.body
+	_check(row != null and row.is_visible_in_tree() and row.count() == 5 and room.bag_page == "All" and row.get_parent() == bag.body
 		and not bag.scroll_part().is_ancestor_of(row), "cottage: the same second row, on All")
 	var all_ids := _grid_ids(grid)
 	_check(all_ids.slice(0, 2) == ["hoe_starter", "rod_starter"] and all_ids.size() == 5 and not all_ids.has("blueprint_well"),

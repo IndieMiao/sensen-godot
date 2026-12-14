@@ -22,7 +22,7 @@
  * - 委托板的菜单（C-237）要近期做过菜：出锅时 kitchen.cooked（累计出锅几道）+1，kitchen.cooked_at 记出锅时间。
  * “人在灶前”由客户端限定，服务端核实有小屋。存档 farm.kitchen 是在 v1 上追加的可选字段：旧存档没有时按空厨房读（kitchenOf），版本号不变。
  */
-import { onDish, openRefusal } from './skills.js';
+import { onDish, openRefusal, skillLevel } from './skills.js';
 import { dayKey, maxEnergy } from './energy.js';
 import type { ParcelFarmState } from './farm.js';
 import { GAME_KINDS, inputShape, judgeGame, planGame, type CookPlan, type CookResult, type GameKind, type GameRules } from './cook_games.js';
@@ -42,9 +42,14 @@ export const MAX_INPUTS = 200;
 export interface RecipeRule {
   tier: number; items: Record<string, number>; style: string; game?: GameKind;
   steps?: string[]; stages?: string[]; bars?: string[]; unlock?: KitchenUpgrade; sell: [number, number, number];
+  /** SEN-C-777：这道菜三档品质回的体力（甜菜汤回 30），不写按菜档的 tiers.energy。 */
+  energy?: [number, number, number];
 }
-/** 一项厨房升级的价格（SEN-C-225）：金币、材料（物品 → 个数）、要农场几级。 */
-export interface UpgradeRule { coins: number; items: Record<string, number>; min_level: number }
+/**
+ * 一项厨房升级的价格（SEN-C-225）：金币、材料（物品 → 个数）、要农场几级。SEN-C-777（最终版第 8 节）：cooking 是要烹饪几级
+ * （调料架 3、保温柜 6、扩建 10），不写不看。
+ */
+export interface UpgradeRule { coins: number; items: Record<string, number>; min_level: number; cooking?: number }
 export interface KitchenRules {
   stoves: { base: number; extension: number };
   meals: { daily_cap: number; cabinet_cap: number; over_max: number };
@@ -124,6 +129,7 @@ export function parseKitchenRules(r: ParcelRules, fail: (what: string) => never)
     if (!isMap(k.upgrades)) fail('kitchen.upgrades 不对');
     for (const [u, rule] of Object.entries(k.upgrades))
       if (!(KITCHEN_UPGRADES as readonly string[]).includes(u) || !isMap(rule) || !count(rule.coins, 0, 1_000_000_000) || !count(rule.min_level, 1, 1000)
+        || (rule.cooking !== undefined && !count(rule.cooking, 1, 99))
         || !isMap(rule.items) || Object.keys(rule.items).length > 8 || !Object.entries(rule.items).every(([item, n]) => isId(item) && count(n, 1, 100_000)))
         fail(`kitchen.upgrades.${u} 不对`);
   }
@@ -179,7 +185,9 @@ function parseGames(k: KitchenRules, fail: (what: string) => never): void {
 function parseRecipe(k: KitchenRules, id: string, rec: RecipeRule, fail: (what: string) => never): void {
   const at = `kitchen.recipes.${id}`;
   if (!isId(id) || !isMap(rec) || !Object.hasOwn(k.tiers, String(rec.tier)) || !isId(rec.style) || !isMap(rec.items) || !Object.keys(rec.items).length
-    || !Array.isArray(rec.sell) || rec.sell.length !== 3 || !rec.sell.every(p => count(p, 1, 100_000))) fail(`${at} 不对`);
+    || !Array.isArray(rec.sell) || rec.sell.length !== 3 || !rec.sell.every(p => count(p, 1, 100_000))
+    || (rec.energy !== undefined && (!Array.isArray(rec.energy) || rec.energy.length !== 3 || !rec.energy.every(e => count(e, 0, 10_000)))))
+    fail(`${at} 不对`);
   for (const [item, n] of Object.entries(rec.items)) {
     const group = item.startsWith('@') ? item.slice(1) : null;
     if (!count(n, 1, 99) || (group !== null ? !Object.hasOwn(k.groups, group) : !isId(item))) fail(`${at}.items.${item} 不对`);
@@ -240,15 +248,21 @@ export const cabinetCount = (s: ParcelFarmState): number => Object.values(s.kitc
 
 /**
  * 能不能买这项厨房升级（SEN-C-225），能买返回 null。先后：规则里没有 UNKNOWN_UPGRADE、已有 ALREADY_BUILT、没小屋 NO_HOUSE、
- * 不到等级 CONDITION_NOT_MET {level, min_level}、材料按规则先后 NOT_ENOUGH {item, have, need}、金币 NOT_ENOUGH_COINS {coins, need}。
+ * 不到等级 CONDITION_NOT_MET {level, min_level}、烹饪不到级 SKILL_LOW {skill, level, need}（SEN-C-777）、材料按规则先后
+ * NOT_ENOUGH {item, have, need}、金币 NOT_ENOUGH_COINS {coins, need}。
  * 客户端 parcel_kitchen.gd upgrade_refusal 同序。
  */
-export function upgradeRefusal(k: KitchenRules, s: ParcelFarmState, upgrade: string, hasHouse: boolean): Refusal | null {
+export function upgradeRefusal(k: KitchenRules, s: ParcelFarmState, upgrade: string, hasHouse: boolean, rules: ParcelRules): Refusal | null {
   const rule = (KITCHEN_UPGRADES as readonly string[]).includes(upgrade) ? k.upgrades?.[upgrade as KitchenUpgrade] : undefined;
   if (!rule) return { code: 'UNKNOWN_UPGRADE', detail: { upgrade } };
   if (hasUpgrade(s, upgrade as KitchenUpgrade)) return { code: 'ALREADY_BUILT', detail: { upgrade } };
   if (!hasHouse) return { code: 'NO_HOUSE' };
   if (s.level < rule.min_level) return { code: 'CONDITION_NOT_MET', detail: { level: s.level, min_level: rule.min_level } };
+  // SEN-C-777：厨房升级按烹饪等级开。
+  if (rule.cooking !== undefined) {
+    const cooking = skillLevel(rules, s, 'cooking');
+    if (cooking < rule.cooking) return { code: 'SKILL_LOW', detail: { skill: 'cooking', level: cooking, need: rule.cooking } };
+  }
   for (const [item, need] of Object.entries(rule.items)) {
     const have = s.bag[item] ?? 0;
     if (have < need) return { code: 'NOT_ENOUGH', detail: { item, have, need } };
@@ -270,10 +284,13 @@ export function mealValue(rules: ParcelRules, s: ParcelFarmState, item: string, 
   const dish = parseDish(item);
   const rec = k && dish && Object.hasOwn(k.recipes, dish.recipe) ? k.recipes[dish.recipe] : undefined;
   if (!k || !dish || !rec) return 0;
-  const full = k.tiers[String(rec.tier)].energy[dish.quality];
+  const full = (rec.energy ?? k.tiers[String(rec.tier)].energy)[dish.quality];
   const eaten = s.kitchen.meals.day === dayKey(rules, now) ? s.kitchen.meals.eaten[dish.recipe] ?? 0 : 0;
   return eaten === 0 ? full : eaten === 1 ? Math.ceil(full / 2) : 0;
 }
+
+/** SEN-C-777：这一档菜要烹饪几级（skills.cooking.tiers，没有技能规则或没写为 1）。 */
+export const tierLevel = (rules: ParcelRules, tier: number): number => rules.skills?.cooking.tiers[String(tier)] ?? 1;
 
 /** 物品的售价：sell_prices 里的，菜按菜谱的三档售价；卖不了为 undefined。 */
 export function sellPrice(rules: ParcelRules, item: string): number | undefined {
@@ -367,6 +384,10 @@ export function kitchenCommand(rules: ParcelRules, s: ParcelFarmState, c: Kitche
       if (locked) return locked;
       const rec = Object.hasOwn(k.recipes, c.recipe) ? k.recipes[c.recipe] : undefined;
       if (!rec) return { code: 'UNKNOWN_RECIPE', detail: { recipe: c.recipe } };
+      // SEN-C-777（最终版第 8 节“菜谱按档次开”）：菜档要的烹饪等级（skills.cooking.tiers：一档 1、二档 3、三档 10）。
+      const need = tierLevel(rules, rec.tier);
+      const cooking = skillLevel(rules, s, 'cooking');
+      if (cooking < need) return { code: 'SKILL_LOW', detail: { skill: 'cooking', level: cooking, need } };
       if (!unlocked(s, rec)) return { code: 'LOCKED', detail: { upgrade: rec.unlock } };
       const stoves = stoveCount(k, s);
       if (c.stove > stoves) return { code: 'NO_STOVE', detail: { stove: c.stove, stoves } };
@@ -435,7 +456,7 @@ export function kitchenCommand(rules: ParcelRules, s: ParcelFarmState, c: Kitche
     }
     case 'buy_kitchen_upgrade': {
       // 在 Scott 处（客户端限定）：服务端核实条件，扣材料和金币，记下得到的时间。
-      const refusal = upgradeRefusal(k, s, c.upgrade, hasHouse);
+      const refusal = upgradeRefusal(k, s, c.upgrade, hasHouse, rules);
       if (refusal) return refusal;
       const rule = k.upgrades![c.upgrade as KitchenUpgrade]!;
       for (const [item, n] of Object.entries(rule.items)) {

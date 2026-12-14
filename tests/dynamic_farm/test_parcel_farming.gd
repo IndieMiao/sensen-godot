@@ -158,7 +158,9 @@ func _buildings() -> void:
 	# C-192: the barn (C-181's rules) comes after the coop, C-182's sheep pen after it; their own checks are test_barn.gd's and
 	# test_sheep_pen.gd's.
 	# SEN-C-775: the three fruit trees after the well (test_orchard.gd).
-	_check(rules.buildings.keys() == ["cottage", "coop", "barn", "sheep_pen", "well", "lemon_tree", "apple_tree", "avocado_tree"] and rules.buildings.coop.width == 7 \
+	# SEN-C-777: the processing buildings and the workbench after them (test_processing.gd).
+	_check(rules.buildings.keys() == ["cottage", "coop", "barn", "sheep_pen", "well", "lemon_tree", "apple_tree", "avocado_tree", "mill", "workbench", "oven",
+			"jam_pot", "dairy", "loom", "tea_house", "press"] and rules.buildings.coop.width == 7 \
 		and rules.buildings.coop.depth == 5 and rules.buildings.coop.max == ParcelFarm.MAX_BUILDINGS and rules.buildings.coop.blueprint == "blueprint_coop",
 		"buildings: the 7×5 coop (C-154), as many as the land holds (SEN-C-776 R24)")
 	_check(rules.buildings.well == {"model": "well", "blueprint": "blueprint_well", "width": 1, "depth": 1, "max": ParcelFarm.MAX_BUILDINGS, "coins": 0,
@@ -1234,7 +1236,7 @@ func _energy_space() -> void:
 ## C-151: the watering rules (owner SEN-C-137#6, #15), the one-off grant and old saves.
 func _watering() -> void:
 	var rules := ParcelFarm.rules()
-	_check(rules.watering == {"well": "well", "pail": "pail", "pail_uses": 3}, "watering: the well fills a pail of 3")
+	_check(rules.watering == {"well": "well", "pail": "pail", "pail_uses": 3, "big": {"item": "big_can", "uses": 6}}, "watering: the well fills a pail of 3 (SEN-C-777: 6 with the big watering can)")
 	_check(rules.grants == {"watering": {"pail": 1}}, "watering: every farm gets a pail (SEN-C-776: the well's blueprint is kept from the start)")
 	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(ParcelFarm.RULES_PATH))
 	for broken: Array in [["watering", null], ["watering", {"well": "castle", "pail": "pail", "pail_uses": 3}],
