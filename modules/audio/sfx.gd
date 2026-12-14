@@ -14,6 +14,7 @@ extends Node
 ## SEN-C-692 (the list's §2.4–2.6) adds the fishing, cooking and pizzeria sounds to the same table, a pitch given in
 ## place of the jitter (the countdown's last beat), a sound played a moment later while its scene stays, and a fade-out
 ## (§1.3's 150 ms: the pizza's flare cut short). Its loops are SfxLoop, in their own scenes.
+## SEN-C-814: the table's rows marked `music` are background tracks, played by Music on the Music bus, never here.
 
 const TABLE := "res://assets/farm/data/play_sfx.json"
 const VOICES := 8
@@ -71,7 +72,7 @@ func _exit_tree() -> void:
 ## same sound started less than MERGE_MS ago. `pitch` > 0 plays it at that pitch instead of its jitter.
 static func play(sound: StringName, pitch := 0.0) -> bool:
 	var row := row_of(sound)
-	if row.is_empty(): return false
+	if row.is_empty() or row.get("music") == true: return false   # music plays on its own bus (Music, SEN-C-814)
 	var stream := _stream(str(row.get("path", "")))
 	if stream == null: return false
 	var now := test_now_ms if test_now_ms >= 0 else Time.get_ticks_msec()
@@ -122,7 +123,15 @@ static func playing(sound: StringName) -> bool:
 static func stream(sound: StringName) -> AudioStream:
 	return _stream(str(row_of(sound).get("path", "")))
 
-## `sound`'s row in the table ({path, volume_db, pitch_jitter, loop}), {} when there is none.
+## Every name in the table (SEN-C-814: Music finds a set's tracks among them).
+static func names() -> Array[StringName]:
+	row_of(&"")   # read the table
+	var out: Array[StringName] = []
+	for n in _rows.keys(): out.append(StringName(n))
+	return out
+
+## `sound`'s row in the table ({path, volume_db, pitch_jitter, loop; music for a background track}), {} when there is
+## none.
 static func row_of(sound: StringName) -> Dictionary:
 	if _rows.is_empty():
 		var text := FileAccess.get_file_as_string(TABLE)
