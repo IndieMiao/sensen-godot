@@ -38,6 +38,11 @@ extends Control
 ## closes. A block that went through reads the friends again at once (the server drops the friendship and the
 ## requests with it), so the Friends page and the dots follow without waiting for the poll (D-1388 figure 5).
 
+## C-828 (SEN-C-826 §2 / §3, the owner's SEN-Q-1329): the room chat's typing layer (parcel_room_chat.gd) goes over this
+## layer; Back ends it first and it counts as open (chat_layer). From a room the friend icon's chat with a friend opens as
+## the private chat drawer (chat_page.gd's drawer: the channel drawer's shell, 480 high, the room left over it), the
+## public screen no longer opening any drawer; Friends' `Message` keeps the full page.
+
 ## C-530: a Block the server kept (the chat hides the person's lines at once).
 signal blocked(peer: int, handle: String)
 
@@ -98,6 +103,8 @@ var friends: Node
 var _menu := {}
 ## C-525: the chat over the room while open, and one being opened (the terms asked first).
 var chat_page: Control
+## C-828: the room chat (parcel_room_chat.gd) whose typing layer comes over this one; null in a room without one.
+var chat_layer: Control
 var _chat_opening := false
 var _closings := 0   # close() counted: a chat still being opened (the terms asked) when the room is left does not open
 ## SEN-C-557: the terms card's holder (under the toast) while the chat waits on the chat terms.
@@ -150,7 +157,11 @@ func setup(online_: Node, api_: RefCounted, place_: String) -> void:
 ## Anything of this layer open (a drawer, a card): the scene leaves its own taps alone meanwhile.
 func is_open() -> bool:
 	return not stack.is_empty() or is_instance_valid(card) or not _menu.is_empty() or is_instance_valid(chat_page) \
-		or is_instance_valid(_terms_layer) or terms_card_open()
+		or is_instance_valid(_terms_layer) or terms_card_open() or chat_typing()
+
+## C-828: the room chat's typing layer is up over the room.
+func chat_typing() -> bool:
+	return is_instance_valid(chat_layer) and bool(chat_layer.get("typing"))
 
 ## SEN-C-656: the room chat's terms card up over this layer (ParcelChatTerms.ensure(self) puts it here, not in _terms_layer).
 func terms_card_open() -> bool:
@@ -165,6 +176,7 @@ func close() -> void:
 	_drop_terms_layer()
 	_close_chat()
 	_close_card()
+	if is_instance_valid(chat_layer): chat_layer.call("end_typing")
 	stack.close_all()
 	_confirm = null
 	_reporting = null
@@ -184,6 +196,7 @@ func back() -> bool:
 	if is_instance_valid(card):
 		_close_card()
 		return true
+	if stack.is_empty() and is_instance_valid(chat_layer) and bool(chat_layer.call("back")): return true   # C-828: typing
 	return stack.back()
 
 # ---------------------------------------------------------------- rows
@@ -484,7 +497,9 @@ func open_chat(peer: int) -> void:
 	_terms_layer = layer
 	_chat_opening = true
 	var closings := _closings
-	var page: Control = await ChatPage.open_over(self, friends, str(r.get("handle", "")), _safe_top(), safe_bottom, toast, layer)
+	# C-828 (§3): the room's private chat is the drawer; typing in the room ends first (its words kept)
+	if is_instance_valid(chat_layer): chat_layer.call("end_typing")
+	var page: Control = await ChatPage.open_over(self, friends, str(r.get("handle", "")), _safe_top(), safe_bottom, toast, layer, true)
 	_chat_opening = false
 	if layer == _terms_layer: _drop_terms_layer()
 	if page == null: return

@@ -765,8 +765,54 @@ func the_chat(f: Node) -> void:
 		"SEN-C-582: gone by the history's answer, presence still known: still no status in the top bar")
 	answers.erase("/parcels/dms?with=" + MIA)
 	page.queue_free()
+	await frames()
+	await chat_drawer(h, f)
 	f.pop_sink(t)
 	h.queue_free()
+	await frames()
+
+## C-828 (SEN-C-826 §3): from a room the chat is the private chat drawer: the channel drawer's shell (paper, top radius 20,
+## 480 high, the scrim over the room above it), its top row the friend's face 28, name, the green dot while online and
+## `Close`; no ‹ or `···`; the conversation and field the page's own; risen with the keyboard; Close and the scrim close it.
+func chat_drawer(h: Control, f: Node) -> void:
+	lists.friends = [{"handle": MIA, "name": "Mia", "since": 6, "online": true}]
+	f.refresh()
+	await frames(3)
+	var page: Control = await ChatPage.open_over(h, f, MIA, 0.0, 0.0, null, null, true)
+	await frames(3)
+	var view: Vector2 = page.size
+	var sb: StyleBoxFlat = page.drawer_panel.get_theme_stylebox(&"panel")
+	verify(page != null and page.as_drawer and is_equal_approx(page.drawer_panel.get_global_rect().position.y, view.y - 480.0)
+		and is_equal_approx(page.drawer_panel.get_global_rect().end.y, view.y) and sb.corner_radius_top_left == 20 and sb.corner_radius_bottom_left == 0
+		and sb.bg_color == UiTokens.COLOR_SURFACE_PAPER, "the drawer: paper, top radius 20, 480 high at the foot (%s)" % [page.drawer_panel.get_global_rect()])
+	verify(page.scrim.color == UiTokens.COLOR_SCRIM_DRAWER and is_equal_approx(page.scrim.get_global_rect().end.y, view.y - 480.0),
+		"the room above it under the drawer's scrim")
+	var close: Control = page.top.find_child("Close", true, false)
+	verify(close != null and close.label == "Close" and page.top.find_children("*", "Button", true, false).all(func(b): return b == close or not b.is_visible_in_tree())
+		and not page.more_key.is_inside_tree(), "its top row: Close at the right, no ‹ or `···`")
+	verify(is_equal_approx(page.face.side, 28.0) and page.name_label.text == "Mia" and page.name_label.size.x >= page.name_label.get_theme_font(&"font").get_string_size("Mia", HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+		and page.online_dot.visible and page.online_dot.get_global_rect().position.x > page.name_label.get_global_rect().end.x and page.face.online == null,
+		"the face 28, the name and the green dot after it (online)")
+	verify(page.top.get_global_rect().position.y >= view.y - 480.0 and page.scroll.get_global_rect().position.y >= page.top.get_global_rect().end.y
+		and page.field_bar.get_global_rect().end.y <= view.y + 0.5 and page.field.is_visible_in_tree(), "the messages and the field inside it")
+	page.keyboard = func() -> float: return 300.0
+	page.field.grab_focus()
+	await frames(3)
+	verify(page.drawer_panel.get_global_rect().position.y < view.y - 480.0 and is_equal_approx(page.field_bar.get_global_rect().end.y, view.y - 300.0),
+		"the keyboard up: the drawer rises with it, the field on the keyboard (%s)" % [page.drawer_panel.get_global_rect()])
+	page.field.release_focus()
+	var closed := [0]
+	page.closed.connect(func(): closed[0] += 1)
+	close.pressed.emit()
+	await frames()
+	verify(closed[0] == 1, "Close closes it")
+	var tap := InputEventMouseButton.new()
+	tap.button_index = MOUSE_BUTTON_LEFT
+	tap.pressed = true
+	page.scrim.gui_input.emit(tap)
+	await frames()
+	verify(closed[0] == 2, "a tap on the scrim closes it")
+	page.queue_free()
 	await frames()
 
 ## The Friends page: the friends' unread on their rows and tab; the chat over it; signed out nothing is kept.

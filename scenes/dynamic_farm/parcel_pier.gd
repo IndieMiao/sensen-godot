@@ -70,6 +70,11 @@ extends Node3D
 ## the latest lines over a `Message` pill, which opens the channel drawer in the safety layer's stack; a line said rises
 ## over its speaker's head. With the room only, and only for a player the age page lets through. While the drawer is up the
 ## bait chip steps aside (the keys go under an open drawer, v3 C-L4).
+## C-828 (SEN-C-826, the owner's SEN-Q-1329): the bar is the bottom chat dock (the public screen, the input pill and the
+## mic key in the row; typing straight in over the keyboard, no drawer). The bait chip stays at x 264 on the row, out of
+## the way while typing. From the cast to the result (the fishing panel up: Wait / Hook / Reel at the foot) the dock folds
+## to its left chip and comes back after; a bite while typing ends typing (the Hook key shows), the words kept. The scene
+## row keeps the team pill alone while the dock holds the mic key.
 ## SEN-C-598 (design SEN-C-597 D-1630 frames 3, 4; owner SEN-Q-964): the farm's phone button at the right, at the farm's
 ## height, the Hook key (centred at the foot) left where it is. It stands on its own layer (PHONE_LAYER) over the fishing
 ## panel's input shield, so it opens the phone while a line is out; the phone's scrim then takes every touch, the thumb
@@ -956,7 +961,9 @@ func _process(dt: float) -> void:
 	spot_tags.step(pier, cam, is_instance_valid(view) or (panel != null and panel.visible))   # SEN-C-796
 	if emotes.ring_open and not can_emote(): emotes.close_ring()
 	emotes.step(dt, Emotes.head_of(actor.screen_box(cam)))
-	if chat: chat.self_head = Emotes.head_of(actor.screen_box(cam))
+	if chat:
+		chat.self_head = Emotes.head_of(actor.screen_box(cam))
+		_fold_chat()
 	_place_bait()
 	if online: online.spawn_at = Vector2(actor.position.x, actor.position.z)   # a rejoin (reconnect, resume) puts us where we are
 	_tell_line(dt)
@@ -1482,26 +1489,33 @@ func cycle_bait() -> void:
 		bait = have[at + 1] if at + 1 < have.size() else ""
 	_refresh_bait()
 
-## C-530: with the chat bar up, the bait chip sits on the pill's row, 8 right of it (the bar takes its corner); without
-## it, where it always stood.
+## C-530: with the chat bar up, the bait chip sits on the pill's row (C-828: at RoomChat.SIDE_KEY_X, right of the dock's
+## mic key, where it stood beside C-530's pill); without it, where it always stood.
 func _place_bait() -> void:
 	if _bait_key == null: return
 	var at := Vector2(UiTokens.SIZE_SCREEN_EDGE, -UiTokens.SIZE_SCREEN_EDGE - 120)
 	if chat != null and chat.bar.visible:
 		var pill: Rect2 = chat.pill_rect()
 		var lift := (UiTokens.SIZE_TOUCH_MIN - UiTokens.SIZE_HUD_SIDE_BUTTON) * 0.5
-		at = Vector2(pill.end.x + 8.0 - lift, pill.get_center().y - UiTokens.SIZE_TOUCH_MIN * 0.5 - chat.size.y)
+		at = Vector2(RoomChat.SIDE_KEY_X - lift, pill.get_center().y - UiTokens.SIZE_TOUCH_MIN * 0.5 - chat.size.y)
 	if _bait_key.offset_left == at.x and _bait_key.offset_top == at.y: return
 	_bait_key.offset_left = at.x
 	_bait_key.offset_top = at.y
 	_bait_key.offset_right = at.x + UiTokens.SIZE_TOUCH_MIN
 	_bait_key.offset_bottom = at.y + UiTokens.SIZE_TOUCH_MIN
 
+## C-828 (SEN-C-826 §4): fishing (the panel up, from the cast to its result: Wait / Hook / Reel at the foot) folds the
+## chat dock to its chip; a bite while typing ends typing so the Hook key shows (the words kept).
+func _fold_chat() -> void:
+	var fishing := is_instance_valid(view) and panel != null and panel.visible
+	chat.fold(fishing)
+	if fishing and chat.typing and str(panel.phase) == "hook": chat.end_typing()
+
 func _refresh_bait() -> void:
 	if _bait_key == null: return
 	var have := baits_in_bag()
 	if bait != "" and not have.has(bait): bait = ""
-	_bait_key.visible = not have.is_empty() and not is_instance_valid(view) and not (chat != null and is_instance_valid(chat.drawer))
+	_bait_key.visible = not have.is_empty() and not is_instance_valid(view) and not (chat != null and chat.typing)
 	_bait_key.icon = ParcelItems.icon_of(bait) if bait != "" else P0Logic.icon("hook")
 	_bait_key.tooltip_text = ParcelItems.name_of(bait) if bait != "" else "No bait"
 	_bait_count.text = "×%d" % int(farm.get("bag", {}).get(bait, 0)) if bait != "" else ""
@@ -1599,8 +1613,8 @@ func _attach_chat(o: P0Online) -> void:
 	chat.safe_bottom = RoomOnline.safe_bottom(get_viewport().get_visible_rect().size.y)
 	chat.top_limit = safety_toast_top()
 	chat.attach(o, safety, Entry.PIER.short, online_client)
-	chat.drawer_opened.connect(_refresh_bait)
-	chat.drawer_closed.connect(_refresh_bait)
+	chat.typing_started.connect(_refresh_bait)
+	chat.typing_ended.connect(_refresh_bait)
 
 func _close_safety() -> void:
 	var s := safety
@@ -1795,6 +1809,7 @@ func _build_hud() -> void:
 	chat = RoomChat.new()
 	chat.tags = player_tags
 	chat.emotes = emotes
+	chat.team = VoiceTeam.service()   # C-828: the dock's mic key
 	root.add_child(chat)
 	_top = _top_bar()
 	root.add_child(_top)
@@ -1805,6 +1820,7 @@ func _build_hud() -> void:
 	# SEN-C-623's coins capsule while it shows), on the scene's layer; the pill opens the Friends page over the room.
 	_voice_row = VoiceUi.SceneRow.new(VoiceTeam.service(), _top, [coins])
 	_voice_row.connect(&"team_pressed", func(): _voice_row.call("open_team"))
+	_voice_row.set("key_in_dock", func() -> bool: return chat != null and chat.has_mic())   # C-828: the mic key in the dock
 	root.add_child(_voice_row)
 	_bait_key = UiGlassButton.new(P0Logic.icon("hook"))
 	_bait_key.name = "Bait"

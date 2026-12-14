@@ -39,6 +39,11 @@ extends Node
 ## room, whose others show it over this player's name tag (the owner's, with its house, for a visitor). Cooldown, bubble,
 ## the tap outside the ring and the old clients (the join's `emotes`, the server forwarding only to those that named
 ## them) are C-394's; nothing is added on the screen in words.
+## C-828 (SEN-C-826 boards 2 3A / 3B / 4A, the owner's SEN-Q-1329; SEN-C-827's farm channel; LOCK-01 / LOCK-30 as
+## revised there): both sides get the room's chat dock (parcel_room_chat.gd, as at the pier and Washington Square): the
+## public screen over the input pill and the mic key at the bottom left, its foot 8 over the quick bar (the visitor's farm,
+## with no quick bar, at the same height); the public screen takes no touch, so a press there still brings up the
+## joystick. Typing goes over the room; the friend icon's chat is the private chat drawer. The owner alone has it too.
 
 ## The visitor's side only: the visit is over (refused at the door or ended by the server); `line` is what the map says.
 signal ended(line: String)
@@ -49,6 +54,7 @@ const SafetyApi := preload("res://modules/dynamic_farm/parcel_safety_api.gd")
 const Visit := preload("res://modules/dynamic_farm/parcel_visit.gd")
 const OnlineCrowd := preload("res://modules/net/online_crowd.gd")
 const Emotes := preload("res://modules/dynamic_farm/parcel_emotes.gd")
+const RoomChat := preload("res://modules/dynamic_farm/parcel_room_chat.gd")
 
 const VISITING_ONE := "%s is visiting"
 const VISITING_TWO := "%s and %s are visiting"
@@ -66,6 +72,9 @@ var tags: RoomOnline.NameTags
 var safety: Control
 ## C-398: the emote ring and bubbles (parcel_emotes.gd Layer), over the names, under the farm's keys and top bar.
 var emotes: Emotes.Layer
+## C-828: the room's chat dock (parcel_room_chat.gd), over the emotes, under the farm's keys and top bar.
+var chat: RoomChat
+var _client: ApiClient
 ## The owner's side: the visit notice (4D's pill, ToastLayer.anchor_pill); null on the visitor's.
 var notices: ToastLayer
 ## C-407: where the room's toasts sit (place_notice()): the pill's top edge and the controls it stays under.
@@ -163,6 +172,14 @@ func setup(world: Node3D, hud: Node, names_at: int, toast_bottom: float, client:
 	emotes.crowd = crowd
 	hud.add_child(emotes)
 	hud.move_child(emotes, tags.get_index() + 1)
+	chat = RoomChat.new()
+	chat.tags = tags
+	chat.emotes = emotes
+	chat.theme = UiKit.theme()
+	hud.add_child(chat)
+	hud.move_child(chat, emotes.get_index() + 1)
+	chat.top_limit = toast_bottom - UiTokens.SIZE_TOAST_MIN_H
+	_client = client
 	if visiting():
 		owner_name = Visit.owner_name(view)
 		c.height_of = func(_id: int) -> float: return 0.0
@@ -185,6 +202,7 @@ func setup(world: Node3D, hud: Node, names_at: int, toast_bottom: float, client:
 	if notices != null: s.other_toasts = [notices]
 	hud.add_child(s)
 	s.safe_bottom = RoomOnline.safe_bottom(s.get_viewport().get_visible_rect().size.y) if s.is_inside_tree() else 0.0
+	chat.safe_bottom = s.safe_bottom
 	safety = s
 	if notices != null: notices.anchor_pill(_toast_top)
 	if s.is_node_ready(): _pair_toasts()
@@ -231,6 +249,7 @@ func attach(o: P0Online, api: RefCounted) -> void:
 	o.roster_changed.connect(_on_roster)
 	emotes.attach(o)
 	safety.call("setup", o, api, "")
+	chat.attach(o, safety, "", _client)   # before the join: it names the channel (the age page's say, SEN-Q-835 D4)
 	if visiting():
 		o.joined.connect(func(_i): _show_people())
 		o.connection_changed.connect(func(_c): _show_people.call_deferred())
@@ -267,6 +286,14 @@ func step_emotes(dt: float, box: Rect2, allowed: bool, hidden := false) -> void:
 	if emotes.ring_open and (not allowed or hidden): emotes.close_ring()
 	emotes.visible = not hidden
 	emotes.step(dt, Emotes.head_of(box) if box.has_area() else Vector2.INF)
+
+## C-828: one frame of the chat dock: `head` the player's own head on the screen; `hidden` (a page or a mode over the
+## farm) ends typing and takes the dock down with the names.
+func step_chat(head: Vector2, hidden := false) -> void:
+	if chat == null: return
+	chat.self_head = head
+	if hidden: chat.end_typing()
+	chat.visible = not hidden
 
 ## C-398: a tap that was on the player's own figure (`box`; down at `start`, up at `end`, held `held_ms`) opens the ring
 ## over the head; true when it did (the tap goes nowhere else). The farm says whether the player may emote now.
@@ -327,6 +354,7 @@ func is_open() -> bool:
 func close() -> void:
 	if safety != null: safety.call("close")
 	if emotes != null: emotes.close()
+	if chat != null: chat.end_typing()   # C-828: the words stay till the farm is left (stop)
 
 ## The farm put aside (a page pushed over it: the cottage): out of the room until it comes back, as the pier does.
 func hold() -> void:
@@ -338,6 +366,7 @@ func release() -> void:
 
 func stop() -> void:
 	close()
+	if chat != null: chat.close()   # C-828: leaving: the lines and the words typed go
 	if online != null: online.stop()
 
 func _on_failed(code: String) -> void:
