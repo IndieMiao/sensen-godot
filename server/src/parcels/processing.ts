@@ -13,7 +13,10 @@
  *   做好的进背包（不给经验），没做好的退原料。
  * - 工作台（R20）：crafts 里的东西在 crafts_at 那类建筑当场做（规则没写机时）：工具、鱼笼、豌豆鱼饵。要农场到 min_level、制造到 crafting，
  *   扣材料、进背包，给 xp 点制造经验（内容等级 crafting，第一次另给 first_xp，记号 craft:编号）。写了 nth 的是第几件（工具 1，鱼笼 1–3）：
- *   背包里正好有 nth − 1 件时才能做，一次一件，所以工具只做一次、经验只给一次。
+ *   一次一件，只做一次、经验只给一次。SEN-C-830（V-2898 第 2 条）：做没做过看首次制作记录（skills.firsts 里的 craft:编号），不看背包件数，
+ *   工具以后离开背包也不能再做；第 n 件要先做过第 n − 1 件。C-830 以前的存档背包里有的也算做过。
+ * - 工具的效果（R20，SEN-C-830）：镰刀、撒种袋、洒水器一按几格见 tools；大水壶、洒水器一桶几格、水泵水管不用桶里的水见 rules.ts watering；
+ *   喂料桶见 feeding（energy.ts feedEnergy）；金铃项圈见 sell_bonus（kitchen.ts sellPrice）。
  * - 自动喂料器（R37）：upgrades.feeder 买了以后，写了 trough_hours 的饲料槽按 feeder.hours（16）小时算（rules.ts troughCap）。
  * - 码头鱼笼（R20、R37，最终版第 8 节“鱼笼最多 3 个，放码头，装 1 个鱼饵，8 小时收 3 条鱼”）：背包里有几个鱼笼（traps.item）就有几格，
  *   在码头 set_trap 一格：扣 1 个鱼饵（traps.bait），这一刻就定下它的 fish 条鱼（钓鱼等级到了、不要竿饵的鱼里，每条按服务端随机数
@@ -22,7 +25,7 @@
  * 客户端 modules/dynamic_farm/parcel_processing.gd 照同一套算；共用用例 tests/dynamic_farm/fixtures/processing_cases.json。
  */
 import type { BuildingState, ParcelFarmState } from './farm.js';
-import { earn, openRefusal, skillLevel, skillShort, SKILLS, type SkillId } from './skills.js';
+import { earn, openRefusal, skillLevel, skillShort, skillsOf, SKILLS, type SkillId } from './skills.js';
 import type { ParcelRules } from './rules.js';
 
 /** 加工记哪个技能（R1：食品加工归烹饪，织布、工作台归制造）。 */
@@ -54,13 +57,21 @@ export interface ProcessingRules {
   crafts?: Record<string, CraftRule>;
   upgrades?: Partial<Record<FarmUpgrade, FarmUpgradeRule>>;
   /**
-   * 工作台做的范围工具（R20）：harvest 是镰刀（范围镰刀 3 格、Ⅱ 4 格、铜 5 格、金 9 格），sow 是撒种袋（3 格）；背包里有就一按做这么多格，
-   * 用最好的那一件。服务端不看它：客户端把一按拆成这么多条 harvest / sow 命令一起发（每格照常校验、照常扣体力）。
+   * 工作台做的范围工具（R20）：harvest 是镰刀（范围镰刀 3 格、Ⅱ 4 格、铜 5 格、金 9 格），sow 是撒种袋（3 格），water 是洒水器（SEN-C-830：
+   * 点中那格为中心的 3×3，9 格）；背包里有就一按做这么多格，用最好的那一件。服务端不看它：客户端把一按拆成这么多条 harvest / sow / water
+   * 命令一起发（每格照常校验、照常扣体力和桶里的水）。
    */
-  tools?: Partial<Record<'harvest' | 'sow', { item: string; cells: number }[]>>;
+  tools?: Partial<Record<ToolVerb, { item: string; cells: number }[]>>;
+  /** SEN-C-830（R20 喂料桶“一次喂同一棚的 3 只”）：背包里有 item 时往饲料槽加的每 portions 份只花一份的体力（energy.ts feedEnergy）。 */
+  feeding?: { item: string; portions: number };
+  /** SEN-C-830（R20 金铃项圈“牛奶售价 +15%”）：背包里有 item 时 goods 卖给 Jasmine 每件加 percent%（kitchen.ts sellPrice）。 */
+  sell_bonus?: { item: string; goods: string[]; percent: number }[];
   /** 码头鱼笼：哪件物品是鱼笼、装哪种鱼饵、几秒收、一次几条、每条几点钓鱼经验（见文件头）。没有这一项等于没有鱼笼。 */
   traps?: { item: string; bait: string; seconds: number; fish: number; xp: number };
 }
+/** 范围工具管的命令（tools 的键）。 */
+export const TOOL_VERBS = ['harvest', 'sow', 'water'] as const;
+export type ToolVerb = typeof TOOL_VERBS[number];
 /** 码头上放下的一个鱼笼：放下的时刻、定下的鱼。 */
 export interface TrapState { set_at: number; fish: string[] }
 /** 一个人最多几个鱼笼格。 */
@@ -118,8 +129,16 @@ export function parseProcessingRules(r: ParcelRules, fail: (what: string) => nev
   if (p.tools !== undefined) {
     if (!isMap(p.tools)) fail('processing.tools 不对');
     for (const [verb, list] of Object.entries(p.tools))
-      if (!['harvest', 'sow'].includes(verb) || !Array.isArray(list) || !list.length
+      if (!(TOOL_VERBS as readonly string[]).includes(verb) || !Array.isArray(list) || !list.length
         || !list.every(t => isMap(t) && isId(t.item) && count(t.cells, 2, 9))) fail(`processing.tools.${verb} 不对`);
+  }
+  if (p.feeding !== undefined && (!isMap(p.feeding) || !isId(p.feeding.item) || !count(p.feeding.portions, 2, 99))) fail('processing.feeding 不对');
+  if (p.sell_bonus !== undefined) {
+    if (!Array.isArray(p.sell_bonus)) fail('processing.sell_bonus 不对');
+    for (const [i, b] of p.sell_bonus.entries())
+      if (!isMap(b) || !isId(b.item) || !Array.isArray(b.goods) || !b.goods.length
+        || !b.goods.every(g => isId(g) && Object.hasOwn(r.economy?.sell_prices ?? {}, g)) || !count(b.percent, 1, 1000))
+        fail(`processing.sell_bonus.${i} 不对`);
   }
   if (p.traps !== undefined) {
     const t = p.traps;
@@ -318,9 +337,24 @@ export function refundJobs(rules: ParcelRules, s: ParcelFarmState, b: BuildingSt
 }
 
 /**
+ * SEN-C-830（V-2898 第 2 条）：写了 nth 的 craft 做过没有：首次制作记录里有 craft:编号，或背包里已有 nth 件（C-830 以前的存档）。
+ * 客户端 parcel_processing.gd crafted 同一套。
+ */
+export function crafted(rules: ParcelRules, s: ParcelFarmState, craft: string): boolean {
+  const c = rules.processing?.crafts?.[craft];
+  if (!c || c.nth === undefined) return false;
+  return skillsOf(s.skills).firsts.includes(`craft:${craft}`) || (s.bag[craftItem(craft, c)] ?? 0) >= c.nth;
+}
+
+/** 同一件物品的第 nth 件是哪个 craft（没有为 undefined）。 */
+function nthCraft(rules: ParcelRules, item: string, nth: number): string | undefined {
+  return Object.entries(rules.processing?.crafts ?? {}).find(([id, c]) => c.nth === nth && craftItem(id, c) === item)?.[0];
+}
+
+/**
  * 能不能在 b 里做 n 件 craft，能做返回 null。先后：不是工作台 NOT_WORKBENCH、UNKNOWN_CRAFT、制造没开 CONDITION_NOT_MET、农场不到级
- * CONDITION_NOT_MET {level, min_level}、制造不到级 SKILL_LOW、写了 nth 的一次一件 BAD_COUNT、已经有了 ALREADY_OWNED {item}、
- * 前一件还没有 NEED_PREVIOUS {item, have, need}、材料 NOT_ENOUGH。客户端 craft_refusal 同序。
+ * CONDITION_NOT_MET {level, min_level}、制造不到级 SKILL_LOW、写了 nth 的一次一件 BAD_COUNT、做过了 ALREADY_OWNED {item}、
+ * 前一件还没做 NEED_PREVIOUS {item, have, need}（have 是做过的件数）、材料 NOT_ENOUGH。客户端 craft_refusal 同序。
  */
 export function craftRefusal(rules: ParcelRules, s: ParcelFarmState, b: BuildingState, craft: string, n: number): Refusal | null {
   const p = rules.processing;
@@ -335,9 +369,15 @@ export function craftRefusal(rules: ParcelRules, s: ParcelFarmState, b: Building
   const item = craftItem(craft, c);
   if (c.nth !== undefined) {
     if (n !== 1) return { code: 'BAD_COUNT', detail: { craft, max: 1 } };
-    const have = s.bag[item] ?? 0;
-    if (have >= c.nth) return { code: 'ALREADY_OWNED', detail: { item } };
-    if (have < c.nth - 1) return { code: 'NEED_PREVIOUS', detail: { item, have, need: c.nth - 1 } };
+    if (crafted(rules, s, craft)) return { code: 'ALREADY_OWNED', detail: { item } };
+    // SEN-C-830：第 n 件要先做过第 n − 1 件（做过的件数按记录从第 1 件数起）。
+    let made = 0;
+    while (made < c.nth - 1) {
+      const prev = nthCraft(rules, item, made + 1);
+      if (prev === undefined || !crafted(rules, s, prev)) break;
+      made++;
+    }
+    if (made < c.nth - 1) return { code: 'NEED_PREVIOUS', detail: { item, have: made, need: c.nth - 1 } };
   }
   for (const [x, need] of Object.entries(c.items)) {
     const have = s.bag[x] ?? 0;
@@ -458,6 +498,9 @@ export function processingCommand(rules: ParcelRules, s: ParcelFarmState, c: Pro
       const item = craftItem(c.craft, rule);
       s.bag[item] = (s.bag[item] ?? 0) + c.count;
       for (let i = 0; i < c.count; i++) earn(rules, s, 'crafting', rule.xp, rule.crafting, `craft:${c.craft}`);
+      // SEN-C-830：首次制作记录（没有技能规则时 earn 不记，这里补上），工具只做一次按它判断。
+      const st = skillsOf(s.skills);
+      if (!st.firsts.includes(`craft:${c.craft}`)) s.skills = { ...st, firsts: [...st.firsts, `craft:${c.craft}`] };
       return null;
     }
   }

@@ -915,7 +915,7 @@ func _refresh_key() -> void:
 	var refused := not str(current.refusal).is_empty()
 	if not marked: _place_marker(_marker_spot(current, target), refused)
 	# C-148: the price of what the key does (P0's key: `Sow` over `3 Energy`; free actions carry no price, LOCK-02).
-	if not refused: key_cost = ParcelFarm.energy_cost(rules, current.command)
+	if not refused: key_cost = ParcelFarm.energy_cost(rules, current.command, farm.get("bag", {}))
 	key_short = key_cost > 0 and energy_value() < key_cost
 	if current.refusal == Space.NOT_RIPE:
 		_key.verb = "Growing"
@@ -1394,13 +1394,13 @@ func work(cell: Vector2i, action: Dictionary) -> Dictionary:
 		else str(action.verb)
 	var seconds: float = _body.labour_seconds(clip, LABOUR_S) if _body.has_method("labour_seconds") else LABOUR_S
 	_body.labour(clip, cells, seconds)
-	# SEN-C-777 (R20): a sickle harvests, a seed bag sows, the cells around this one in the same press.
+	# SEN-C-777 (R20): a sickle harvests, a seed bag sows, the cells around this one in the same press (SEN-C-830: a sprinkler waters).
 	var extra := tool_extras(cell, action)
 	var result := await send(action.command, seconds, true, extra)
 	job = null
 	# C-606: the pail stays in hand while it holds water, to the next cell; the Water that empties it puts it away.
 	if action.verb in ["fill", "water"] and is_inside_tree() and _body.has_method("keep_pail"):
-		_body.keep_pail(int(farm.get("pail_water", 0)) > 0)
+		_body.keep_pail(int(farm.get("pail_water", 0)) > 0 or ParcelFarm.has_pump(rules, farm.get("bag", {})))
 	# MS-07 (C-185 §3.2): the reply's new soil springs up with a puff of dust, a sown seedling grows from its root, a
 	# watered cell's soil darkens to wet as drops splash off it (C-211).
 	if bool(result.get("ok", false)) and _crop_art != null:
@@ -1411,7 +1411,9 @@ func work(cell: Vector2i, action: Dictionary) -> Dictionary:
 			_crop_art.pop(cell, &"plant")
 			for c: Dictionary in extra: _crop_art.pop(ParcelFarm.parse_key(c.cell), &"plant")
 		elif action.verb == "flatten": _crop_art.dust(cell)   # C-292: the soil block goes with a puff of dust
-		elif action.verb == "water": _crop_art.wet_in(cell)
+		elif action.verb == "water":
+			_crop_art.wet_in(cell)
+			for c: Dictionary in extra: _crop_art.wet_in(ParcelFarm.parse_key(c.cell))   # SEN-C-830: the sprinkler's cells
 	# C-691 (SEN-C-690 §2.2): the work's own sound in the same frame (the key's press makes none): the spade into the
 	# soil (Till, Flatten), the seed, the three drops, the pail filled at the well, the crop pulled up (its icon's landing
 	# on the bar chimes later, announce_gains).
@@ -1420,17 +1422,19 @@ func work(cell: Vector2i, action: Dictionary) -> Dictionary:
 
 ## SEN-C-777 (R20; C-748 final §8): with a sickle (3, 4, 5 or 9 cells) a Harvest also takes the ripe crops nearest `cell` (the
 ## cells next to it first, the sides, then the corners, then further out); with a seed bag a Sow also sows the empty tilled
-## cells of its row (the same seed; “一排 3 格”, SEN-C-777#31): left and right, side by side. As many as the best tool in the bag works. Each is its own `harvest` / `sow` command in the same
+## cells of its row (the same seed; “一排 3 格”, SEN-C-777#31): left and right, side by side; SEN-C-830: with the sprinkler a Water
+## also waters the dry sown cells of the 3×3 around `cell` (“一组盖住种地的格子”; the sides first, then the corners), as long as the
+## pail holds water (the pump: always). As many as the best tool in the bag works. Each is its own `harvest` / `sow` / `water` command in the same
 ## batch, priced and checked as one press each; the batch is tried on the save first and cut to what goes through (the server
 ## takes a batch whole or not at all). [] for any other verb or without the tool.
 func tool_extras(cell: Vector2i, action: Dictionary) -> Array:
 	var verb := str(action.get("verb", ""))
-	if not verb in ["harvest", "sow"] or not action.get("command") is Dictionary or action.command.is_empty(): return []
+	if not verb in Processing.TOOL_VERBS or not action.get("command") is Dictionary or action.command.is_empty(): return []
 	var n := Processing.tool_cells(rules, farm, verb) - 1
 	if n <= 0: return []
 	var now := server_now()
 	var near: Array = []
-	for r in range(1, 3):
+	for r in range(1, 2 if verb == "water" else 3):
 		for dy in range(-r, r + 1):
 			for dx in range(-r, r + 1):
 				if maxi(absi(dx), absi(dy)) == r: near.append(cell + Vector2i(dx, dy))
@@ -1458,6 +1462,7 @@ func tool_extras(cell: Vector2i, action: Dictionary) -> Array:
 		var crop = farm.crops.get(key)
 		if verb == "harvest" and crop is Dictionary and not ParcelFarm.is_dry(crop) and now >= int(crop.ripe_at):
 			extra.append({"type": "harvest", "cell": key})
+		elif verb == "water" and crop is Dictionary and ParcelFarm.is_dry(crop): extra.append({"type": "water", "cell": key})
 	while not extra.is_empty() and not bool(ParcelFarm.apply(rules, farm, [action.command] + extra, now).get("ok", false)): extra.pop_back()
 	return extra
 
@@ -1498,8 +1503,8 @@ func send(command: Dictionary, hold_s := 0.0, announce := true, extra: Array = [
 		result["gains"] = gains
 		if not announce: return result
 		var gives: bool = command.type in ["harvest", "gather", "clear_obstacle", "clear_wild", "pick_fruit"]
-		var cost := ParcelFarm.energy_cost(rules, command)
-		for c: Dictionary in extra: cost += ParcelFarm.energy_cost(rules, c)
+		var cost := ParcelFarm.energy_cost(rules, command, before)
+		for c: Dictionary in extra: cost += ParcelFarm.energy_cost(rules, c, before)
 		var energy: int = -cost if cost > 0 else energy_value() - energy_before if command.type in ["eat", "drink_coffee"] else 0
 		# C-683: the item lines and the Energy under them, as one group clear of the guide bar.
 		var from := float_clear_of_guide(_gain_screen(command), (float_lines(gains) if gives else 0) + (1 if energy != 0 else 0))
@@ -1509,7 +1514,7 @@ func send(command: Dictionary, hold_s := 0.0, announce := true, extra: Array = [
 		# The server's clock disagreed with the key's: the same card as a short key (LOCK-09).
 		var detail: Dictionary = result.get("detail", {})
 		var label := verb_label(current) if current.get("command") == command else str(VERBS.get(_verb_of(command), ""))
-		open_energy_card(int(detail.get("need", ParcelFarm.energy_cost(rules, command))), label)
+		open_energy_card(int(detail.get("need", ParcelFarm.energy_cost(rules, command, farm.get("bag", {})))), label)
 	elif result.get("code") == "VERSION_CONFLICT":
 		_toast.show_toast("Your farm was updated. Try again.", ToastLayer.Severity.INFO)
 	elif result.get("code") == "NOT_RESPAWNED":

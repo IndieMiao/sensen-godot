@@ -292,12 +292,27 @@ export function mealValue(rules: ParcelRules, s: ParcelFarmState, item: string, 
 /** SEN-C-777：这一档菜要烹饪几级（skills.cooking.tiers，没有技能规则或没写为 1）。 */
 export const tierLevel = (rules: ParcelRules, tier: number): number => rules.skills?.cooking.tiers[String(tier)] ?? 1;
 
-/** 物品的售价：sell_prices 里的，菜按菜谱的三档售价；卖不了为 undefined。 */
-export function sellPrice(rules: ParcelRules, item: string): number | undefined {
-  if (Object.hasOwn(rules.economy.sell_prices, item)) return rules.economy.sell_prices[item];
+/**
+ * 物品的售价：sell_prices 里的，菜按菜谱的三档售价；卖不了为 undefined。
+ * SEN-C-830（R20“金铃项圈：牛奶售价 +15%”）：给了 bag（卖给 Jasmine 时的背包）且里面有 processing.sell_bonus 的那件东西时，
+ * 它的 goods 每件按 percent 加价、四舍五入到整数（几样都有时加起来）；不给 bag 是原价（委托单底价等）。
+ */
+export function sellPrice(rules: ParcelRules, item: string, bag?: Record<string, number>): number | undefined {
+  if (Object.hasOwn(rules.economy.sell_prices, item)) {
+    const base = rules.economy.sell_prices[item];
+    const percent = bag ? sellBonusPercent(rules, item, bag) : 0;
+    return percent > 0 ? Math.round((base * (100 + percent)) / 100) : base;
+  }
   const dish = parseDish(item);
   const rec = dish && rules.kitchen && Object.hasOwn(rules.kitchen.recipes, dish.recipe) ? rules.kitchen.recipes[dish.recipe] : undefined;
   return rec && dish ? rec.sell[dish.quality] : undefined;
+}
+
+/** SEN-C-830：背包里有的加价工具给 item 加的百分比（processing.sell_bonus，没有为 0）。 */
+export function sellBonusPercent(rules: ParcelRules, item: string, bag: Record<string, number>): number {
+  let percent = 0;
+  for (const b of rules.processing?.sell_bonus ?? []) if ((bag[b.item] ?? 0) > 0 && b.goods.includes(item)) percent += b.percent;
+  return percent;
 }
 
 /**

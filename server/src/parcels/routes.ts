@@ -451,7 +451,8 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
         ...(deps.wardrobe ? { wardrobe: deps.wardrobe } : {}), debug_coins: deps.debugCoins === true });
     }, at, which);
     if (out.kind !== 'no_parcel')
-      for (const e of farmCommandEvents(deps.rules, commands, out, out.parcel.community_id)) analytics.track(e.event, p.user_id, e.props, { time: at });
+      for (const e of farmCommandEvents(deps.rules, commands, out, out.parcel.community_id, out.kind === 'applied' ? out.parcel.farm.bag : undefined))
+        analytics.track(e.event, p.user_id, e.props, { time: at });
     if (out.kind === 'applied' && deps.partsBought) {
       const parts = commands.flatMap(c => c.type === 'buy' && partPrice(deps.rules.wardrobe, c.item) !== undefined ? [c.item] : []);
       if (parts.length) deps.partsBought(p.id, parts);
