@@ -393,7 +393,10 @@ describe('好友开关 PARCEL_FRIENDS（SEN-C-551）', () => {
   });
 
   it('启动日志的 room_chat（SEN-C-654）：好友开关关着为 off；开着且房间表有频道为 on；房间不开或不是房间写入方为 off', () => {
-    const noChat: ParcelOnlineConfig = { ...config, rooms: config.rooms.map(r => ({ ...r, chat: false })) };
+    // SEN-C-827：正式房间表里码头、驿站、农场都开着频道；全写 false 才算没有
+    const noChat: ParcelOnlineConfig = { ...config, rooms: config.rooms.map(r => ({ ...r, chat: false })), farm: { ...DEFAULT_FARM_ROOM, chat: false } };
+    expect(config.farm?.chat).toBe(true);
+    expect(roomChatLog({ ...config, rooms: config.rooms.map(r => ({ ...r, chat: false })) }, true, true)).toBe('on');
     expect(roomChatLog(config, false, true)).toBe('off');
     expect(roomChatLog(config, true, true)).toBe('on');
     expect(roomChatLog(noChat, true, true)).toBe('off');
@@ -407,6 +410,11 @@ describe('好友开关 PARCEL_FRIENDS（SEN-C-551）', () => {
     expect(off.farm?.chat).toBe(false);
     expect(config.rooms.filter(r => r.chat).map(r => r.id).sort()).toEqual([PIER, POST].sort());
     expect(roomChannels(config, true)).toBe(config);
+    // 手拼的配置没写 farm（农场按 DEFAULT_FARM_ROOM，默认带频道）：关着时也要关上，日志 off（V-2909）
+    const { farm: _farm, ...noFarm } = config;
+    expect(roomChannels(noFarm, false).farm).toEqual({ ...DEFAULT_FARM_ROOM, chat: false });
+    expect(roomChatLog(noFarm, false, true)).toBe('off');
+    expect(roomChatLog(noFarm, true, true)).toBe('on');
     // 正式服务端的启动日志那一行带着这一项（server/src/index.ts）
     const listening = readFileSync(path.join(ROOT, 'server', 'src', 'index.ts'), 'utf8').split('\n').find(l => l.includes('farm-server listening'));
     expect(listening).toContain("room_chat=${roomChatLog(parcelOnline, parcelFriendsOn, process.env.REALTIME_ENABLED !== '0')}");

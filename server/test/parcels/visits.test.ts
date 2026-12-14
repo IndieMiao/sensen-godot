@@ -8,7 +8,8 @@
  * - 屏蔽当下访客被送走；农场主放弃地块时访客被送走（C-397），农场主本人也被移出、之后要进别人认领的这块地得过正常拜访判定
  *   （C-399）；读地块途中撞上放弃，进房和视图都不会凭旧农场主放人（C-399，用能卡住的读来排时序）；访客房间不进公开的在线人数。
  * - 固定表情（C-398）：农场房间沿用 C-394 的转发，农场主和访客互相收到；没写 emotes 的旧客户端（0.4.8）收不到；屏蔽了的互相收不到。
- * - 房间公共频道（SEN-C-529）：农场拜访这一期不开（SEN-Q-835 R5），房间表 online.farm.chat 打开才有。
+ * - 房间公共频道（SEN-C-529、SEN-C-827）：自己的农场和拜访的农场都开（online.farm.chat 不写为开），频道就是此刻在这块地上的人；
+ *   只有农场主一个人时也有；和码头、驿站一样过条款、年龄、过滤、禁言，举报带频道原文；写 false 或好友开关关着时没有。
  * 走 buildApp 的真实账号（内存存储）；最后一段在 PostgreSQL 上核对 PgVisitStore 和级联删除（没有 TEST_DATABASE_URL 时跳过）。
  */
 import type { FastifyInstance } from 'fastify';
@@ -25,7 +26,8 @@ import { MemoryParcelStore } from '../../src/parcels/store.js';
 import { DEFAULT_FARM_ROOM, loadParcelOnline, ONLINE_PATH, parseParcelOnline, PRESENCE_PATH } from '../../src/parcels/online.js';
 import { MemorySafetyStore, SAFETY_PATHS } from '../../src/parcels/safety.js';
 import { CHAT_TERMS_PATH, TERMS_REQUIRED } from '../../src/parcels/chat_terms.js';
-import { AGE_PATH } from '../../src/parcels/age.js';
+import { AGE_GATE, AGE_PATH } from '../../src/parcels/age.js';
+import { MemoryChatMuteStore } from '../../src/parcels/chat_safety.js';
 import { farmRoomId, MemoryVisitStore, parseFarmRoom, PgVisitStore, VISIT_FARM_FIELDS, VISIT_PATHS } from '../../src/parcels/visits.js';
 import { EMOTES, LIMITS, publicPlayer } from '../../src/p0/online/hub.js';
 import { migrate, truncateAll } from '../../src/db/migrate.js';
@@ -144,7 +146,7 @@ class GatedVisitStore extends MemoryVisitStore {
   }
 }
 
-async function real(over: { online?: typeof config; reselect?: boolean; friendsOn?: boolean } = {}) {
+async function real(over: { online?: typeof config; reselect?: boolean; friendsOn?: boolean; mutes?: MemoryChatMuteStore } = {}) {
   clock = T0;
   const store = new MemoryStore({ content, timezone: 'America/Los_Angeles', plot: plotFor(content), now: () => clock, contentVersion: contentVersion(DEFAULT_CONTENT_DIR) });
   safetyStore = new MemorySafetyStore(async id => store.displayNameOf(id));
@@ -153,17 +155,19 @@ async function real(over: { online?: typeof config; reselect?: boolean; friendsO
   app = await buildApp({ store, content, contentVersion: contentVersion(DEFAULT_CONTENT_DIR), blueprintDir: path.join(ROOT, 'assets', 'blueprints'),
     regionsFile: path.join(DEFAULT_CONTENT_DIR, 'regions.json'), pepper: 'test-pepper', now: () => clock,
     parcels: { store: parcelStore, rules, reselect: over.reselect ?? false },
-    parcelOnline: over.online ?? config, parcelSafety: safetyStore, parcelVisits: visitStore, parcelFriendsOn: over.friendsOn });
+    parcelOnline: over.online ?? config, parcelSafety: safetyStore, parcelVisits: visitStore, parcelFriendsOn: over.friendsOn,
+    ...(over.mutes ? { chat: { mutes: over.mutes } } : {}) });
   port = Number(new URL(await app.listen({ port: 0, host: '127.0.0.1' })).port);
 }
 let network = 0;
-async function account(name: string): Promise<{ token: string; player: string; name: string }> {
+/** age：年龄页的答案，true 过、false 没过、null 不答（SEN-C-720）。 */
+async function account(name: string, age: boolean | null = true): Promise<{ token: string; player: string; name: string }> {
   const res = await app!.inject({ method: 'POST', url: '/v1/auth/email/register', remoteAddress: `198.51.${(++network >> 8) & 255}.${network & 255}`,
     payload: { email: `${name.toLowerCase()}@example.com`, password: 'correct horse', display_name: name } });
   expect(res.statusCode).toBe(201);
   // SEN-C-720：频道发言要服务端有年龄页的答案“过”
-  expect((await app!.inject({ method: 'POST', url: AGE_PATH, headers: { authorization: `Bearer ${res.json().token}` },
-    payload: { ok: true } })).statusCode).toBe(200);
+  if (age !== null) expect((await app!.inject({ method: 'POST', url: AGE_PATH, headers: { authorization: `Bearer ${res.json().token}` },
+    payload: { ok: age } })).statusCode).toBe(200);
   return { token: res.json().token, player: res.json().player_id, name };
 }
 const call = (token: string | undefined, method: 'GET' | 'POST' | 'PUT', url: string, payload?: object) =>
@@ -291,7 +295,7 @@ describe('房间：每块地一个，只有一层，最多 8 个访客，农场�
   it('访客人数可配（online.farm.visitors）；没写用默认 8；写错进程不启动', async () => {
     const raw = JSON.parse(JSON.stringify({ max_connections: 10, rooms: config.rooms }));
     expect(parseParcelOnline(raw).farm).toEqual(DEFAULT_FARM_ROOM);
-    expect(config.farm).toEqual({ visitors: 8, bounds: [-40, 480, -480, 40] });
+    expect(config.farm).toEqual({ visitors: 8, bounds: [-40, 480, -480, 40], chat: true });
     for (const farm of [{ visitors: 0, bounds: [0, 1, 0, 1] }, { visitors: 64, bounds: [0, 1, 0, 1] }, { visitors: 2, bounds: [1, 0, 0, 1] }, { visitors: 2 }, 'x'])
       expect(() => parseParcelOnline({ ...raw, farm })).toThrow(/online farm/);
     await real({ online: parseParcelOnline({ ...raw, farm: { visitors: 1, bounds: [0, 10, -10, 0] } }) });
@@ -429,57 +433,140 @@ describe('“允许拜访”开关', () => {
   });
 });
 
-describe('房间公共频道（SEN-C-529）：农场拜访这一期不开', () => {
-  async function joinChat(c: Client) {
+describe('房间公共频道（SEN-C-529、SEN-C-827）：自己的农场和拜访的农场都开', () => {
+  async function joinChat(c: Client, outpost = ROOM_A) {
     const from = c.json.length;
-    send(c, { t: 'join', outpost: ROOM_A, at: [5, -5], chat: 1 });
+    send(c, { t: 'join', outpost, at: [5, -5], chat: 1 });
     return until(() => c.json.slice(from).find(m => m.t === 'joined' || m.t === 'error'));
   }
-  /** 发一句，等这一句的 say_result。 */
+  /** 发一句，等这一句的 say_result。频道每 2 秒 1 条（C-521）：每句之前把钟拨过 3 秒。 */
   async function say(c: Client, epoch: number, text: string) {
+    clock += 3_000;
     const from = c.json.filter(m => m.t === 'say_result').length;
     send(c, { t: 'say', epoch, text });
     return until(() => c.json.filter(m => m.t === 'say_result')[from]);
   }
+  const heard = (c: Client) => c.json.filter(m => m.t === 'said').map(m => m.text);
+  const quiet = () => new Promise(r => setTimeout(r, 250));
+  const agree = async (token: string) => expect((await call(token, 'POST', CHAT_TERMS_PATH, { version: 1 })).statusCode).toBe(200);
 
-  it('正式房间表：农场主和访客 join 写了 chat 也回 chat: false，发言回 CHAT_CLOSED，谁都收不到', async () => {
-    await real();
+  it('正式房间表：农场主一个人在自家也有频道；访客进来后互相收发；访客离开农场就收不到、说的也不进农场，回来又收到', async () => {
+    await real({ friendsOn: true });
     const ann = await account('Ann'), ben = await account('Ben');
+    for (const t of [ann, ben]) await agree(t.token);
+    await ownerFarm(ann.token);
+    const a = await connect(ann.token), b = await connect(ben.token);
+    const ja = await joinChat(a);
+    expect(ja).toMatchObject({ t: 'joined', outpost: ROOM_A, chat: true });
+    expect(await say(a, ja.epoch, 'anyone here')).toMatchObject({ ok: true });
+    expect(await until(() => a.json.find(m => m.t === 'said'))).toMatchObject({ epoch: ja.epoch, id: ja.self, text: 'anyone here' });
+    // 访客进来：只收到进来以后的话
+    const jb = await joinChat(b);
+    expect(jb).toMatchObject({ t: 'joined', outpost: ROOM_A, chat: true });
+    expect(await say(b, jb.epoch, 'nice farm')).toMatchObject({ ok: true });
+    expect(await until(() => a.json.find(m => m.t === 'said' && m.text === 'nice farm'))).toMatchObject({ epoch: ja.epoch, id: jb.self });
+    expect(await say(a, ja.epoch, 'thanks')).toMatchObject({ ok: true });
+    expect(await until(() => b.json.find(m => m.t === 'said' && m.text === 'thanks'))).toMatchObject({ epoch: jb.epoch, id: ja.self });
+    await quiet();
+    expect(heard(b)).toEqual(['nice farm', 'thanks']);
+    // 访客去码头：农场主说的他收不到，他在码头说的农场主也收不到
+    const jp = await joinChat(b, PIER);
+    expect(jp).toMatchObject({ t: 'joined', outpost: PIER, chat: true });
+    await until(() => names(a).length === 1 || undefined);
+    expect(await say(a, ja.epoch, 'bye')).toMatchObject({ ok: true });
+    expect(await say(b, jp.epoch, 'on the pier')).toMatchObject({ ok: true });
+    await until(() => heard(b).includes('on the pier') || undefined);
+    await quiet();
+    expect(heard(a)).toEqual(['anyone here', 'nice farm', 'thanks', 'bye']);
+    expect(heard(b)).toEqual(['nice farm', 'thanks', 'on the pier']);
+    // 回到农场：又收到
+    const jb2 = await joinChat(b);
+    expect(jb2).toMatchObject({ outpost: ROOM_A, chat: true });
+    expect(await say(a, ja.epoch, 'welcome back')).toMatchObject({ ok: true });
+    expect(await until(() => b.json.find(m => m.t === 'said' && m.text === 'welcome back'))).toMatchObject({ epoch: jb2.epoch, id: ja.self });
+  });
+
+  it('没同意聊天条款回 TERMS_REQUIRED；没有年龄记录、答“没过”的（访客或农场主在自家）进房不给频道，发言回 AGE_GATE；别人收不到', async () => {
+    await real({ reselect: true, friendsOn: true });
+    const ann = await account('Ann'), ben = await account('Ben'), cat = await account('Cat', null), dan = await account('Dan', false);
+    for (const t of [ann, ben, cat, dan]) await agree(t.token);
+    await ownerFarm(ann.token);
+    const a = await connect(ann.token), b = await connect(ben.token), c = await connect(cat.token);
+    const ja = await joinChat(a);
+    expect(ja.chat).toBe(true);
+    // Eve 过了年龄、没同意聊天条款（C-526，SEN-C-557）：给频道、收得到，发不出
+    const eve = await account('Eve');
+    const e = await connect(eve.token);
+    const je = await joinChat(e);
+    expect(je.chat).toBe(true);
+    expect(await say(e, je.epoch, 'hi all')).toEqual({ t: 'say_result', ok: false, code: TERMS_REQUIRED, version: 1 });
+    const jc = await joinChat(c);
+    expect(jc).toMatchObject({ t: 'joined', outpost: ROOM_A, chat: false });
+    expect(await say(c, jc.epoch, 'hello')).toEqual({ t: 'say_result', ok: false, code: AGE_GATE });
+    const jb = await joinChat(b);
+    expect(jb.chat).toBe(true);
+    expect(await say(b, jb.epoch, 'nice farm')).toMatchObject({ ok: true });
+    await until(() => heard(a).includes('nice farm') || undefined);
+    await quiet();
+    // 没过年龄的访客收不到同层的话；没同意条款的照样收得到（只是发不了）
+    expect([heard(a), heard(b), heard(c), heard(e)]).toEqual([['nice farm'], ['nice farm'], [], ['nice farm']]);
+    // 农场主答“没过”：在自家农场也不给频道
+    expect((await call(dan.token, 'POST', '/v1/parcels/claim', { dataset_version: DATASET, ...B })).statusCode).toBe(201);
+    const d = await connect(dan.token);
+    const jd = await joinChat(d, farmRoomId('sf', B.parcel_id));
+    expect(jd).toMatchObject({ t: 'joined', outpost: farmRoomId('sf', B.parcel_id), chat: false });
+    expect(await say(d, jd.epoch, 'my farm')).toEqual({ t: 'say_result', ok: false, code: AGE_GATE });
+  });
+
+  it('过滤、禁言和码头一样在发之前拦下；举报从农场频道记下的原文里取，地点是这块地的房间', async () => {
+    const mutes = new MemoryChatMuteStore();
+    await real({ friendsOn: true, mutes });
+    const ann = await account('Ann'), ben = await account('Ben');
+    for (const t of [ann, ben]) await agree(t.token);
+    await ownerFarm(ann.token);
+    const a = await connect(ann.token), b = await connect(ben.token);
+    const ja = await joinChat(a), jb = await joinChat(b);
+    expect([ja.chat, jb.chat]).toEqual([true, true]);
+    expect(await say(b, jb.epoch, 'f u c k you')).toEqual({ t: 'say_result', ok: false, code: 'FILTERED' });
+    const rude = await say(b, jb.epoch, 'your farm is ugly');
+    expect(rude).toMatchObject({ ok: true });
+    await until(() => heard(a).includes('your farm is ugly') || undefined);
+    expect((await call(ann.token, 'POST', SAFETY_PATHS.report, { peer: peerOf(a, 'Ben'), reason: 'offensive_message', messages: [rude.msg] })).json())
+      .toEqual({ ok: true, already: false });
+    expect(safetyStore.reports.map(r => [r.target_id, r.reason, r.place, r.context?.map(l => [l.from, l.text])]))
+      .toEqual([[ben.player, 'offensive_message', ROOM_A, [['target', 'your farm is ugly']]]]);
+    const until_ = clock + 3_600_000;
+    await mutes.mute({ player_id: ben.player, muted_until: until_, reason: 'test', created_at: clock, created_by: 'qa' });
+    expect(await say(b, jb.epoch, 'can I talk')).toEqual({ t: 'say_result', ok: false, code: 'MUTED', until: until_ });
+    await quiet();
+    expect(heard(a)).toEqual(['your farm is ugly']);
+  });
+
+  it('房间表写了 online.farm.chat: false：农场主和访客 join 写了 chat 也回 chat: false，发言回 CHAT_CLOSED，谁都收不到', async () => {
+    await real({ online: { ...config, farm: { ...DEFAULT_FARM_ROOM, chat: false } }, friendsOn: true });
+    const ann = await account('Ann'), ben = await account('Ben');
+    for (const t of [ann, ben]) await agree(t.token);
     await ownerFarm(ann.token);
     const a = await connect(ann.token), b = await connect(ben.token);
     const ja = await joinChat(a), jb = await joinChat(b);
     expect([ja.chat, jb.chat]).toEqual([false, false]);
     expect(await say(a, ja.epoch, 'hello')).toMatchObject({ ok: false, code: 'CHAT_CLOSED' });
     expect(await say(b, jb.epoch, 'hello')).toMatchObject({ ok: false, code: 'CHAT_CLOSED' });
-    await new Promise(r => setTimeout(r, 250));
+    await quiet();
     expect([...a.json, ...b.json].filter(m => m.t === 'said')).toEqual([]);
   });
 
-  it('房间表 online.farm.chat 打开、好友开关关着（SEN-C-654）：频道仍关，join 回 chat: false，发言 CHAT_CLOSED', async () => {
-    await real({ online: { ...config, farm: { ...DEFAULT_FARM_ROOM, chat: true } }, friendsOn: false });
+  it('正式房间表、好友开关关着（SEN-C-654）：频道仍关，join 回 chat: false，发言 CHAT_CLOSED', async () => {
+    await real({ friendsOn: false });
     const ann = await account('Ann'), ben = await account('Ben');
     await ownerFarm(ann.token);
-    expect((await call(ben.token, 'POST', CHAT_TERMS_PATH, { version: 1 })).statusCode).toBe(200);
+    await agree(ben.token);
     const a = await connect(ann.token), b = await connect(ben.token);
     const ja = await joinChat(a), jb = await joinChat(b);
     expect([ja.chat, jb.chat]).toEqual([false, false]);
     expect(await say(b, jb.epoch, 'nice farm')).toMatchObject({ ok: false, code: 'CHAT_CLOSED' });
-    await new Promise(r => setTimeout(r, 250));
+    await quiet();
     expect(a.json.filter(m => m.t === 'said')).toEqual([]);
-  });
-
-  it('房间表 online.farm.chat 打开、好友开关开着：农场主和访客互相收到', async () => {
-    await real({ online: { ...config, farm: { ...DEFAULT_FARM_ROOM, chat: true } }, friendsOn: true });
-    const ann = await account('Ann'), ben = await account('Ben');
-    await ownerFarm(ann.token);
-    const a = await connect(ann.token), b = await connect(ben.token);
-    const ja = await joinChat(a), jb = await joinChat(b);
-    expect([ja.chat, jb.chat]).toEqual([true, true]);
-    // 没同意聊天条款（C-526，SEN-C-557）发不出；同意以后照常
-    expect(await say(b, jb.epoch, 'nice farm')).toMatchObject({ ok: false, code: TERMS_REQUIRED });
-    expect((await call(ben.token, 'POST', CHAT_TERMS_PATH, { version: 1 })).statusCode).toBe(200);
-    expect(await say(b, jb.epoch, 'nice farm')).toMatchObject({ ok: true });
-    expect(await until(() => a.json.find(m => m.t === 'said'))).toMatchObject({ epoch: ja.epoch, id: jb.self, text: 'nice farm' });
   });
 });
 
