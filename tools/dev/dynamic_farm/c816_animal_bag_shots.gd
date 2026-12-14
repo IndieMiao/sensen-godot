@@ -1,0 +1,227 @@
+extends SceneTree
+## SEN-C-816 review frames: the bag's Items · Animals page as built (bag_animals_page.gd in ParcelFarming's bag), on a
+## local save (the tests' r4 fixture parcel), framed as SEN-C-784 v5's (D-2207) so the design director can lay them side
+## by side. Desktop frames by script (no touch, device or server evidence).
+##   godot --path . --resolution 540x1170 --script res://tools/dev/dynamic_farm/c816_animal_bag_shots.gd -- <empty dir>
+##   godot --path . --resolution 720x1280 --script res://tools/dev/dynamic_farm/c816_animal_bag_shots.gd -- <empty dir> narrow
+## 540x1170 is 360 × 780 in UI units, 720x1280 with `narrow` 360 × 640. Writes C-816-*.png and C-816-report.json.
+## The drags are driven through the page's own down / move / up (the finger's path), the finger itself not drawn.
+const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
+const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
+const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
+const Fixture = preload("res://tests/dynamic_farm/selection_fixtures.gd")
+const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
+const BAG := {"hoe_starter": 1, "pail": 1, "rod_starter": 1, "bait_worm": 8, "seed_carrot": 3, "seed_potato": 4,
+	"seed_corn": 6, "crop_carrot": 25, "crop_corn": 27, "egg": 3, "milk": 1, "wool": 2, "wood": 95, "stone": 89,
+	"wild_herb": 26, "fish_crucian": 2, "fish_bass": 1, "fish_trout": 1, "dish_carrot_cake": 1, "drink_coffee": 1}
+
+var scene
+var farming: Node
+var store
+var out := ""
+var narrow := false
+var report := {}
+
+class Router extends Node:
+	var stack: Array = []
+	func top_instance() -> Node: return stack.back() if not stack.is_empty() else null
+	func pop_instance() -> void: pass
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+func _run() -> void:
+	var args := OS.get_cmdline_user_args()
+	if args.is_empty():
+		quit(1)
+		return
+	out = args[0]
+	narrow = args.size() > 1 and args[1] == "narrow"
+	create_timer(300).timeout.connect(func():
+		push_error("c816 shots timed out")
+		quit(1))
+	RouterFixture.install(root, Router.new())
+	var raw := Fixture.farm()
+	var save_dir := out.path_join("save" + ("_narrow" if narrow else ""))
+	DirAccess.make_dir_recursive_absolute(save_dir)
+	for f in DirAccess.get_files_at(save_dir): DirAccess.remove_absolute(save_dir.path_join(f))
+	store = LocalStore.new(raw.block_id, save_dir)
+	store._save(_save(), 3)
+	scene = (load(SCENE_PATH) as PackedScene).instantiate()
+	scene.setup({"farm": raw, "dataset": raw.dataset_version, "block_id": raw.block_id, "own_parcel": true, "farm_store": store})
+	var state := {"ready": false}
+	scene.preview_ready.connect(func(_summary): state.ready = true)
+	root.add_child(scene)
+	var deadline := Time.get_ticks_msec() + 60000
+	while not state.ready and Time.get_ticks_msec() < deadline: await process_frame
+	farming = scene.get_node("ParcelFarming")
+	deadline = Time.get_ticks_msec() + 20000
+	while not farming.loaded() and Time.get_ticks_msec() < deadline: await process_frame
+	await _frames(10)
+	farming.bag_seen_path = save_dir.path_join("bag_seen.json")
+	farming.blueprints_seen_path = save_dir.path_join("blueprints_seen.json")
+	# The items seen, the animals not (they came in): the Bag end's disc, the slots' dots, the bag opens on Animals.
+	_write(farming.bag_seen_path, {str(raw.block_id): farming.farm.get("bag", {})})
+	_write(farming.blueprints_seen_path, {str(raw.block_id): farming.kept_blueprints()})
+	farming._refresh_bag_disc()
+	for look in ["hen_white", "hen_brown", "cow", "sheep"]: farming.animal_picture(look)
+	for type in ["coop", "barn", "sheep_pen"]: farming.house_picture(type)
+	await _frames(20)
+	report.viewport = [root.get_visible_rect().size.x, root.get_visible_rect().size.y]
+	if narrow:
+		await _open()
+		await _shot("N1_animals_640")
+	else:
+		await _frames_v5()
+	FileAccess.open(out.path_join("C-816-report%s.json" % ("-narrow" if narrow else "")), FileAccess.WRITE).store_string(JSON.stringify(report, "\t"))
+	print("C816_SHOTS ", JSON.stringify(report))
+	scene.queue_free()
+	await _frames(2)
+	quit(0)
+
+## The save: Lv3, a cottage, a coop with 4 hens, a barn with 2 cows and a full coop; two hens and a cow in the bag.
+func _save() -> Dictionary:
+	var now := int(Time.get_unix_time_from_system() * 1000.0)
+	var s := ParcelFarm.empty_state()
+	s.welcomed_at = now - 86400000
+	s.level = 3
+	s.coins = 5000
+	s.blueprints_claimed = {"barn": now - 3600000}
+	s.bag = BAG.duplicate()
+	var placed: Dictionary = ParcelFarm.apply(ParcelFarm.rules(), s, [{"type": "place_house", "x": 9, "y": 9},
+		{"type": "place_building", "building": "coop", "x": 20, "y": 9, "rotation": 0},
+		{"type": "place_building", "building": "barn", "x": 9, "y": 20, "rotation": 0}], now)
+	if not placed.get("ok", false): push_error("c816 save: %s" % placed)
+	s = placed.state
+	# the full coop past the land's 120 cells (only the Animals page reads it)
+	var full: Dictionary = s.buildings[1].duplicate(true)
+	full.id = 4
+	full.x = 22
+	full.y = 20
+	s.buildings.append(full)
+	var herds := [["hen_white", "hen_brown", "hen_white", "hen_brown"], ["cow", "cow"], ["hen_white", "hen_brown", "hen_white", "hen_brown", "hen_white", "hen_brown"]]
+	for i in 3: s.buildings[i + 1].animals = herds[i]
+	s.bag_animals = {"coop": ["hen_white", "hen_white"], "barn": ["cow"]}
+	s.bag = BAG.duplicate()
+	s.energy = {"value": 60, "at": now, "rested_on": null}
+	return s
+
+func _frames_v5() -> void:
+	await _shot("A0_bag_end_disc")
+	await _open()
+	report.landed = farming.bag_page
+	await _shot("B1_animals")
+	var page = farming.animals_page
+	# B2: a chicken lifted and dragged down: the coop with room rings, the barn fades, the full coop says Full.
+	var from: Vector2 = _at(page.bag_slots.coop)
+	page.down(from)
+	page.move(from + Vector2(0, 30))
+	await _frames(4)
+	page.move(page.lower.get_global_rect().position + Vector2(130, 60))
+	await _frames(6)
+	await _shot("B2_drag")
+	# B3: over the coop: it grows.
+	page.move(_at(page.house_slots[2]))
+	await _frames(6)
+	await _shot("B3_over_coop")
+	page.up(Vector2(4, 4))
+	await _frames(20)
+	# B7: a tap picks it; the houses ring and fade as for a drag.
+	page.down(_at(page.bag_slots.coop))
+	page.up(_at(page.bag_slots.coop))
+	await _frames(10)
+	await _shot("B7_tap_pick")
+	page.down(Vector2(4, 4))
+	page.up(Vector2(4, 4))
+	await _frames(10)
+	# D2: a cow over a parcel with a barn — then, in a save without one, `Barn needed` at the foot.
+	page.refresh(_without_barn(page.model))
+	await _frames(6)
+	from = _at(page.bag_slots.barn)
+	page.down(from)
+	page.move(from + Vector2(0, 30))
+	await _frames(4)
+	page.move(page.lower.get_global_rect().position + Vector2(160, 40))
+	await _frames(6)
+	await _shot("D2_no_barn_here")
+	report.chip = _r(page.foot_chip.get_global_rect()) if page.foot_chip != null else []
+	report.grid = _r(page.lower.find_child("Grid", true, false).get_global_rect())
+	page.up(Vector2(4, 4))
+	await _frames(20)
+	page.refresh(farming.animals_model())
+	await _frames(6)
+	# E1: a tap on the first coop opens it; E2: a hen dragged up into In Bag.
+	page.down(_at(page.house_slots[2]))
+	page.up(_at(page.house_slots[2]))
+	await _frames(10)
+	await _shot("E1_coop_open")
+	from = _at(page.resident_slots.coop)
+	page.down(from)
+	page.move(from + Vector2(0, -30))
+	await _frames(4)
+	page.move(page.upper.get_global_rect().get_center() + Vector2(10, 20))
+	await _frames(6)
+	await _shot("E2_drag_up")
+	page.up(Vector2(4, 4))
+	await _frames(20)
+	page.down(_at(page._back))
+	page.up(_at(page._back))
+	await _frames(10)
+	# P3: nine houses, the second page.
+	page.refresh(_many(page.model))
+	await _frames(6)
+	page.turn_house_page(1)
+	await _frames(30)
+	await _shot("P3_houses_page2")
+	page.turn_house_page(0)
+	await _frames(30)
+	# D3 / D4: off the own farm; nothing at all (the page's own models).
+	var away: Dictionary = page.model.duplicate(true)
+	away.away = true
+	away.houses = []
+	page.refresh(away)
+	await _frames(6)
+	await _shot("D3_away")
+	page.refresh({"away": false, "bag": [], "houses": []})
+	await _frames(6)
+	await _shot("D4_empty")
+	farming.close_bag()
+	await _frames(30)
+
+func _without_barn(m: Dictionary) -> Dictionary:
+	var n := m.duplicate(true)
+	n.houses = (n.houses as Array).filter(func(h): return h.type != "barn")
+	return n
+
+func _many(m: Dictionary) -> Dictionary:
+	var n := m.duplicate(true)
+	for i in 6: n.houses.append({"id": 40 + i, "type": ["coop", "barn", "coop"][i % 3], "name": ["Coop", "Barn", "Coop"][i % 3],
+		"have": 1 + i % 3, "cap": [6, 4, 6][i % 3], "rows": []})
+	return n
+
+func _open() -> void:
+	farming._bar.bag_requested.emit()
+	await _frames(40)
+	report["panel"] = _r(farming._bag.frame.get_global_rect())
+	report["sub_parts"] = range(farming._sub_tabs.count()).map(func(i): return _r(farming._sub_tabs.tab(i).get_global_rect()))
+	if farming.animals_page != null:
+		report["upper"] = _r(farming.animals_page.upper.get_global_rect()) if farming.animals_page.upper != null else []
+		report["lower"] = _r(farming.animals_page.lower.get_global_rect()) if farming.animals_page.lower != null else []
+
+func _at(c: Control) -> Vector2: return c.get_global_rect().get_center()
+
+func _write(path: String, data: Variant) -> void:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(JSON.stringify(data))
+	f.close()
+
+func _r(r: Rect2) -> Array: return [r.position.x, r.position.y, r.size.x, r.size.y]
+
+func _frames(n: int) -> void:
+	for _i in n: await process_frame
+
+func _shot(name: String) -> void:
+	await RenderingServer.frame_post_draw
+	var image := root.get_texture().get_image()
+	if image != null: image.save_png(out.path_join("C-816-%s.png" % name))
+	print("SHOT ", name)

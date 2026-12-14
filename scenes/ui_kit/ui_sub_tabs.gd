@@ -8,6 +8,9 @@ extends Container
 ## title on each side and LINE_FROM_FOOT above the row's foot; the others' titles in `text/muted`; a 1 `border` hairline
 ## along the row's foot. The underline moves at once (no slide). Tapping another part emits `tab_selected(index)`; the
 ## caller shows that page and sets `selected`. No dots on these tabs.
+## SEN-C-816 (design SEN-C-784 v5 A1: the bag's row with a fifth part, `Animals`, filling the 248 line): where the even
+## share leaves a part's touch area under SIZE_TOUCH_MIN across, it reaches that wide, the wider parts giving way in
+## proportion to what they have over it (touch_for); the titles and the underline stay where the even share puts them.
 
 signal tab_selected(index: int)
 
@@ -64,10 +67,36 @@ func parts_for(width: float) -> Array[Rect2]:
 		x += w
 	return out
 
+## The parts' touch areas across `width`: parts_for's, each at least SIZE_TOUCH_MIN wide while the row has room, what a
+## narrow part needs taken from the parts over it in proportion to their excess.
+func touch_for(width: float) -> Array[Rect2]:
+	var drawn := parts_for(width)
+	var need := 0.0
+	var spare := 0.0
+	for r in drawn:
+		need += maxf(0.0, UiTokens.SIZE_TOUCH_MIN - r.size.x)
+		spare += maxf(0.0, r.size.x - UiTokens.SIZE_TOUCH_MIN)
+	if need <= 0.0 or spare <= 0.0: return drawn
+	var give := minf(1.0, need / spare)
+	var out: Array[Rect2] = []
+	var x := 0.0
+	for r in drawn:
+		var w := r.size.x
+		if w < UiTokens.SIZE_TOUCH_MIN: w = UiTokens.SIZE_TOUCH_MIN if spare >= need else w + (UiTokens.SIZE_TOUCH_MIN - w) * spare / need
+		else: w -= (w - UiTokens.SIZE_TOUCH_MIN) * give
+		out.append(Rect2(x, 0.0, w, r.size.y))
+		x += w
+	return out
+
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_SORT_CHILDREN:
-		var rects := parts_for(size.x)
-		for i in _parts.size(): fit_child_in_rect(_parts[i], rects[i])
+		var drawn := parts_for(size.x)
+		var rects := touch_for(size.x)
+		for i in _parts.size():
+			fit_child_in_rect(_parts[i], rects[i])
+			# the title's middle where the even share puts it, from the part's own left
+			_parts[i].mid = drawn[i].get_center().x - rects[i].position.x
+			_parts[i].share = drawn[i].size.x
 		queue_redraw()
 
 func _get_minimum_size() -> Vector2:
@@ -81,6 +110,9 @@ func _draw() -> void:
 class _Part extends Button:
 	var on := false
 	var row: UiSubTabs
+	## Where the title's middle is across this part (its touch area may be wider than the title's share); -1 its middle.
+	var mid := -1.0
+	var share := -1.0
 
 	func _init(title: String, row_: UiSubTabs) -> void:
 		row = row_
@@ -101,13 +133,14 @@ class _Part extends Button:
 		var fs := row._fs
 		if font == null: return
 		var w := row.text_w(text)
+		var c := mid if mid >= 0.0 else size.x * 0.5
 		var base := (size.y - LINE_FROM_FOOT - LINE_H - font.get_height(fs)) * 0.5 + font.get_ascent(fs)
-		draw_string(font, Vector2((size.x - w) * 0.5, base), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs,
+		draw_string(font, Vector2(c - w * 0.5, base), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs,
 			UiTokens.COLOR_TEXT_PRIMARY if on else UiTokens.COLOR_TEXT_MUTED)
 		if not on: return
 		var line := StyleBoxFlat.new()
 		line.bg_color = UiTokens.COLOR_SURFACE_TAG
 		line.set_corner_radius_all(int(ceilf(LINE_H * 0.5)))
 		line.anti_aliasing = true
-		var lw := minf(w + LINE_PAD * 2.0, size.x - 4.0)
-		draw_style_box(line, Rect2((size.x - lw) * 0.5, size.y - LINE_FROM_FOOT - LINE_H, lw, LINE_H))
+		var lw := minf(w + LINE_PAD * 2.0, (share if share >= 0.0 else size.x) - 4.0)
+		draw_style_box(line, Rect2(c - lw * 0.5, size.y - LINE_FROM_FOOT - LINE_H, lw, LINE_H))

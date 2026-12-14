@@ -723,7 +723,21 @@ static func normalize(raw: Variant) -> Dictionary:
 					if herd is Array and not herd.is_empty() and herd.all(func(a): return a is String): herds.append(herd.duplicate())
 			if not herds.is_empty(): kept[type] = herds
 		if not kept.is_empty(): state.stored_animals = kept
+	# SEN-C-816: the bag's animals per house type, first in first out (the server's bag_animals), kept only when the save
+	# has some; malformed entries are dropped, an empty result is left out.
+	var in_bag := bag_animals_of(raw)
+	if not in_bag.is_empty(): state.bag_animals = in_bag
 	return state
+
+## SEN-C-816: a save's bag_animals as the server reads it (type -> non-empty list of looks); {} none.
+static func bag_animals_of(raw: Variant) -> Dictionary:
+	var out := {}
+	var given = raw.get("bag_animals") if raw is Dictionary else null
+	if not given is Dictionary: return out
+	for type in given:
+		if type is String and given[type] is Array and not given[type].is_empty() and given[type].all(func(a): return a is String):
+			out[type] = (given[type] as Array).duplicate()
+	return out
 
 ## The save's request board read as the server reads it (requests.ts boardOf): malformed slots and requests left out,
 ## `seq` at least the highest id on the board, the day's counts only with a day.

@@ -11,6 +11,8 @@ extends RefCounted
 ##   Fish       every fish the pier gives (rules.fishing.fish's keys)
 ## Anything else (crops, egg / milk / wool, dishes, the Coffee, baits) is on All only, in the bag's order. One item is on
 ## one category page at most (first match in Seeds, Materials, Fish); All always has it.
+## SEN-C-816 (design SEN-C-784 v5, owner SEN-Q-1283: LOCK-12 reconsidered): a fifth page `Animals`, not a filter of the
+## items but the bag's animals and this parcel's houses (bag_animals_page.gd); the item slots hide while it shows.
 const Gather = preload("res://modules/dynamic_farm/parcel_gather.gd")
 
 ## The pages' words (copy per SEN-C-45, C-641#2: just these four words) and each category page's empty line (C-640 §5).
@@ -18,7 +20,8 @@ const ALL := "All"
 const SEEDS := "Seeds"
 const MATERIALS := "Materials"
 const FISH := "Fish"
-const PAGES := [ALL, SEEDS, MATERIALS, FISH]
+const ANIMALS := "Animals"
+const PAGES := [ALL, SEEDS, MATERIALS, FISH, ANIMALS]
 const EMPTY := {SEEDS: "No seeds", MATERIALS: "No materials", FISH: "No fish"}
 
 ## {tools: [ids], Seeds: [ids], Materials: [ids], Fish: [ids]} from `rules` (ParcelFarm.rules()) and `gather`
@@ -63,6 +66,8 @@ static func page_ids(cats: Dictionary, ids: Array, page: String) -> Array:
 static func slot_count(all_count: int, columns: int, min_slots: int) -> int:
 	return maxi(min_slots, ceili(float(all_count) / columns) * columns)
 
-## The page the bag opens on (C-640 §4): Seeds from the quick bar's Seeds end (`focus` a seed), else All.
-static func page_for(cats: Dictionary, focus: String) -> String:
+## The page the bag opens on (C-640 §4): Seeds from the quick bar's Seeds end (`focus` a seed), else All. SEN-C-816
+## (C-784 §2): with nothing to focus and animals new in the bag (`animals_new`), Animals.
+static func page_for(cats: Dictionary, focus: String, animals_new := false) -> String:
+	if focus.is_empty() and animals_new: return ANIMALS
 	return SEEDS if not focus.is_empty() and (cats.get(SEEDS, []) as Array).has(focus) else ALL
