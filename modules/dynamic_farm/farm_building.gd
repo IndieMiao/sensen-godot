@@ -45,6 +45,8 @@ const KINDS := {
 	# 3×3) and the workbench as the storage chest at twice its size (2×2) until their own art (another card); the walls a hair inside
 	# each model's bounds (FarmArt meshes: windmill 2.26 × 2.39, dome 1.92 × 2.04, thatch 2.29 × 2.32, barn 2.41 × 2.2, east-asian
 	# 2.4 × 2.39, mushroom 2.12 × 2.12, storage 0.64 × 0.58).
+	# SEN-C-852: each one's own art (SEN-C-832) is its scene under PROCESSING_DIR, named by its rules id (scene()); the stand-in
+	# above stands only while that file is missing, so the press and the dairy no longer share the barn once theirs come.
 	"mill": {"asset": "house_windmill", "name": "Mill",
 		"profile": {"solid": true, "shape": "box", "center_xz_m": [0.0, 0.1], "size_xz_m": [2.2, 2.3], "height_m": 1.1}},
 	"workbench": {"asset": "storage", "scale": 2.0, "name": "Workbench",
@@ -62,6 +64,13 @@ const KINDS := {
 	"press": {"asset": "house_barn", "name": "Press",
 		"profile": {"solid": true, "shape": "box", "center_xz_m": [0.0, 0.0], "size_xz_m": [2.3, 2.1], "height_m": 1.1}},
 }
+## SEN-C-852 (SEN-C-832#15): the processing buildings' own models, one scene per rules id (`processing.buildings`:
+## mill, workbench, oven, jam_pot, dairy, loom, tea_house, press): +Z the front, the pivot on the footprint's middle at
+## ground level, in metres at their own size (no `scale`, the workbench's ×2 is the chest stand-in's only).
+const PROCESSING_DIR := "res://assets/dynamic_farm/processing/%s.tscn"
+## Per type, the walls of its own model (as `profile`, in that model's frame), used while the scene stands; a type
+## without an entry keeps its stand-in's walls.
+const SCENE_PROFILES := {}
 const HOME := ParcelFarm.HOME_BUILDING
 const OUTSIDE := "Outside your yard"
 ## SEN-C-793 (R29): a footprint cell in the core but outside the land's rectangles (ParcelSpace.in_land); copy finalised by PM (SEN-C-793#22).
@@ -85,6 +94,8 @@ static func kind(type: String) -> Dictionary:
 ## The type's model in its own frame (pivot on the footprint's middle, +Z the front), or null without art here.
 static func model(type: String, base: Vector2i, cell_m: float) -> Node3D:
 	var k := kind(type)
+	var own := scene_model(scene(type))
+	if own != null: return own
 	if k.get("asset") is String:
 		# SEN-C-777: a stand-in may be drawn at a `scale` (the workbench's chest).
 		var standing := Art.instance(k.asset, Vector3.ZERO, float(k.get("scale", 1.0)))
@@ -100,6 +111,29 @@ static func model(type: String, base: Vector2i, cell_m: float) -> Node3D:
 		return standing
 	if k.get("livestock", false): return Livestock.model(type, base, cell_m)
 	return null
+
+## SEN-C-852: the path of the type's own model (PROCESSING_DIR) when the type is a processing building of the rules
+## and that file is in the build, else "" (the stand-in stands).
+static func scene(type: String) -> String:
+	if not ParcelFarm.rules().get("processing", {}).get("buildings", {}).has(type): return ""
+	var path := PROCESSING_DIR % type
+	return path if ResourceLoader.exists(path) else ""
+
+## The scene at `path` instanced as it was authored (its own size and pivot), or null when there is none.
+static func scene_model(path: String) -> Node3D:
+	if path.is_empty() or not ResourceLoader.exists(path): return null
+	var packed = load(path)
+	if not packed is PackedScene: return null
+	var node = (packed as PackedScene).instantiate()
+	if node is Node3D: return node
+	if node != null: node.free()
+	return null
+
+## The walls the player stops at for the type: its own model's (SCENE_PROFILES) while that model stands, else the
+## stand-in's (KINDS `profile`); null without either.
+static func profile(type: String):
+	if SCENE_PROFILES.has(type) and not scene(type).is_empty(): return SCENE_PROFILES[type]
+	return kind(type).get("profile")
 
 ## The unturned footprint of a rules entry or a saved building (width × depth).
 static func base_of(entry: Dictionary) -> Vector2i:
@@ -296,8 +330,8 @@ static func transform(walk: RefCounted, at: Vector2i, base: Vector2i, rotation :
 
 ## The type's walls at that spot, or null for a type without a profile here.
 static func proxy(walk: RefCounted, type: String, at: Vector2i, base: Vector2i, rotation := 0) -> Proxy:
-	var profile = kind(type).get("profile")
-	return Proxy.new(profile, transform(walk, at, base, rotation), 1.0) if profile is Dictionary else null
+	var walls = profile(type)
+	return Proxy.new(walls, transform(walk, at, base, rotation), 1.0) if walls is Dictionary else null
 
 ## Every wall of the type at that spot: the KINDS profile, or a livestock building's fence runs and parts (C-154; its
 ## entry stays open, so the player walks in; C-202: its fence round its `cutouts`).

@@ -57,6 +57,14 @@ func _run() -> void:
 	_check(await _until(func() -> bool: return not (pier.farm.is_empty() or pier.busy)), "the pier reads the save")
 	var traps: Control = pier.traps_facility
 	_check(traps != null, "the traps' facility is on the pier")
+	# SEN-C-852 (SEN-C-832#15): the traps' own model on its mount by the entrance, standing while a trap is owned.
+	var mount: Node3D = pier.pier.get_node_or_null(traps.MOUNT)
+	_check(mount != null and mount == traps.mount_node and mount.transform.is_equal_approx(traps.placement(pier.entrance)),
+		"the traps' mount stands on the deck by the entrance")
+	var trap_model: Node3D = mount.get_node_or_null("FishTrap") if mount != null else null
+	_check(trap_model != null and trap_model.scene_file_path == traps.MODEL and trap_model.transform.is_equal_approx(Transform3D.IDENTITY),
+		"the mount holds SEN-C-832's fish trap at its own size")
+	_check(await _until(func() -> bool: return mount != null and mount.visible, 5.0), "a trap owned: its model shows")
 	await _until(func() -> bool: return traps.spot != Vector3.ZERO, 5.0)
 	_check(await _until(func() -> bool: return traps.icon.visible, 10.0) and not traps.bar.visible, "from the entrance: the traps' button, no strip yet")
 	pier.walk_to(traps.spot)
@@ -65,6 +73,9 @@ func _run() -> void:
 	pier.open_traps()
 	_check(await _until(func() -> bool: return pier.traps_panel != null, 5.0), "a tap opens the traps' panel")
 	var panel: Control = pier.traps_panel
+	var row_icon := panel.find_child("Card_0", true, false).find_child("Icon", true, false) as TextureRect if panel.find_child("Card_0", true, false) != null else null
+	_check(row_icon != null and row_icon.texture != null and row_icon.texture.resource_path == "res://assets/ui/v3/items/icon_item_fish_trap.png",
+		"the trap's row shows the fish trap's own item art")
 	_check(panel.title == "Fish Traps" and panel.keys.size() == 1 and panel.keys[0].label == "Set" and panel.keys[0].reason == "",
 		"one trap: Fish Trap 1, Set")
 	panel.keys[0].activated.emit()

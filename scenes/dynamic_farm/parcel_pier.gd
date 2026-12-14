@@ -1844,6 +1844,7 @@ func _build_hud() -> void:
 	traps_facility = PierTraps.new(self)
 	traps_facility.open_requested.connect(open_traps)
 	root.add_child(traps_facility)
+	if pier != null: traps_facility.mount(pier, entrance)   # SEN-C-852: the traps' model on the deck
 	player_tags = RoomOnline.NameTags.new()
 	root.add_child(player_tags)
 	# C-394: the emote bubbles and ring over the names (the ring over every name and bubble), under the bar and the keys.
