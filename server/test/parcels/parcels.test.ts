@@ -1595,7 +1595,9 @@ describe.skipIf(!DSN)('PgStore: dynamic farm parcels across processes and restar
       expect((await enter(app, ada)).json()).toMatchObject({ granted: false, gift: WATERING, parcel: { farm_version: 5 } });
       const bag = { hoe_starter: 1, seed_carrot: 2, crop_carrot: 1, ...WATERING };
       const entered = { ...legacy, buildings, bag, coins: 0, sales: 0, gathered: {}, blueprints_claimed: {}, drops: [], drop_seq: 0, pail_water: 0,
-        grants: { watering: clock, barn_corn: clock }, level: 1, board: emptyBoard(), requests_done: 0, seed_aid_day: null, kitchen: emptyKitchen(), ...regrow };
+        grants: { watering: clock, barn_corn: clock }, level: 1, board: emptyBoard(), requests_done: 0, seed_aid_day: null, kitchen: emptyKitchen(), ...regrow,
+        // SEN-C-780 (V-2962): the entry also salts the rare rolls (kept in the save, never shown).
+        rare: { since: {}, rolls: 0, salt: expect.any(Number) } };
       // SEN-C-752: the first write stores the old save by parcel: everything on the ground goes to the first parcel, nothing is lost.
       const first = (await pool!.query('SELECT farm_state FROM parcel_claims WHERE parcel_id = $1', [A.parcel_id])).rows[0].farm_state as FarmSave;
       expect(farmFor(first, A.parcel_id)).toEqual(entered);
@@ -1621,7 +1623,9 @@ describe.skipIf(!DSN)('PgStore: dynamic farm parcels across processes and restar
       const results = await Promise.all(Array.from({ length: 10 }, (_, i) => enterAs(i % 2 ? two : one, ada, R6)));
       expect(results.map(r => r.statusCode)).toEqual(Array(10).fill(200));
       const row = await pool!.query('SELECT dataset_version, farm_version, farm_state FROM parcel_claims WHERE parcel_id = $1', [A.parcel_id]);
-      expect(row.rows[0]).toEqual({ dataset_version: R6, farm_version: 5, farm_state: saveFor(null, A.parcel_id, rebased(before) as unknown as ParcelFarmState) });
+      // SEN-C-780: the save keeps the rare rolls' salt from the first entry (the client's view never shows it).
+      const want = { ...saveFor(null, A.parcel_id, rebased(before) as unknown as ParcelFarmState), rare: { since: {}, rolls: 0, salt: expect.any(Number) } };
+      expect(row.rows[0]).toEqual({ dataset_version: R6, farm_version: 5, farm_state: want });
     } finally { await one.close(); await two.close(); await other.end(); }
   });
 
