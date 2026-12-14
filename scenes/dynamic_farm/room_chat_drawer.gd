@@ -14,6 +14,9 @@ extends UiDrawer
 ## in view. A long press (LONG_PRESS_MS) on another's line outlines it (2 `action/primary`) and opens a small white menu
 ## beside it with `Report` only (4D); a tap off it closes it. Nothing typed is kept when the drawer goes.
 ## C-572 (C-530's V-2011, the drawer open in a busy room): refresh() keeps a sent line's row without comparing it again.
+## C-828 (SEN-C-826, the owner's SEN-Q-1329): rooms no longer open this drawer (the public screen types straight in, the
+## drawer shell went to the private chat, chat_page.gd's drawer); its strip pieces (SendKey, FIELD_H, FIELD_EDGE) and the
+## keyboard helpers (keyboard_px, sync_ime, forget_ime) serve the room chat's typing strip and the chat page.
 
 const PeopleDrawer := preload("res://scenes/p0/panels/p0_people_drawer.gd")
 const ChatFont := preload("res://modules/dynamic_farm/chat_font.gd")

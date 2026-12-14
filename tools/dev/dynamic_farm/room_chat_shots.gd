@@ -1,4 +1,7 @@
 extends SceneTree
+## Retired by C-828 (V-2945 suggestion): it drives C-530's channel drawer, which rooms no longer open (the bottom chat dock
+## types straight in), so it no longer runs. Kept as the record of C-530 / C-572 / C-577 / C-588's pictures; the dock's
+## pictures come from c828_chat_dock_shots.gd.
 ## C-530 desktop pictures of the room channel at the pier (SEN-C-515 D-1388 图 4: 4A the bar, 4B quiet, 4C the drawer,
 ## 4D the long press, 4E muted), on the local stand-in for the parcel save and a room connection that never opens a
 ## socket: two others (Mia, Sunflower_Fisher_2026) and their lines are handed in as the server would send them. Not
