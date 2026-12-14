@@ -11,6 +11,11 @@ extends Container
 ## SEN-C-816 (design SEN-C-784 v5 A1: the bag's row with a fifth part, `Animals`, filling the 248 line): where the even
 ## share leaves a part's touch area under SIZE_TOUCH_MIN across, it reaches that wide, the wider parts giving way in
 ## proportion to what they have over it (touch_for); the titles and the underline stay where the even share puts them.
+## SEN-C-816 (owner SEN-Q-1350, LOCK-12: C-777's `Goods` and this card's `Animals` make six, past the 248 line at
+## SIZE_TOUCH_MIN a part): where the parts at their own width (the title plus PART_PAD each side, at least
+## SIZE_TOUCH_MIN) are wider than the row, the row scrolls sideways (scrolls): a drag past TAP_SLOP moves it with the
+## finger and the part it began on does not fire; an edge with parts past it fades (FADE, the panel's paper); setting
+## `selected` brings that part into view at once. Where they fit, the row is laid out as above.
 
 signal tab_selected(index: int)
 
@@ -19,15 +24,25 @@ const LINE_H := 3.0
 const LINE_PAD := 10.0
 const LINE_FROM_FOOT := 4.0
 const HAIRLINE := 1.0
+const PART_PAD := 12.0
+const FADE := 24.0
+
+var scroll_x := 0.0: set = set_scroll_x
 
 var selected := 0: set = set_selected
 var _parts: Array[Button] = []
 var _font: Font
 var _fs := 14
+var _press_x := INF
+var _dragged := false
+var _reveal := true
+var _fade_left: TextureRect
+var _fade_right: TextureRect
 
 func _init(titles: Array = []) -> void:
 	name = "SubTabs"
-	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mouse_filter = Control.MOUSE_FILTER_PASS   # the parts pass a drag on to the row (_gui_input)
+	clip_contents = true
 	var th := UiKit.theme()
 	_font = th.get_font(&"font", UiTokens.STYLE_TYPE_LABEL)
 	_fs = th.get_font_size(&"font_size", UiTokens.STYLE_TYPE_LABEL)
@@ -35,9 +50,11 @@ func _init(titles: Array = []) -> void:
 	for i in titles.size():
 		var part := _Part.new(str(titles[i]), self)
 		part.name = "SubTab_%s" % str(titles[i])
-		part.pressed.connect(func(): if i != selected: tab_selected.emit(i))
+		part.pressed.connect(func(): if i != selected and not _dragged: tab_selected.emit(i))
 		_parts.append(part)
 		add_child(part)
+	_fade_left = _fade(true)
+	_fade_right = _fade(false)
 	set_selected(0)
 
 func set_selected(v: int) -> void:
@@ -45,6 +62,12 @@ func set_selected(v: int) -> void:
 	for i in _parts.size():
 		_parts[i].on = i == v
 		_parts[i].queue_redraw()
+	_reveal = true
+	queue_sort()
+
+func set_scroll_x(v: float) -> void:
+	scroll_x = clampf(v, 0.0, max_scroll())
+	queue_sort()
 
 ## The part at `index` (its `text` is the title), or null.
 func tab(index: int) -> Button: return _parts[index] if index >= 0 and index < _parts.size() else null
@@ -54,9 +77,36 @@ func count() -> int: return _parts.size()
 func text_w(title: String) -> float:
 	return _font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs).x if _font != null else 0.0
 
-## The parts' rects across `width`: each its title plus an even share of the rest. SEN-C-777 (the bag's fifth page, `Goods`):
+## A part's own width: its title plus PART_PAD each side, at least SIZE_TOUCH_MIN.
+func own_w(title: String) -> float:
+	return maxf(UiTokens.SIZE_TOUCH_MIN, text_w(title) + PART_PAD * 2.0)
+
+## Whether the parts at their own width are wider than `width` (the row scrolls).
+func scrolls_at(width: float) -> bool:
+	var total := 0.0
+	for p in _parts: total += own_w(p.text)
+	return total > width + 0.5
+
+func scrolls() -> bool: return scrolls_at(size.x)
+
+## How far the row scrolls: the parts past its width (0 where they fit).
+func max_scroll() -> float:
+	if not scrolls(): return 0.0
+	var total := 0.0
+	for p in _parts: total += own_w(p.text)
+	return maxf(0.0, total - size.x)
+
+## The parts' rects across `width`, before the scroll: where the parts at their own width do not fit, each at its own
+## width from the row's left. Else each its title plus an even share of the rest. SEN-C-777 (the bag's fifth page, `Goods`):
 ## a part that would be narrower than SIZE_TOUCH_MIN is that wide, the others sharing what is left evenly.
 func parts_for(width: float) -> Array[Rect2]:
+	if scrolls_at(width):
+		var own: Array[Rect2] = []
+		var at := 0.0
+		for p in _parts:
+			own.append(Rect2(at, 0.0, own_w(p.text), size.y))
+			at += own_w(p.text)
+		return own
 	var widths: Array[float] = []
 	for p in _parts: widths.append(text_w(p.text))
 	var fixed := {}
@@ -86,6 +136,7 @@ func parts_for(width: float) -> Array[Rect2]:
 ## narrow part needs taken from the parts over it in proportion to their excess.
 func touch_for(width: float) -> Array[Rect2]:
 	var drawn := parts_for(width)
+	if scrolls_at(width): return drawn
 	var need := 0.0
 	var spare := 0.0
 	for r in drawn:
@@ -104,20 +155,69 @@ func touch_for(width: float) -> Array[Rect2]:
 	return out
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_SORT_CHILDREN:
+	if what == NOTIFICATION_RESIZED:
+		_reveal = true
+	elif what == NOTIFICATION_SORT_CHILDREN:
 		var drawn := parts_for(size.x)
 		var rects := touch_for(size.x)
+		if _reveal and size.x > 0.0 and selected >= 0 and selected < rects.size():
+			_reveal = false
+			# the selected part clear of the fades where it can be (none past the first and the last part)
+			var r := rects[selected]
+			var at := scroll_x
+			if at > r.position.x - FADE: at = r.position.x - FADE
+			if at < r.end.x + FADE - size.x: at = r.end.x + FADE - size.x
+			scroll_x = at   # clamped
+		scroll_x = scroll_x
 		for i in _parts.size():
-			fit_child_in_rect(_parts[i], rects[i])
+			fit_child_in_rect(_parts[i], Rect2(rects[i].position - Vector2(scroll_x, 0.0), rects[i].size))
 			# the title's middle where the even share puts it, from the part's own left
 			_parts[i].mid = drawn[i].get_center().x - rects[i].position.x
 			_parts[i].share = drawn[i].size.x
+		var fade_h := maxf(0.0, size.y - HAIRLINE)
+		_fade_left.position = Vector2.ZERO
+		_fade_right.position = Vector2(size.x - FADE, 0.0)
+		for f in [_fade_left, _fade_right]: (f as TextureRect).size = Vector2(FADE, fade_h)
+		_fade_left.visible = scroll_x > 0.5
+		_fade_right.visible = scroll_x < max_scroll() - 0.5
 		queue_redraw()
 
+## A drag along the row (from a part: they pass it on) past TAP_SLOP scrolls it with the finger; the part it began on
+## does not fire on release (its `pressed` reads _dragged; the release reaches the part first, then the row).
+func _gui_input(e: InputEvent) -> void:
+	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
+		_press_x = e.position.x if e.pressed else INF
+		_dragged = false
+	elif e is InputEventMouseMotion and _press_x != INF and max_scroll() > 0.0:
+		if not _dragged and absf(e.position.x - _press_x) > GestureArbiter.TAP_SLOP: _dragged = true
+		if _dragged:
+			scroll_x = scroll_x - e.relative.x
+			accept_event()
+
+## It scrolls where the parts do not fit, so it asks no width of its own.
 func _get_minimum_size() -> Vector2:
-	var total := 0.0
-	for p in _parts: total += text_w(p.text)
-	return Vector2(ceilf(total), UiTokens.SIZE_TOUCH_MIN)
+	return Vector2(0.0, UiTokens.SIZE_TOUCH_MIN)
+
+## An edge's fade, the panel's paper to clear over FADE: shown while parts are past that edge.
+func _fade(left: bool) -> TextureRect:
+	var g := Gradient.new()
+	g.set_color(0, UiTokens.COLOR_SURFACE_PAPER if left else Color(UiTokens.COLOR_SURFACE_PAPER, 0.0))
+	g.set_color(1, Color(UiTokens.COLOR_SURFACE_PAPER, 0.0) if left else UiTokens.COLOR_SURFACE_PAPER)
+	var tex := GradientTexture2D.new()
+	tex.gradient = g
+	tex.fill_from = Vector2(0, 0)
+	tex.fill_to = Vector2(1, 0)
+	tex.width = int(FADE)
+	tex.height = 4
+	var r := TextureRect.new()
+	r.name = "FadeLeft" if left else "FadeRight"
+	r.texture = tex
+	r.stretch_mode = TextureRect.STRETCH_SCALE
+	r.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	r.visible = false
+	add_child(r)
+	return r
 
 func _draw() -> void:
 	draw_rect(Rect2(0.0, size.y - HAIRLINE, size.x, HAIRLINE), UiTokens.COLOR_BORDER)
@@ -133,6 +233,7 @@ class _Part extends Button:
 		row = row_
 		text = title
 		focus_mode = Control.FOCUS_NONE
+		mouse_filter = Control.MOUSE_FILTER_PASS
 		flat = true
 		auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED   # LOCK-23: the farm's words stay English
 		for st in [&"normal", &"hover", &"pressed", &"hover_pressed", &"focus", &"disabled"]:

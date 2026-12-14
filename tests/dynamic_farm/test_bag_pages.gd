@@ -7,6 +7,8 @@ extends SceneTree
 ##   - the Bag end opens All, the quick bar's Seeds end opens Seeds with its seed picked (with no seed, Seeds all the same)
 ##   - in one opening the panel, the band's tabs and the second row do not move between pages (All's rows of slots), the
 ##     slots stay Ø72 three to a row, the row stays outside the scrolling slots and each part is ≥ 44 wide and 44 high
+##   - SEN-C-816 (owner SEN-Q-1350): the six parts at their own width are past the line, so the row scrolls: a drag moves
+##     it and opens no page, the edges with parts past them fade, the page picked scrolls into sight
 ##   - the pick follows the item: kept while the page shows it, else let go; no ring stays on an emptied slot
 ##   - an empty page says `No seeds` / `No materials` / `No fish` on the name line; an empty All says nothing
 ##   - the fish, the rods, the baits and the Coffee show with the names the game gives them (C-640 §8 ①)
@@ -176,12 +178,45 @@ func _farm() -> void:
 	_check(slot_size.is_equal_approx(Vector2.ONE * UiTokens.SIZE_PANEL_SLOT), "slots stay Ø%d (%s)" % [UiTokens.SIZE_PANEL_SLOT, slot_size])
 	_check(is_equal_approx(row_rect.size.y, UiTokens.SIZE_TOUCH_MIN) and is_equal_approx(row_rect.size.x, UiTokens.SIZE_PANEL_W - 2 * UiTokens.SIZE_PANEL_PAD),
 		"the row is 44 high across the body (%s)" % [row_rect])
-	for i in 5: _check(row.tab(i).size.x >= UiTokens.SIZE_TOUCH_MIN and is_equal_approx(row.tab(i).size.y, UiTokens.SIZE_TOUCH_MIN),
+	for i in 6: _check(row.tab(i).size.x >= UiTokens.SIZE_TOUCH_MIN and is_equal_approx(row.tab(i).size.y, UiTokens.SIZE_TOUCH_MIN),
 		"%s's touch area ≥ 44×44 (%s)" % [row.tab(i).text, row.tab(i).size])
-	# SEN-C-816: five parts fill the line; the touch areas reach 44, the titles stay at the even share's middles.
+	# SEN-C-816 (owner SEN-Q-1350): six parts at their own width (the title plus 12 each side, at least 44) are past the
+	# line, so the row scrolls; opened on All it is at its start, the right edge fading, Animals past it.
+	_check(row.scrolls() and row.max_scroll() > 0.0 and is_zero_approx(row.scroll_x), "six parts: the row scrolls, at its start (%s of %s)" % [row.scroll_x, row.max_scroll()])
+	for i in 6: _check(is_equal_approx(row.tab(i).size.x, maxf(UiTokens.SIZE_TOUCH_MIN, row.text_w(row.tab(i).text) + 2 * row.PART_PAD))
+		and is_equal_approx(row.tab(i).mid, row.tab(i).size.x * 0.5), "%s at its own width, its title in the middle (%s)" % [row.tab(i).text, row.tab(i).size])
+	for i in 5: _check(is_equal_approx(row.tab(i).position.x + row.tab(i).size.x, row.tab(i + 1).position.x), "%s next to %s" % [row.tab(i).text, row.tab(i + 1).text])
+	var fade_l: Control = row.get_node("FadeLeft")
+	var fade_r: Control = row.get_node("FadeRight")
+	_check(fade_r.visible and not fade_l.visible and row.tab(5).position.x + row.tab(5).size.x > row.size.x,
+		"at the start: the right edge fades, Animals past it (%s)" % [row.tab(5).get_rect()])
+	# A drag past the slop moves the row with the finger; the part it began on does not fire.
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = Vector2(120, 20)
+	row._gui_input(press)
+	for dx in [-8.0, -8.0, -8.0, -8.0]:
+		var move := InputEventMouseMotion.new()
+		move.position = press.position + Vector2(dx, 0.0)
+		press.position = move.position
+		move.relative = Vector2(dx, 0.0)
+		row._gui_input(move)
+	await _frames(2)
+	_check(is_equal_approx(row.scroll_x, 24.0) and row.tab(0).position.x < 0.0 and fade_l.visible and fade_r.visible,
+		"four 8 steps, past the 12 slop from the second: the row moved 24 with the finger, both edges fading (%s)" % row.scroll_x)
+	row.tab(2).pressed.emit()   # the release on the part it began on
+	var release := InputEventMouseButton.new()
+	release.button_index = MOUSE_BUTTON_LEFT
+	release.position = press.position
+	row._gui_input(release)
+	await _frames(2)
+	_check(farming.bag_page == "All" and row.selected == 0, "the drag's release opens no page (%s)" % farming.bag_page)
+	row.scroll_x = 0.0
+	await _frames(2)
 	var drawn := row.parts_for(row.size.x)
-	for i in 5: _check(is_equal_approx(row.tab(i).position.x + row.tab(i).mid, drawn[i].get_center().x),
-		"%s's title at its even share's middle (%s)" % [row.tab(i).text, drawn[i]])
+	for i in 6: _check(is_equal_approx(row.tab(i).position.x + row.tab(i).mid, drawn[i].get_center().x),
+		"%s's title at its part's middle (%s)" % [row.tab(i).text, drawn[i]])
 	_check(farming._picked_name.text == "", "All: nothing picked, no line")
 
 	# The pages in the same opening: only the slots change; the panel, the band and the row stay.
@@ -200,6 +235,10 @@ func _farm() -> void:
 	# SEN-C-816 (C-784 §2): Animals takes the slots' place at their height; the panel, the band and the row stay.
 	row.tab(BagPages.PAGES.find(BagPages.ANIMALS)).pressed.emit()
 	await _frames(4)
+	# SEN-Q-1350: the row scrolls to the end, Animals in sight; the left edge fades, the right does not.
+	var animals_part := row.tab(5).get_rect()
+	_check(is_equal_approx(row.scroll_x, row.max_scroll()) and animals_part.position.x >= 0.0 and animals_part.end.x <= row.size.x + 0.01
+		and row.get_node("FadeLeft").visible and not row.get_node("FadeRight").visible, "Animals: the row at its end, Animals in sight (%s, %s)" % [row.scroll_x, animals_part])
 	_check(farming.bag_page == BagPages.ANIMALS and farming.animals_page != null and farming.animals_page.is_visible_in_tree()
 		and not bag.scroll_box().visible, "Animals: its page in the slots' place")
 	await _wait_still(bag)
@@ -208,6 +247,7 @@ func _farm() -> void:
 	row.tab(0).pressed.emit()
 	await _frames(4)
 	_check(farming.animals_page == null and bag.scroll_box().visible and farming._slots.get_child_count() == slots_n, "All again: the slots back")
+	_check(is_zero_approx(row.scroll_x), "All again: the row back at its start (%s)" % row.scroll_x)
 
 	# The pick follows the item: a fish picked on Fish, then Seeds lets it go and leaves no ring.
 	farming.select_bag_item("fish_bass")
