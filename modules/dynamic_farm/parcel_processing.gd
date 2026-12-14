@@ -10,7 +10,8 @@ extends RefCounted
 ##   bought once at Scott's, `buy_farm_upgrade`) 16, for every processing building. The save's `farm_upgrades` goes with the person.
 ## - `collect_goods` {building} takes the items done into the bag in the queue's order, each giving the building's skill `xp.base` (2)
 ##   and 1 more each `xp.per_seconds` (1,800 s) of machine time (R5) at the recipe's level (R3); the first of a recipe 10 more (R2,
-##   `make:<recipe>`). The rest stay queued. A building still working is not demolished (PRODUCING); one done gives its goods.
+##   `make:<recipe>`). The rest stay queued. Demolished (save_layout, SEN-Q-1254 A): its goods done collected, the item in hand lost,
+##   the inputs of the rest back (demolish_jobs).
 ## - The workbench (R20): `craft` {building, craft, count} makes `crafts` at once at the `crafts_at` building: the farm at `min_level`,
 ##   Crafting at `crafting`, the items taken, `xp` Crafting each (the first 10 more, `craft:<id>`). One with `nth` is the n-th of its
 ##   item (tools 1, fish traps 1–3): made one at a time when the bag holds n − 1, so a tool is made (and pays) once.
@@ -319,6 +320,36 @@ static func collect_goods(rules: Dictionary, state: Dictionary, building: Dictio
 	if left.is_empty(): building.erase("jobs")
 	else: building.jobs = left
 	return got
+
+## What demolishing `building` at `now` does to its queue (server demolishJobs; SEN-Q-1254 A “正在产的那份没了”): {gives: the goods
+## done and the inputs of the items not begun, {item: n}; lost: the item in hand, {recipe: 1} or {}}.
+static func demolish_preview(building: Dictionary, now: int) -> Dictionary:
+	var gives := {}
+	var lost := {}
+	var jobs: Array = building.get("jobs", [])
+	var first := true
+	for j: Dictionary in jobs:
+		var done := job_done(j, now)
+		if done > 0: gives[j.recipe] = int(gives.get(j.recipe, 0)) + done
+		var left := int(j.count) - done
+		if left <= 0: continue
+		var start := int(j.start_at) + done * int(j.seconds) * 1000
+		var hand := 1 if first and start <= now else 0
+		first = false
+		if hand > 0: lost[j.recipe] = 1
+		for item: String in j.items: gives[item] = int(gives.get(item, 0)) + int(j.items[item]) * (left - hand)
+	return {"gives": gives, "lost": lost}
+
+## Demolishing `building` (server demolishJobs): its goods done collected (with their experience), the item in hand lost, the
+## inputs of the items not begun back into the bag; its queue gone. In place.
+static func demolish_jobs(rules: Dictionary, state: Dictionary, building: Dictionary, now: int) -> void:
+	collect_goods(rules, state, building, now)
+	var jobs: Array = building.get("jobs", [])
+	for k in jobs.size():
+		var j: Dictionary = jobs[k]
+		var hand := 1 if k == 0 and int(j.start_at) <= now else 0
+		for item: String in j.items: state.bag[item] = int(state.bag.get(item, 0)) + int(j.items[item]) * (int(j.count) - hand)
+	building.erase("jobs")
 
 ## Why `n` of `craft` cannot be made at `building` now (server craftRefusal, the same order), {code: ""} when it can: NOT_WORKBENCH,
 ## UNKNOWN_CRAFT, CONDITION_NOT_MET (Crafting not open; the farm level {level, min_level}), SKILL_LOW, BAD_COUNT (an n-th one: one

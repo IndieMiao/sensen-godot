@@ -105,7 +105,14 @@ func _queue_facts() -> void:
 		and Processing.next_ready_at(mill, T0 + 10 * MIN) == T0 + 12 * MIN, "queue: ends 25 minutes on, 3 ready at 10 minutes, the 4th at 12")
 	_check(Processing.goods_by_recipe(mill, T0 + 21 * MIN) == [["wheat_flour", 5], ["corn_flour", 1]], "queue: goods by recipe in its order")
 	_check(Processing.next_ready_at(mill, T0 + HOUR) == -1, "queue: all done, no next")
-	var farm := {"level": 10, "bag": {"crop_wheat": 999}, "skills": {"xp": {"cooking": 1400}, "firsts": []}}
+	var preview := Processing.demolish_preview(mill, T0 + 10 * MIN)
+	_check(preview.gives == {"wheat_flour": 3, "crop_wheat": 3, "crop_corn": 6} and preview.lost == {"wheat_flour": 1},
+		"demolish (SEN-Q-1254 A): 3 flour done, the 4th in hand lost, the 5th's wheat and the corn back (%s)" % preview)
+	var standing := {"buildings": [mill], "drops": [], "bag": {}}
+	var back := ParcelFarm.demolish_returns(rules, standing, 2, T0 + 10 * MIN)
+	_check(int(back.get("wheat_flour", 0)) == 3 and int(back.get("crop_corn", 0)) == 6 and ParcelFarm.demolish_lost(standing, 2, T0 + 10 * MIN) == {"wheat_flour": 1},
+		"the edit mode's demolish card lists the queue's goods and inputs, the item in hand lost (%s)" % back)
+	var farm :={"level": 10, "bag": {"crop_wheat": 999}, "skills": {"xp": {"cooking": 1400}, "firsts": []}}
 	_check(Processing.process_room(rules, farm, mill, "wheat_flour", T0) == 191, "queue: 191 more flour fit in the 10 hours (25 minutes queued)")
 	farm.bag = {"crop_wheat": 7}
 	_check(Processing.process_room(rules, farm, mill, "wheat_flour", T0) == 2, "queue: the bag holds back (7 wheat: 2)")

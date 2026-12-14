@@ -713,7 +713,7 @@
       "press": { "min_level": 12 }
     },
     "repeat": { "mult": 1.25, "exempt": ["cottage", "well"] },
-    "demolish": { "refund": 0.2 }
+    "demolish": { "refund": 0.2, "sapling": 0.2 }
   },
   "land": {
     "start": 120,

@@ -9,7 +9,7 @@
  *   一次买、所有加工建筑都生效（buy_farm_upgrade，在 Scott 处，记进存档 farm_upgrades，跟人走）。
  * - 收货（collect_goods）：做好的件按队列先后进背包，每件给这座建筑的技能经验：xp.base（2），每 xp.per_seconds（1,800 秒）机时再加 1
  *   （R5），内容等级是配方的等级（R3 衰减，skills.ts）；第一次做这个配方另给 first_xp（R2，记号 make:配方）。没做好的留在队里。
- * - 拆掉（farm.ts store_building）：还有没做好的件就不能拆（PRODUCING，带最后一件的完工时刻）；做好的照收货进背包。换数据集（rebaseFarm）：
+ * - 拆掉（farm.ts demolish，save_layout）：做好的照收货进背包，正在做的那件没了，还没开始的退原料（demolishJobs）。换数据集（rebaseFarm）：
  *   做好的进背包（不给经验），没做好的退原料。
  * - 工作台（R20）：crafts 里的东西在 crafts_at 那类建筑当场做（规则没写机时）：工具、鱼笼、豌豆鱼饵。要农场到 min_level、制造到 crafting，
  *   扣材料、进背包，给 xp 点制造经验（内容等级 crafting，第一次另给 first_xp，记号 craft:编号）。写了 nth 的是第几件（工具 1，鱼笼 1–3）：
@@ -292,6 +292,19 @@ export function collectGoods(rules: ParcelRules, s: ParcelFarmState, b: Building
   if (left.length) b.jobs = left;
   else delete b.jobs;
   return got;
+}
+
+/**
+ * 拆掉加工建筑时（farm.ts demolish，SEN-C-800 的 save_layout；照所有者 SEN-Q-1254 A“正在产的那份没了”）：做好的照收货进背包（给经验），
+ * 正在做的那一件没了，还没开始的退每件的原料。就地修改 s，b 的队清掉。
+ */
+export function demolishJobs(rules: ParcelRules, s: ParcelFarmState, b: BuildingState, now: number): void {
+  collectGoods(rules, s, b, now);
+  for (const [k, j] of (b.jobs ?? []).entries()) {
+    const lost = k === 0 && j.start_at <= now ? 1 : 0;
+    for (const [item, n] of Object.entries(j.items)) s.bag[item] = (s.bag[item] ?? 0) + n * (j.count - lost);
+  }
+  delete b.jobs;
 }
 
 /** 换数据集时：做好的件进背包（不给经验），没做好的退每件的原料。就地修改 s，b 的队清掉。 */

@@ -94,9 +94,10 @@ const cases: [string, Farm, FarmCommand[], number][] = [
     start_at: T0, items: { wool: 2 } }] } : b) }), [collect(6)], T0 + HOUR],
   ['the beeswax candle is queued at the workbench (Crafting 10)', base(10, 1, 10, { honey: 1 }), [process(4, 'beeswax_candle')], T0],
   // Demolishing a processing building.
-  ['demolishing a mill still working: PRODUCING with the queue\'s end', milling([flour(2, T0)]), [{ type: 'store_building', building: 2 }], T0 + 3 * MIN],
+  ['demolishing a mill still working (SEN-C-800 save_layout; SEN-Q-1254 A): 2 done into the bag, the 3rd in the stones lost, the last 2\'s wheat back',
+    milling([flour(5, T0)]), [{ type: 'save_layout', moves: [], demolish: [2] }], T0 + 7 * MIN],
   ['demolishing a mill with everything done: the goods into the bag (experience too), a fifth back', milling([flour(2, T0)]),
-    [{ type: 'store_building', building: 2 }], T0 + 6 * MIN],
+    [{ type: 'save_layout', moves: [], demolish: [2] }], T0 + 6 * MIN],
   // The workbench (R20): tools once, fish traps one to three, pea bait again and again.
   ['the scythe at the workbench: 4 Stone, 10 wheat, 8 Timber; 30 Crafting + 10 for the first', base(4, 1, 1, { stone: 4, crop_wheat: 10, wood: 8 }),
     [craft('sickle')], T0],

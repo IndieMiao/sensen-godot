@@ -6265,7 +6265,7 @@
    }
   },
   {
-   "name": "demolishing a mill still working: PRODUCING with the queue's end",
+   "name": "demolishing a mill still working (SEN-C-800 save_layout; SEN-Q-1254 A): 2 done into the bag, the 3rd in the stones lost, the last 2's wheat back",
    "farm": {
     "v": 1,
     "buildings": [
@@ -6282,7 +6282,7 @@
       "jobs": [
        {
         "recipe": "wheat_flour",
-        "count": 2,
+        "count": 5,
         "seconds": 180,
         "start_at": 1795406400000,
         "items": {
@@ -6383,18 +6383,95 @@
    },
    "commands": [
     {
-     "type": "store_building",
-     "building": 2
+     "type": "save_layout",
+     "moves": [],
+     "demolish": [
+      2
+     ]
     }
    ],
-   "now": 1795406580000,
+   "now": 1795406820000,
    "expect": {
-    "ok": false,
-    "index": 0,
-    "code": "PRODUCING",
-    "detail": {
-     "ready_at": 1795406760000
-    }
+    "ok": true,
+    "buildings": [
+     {
+      "id": 3,
+      "type": "oven",
+      "model": "oven",
+      "x": 4,
+      "y": 0,
+      "width": 3,
+      "depth": 3,
+      "rotation": 0,
+      "built_at": 1795402800000
+     },
+     {
+      "id": 4,
+      "type": "workbench",
+      "model": "workbench",
+      "x": 8,
+      "y": 0,
+      "width": 2,
+      "depth": 2,
+      "rotation": 0,
+      "built_at": 1795402800000
+     },
+     {
+      "id": 5,
+      "type": "jam_pot",
+      "model": "jam_pot",
+      "x": 0,
+      "y": 4,
+      "width": 3,
+      "depth": 3,
+      "rotation": 0,
+      "built_at": 1795402800000
+     },
+     {
+      "id": 6,
+      "type": "loom",
+      "model": "loom",
+      "x": 4,
+      "y": 4,
+      "width": 3,
+      "depth": 3,
+      "rotation": 0,
+      "built_at": 1795402800000
+     },
+     {
+      "id": 7,
+      "type": "dairy",
+      "model": "dairy",
+      "x": 8,
+      "y": 4,
+      "width": 3,
+      "depth": 3,
+      "rotation": 0,
+      "built_at": 1795402800000
+     }
+    ],
+    "bag": {
+     "hoe_starter": 1,
+     "wheat_flour": 2,
+     "crop_wheat": 6,
+     "wood": 2,
+     "stone": 1
+    },
+    "coins": 5080,
+    "skills": {
+     "xp": {
+      "cooking": 1410.188,
+      "crafting": 110
+     },
+     "firsts": [
+      "make:wheat_flour"
+     ]
+    },
+    "farm_upgrades": null,
+    "blueprints_claimed": {},
+    "drops": 0,
+    "pail_water": 0,
+    "traps": null
    }
   },
   {
@@ -6516,8 +6593,11 @@
    },
    "commands": [
     {
-     "type": "store_building",
-     "building": 2
+     "type": "save_layout",
+     "moves": [],
+     "demolish": [
+      2
+     ]
     }
    ],
    "now": 1795406760000,

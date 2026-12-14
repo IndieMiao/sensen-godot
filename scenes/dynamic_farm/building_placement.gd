@@ -12,6 +12,9 @@ extends Node3D
 ## the second follows within TWO_FINGER_GRACE_MS that move is taken back (the fingers of a pinch land a moment apart).
 ## Until every finger is up, the one left does nothing. `from` / `to`: the fingers' middle before and now; `factor`: the
 ## zoom's change (over 1 out). The host (dynamic_farm.gd `camera_gesture`) moves the camera.
+## SEN-C-800 (the edit mode; the owner on SEN-Q-1264: "单指空白处可以拖拽镜头(pan), 双指可缩放"): with `pan_off_preview`
+## a finger pressed on the preview (its cells or its model on the screen) drags it, one pressed elsewhere pans the camera
+## (camera_gesture with factor 1) and leaves the preview where it is.
 signal camera_gesture(from: Vector2, to: Vector2, factor: float)
 signal confirmed(at: Vector2i, rotation: int)
 signal cancelled
@@ -49,6 +52,11 @@ var confirm_word := "Build"
 ## C-229: the cells the moved building stands on now (set before setup), outlined in white dashes; [] when placing.
 var origin: Array = []
 var _origin_dashes: Array[MeshInstance3D] = []
+## SEN-C-800: a finger off the preview pans instead of moving it (set before setup; the edit mode's moves).
+var pan_off_preview := false
+## SEN-C-800: the press panning the camera (off the preview) and where its finger was last.
+var _panning := false
+var _pan_last := Vector2.ZERO
 ## The building type (a key of the rules' `buildings`) and its footprint unturned.
 var type := ""
 var base := Vector2i.ONE
@@ -191,12 +199,14 @@ func _unhandled_input(event: InputEvent) -> void:
 				_finger = event.index
 				_before_press = at
 				_pressed_ms = Time.get_ticks_msec()
-				move_under(event.position)
+				_press(event.position)
 			elif _touches.size() >= 2:
 				_begin_two_finger()
 		else:
 			_touches.erase(event.index)
-			if event.index == _finger: _finger = -1
+			if event.index == _finger:
+				_finger = -1
+				_panning = false
 			if _touches.is_empty(): _two_finger = false
 		get_viewport().set_input_as_handled()
 	elif event is InputEventScreenDrag:
@@ -210,7 +220,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				camera_gesture.emit(from, _middle(), factor)
 			else:
 				_touches[event.index] = event.position
-				if event.index == _finger and not _two_finger: move_under(event.position)
+				if event.index == _finger and not _two_finger: _drag(event.position)
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMagnifyGesture:
 		# Trackpads and some Android builds pinch natively; a raw two-finger touch already zooms, so not twice.
@@ -230,15 +240,49 @@ func _unhandled_input(event: InputEvent) -> void:
 			and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed and not _on_bar(event.position):
 			_finger = 999
-			move_under(event.position)
+			_press(event.position)
 		elif not event.pressed and _finger == 999:
 			_finger = -1
+			_panning = false
 	elif event is InputEventMouseMotion and event.device != InputEvent.DEVICE_ID_EMULATION and _finger == 999:
-		move_under(event.position)
+		_drag(event.position)
+
+## One finger down at `screen`: the preview's middle goes under it, or (SEN-C-800 `pan_off_preview`) off the preview
+## the press pans the camera.
+func _press(screen: Vector2) -> void:
+	_panning = pan_off_preview and not on_preview(screen)
+	_pan_last = screen
+	if not _panning: move_under(screen)
+
+func _drag(screen: Vector2) -> void:
+	if not _panning:
+		move_under(screen)
+		return
+	camera_gesture.emit(_pan_last, screen, 1.0)
+	_pan_last = screen
+
+## SEN-C-800: whether `screen` is on the preview: over its cells (one cell round them too, for a finger) or its model.
+func on_preview(screen: Vector2) -> bool:
+	var p = ground_at(screen)
+	if p != null and Rect2i(at - Vector2i.ONE, Building.size(base, rotation_steps) + Vector2i(2, 2)).has_point(_walk.cell_at(p)):
+		return true
+	for mesh: VisualInstance3D in _ghost.find_children("*", "VisualInstance3D", true, false):
+		var box := mesh.global_transform * mesh.get_aabb()
+		var rect := Rect2()
+		var first := true
+		for i in 8:
+			var corner := box.get_endpoint(i)
+			if _camera.is_position_behind(corner): continue
+			var q := _camera.unproject_position(corner)
+			rect = Rect2(q, Vector2.ZERO) if first else rect.expand(q)
+			first = false
+		if not first and rect.has_point(screen): return true
+	return false
 
 ## A second finger is down: the camera takes the gesture; a first finger's move just before it is taken back.
 func _begin_two_finger() -> void:
 	_two_finger = true
+	_panning = false
 	if _finger != -1 and Time.get_ticks_msec() - _pressed_ms <= TWO_FINGER_GRACE_MS and at != _before_press:
 		move_to(_before_press)
 	_finger = -1
@@ -259,6 +303,7 @@ func _notification(what: int) -> void:
 		_touches.clear()
 		_finger = -1
 		_two_finger = false
+		_panning = false
 
 func _on_bar(screen: Vector2) -> bool:
 	return _bar.card_rect().grow(8).has_point(screen)
@@ -323,19 +368,27 @@ func _squares(pool: Array, list: Array, outline: bool, lift: float) -> void:
 ## dashes (README §5: the old place keeps a white dashed frame, its own outline; V-710 #1).
 func _draw_origin() -> void:
 	if origin.is_empty(): return
+	for dash in dashes(_walk, origin):
+		add_child(dash)
+		_origin_dashes.append(dash)
+
+## The white dashed outline of `cells` (C-229; SEN-C-800 also a demolished building's place in the edit mode): along each
+## edge with no cell of `cells` beyond it, ORIGIN_DASHES dashes, for the caller to add.
+static func dashes(walk: RefCounted, cells: Array) -> Array[MeshInstance3D]:
+	var out: Array[MeshInstance3D] = []
 	var own := {}
-	for cell: Vector2i in origin: own[cell] = true
-	var cell_m: float = _walk.cell_m
+	for cell: Vector2i in cells: own[cell] = true
+	var cell_m: float = walk.cell_m
 	var material := StandardMaterial3D.new()
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	material.albedo_color = ORIGIN_COLOR
-	for cell: Vector2i in origin:
-		var middle: Vector3 = _walk.point(cell)
+	for cell: Vector2i in cells:
+		var middle: Vector3 = walk.point(cell)
 		for step: Vector2i in Building.AROUND:
 			if own.has(cell + step): continue
-			var out: Vector3 = (_walk.point(cell + step) - middle) * 0.5
-			var along := Vector3(-out.z, 0.0, out.x).normalized()
+			var out_: Vector3 = (walk.point(cell + step) - middle) * 0.5
+			var along := Vector3(-out_.z, 0.0, out_.x).normalized()
 			for i in ORIGIN_DASHES:
 				var dash := MeshInstance3D.new()
 				dash.name = "OriginDash"
@@ -345,10 +398,10 @@ func _draw_origin() -> void:
 				dash.material_override = material
 				dash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				var offset := (float(i) + 0.5) / ORIGIN_DASHES - 0.5
-				var at := middle + out + along * offset * cell_m + Vector3(0, ORIGIN_LIFT, 0)
-				dash.transform = Transform3D(Basis(along, Vector3.UP, along.cross(Vector3.UP)), at)
-				add_child(dash)
-				_origin_dashes.append(dash)
+				var at_ := middle + out_ + along * offset * cell_m + Vector3(0, ORIGIN_LIFT, 0)
+				dash.transform = Transform3D(Basis(along, Vector3.UP, along.cross(Vector3.UP)), at_)
+				out.append(dash)
+	return out
 
 ## The old footprint's dashes (C-229), [] when placing a new building.
 func origin_dashes() -> Array[MeshInstance3D]: return _origin_dashes

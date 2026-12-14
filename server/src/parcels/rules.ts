@@ -202,7 +202,8 @@ export interface RepeatRule { mult: number; exempt: string[] }
  * SEN-C-776（所有者 SEN-Q-1245 细则 8“拆掉退1/5 原价和材料 进背包”）：拆掉一座退“把它盖回来要的金币和材料”的 refund（四舍五入）。
  * “原价”按哪个价在 SEN-Q-1254 待批，这里按推荐 A（再盖回来的价）。没有这一项等于不退。
  */
-export interface DemolishRule { refund: number }
+/** SEN-C-776：拆建筑退再盖回来的价的 refund；SEN-C-800（所有者 SEN-Q-1296 A）：拆果树退当时树苗价的 sapling（不写按 0）。 */
+export interface DemolishRule { refund: number; sapling?: number }
 /**
  * SEN-C-778（最终版第 14 节 R47、R48，所有者 SEN-Q-1201、SEN-Q-1231 复议 LOCK-17、LOCK-19）：农场外的无人小摊，键是摊位编号
  * （home_stall 自家门口的小摊、tackle_stall 码头的渔具摊）。goods 是这个摊卖的东西，都要在 buy_prices 里，一样东西只在一个摊上；
@@ -580,7 +581,8 @@ function parseEconomy(e: EconomyRules | undefined, fail: (what: string) => never
   if (rep !== undefined && (!isMap(rep) || typeof rep.mult !== 'number' || !Number.isFinite(rep.mult) || rep.mult < 1 || rep.mult > 4
     || !Array.isArray(rep.exempt) || !rep.exempt.every(t => Object.hasOwn(buildings, t)))) fail('economy.repeat 不对');
   const dem = e!.demolish;
-  if (dem !== undefined && (!isMap(dem) || typeof dem.refund !== 'number' || !Number.isFinite(dem.refund) || dem.refund < 0 || dem.refund > 1))
+  const share = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1;
+  if (dem !== undefined && (!isMap(dem) || !share(dem.refund) || (dem.sapling !== undefined && !share(dem.sapling))))
     fail('economy.demolish 不对');
   // SEN-C-778：每个摊至少卖一样、都在 buy_prices 里、一样东西只在一个摊上；限量 1–999 个、只限这个摊卖的东西。
   if (e!.shops !== undefined) {
