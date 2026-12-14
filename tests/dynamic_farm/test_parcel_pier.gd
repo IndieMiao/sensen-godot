@@ -26,9 +26,9 @@ extends SceneTree
 ## floats over their head (the catch's "Got Pond Crucian ×1" with the fish, a missed bite's or a lost reel's failure line);
 ## a tap on the water right then casts nothing, one after RECAST_GUARD_MS casts again. A Stop closes without a line.
 ## C-382: a tap on the water before the spots are worked out is held, frames going on, and casts once they are in.
-## SEN-C-796: these cases are the whole edge as one spot (a Fishing 1 save fishes anywhere), so they run on the rules
-## without `fishing.spots` (ONE_SPOT_RULES, as server/test/parcels/fishing.test.ts does); the ten spots are
-## test_parcel_pier_spots.gd's.
+## SEN-C-796: these cases are the whole edge as one spot (a Fishing 1 save fishes anywhere), so they and every file on these
+## helpers (_clean) run on the rules without `fishing.spots` (ONE_SPOT_RULES, as server/test/parcels/fishing.test.ts does);
+## the ten spots are test_parcel_pier_spots.gd's.
 ## C-604: a computer's keyboard: Space is the thumb button (pressed in the hook phase, let go it hooks the first sure
 ## bite), the arrow keys walk on the deck and stop when let go, Esc is Back to the map.
 ## The late, early-refused and lost answers (C-275, C-278, C-279) are in test_parcel_pier_retries.gd, on this file's helpers.
@@ -272,9 +272,12 @@ func _named(n: Node, wanted: String) -> Node:
 		if f != null: return f
 	return null
 
+## SEN-C-796: every file on these helpers starts on the one-spot rules (_one_spot_rules); test_parcel_pier_spots.gd goes back
+## to the shipped ten spots right after.
 func _clean() -> void:
 	DirAccess.make_dir_recursive_absolute(DIR)
 	for name in DirAccess.get_files_at(DIR): DirAccess.remove_absolute(DIR.path_join(name))
+	_one_spot_rules()
 
 ## The _flaky directories this run made (_finish removes them with DIR).
 var _dirs: Array[String] = []
@@ -317,7 +320,6 @@ func _one_spot_rules() -> void:
 
 func _run() -> void:
 	_clean()
-	_one_spot_rules()
 	ParcelCoins.forget()
 	_start = Time.get_ticks_msec()
 	Pier = load("res://scenes/dynamic_farm/parcel_pier.gd")
