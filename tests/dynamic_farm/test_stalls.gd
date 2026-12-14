@@ -156,7 +156,9 @@ func _pier(router: Router) -> void:
 	var t0 := int(Time.get_unix_time_from_system() * 1000.0)
 	store.now_ms = func() -> int: return t0 + Time.get_ticks_msec() - start
 	store._save(ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {"rod_starter": 1},
-		"welcomed_at": t0 - 86400000, "coins": 100, "level": 2, "fishing": {"gifted_at": t0 - 86400000}}), 3)
+		"welcomed_at": t0 - 86400000, "coins": 100, "level": 2, "fishing": {"gifted_at": t0 - 86400000},
+		# SEN-C-775 (R40): the Reed Rod at Fishing 11.
+		"skills": {"xp": {"fishing": int(ParcelFarm.rules().skills.list.fishing.xp[11])}, "firsts": []}}), 3)
 	var pier: Node3D = (load(PIER_SCENE) as PackedScene).instantiate()
 	pier.setup({"store": store, "parcel_id": PIER_PARCEL})
 	pier.kit_mark_path = dir.path_join("pier_kit_mark.cfg")

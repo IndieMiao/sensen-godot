@@ -75,6 +75,7 @@ extends Node3D
 ## panel's input shield, so it opens the phone while a line is out; the phone's scrim then takes every touch, the thumb
 ## key's too, and the cast goes on under it. Like the bait chip it steps aside under the safety layer's drawers and cards.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
+const Skills = preload("res://modules/dynamic_farm/parcel_skills.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const Entry = preload("res://scenes/dynamic_farm/town_entry.gd")
@@ -1378,6 +1379,13 @@ func _adopt(result: Dictionary) -> void:
 	if result.get("farm") is Dictionary:
 		var next := ParcelFarm.normalize(result.farm)
 		if not next.is_empty():
+			# SEN-C-775 (R2): a Fishing level that opens a fish or tackle says so once (`Fishing Lv3 · Perch, Black Bass, Spinner Lure`).
+			if not farm.is_empty() and toast != null:
+				var names := {}
+				for id: String in ParcelFarm.rules().get("fishing", {}).get("fish", {}): names[id] = ParcelItems.name_of(id)
+				for id: String in ParcelFarm.rules().get("fishing", {}).get("goods", {}): names[id] = ParcelItems.name_of(id)
+				for up: Dictionary in Skills.level_ups(ParcelFarm.rules(), farm, next, names):
+					toast.show_toast("%s Lv%d · %s" % [up.name, int(up.level), ", ".join(up.opened)], ToastLayer.Severity.SUCCESS)
 			farm = next
 			farm_version = int(result.get("farm_version", farm_version))
 			if phone_key != null: phone_key.show_save(parcel_id, farm, server_now())

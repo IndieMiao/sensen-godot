@@ -19,6 +19,8 @@ extends RefCounted
 ## C-190 (0.4.6 run-through) goes on past the upgrade with 0.4.6's content: deliver a first request at the Request Board
 ## (C-191), buy and build the barn (C-192: Lv2, coins, Timber and Stone), feed its cows while the sheep pen's blueprint
 ## waits on its requests, Lv3 and coins (C-182), build the pen and feed its sheep (Wild Herb from the yard's flowers).
+## SEN-C-775 (R15): the barn's blueprint waits for Lv3, the pen's for Lv5; the cows and sheep are asked to be fed once there
+## are some.
 ## Wool once sold leaves no trace in the save, so feeding the sheep comes back as a step after it; the parcel passes
 ## `finished` once this device saw every row done (ParcelTasks), which drops it. Copy as PM finalised it on C-190#29 (C-45).
 ## C-228 (0.4.7): the Build key became the Blueprints key (the blueprint book, any blueprint in any order), so the
@@ -201,7 +203,7 @@ static func step_past_water(farm: Dictionary, now_ms: int) -> String:
 				return "pen_coins" if _short_of_coins(farm, rules, SHEEP_PEN) else "sheep_pen"
 			var cows := _livestock(rules, BARN)
 			var barn := _building(farm, BARN)
-			if not barn.is_empty() and ParcelFarm.drops_in(farm, int(barn.get("id", 0))).is_empty() \
+			if not barn.is_empty() and not (barn.get("animals", []) as Array).is_empty() and ParcelFarm.drops_in(farm, int(barn.get("id", 0))).is_empty() \
 					and int(bag.get(str(cows.get("feed", "")), 0)) >= int(cows.get("feed_amount", 1)):
 				return "feed_cows"
 			match pen:
@@ -209,6 +211,7 @@ static func step_past_water(farm: Dictionary, now_ms: int) -> String:
 				"buy": return "pen_blueprint"
 			return ""
 		"feed_sheep":
+			if (_building(farm, SHEEP_PEN).get("animals", []) as Array).is_empty(): return ""
 			var sheep := _livestock(rules, SHEEP_PEN)
 			return "feed_sheep" if int(bag.get(str(sheep.get("feed", "")), 0)) >= int(sheep.get("feed_amount", 1)) else "gather_herbs"
 		"harvest":

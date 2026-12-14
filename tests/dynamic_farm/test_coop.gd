@@ -56,9 +56,12 @@ func _rules() -> void:
 		and coop.materials == {"wood": 8, "stone": 4} and coop.coins == 0 and rules.economy.blueprints.coop.start,
 		"coop: 7×5, no limit, from the start, 8 Timber + 4 Stone")
 	var l: Dictionary = coop.livestock
+	# SEN-C-775 (R15, R16): an egg in 30 min (2 in the first 48 hours), a 10-hour trough (20 meals a hen, 120 for six), the hens at farm Lv2.
 	_check(l.animals == ["hen_white"] and l.feed == "crop_carrot" and l.product == "egg" and l.amount == 1 \
-		and l.produce_seconds == 120 and l.max_ground == 6 and l.spots.size() >= 6,
-		"coop: one hen (SEN-C-600, more bought at Scott's), a carrot gives an egg in 120 s, 6 on the ground")
+		and l.produce_seconds == 1800 and l.newbie == {"hours": 48, "produce_seconds": 120} and l.trough_hours == 10 \
+		and l.max_ground == 120 and l.open == {"level": 2, "ranching": 1} and not l.spots.is_empty(),
+		"coop: one hen (SEN-C-600, more bought at Scott's), a carrot gives an egg in 30 min (2 in the first 48 hours), a 10-hour trough (SEN-C-775)")
+	_check(ParcelFarm.trough_cap(l, 3) == 60 and ParcelFarm.trough_cap(l, 6) == 120, "trough: 20 meals a hen")
 	_check(rules.energy.costs.feed == 1 and rules.economy.sell_prices.egg == 20, "feeding 1 Energy (P0); an egg sells for 20")
 	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(ParcelFarm.RULES_PATH))
 	var bad := func(change: Callable) -> bool:
@@ -66,9 +69,15 @@ func _rules() -> void:
 		change.call(copy.buildings.coop)
 		return ParcelFarm.parse_rules(copy).is_empty()
 	_check(not bad.call(func(_c): pass), "rules: the shipped coop parses")
-	_check(bad.call(func(c): c.livestock.animals = []), "rules: no animals refused")
+	_check(not bad.call(func(c): c.livestock.animals = []), "rules: no starter hen with a first one to buy parses (SEN-C-775)")
+	_check(bad.call(func(c):
+		c.livestock.animals = []
+		c.livestock.buy.erase("first")), "rules: no starter and no first animal refused")
 	_check(bad.call(func(c): c.livestock.produce_seconds = 0), "rules: no time refused")
-	_check(bad.call(func(c): c.livestock.spots = c.livestock.spots.slice(0, 5)), "rules: fewer spots than eggs on the ground refused")
+	_check(not bad.call(func(c): c.livestock.spots = c.livestock.spots.slice(0, 5)), "rules: fewer spots than eggs share them (SEN-C-775)")
+	_check(bad.call(func(c): c.livestock.spots = []), "rules: no spot refused")
+	_check(bad.call(func(c): c.livestock.newbie = {"hours": 48, "produce_seconds": 3600}), "rules: a slower newbie meal refused")
+	_check(bad.call(func(c): c.livestock.trough_hours = 0), "rules: no trough hours refused")
 	_check(bad.call(func(c): c.livestock.spots.append([8, 1])), "rules: a spot outside the footprint refused")
 	_check(bad.call(func(c): c.materials = {"wood": 0}), "rules: a material of 0 refused")
 

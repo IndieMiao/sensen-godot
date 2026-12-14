@@ -292,7 +292,7 @@
    }
   },
   {
-   "name": "Farming 3 at farm Lv15: a carrot is one below the newest reachable crop (corn, Lv2): 80 %",
+   "name": "Farming 3 at farm Lv15: a carrot is two below the newest reachable crop (lettuce, Lv3, SEN-C-775): 50 %",
    "farm": {
     "v": 1,
     "buildings": [],
@@ -373,7 +373,7 @@
     "level": 15,
     "skills": {
      "xp": {
-      "farming": 162.4
+      "farming": 161.5
      },
      "firsts": [
       "crop_carrot"
@@ -500,7 +500,7 @@
    }
   },
   {
-   "name": "R3: Farming 8 on a farm at Lv4: the pumpkin is the newest it can sow (pineapple waits for Lv5), not discounted",
+   "name": "R3: Farming 8 on a farm at Lv4: seeds sell by Farming level (SEN-C-775), so the strawberry (Lv8) is reachable: a pumpkin is three below (31 %)",
    "farm": {
     "v": 1,
     "buildings": [],
@@ -581,7 +581,7 @@
     "level": 4,
     "skills": {
      "xp": {
-      "farming": 1204
+      "farming": 1201.231
      },
      "firsts": [
       "crop_pumpkin"
@@ -597,7 +597,7 @@
    }
   },
   {
-   "name": "R3: the same with a pineapple seed in the bag: the pineapple is the newest, the pumpkin one below (80 %)",
+   "name": "R3: Farming 13 on a farm at Lv12: the avocado tree (Lv13) waits for farm Lv13, so tea (Lv12) is the newest: not discounted",
    "farm": {
     "v": 1,
     "buildings": [],
@@ -608,7 +608,7 @@
     ],
     "crops": {
      "1,1": {
-      "crop": "crop_pumpkin",
+      "crop": "crop_tea",
       "planted_at": 1797191400000,
       "ripe_at": 1797191999999,
       "watered_at": 1797191400000
@@ -618,8 +618,7 @@
      "hoe_starter": 1,
      "seed_carrot": 3,
      "wood": 10,
-     "stone": 8,
-     "seed_pineapple": 1
+     "stone": 8
     },
     "welcomed_at": 1797192000000,
     "coins": 0,
@@ -630,7 +629,7 @@
     "drop_seq": 0,
     "pail_water": 0,
     "grants": {},
-    "level": 4,
+    "level": 12,
     "board": {
      "slots": [],
      "seq": 0,
@@ -660,10 +659,10 @@
     },
     "skills": {
      "xp": {
-      "farming": 1200
+      "farming": 4700
      },
      "firsts": [
-      "crop_pumpkin"
+      "crop_tea"
      ]
     }
    },
@@ -676,13 +675,13 @@
    "now": 1797192000000,
    "expect": {
     "ok": true,
-    "level": 4,
+    "level": 12,
     "skills": {
      "xp": {
-      "farming": 1203.2
+      "farming": 4707
      },
      "firsts": [
-      "crop_pumpkin"
+      "crop_tea"
      ]
     },
     "bag": {
@@ -690,13 +689,109 @@
      "seed_carrot": 3,
      "wood": 10,
      "stone": 8,
-     "seed_pineapple": 1,
-     "crop_pumpkin": 1
+     "crop_tea": 3
     }
    }
   },
   {
-   "name": "R3: Ranching 6 on a Lv2 farm, no sheep pen and its blueprint at Lv3: milk is the newest",
+   "name": "R3: the same at farm Lv13: the avocado tree is reachable, tea one below (80 %)",
+   "farm": {
+    "v": 1,
+    "buildings": [],
+    "house": null,
+    "cleared": [],
+    "tilled": [
+     "1,1"
+    ],
+    "crops": {
+     "1,1": {
+      "crop": "crop_tea",
+      "planted_at": 1797191400000,
+      "ripe_at": 1797191999999,
+      "watered_at": 1797191400000
+     }
+    },
+    "bag": {
+     "hoe_starter": 1,
+     "seed_carrot": 3,
+     "wood": 10,
+     "stone": 8
+    },
+    "welcomed_at": 1797192000000,
+    "coins": 0,
+    "sales": 0,
+    "gathered": {},
+    "blueprints_claimed": {},
+    "drops": [],
+    "drop_seq": 0,
+    "pail_water": 0,
+    "grants": {},
+    "level": 13,
+    "board": {
+     "slots": [],
+     "seq": 0,
+     "day": null,
+     "done_today": 0,
+     "bonus_today": 0
+    },
+    "requests_done": 0,
+    "seed_aid_day": null,
+    "kitchen": {
+     "pots": [],
+     "upgrades": {},
+     "cook_seq": 0,
+     "meals": {
+      "day": null,
+      "energy": 0,
+      "eaten": {}
+     },
+     "cabinet": {},
+     "cooked": 0,
+     "cooked_at": null
+    },
+    "energy": {
+     "value": 400,
+     "at": 1797192000000,
+     "rested_on": null
+    },
+    "skills": {
+     "xp": {
+      "farming": 4700
+     },
+     "firsts": [
+      "crop_tea"
+     ]
+    }
+   },
+   "commands": [
+    {
+     "type": "harvest",
+     "cell": "1,1"
+    }
+   ],
+   "now": 1797192000000,
+   "expect": {
+    "ok": true,
+    "level": 13,
+    "skills": {
+     "xp": {
+      "farming": 4705.6
+     },
+     "firsts": [
+      "crop_tea"
+     ]
+    },
+    "bag": {
+     "hoe_starter": 1,
+     "seed_carrot": 3,
+     "wood": 10,
+     "stone": 8,
+     "crop_tea": 3
+    }
+   }
+  },
+  {
+   "name": "R3: Ranching 6 on a Lv2 farm, no barn or sheep pen and their blueprints at Lv3 and Lv5 (SEN-C-775): milk is not discounted",
    "farm": {
     "v": 1,
     "buildings": [],

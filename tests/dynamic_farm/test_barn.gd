@@ -64,9 +64,11 @@ func _rules() -> void:
 		and barn.coins == 600 and barn.materials == {"wood": 20, "stone": 10},
 		"barn: 11×6 less the rear-left 2×2, no limit, its first one 600 coins + 20 Timber + 10 Stone")
 	var l: Dictionary = barn.livestock
-	_check(l.animals == ["cow"] and l.feed == "crop_corn" and l.feed_amount == 5 and l.product == "milk" and l.amount == 1 \
-		and l.produce_seconds == 900 and l.max_ground == 4 and l.spots.size() >= 4,
-		"barn: one cow (SEN-C-600, more bought at Scott's), 5 corn (C-231, SEN-Q-342) give a milk in 15 min, 4 on the ground (Q-957)")
+	# SEN-C-775 (R15, R16): built empty, the first cow bought (200 coins at farm Lv4 and Ranching 3), a milk in 2 hours, 5 meals a cow.
+	_check(l.animals == [] and l.buy.first == {"coins": 200, "feed": 0} and l.open == {"level": 4, "ranching": 3} and l.feed == "crop_corn" \
+		and l.feed_amount == 5 and l.product == "milk" and l.amount == 1 and l.produce_seconds == 7200 and l.trough_hours == 10 \
+		and l.max_ground == 20 and not l.spots.is_empty() and ParcelFarm.trough_cap(l, 4) == 20,
+		"barn: built empty, the first cow bought (SEN-C-775), 5 corn (C-231, SEN-Q-342) give a milk in 2 hours, 5 meals a cow in the trough")
 	_check(rules.buildings.coop.livestock.feed_amount == 1, "coop: a hen still eats one carrot (feed_amount defaults to 1)")
 	_check(rules.economy.blueprints.barn == {"start": false, "min_level": 3} and rules.economy.blueprints.coop.start,
 		"Scott: the barn blueprint free from farm Lv3 (SEN-C-776), the coop's from the start")
@@ -172,11 +174,11 @@ func _draft_barn() -> void:
 	var placed := ParcelFarm.apply(rules, with_corn, [{"type": "place_building", "building": "barn", "x": 20, "y": 20, "rotation": 0},
 		{"type": "feed", "building": 4}], T0)
 	_check(placed.ok and placed.state.buildings[2].width == 11 and placed.state.buildings[2].cutouts == CUT
-		and placed.state.buildings[2].animals == ["cow"] and placed.state.bag.get("wood") == 4 and placed.state.bag.get("stone") == 2
+		and placed.state.buildings[2].animals == ["cow", "cow"] and placed.state.bag.get("wood") == 4 and placed.state.bag.get("stone") == 2
 		and placed.state.coins == 40
 		and placed.state.bag.get("milk") == 2 and placed.state.bag.get("crop_carrot") == 2 and not placed.state.bag.has("crop_corn")
 		and placed.state.drops.size() == 2 and placed.state.drops[1].building == 4,
-		"draft barn: the 11×6 goes down where it stood with the coins, Timber and Stone given back, and its cow eats (one, SEN-C-600)")
+		"draft barn: the 11×6 goes down where it stood with the coins, Timber and Stone given back and its two cows (kept, SEN-C-775); one eats")
 	var gone := ParcelFarm.apply(rules, read, [{"type": "pick_up", "drop": 4}], T0)
 	_check(not gone.ok and gone.code == "NO_DROP", "draft barn: its milk is in the bag, not on the ground")
 	var cut := read.duplicate(true)
@@ -477,11 +479,11 @@ func _keys() -> void:
 	_check(ParcelFarm.feed_refusal(rules, state, b, T0) == "NO_FEED", "feed key: four corn is not enough, carrots do not count (C-231)")
 	state.bag.crop_corn = 5
 	_check(ParcelFarm.feed_refusal(rules, state, b, T0) == "", "feed key: five corn feed")
-	# C-186#8: the ground full (four milks since Q-957) and no corn: the ground comes first (pick up), as on the server.
+	# C-186#8: the trough full (SEN-C-775: four cows hold 20, laid milk counting) and no corn: the trough comes first (pick up), as on the server.
 	state.drops = []
-	for i in 4: state.drops.append({"id": i + 1, "item": "milk", "amount": 1, "building": 1, "animal": i, "spot": i, "ready_at": T0 - 1})
+	for i in 20: state.drops.append({"id": i + 1, "item": "milk", "amount": 1, "building": 1, "animal": i % 4, "spot": i % 6, "ready_at": T0 - 1})
 	state.bag.crop_corn = 0
-	_check(ParcelFarm.feed_refusal(rules, state, b, T0) == "GROUND_FULL", "feed key: a full ground before the missing corn")
+	_check(ParcelFarm.feed_refusal(rules, state, b, T0) == "TROUGH_FULL", "feed key: a full trough before the missing corn")
 	state.drops = []
 	farming.farm = {"bag": {"wood": 12, "stone": 10}}
 	var dyn: Node = load("res://scenes/dynamic_farm/dynamic_farm.gd").new()
