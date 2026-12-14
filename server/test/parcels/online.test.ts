@@ -17,7 +17,7 @@ import { DEFAULT_CONTENT_DIR, contentVersion, loadContent } from '../../src/doma
 import { plotFor } from '../../src/http/app.js';
 import { loadParcelRules } from '../../src/parcels/rules.js';
 import { MemoryParcelStore, type ParcelStore } from '../../src/parcels/store.js';
-import { BASE_ACTIONS, loadParcelOnline, ONLINE_PATH, parcelOnlineFromEnv, parseParcelOnline, PRESENCE_PATH, registerParcelOnline, roomSpec,
+import { BASE_ACTIONS, DEFAULT_FARM_ROOM, loadParcelOnline, ONLINE_PATH, parcelOnlineFromEnv, parseParcelOnline, PRESENCE_PATH, registerParcelOnline, ROOM_KINDS, roomSpec,
   type ParcelOnlineConfig } from '../../src/parcels/online.js';
 import { FRAME_HEADER, FRAME_MEMBER, P0_ACTIONS, snapshotFrame } from '../../src/p0/online/frame.js';
 import { EMOTES, LIMITS, publicPlayer } from '../../src/p0/online/hub.js';
@@ -459,14 +459,27 @@ describe('房间公共频道（SEN-C-529，桩身份）', () => {
     return until(() => results(c)[from]);
   }
 
-  it('房间表：码头、驿站开频道（SEN-Q-835 R5），农场拜访不开；开关不是 true / false 就不启动', () => {
+  it('房间表：码头、驿站、农场都开频道（SEN-C-827：不写就开，写 false 才关）；开关不是 true / false 就不启动', () => {
     expect(config.rooms.map(r => [r.id, r.chat])).toEqual([[PIER, true], [POST, true]]);
-    expect(config.farm?.chat).toBeUndefined();
+    expect(config.farm?.chat).toBe(true);
+    expect(DEFAULT_FARM_ROOM.chat).toBe(true);
     const room = { id: PIER, kind: 'pier', capacity: 12, bounds: [0, 1, 0, 1], seats: [] };
-    expect(parseParcelOnline({ max_connections: 8, rooms: [room] }).rooms[0]!.chat).toBe(false);
+    const plain = parseParcelOnline({ max_connections: 8, rooms: [room], farm: { visitors: 8, bounds: [0, 1, 0, 1] } });
+    expect([plain.rooms[0]!.chat, plain.farm?.chat]).toEqual([true, true]);
+    expect(parseParcelOnline({ max_connections: 8, rooms: [room] }).farm?.chat).toBe(true);
+    const off = parseParcelOnline({ max_connections: 8, rooms: [{ ...room, chat: false }], farm: { visitors: 8, bounds: [0, 1, 0, 1], chat: false } });
+    expect([off.rooms[0]!.chat, off.farm?.chat]).toEqual([false, false]);
     expect(() => parseParcelOnline({ max_connections: 8, rooms: [{ ...room, chat: 1 }] })).toThrow(/chat/);
     expect(() => parseParcelOnline({ max_connections: 8, rooms: [room], farm: { visitors: 8, bounds: [0, 1, 0, 1], chat: 'yes' } })).toThrow(/farm\.chat/);
-    expect(parseParcelOnline({ max_connections: 8, rooms: [room], farm: { visitors: 8, bounds: [0, 1, 0, 1], chat: true } }).farm?.chat).toBe(true);
+  });
+
+  it('SEN-C-827：场景种类只在 ROOM_KINDS 登记一处：编号前缀、校验、P0 role 都从它来；没登记的种类不启动', () => {
+    expect(ROOM_KINDS).toEqual({ pier: 'pier', post: 'post' });
+    for (const [kind, role] of Object.entries(ROOM_KINDS)) {
+      const parsed = parseParcelOnline({ max_connections: 8, rooms: [{ id: `df-${kind}:x`, kind, capacity: 4, bounds: [0, 1, 0, 1] }] }).rooms[0]!;
+      expect([parsed.kind, parsed.chat, roomSpec(parsed).role]).toEqual([kind, true, role]);
+    }
+    expect(() => parseParcelOnline({ max_connections: 8, rooms: [{ id: 'df-mine:x', kind: 'mine', capacity: 4, bounds: [0, 1, 0, 1] }] })).toThrow(/rooms\[0\]\.id/);
   });
 
   it('同一层写了 chat 的人都收到（带各自的 epoch、说话人编号、消息编号），发的人也收到；没写 chat 的旧客户端、别的层、别的房间收不到', async () => {
