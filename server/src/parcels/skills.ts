@@ -7,7 +7,8 @@
  *   一个技能可以另有更低的上限（挖矿在矿洞上线前 5 级，list.mining.max_level）。经验到顶照攒，等级不再涨。
  * - R3 统一衰减：拿到的经验 = 基础经验 × 1 ÷ (1 + (差 ÷ decay)²)，差 = min(技能等级, 这个技能现在能做的最高内容) − 内容等级，
  *   小于 0 按 0。“现在能做的最高内容”是这个技能的来源里内容等级不超过技能等级、规则表里真有、这个农场现在拿得到的那些里最高的
- *   一档（新内容还没做、被农场等级、建筑、钓竿、厨房升级挡着的不算，最新那档不打折，见 contentLevels）。
+ *   一档（新内容还没做、被农场等级、建筑、钓竿、厨房升级挡着的不算，最新那档不打折，见 contentLevels；SEN-C-853：要用的稀有材料现在
+ *   没有来源的配方也不算，见 raresSourced）。
  * - R4：技能低于下一级农场升级要的等级（farm_levels[].skills）时按差 0 算，再 × stuck_mult（3），一样东西最多给基础的 3 倍。
  * - R2：第一次收某种作物、第一次做某道菜另给 first_xp（10），不衰减、不乘 3；记在 firsts（作物编号、cook:菜谱）。
  * - 经验带小数：存档里直接记小数（保留 3 位），显示取整（本卡对“按概率取整”的落法，期望值相同、没有随机，见 SEN-C-754#22）。
@@ -38,7 +39,7 @@ import { dayKey } from './energy.js';
 import type { ParcelFarmState } from './farm.js';
 import { blueprintLevel } from './blueprints.js';
 import type { ParcelRules } from './rules.js';
-import { rollRare, type RareRoll } from './rare.js';
+import { basisPoints, isRare, rollRare, type RareRoll } from './rare.js';
 
 export const SKILLS = ['farming', 'ranching', 'foraging', 'fishing', 'cooking', 'pizza', 'crafting', 'mining', 'smelting'] as const;
 export type SkillId = typeof SKILLS[number];
@@ -242,7 +243,8 @@ function contentLevels(rules: ParcelRules, s: ParcelFarmState, id: SkillId): num
       const p = rules.processing;
       const bench = p?.crafts_at !== undefined && workshopOpen(rules, s, p.crafts_at);
       return [...workshopLevels(rules, s, 'crafting'),
-        ...Object.values(bench ? p!.crafts ?? {} : {}).filter(c => farmLevelOf(s) >= c.min_level).map(c => c.crafting)];
+        ...Object.values(bench ? p!.crafts ?? {} : {}).filter(c => farmLevelOf(s) >= c.min_level && raresSourced(rules, s, c.items))
+          .map(c => c.crafting)];
     }
     default: return [];
   }
@@ -257,7 +259,23 @@ function workshopOpen(rules: ParcelRules, s: ParcelFarmState, type: string): boo
 function workshopLevels(rules: ParcelRules, s: ParcelFarmState, skill: SkillId): number[] {
   const p = rules.processing;
   if (!p) return [];
-  return Object.values(p.recipes).filter(r => p.buildings[r.building] === skill && workshopOpen(rules, s, r.building)).map(r => r.level);
+  return Object.values(p.recipes).filter(r => p.buildings[r.building] === skill && workshopOpen(rules, s, r.building)
+    && raresSourced(rules, s, r.items)).map(r => r.level);
+}
+
+/**
+ * SEN-C-853（R3，口径同 SEN-C-831 makeableGoods 的“原料有来源”、SEN-C-780 对金南瓜的处理）：配方原料里的稀有材料现在都有来源。
+ * 一种稀有材料有来源 = 掉它的那个技能（rare.items）在这个农场现在能做的来源里，有内容等级会掉它的（到了 rare.min_content）。
+ * 没有来源的（琥珀、幸运铃铛、宝石原石：采集、养殖、挖矿现在最高的内容都不到 8 级）只靠它们的配方不算“现在能做”；
+ * 以后这些技能有了 8 级以上的内容，自动算回。不是稀有材料的原料照旧不看。
+ */
+function raresSourced(rules: ParcelRules, s: ParcelFarmState, items: Record<string, number>): boolean {
+  const q = rules.rare, k = rules.skills;
+  return Object.keys(items).every(item => {
+    if (!q || !k || !isRare(rules, item)) return true;
+    const skill = (Object.keys(q.items) as SkillId[]).find(id => q.items[id] === item)!;
+    return contentLevels(rules, s, skill).some(n => basisPoints(q, k.max_level, n) > 0);
+  });
 }
 
 /** R3：差 = min(技能等级, 这个农场现在能做的最高内容) − 内容等级（不到 0 按 0）。 */

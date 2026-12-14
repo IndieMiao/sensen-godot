@@ -1962,7 +1962,7 @@
     "skills": {
      "xp": {
       "ranching": 900,
-      "crafting": 1211.154
+      "crafting": 1211.412
      },
      "firsts": [
       "craft:sickle"
@@ -2271,7 +2271,7 @@
     "drops": 0,
     "skills": {
      "xp": {
-      "crafting": 1211.509
+      "crafting": 1212
      },
      "firsts": [
       "craft:fish_trap",

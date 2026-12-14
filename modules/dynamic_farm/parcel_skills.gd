@@ -7,7 +7,8 @@ extends RefCounted
 ## clearing (trees, flowers, weeds and bushes Foraging; rocks and yard stones Mining: LOCK-02 review, SEN-Q-1231 / 1232),
 ## a landed fish 8 (Fishing), a dish 10, the first 12 of a player day (Cooking). One decay for all: base ÷ (1 + (gap ÷ 2)²),
 ## gap = min(level, the newest content the farm can do now up to the level) − the content's level, never below 0 (content
-## held back by the farm's level, a building, a rod or a kitchen upgrade does not count). Below the next farm
+## held back by the farm's level, a building, a rod or a kitchen upgrade does not count; SEN-C-853: nor a recipe needing
+## a rare material with no source yet, _rares_sourced). Below the next farm
 ## level's need for the skill (`farm_levels[].skills`) no decay and ×3. The first harvest of a crop and the first dish of
 ## a recipe give 10 more, once. Experience keeps three decimals (no random rounding; SEN-C-754#22), shown floored.
 ## R6: `list.<skill>.open` is the farm level a skill opens at (none: not yet, Smelting); `shown` the level its card shows
@@ -236,7 +237,8 @@ static func _content_levels(rule_set: Dictionary, state: Dictionary, id: String)
 			out.append_array(_workshop_levels(rule_set, state, "crafting"))
 			var p: Dictionary = rule_set.get("processing", {})
 			if p.has("crafts_at") and _workshop_open(rule_set, state, str(p.crafts_at)):
-				for c in p.get("crafts", {}).values(): if _farm_level(state) >= int(c.min_level): out.append(int(c.crafting))
+				for c in p.get("crafts", {}).values():
+					if _farm_level(state) >= int(c.min_level) and _rares_sourced(rule_set, state, c.items): out.append(int(c.crafting))
 	return out
 
 ## SEN-C-777: the farm has a processing building of `type` standing, or is at its blueprint's level (server workshopOpen).
@@ -252,8 +254,26 @@ static func _workshop_levels(rule_set: Dictionary, state: Dictionary, skill: Str
 	var p: Dictionary = rule_set.get("processing", {})
 	var out: Array = []
 	for r in p.get("recipes", {}).values():
-		if str(p.buildings.get(r.building, "")) == skill and _workshop_open(rule_set, state, str(r.building)): out.append(int(r.level))
+		if str(p.buildings.get(r.building, "")) == skill and _workshop_open(rule_set, state, str(r.building)) \
+				and _rares_sourced(rule_set, state, r.items): out.append(int(r.level))
 	return out
+
+## SEN-C-853 (R3, as SEN-C-831's "every material has a source" and SEN-C-780's Golden Pumpkin): every rare material in
+## `items` has a source now, i.e. the skill dropping it (rare.items) has content the farm can do now at a level that drops it
+## (rare.min_content). Amber, the Lucky Bell and the Rough Gem have none yet (Foraging's, Ranching's and Mining's content
+## all sit below Lv8), so a recipe needing them is not "can do now"; it counts again once such content exists (server
+## raresSourced). Other materials are not looked at.
+static func _rares_sourced(rule_set: Dictionary, state: Dictionary, items: Dictionary) -> bool:
+	var q: Dictionary = rule_set.get("rare", {})
+	var k: Dictionary = rule_set.get("skills", {})
+	for item: String in items:
+		if q.is_empty() or k.is_empty() or not Rare.is_rare(rule_set, item): continue
+		var sourced := false
+		for skill: String in q.items:
+			if str(q.items[skill]) != item: continue
+			for n in _content_levels(rule_set, state, skill): sourced = sourced or Rare.basis_points(q, int(k.max_level), int(n)) > 0
+		if not sourced: return false
+	return true
 
 ## R3: min(level, the newest content the farm can do up to it) − the content's level, never below 0.
 static func decay_gap(rule_set: Dictionary, state: Dictionary, id: String, at_level: int, content: int) -> int:

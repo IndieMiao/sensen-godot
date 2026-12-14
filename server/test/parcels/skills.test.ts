@@ -173,6 +173,28 @@ describe('levels and the one decay rule (R2, R3, R11)', () => {
     expect(decayGap(rules, loom, 'crafting', 5, 1)).toBe(4);
   });
 
+  it('SEN-C-853 (R3): a recipe needing a rare material with no source now does not count; it counts again once one exists', () => {
+    // A Lv4 farm with its workbench blueprint: the amber lamp (9), bell chime (10) and pearl hairpin (11) are open from farm Lv4, but
+    // Foraging and Ranching have no content at Lv8 or up (where amber and the lucky bell drop), and at Fishing 1 the Carbon Rod is not
+    // sold, so no spot from Lv8 (pearls) is in reach. Crafting 9 doing Lv1: the newest is the fish trap (2), so the gap is 1, not 8 from
+    // the amber lamp. At Crafting 13 the beeswax candle (10, a workbench recipe, not a rare material) is the newest, not the hairpin (11).
+    const lv4 = farm(4, { crafting: 13 });
+    expect(decayGap(rules, lv4, 'crafting', 9, 1)).toBe(1);
+    expect(decayGap(rules, lv4, 'crafting', 13, 1)).toBe(9);
+    // Fishing 9: the Carbon Rod is sold, the Lv9 spot drops pearls, so the hairpin (11) counts again.
+    expect(decayGap(rules, farm(4, { crafting: 13, fishing: 9 }), 'crafting', 13, 1)).toBe(10);
+    // Foraging content at Lv8 (here a flower, in a copy of the rules) gives amber a source: the amber lamp (9) counts again.
+    const amber = structuredClone(rules);
+    amber.skills!.gather = { ...amber.skills!.gather, flower: ['foraging', 8] };
+    expect(decayGap(amber, lv4, 'crafting', 9, 1)).toBe(8);
+    // Without rare rules nothing is held back.
+    const plain = structuredClone(rules);
+    delete plain.rare;
+    expect(decayGap(plain, lv4, 'crafting', 13, 1)).toBe(10);
+    // XP follows the same gap: Crafting 13 making a Lv1 tool gets 10 ÷ (1 + (9 ÷ 2)²), not 10 ÷ (1 + (10 ÷ 2)²).
+    near(xpFor(rules, lv4, 'crafting', 10, 1), 10 / (1 + (9 / 2) ** 2));
+  });
+
   it('R4: below the next farm level\'s need the skill is not discounted and earns ×3; at the need it decays again', () => {
     // Lv2 → Lv3 needs Farming 2: at Farming 1 a carrot earns 3 × 3.
     near(xpFor(rules, farm(2, { farming: 1 }), 'farming', 3, 1), 9);
