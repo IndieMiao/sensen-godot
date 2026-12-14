@@ -20,6 +20,8 @@ extends RefCounted
 ##   `Not now` / `Join` (40); a 3 high `action/primary` bar shrinking to the invitation's end (2B).
 ## - MicCard: `Microphone is off` / `You can still listen. To talk, allow the microphone in Settings.`, `Not now` /
 ##   `Open Settings` (5D).
+## SEN-C-824: the faces in the team zone and on the invite card show each player's own avatar picture
+## (ParcelVoiceTeam.pictures); only a player without one shows the stand-in head.
 ## Every text is a proposal for PM's final copy (SEN-C-45).
 
 const FriendUi := preload("res://scenes/dynamic_farm/friend_ui.gd")
@@ -112,7 +114,7 @@ class Member extends Control:
 	var muted := false: set = set_muted
 	## Its menu is open (1D): a dark ring round the face.
 	var selected := false: set = set_selected
-	var face: Control
+	var face: FriendUi.Face
 	signal pressed
 	func _init(handle_ := "") -> void:
 		handle = handle_
@@ -324,7 +326,9 @@ class TeamZone extends PanelContainer:
 		reconnect.activated.connect(func(): if team != null: team.reconnect())
 		foot.add_child(reconnect)
 	func _ready() -> void:
-		if team != null: team.changed.connect(sync)
+		if team != null:
+			team.changed.connect(sync)
+			if team.get("pictures") != null: team.pictures.arrived.connect(func(_h): _show_pictures())
 		sync()
 	func _process(_dt: float) -> void:
 		if team != null and is_visible_in_tree(): _sync_faces()   # the speaking rings follow the voice room
@@ -345,7 +349,8 @@ class TeamZone extends PanelContainer:
 	func _sync_faces() -> void:
 		var me: String = team.self_handle()
 		var sig := []
-		for m in team.members_shown(): sig.append([m.handle, team.speaking(m.handle) and not team.paused, team.is_muted(m.handle)])
+		for m in team.members_shown():
+			sig.append([m.handle, team.speaking(m.handle) and not team.paused, team.is_muted(m.handle), str(m.get("avatar", ""))])
 		if sig == _faces_sig: return
 		var handles := sig.map(func(x): return x[0])
 		if handles != _faces_sig.map(func(x): return x[0]):
@@ -361,6 +366,15 @@ class TeamZone extends PanelContainer:
 			var f: Member = faces.get_child(i)
 			f.speaking = sig[i][1]
 			f.muted = sig[i][2]
+		_show_pictures()
+	## SEN-C-824: each face shows its player's own avatar picture (the stand-in until it is here, or without one).
+	func _show_pictures() -> void:
+		if team == null or team.get("pictures") == null: return
+		var shown: Array = team.members_shown()
+		for c in faces.get_children():
+			var f := c as Member
+			var m: Array = shown.filter(func(x): return x.handle == f.handle)
+			f.face.picture = team.pictures.of(m[0]) if not m.is_empty() else null
 	func face(handle: String) -> Control:
 		for c in faces.get_children(): if (c as Member).handle == handle: return c
 		return null
@@ -617,6 +631,8 @@ class InviteCard extends PanelContainer:
 	var _total_ms := 60000.0
 	var _bar: Control
 	var _confirm: Control
+	## The inviter's face, then the team's (SEN-C-824: each shows its player's own picture).
+	var _faces: Array = []
 	func _init(team_: Node = null, invite_: Dictionary = {}, left_ms := 60000) -> void:
 		team = team_
 		invite = invite_
@@ -640,7 +656,8 @@ class InviteCard extends PanelContainer:
 		top.add_theme_constant_override(&"separation", 10)
 		top.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		col.add_child(top)
-		top.add_child(FriendUi.Face.new(40.0, str(invite.get("from", ""))))
+		_faces.append(FriendUi.Face.new(40.0, str(invite.get("from", ""))))
+		top.add_child(_faces[0])
 		var words := VBoxContainer.new()
 		words.add_theme_constant_override(&"separation", 4)
 		words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -659,7 +676,10 @@ class InviteCard extends PanelContainer:
 		people.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		words.add_child(people)
 		var members: Array = invite.get("members", [])
-		for m in members: people.add_child(FriendUi.Face.new(20.0, str(m.handle)))
+		for m in members:
+			_faces.append(FriendUi.Face.new(20.0, str(m.handle)))
+			people.add_child(_faces[-1])
+		_show_pictures()
 		var n := UiKit.label(COUNT % [members.size(), team.team_max() if team != null else 8], UiTokens.STYLE_CAPTION_B12, UiTokens.COLOR_TEXT_MUTED)
 		n.name = "Count"
 		n.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -688,6 +708,7 @@ class InviteCard extends PanelContainer:
 		add_child(_bar)
 	func _ready() -> void:
 		theme = UiKit.theme()
+		if team != null and team.get("pictures") != null: team.pictures.arrived.connect(func(_h): _show_pictures())
 		if UiMotion.reduced: return
 		modulate.a = 0.0
 		var tw := UiMotion.tween(self, UiTokens.MOTION_EASING_STANDARD)
@@ -702,6 +723,13 @@ class InviteCard extends PanelContainer:
 	func _draw_bar() -> void:
 		var w := _bar.size.x * (_left_ms / _total_ms)
 		_bar.draw_rect(Rect2(0, 0, w, 3.0), UiPalette.primary())
+	## SEN-C-824: the inviter and the team's members with their own pictures (the inviter's sha256 is the team's).
+	func _show_pictures() -> void:
+		if team == null or team.get("pictures") == null: return
+		var members: Array = invite.get("members", [])
+		for f in _faces:
+			var m: Array = members.filter(func(x): return x.handle == f.handle)
+			f.picture = team.pictures.of(m[0]) if not m.is_empty() else null
 	func _not_now() -> void:
 		if team != null: team.decline(invite)
 		queue_free()

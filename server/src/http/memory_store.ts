@@ -259,6 +259,19 @@ export class MemoryStore implements Store {
     const a = this.avatars.get(userId);
     return a ? { png: Buffer.from(a.png), sha256: a.sha256, updated_at: a.updated_at } : null;
   }
+  async playerAvatarShas(playerIds: string[]) {
+    const out = new Map<string, string>();
+    for (const id of playerIds) {
+      const user = this.players.get(id)?.user_id;
+      const a = user ? this.avatars.get(user) : undefined;
+      if (a) out.set(id, a.sha256);
+    }
+    return out;
+  }
+  async playerAvatar(playerId: string) {
+    const user = this.players.get(playerId)?.user_id;
+    return user ? this.userAvatar(user) : null;
+  }
 
   async revokeToken(hash: string) { this.dropTokens(t => t.token_hash === hash); }
   async revokeAllTokens(playerId: string) { this.dropTokens(t => t.player_id === playerId); }
