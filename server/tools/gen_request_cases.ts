@@ -202,6 +202,13 @@ add('the weekly order cannot be dropped', weeklyBoard, T0 + H, [{ type: 'accept_
 const weeklyDone = run(weeklyStocked(weeklyBoard), [{ type: 'deliver_request', request: wk.id }], T0 + H);
 add('delivered: none more before the Monday rollover', weeklyDone, WEEK_END - 1);
 add('delivered: after the Monday rollover a new one for the new week', weeklyDone, WEEK_END + 1000);
+// 读档在副本上抽出这周的单之后、第一条命令之前第二格补位：补位拿 seq，每周订单的内容和编号（WEEKLY_ID_BASE + 这周第一天）不变。
+const unsaved = view(millLv6(), T0 - H);
+delete unsaved.board.weekly;
+unsaved.board.slots[1] = { req: null, refill_at: T0 + 2 * H };
+add('read before a slot refills: the weekly order drawn on the copy, the slot still empty', unsaved, T0 + H);
+add('the first command after the slot refilled tracks the weekly order by the id the read showed (same kinds)', unsaved, T0 + 3 * H,
+  [{ type: 'accept_request', request: view(unsaved, T0 + H).board.weekly!.req!.id }]);
 add('not delivered by the Monday rollover (tracked): gone, a new one for the new week',
   run(weeklyBoard, [{ type: 'accept_request', request: wk.id }], T0 + H), WEEK_END);
 
@@ -222,7 +229,7 @@ writeFileSync(OUT, `${JSON.stringify({
     + '(C-237, SEN-C-223 §7, owner SEN-Q-342) take any of their group, each paid at its own price; combo orders (C-696, owner '
     + 'SEN-Q-1096 / Q-1104 / Q-1107) ask for 2–8 kinds at once, paid at their prices plus 40; a goods request (SEN-C-831, final plan R18, '
     + 'SEN-Q-1349) names one processed good the farm can make now; the weekly order (SEN-C-844, final plan R18, SEN-Q-1363) sits in '
-    + '`board.weekly` from Lv6, by the kinds of processing building that can make something, outside the day\'s counts, and cannot be dropped.',
+    + '`board.weekly` from Lv6 (seeded by entry time and week, its id outside the slots\' seq), by the kinds of processing building that can make something, outside the day\'s counts, and cannot be dropped.',
   cases: cases.map(c => ({ ...c, expect: expect(c) })),
 }, null, 1)}\n`);
 console.log(`${cases.length} cases → ${OUT}`);

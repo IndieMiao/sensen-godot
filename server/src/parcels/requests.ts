@@ -37,7 +37,9 @@
  *   哪次补板就在那次抽这周的单（抽单时刻记这周开始的时刻）；换周时没交的单消失，够条件就抽新一周的。设施数 = 做得出的加工品所在的
  *   加工建筑种数，取 sizes 里 buildings 不超过它的最后一档：goods 种加工品（每样 goods_qty 件），再加 raw 种原料（raw_qty 里的模板，
  *   要符合模板的建筑等条件，每样照 raw_qty 的件数）；种数不超过能挑的。加工品按 hash32(…:g:<物品>)、原料按 hash32(…:r:<模板>) 排先后
- *   取前几样，列出时加工品在前（按配方先后）、原料在后（按配置先后）；件数按 hash32(…:q:<物品或模板>)。单子的 template 是
+ *   取前几样，列出时加工品在前（按配方先后）、原料在后（按配置先后）；件数按 hash32(…:q:<物品或模板>)。种子只有首次进入时间和这一周
+ *   （${welcomed_at}:w:<week>），不看 board.seq：读档后日常格补位、换单都不改它。编号是 WEEKLY_ID_BASE + 这周第一天的玩家日序号，
+ *   不取 board.seq，日常单的编号（从 1 起递增）碰不到它，接单、交单不会落到日常单上。单子的 template 是
  *   weekly.template，加工品那几样的 template 也是它；不到 2 样时是一张普通单（没有 parts）。交单同组合单一次交清，报酬 = 每件售价
  *   + weekly.bonus；不看、也不计入每天的单数和完成奖额度，不算进 requests_done；不能放弃（CANNOT_DROP）。
  *
@@ -136,6 +138,11 @@ export const MAX_SLOTS = 8;
 export const MAX_KINDS = 8;
 export const COMBO_ITEM = '@combo';
 const MAX_ID = 2 ** 31 - 1;
+/**
+ * SEN-C-844：每周订单的编号 = 它加上这周第一天的玩家日序号（1970 年起第几天，现在约 2 万），不占 board.seq。日常单编号从 1 起每张 +1，
+ * 要抽二十亿张才会到这里。
+ */
+export const WEEKLY_ID_BASE = 2_000_000_000;
 const ID_RE = /^[a-z0-9_-]{1,64}$/;
 const isId = (v: unknown): v is string => typeof v === 'string' && ID_RE.test(v);
 /** 单子上记的 item：物品编号，或 @组名、@dish_tier_<档>（C-237）。 */
@@ -297,11 +304,10 @@ export function boardOf(raw: unknown): BoardState {
     out.combo_day = raw.combo_day;
     out.combo_today = raw.combo_today;
   }
-  // SEN-C-844：这一周的每周订单；不成形的整条丢掉（编号已算进 seq 的不影响）。
+  // SEN-C-844：这一周的每周订单；不成形的整条丢掉。它的编号不在 seq 里（WEEKLY_ID_BASE 起）。
   if (isMap(raw.weekly) && typeof raw.weekly.week === 'string' && isDay(raw.weekly.week)
     && (raw.weekly.req === null || isRequest(raw.weekly.req))) {
     out.weekly = { week: raw.weekly.week, req: raw.weekly.req === null ? null : structuredClone(raw.weekly.req) };
-    out.seq = Math.max(out.seq, out.weekly.req?.id ?? 0);
   }
   return out;
 }
@@ -462,13 +468,13 @@ export function settleBoard(rules: ParcelRules, s: ParcelFarmState, now: number)
 }
 
 /** SEN-C-844：now 所在的这一周：week 是这周第一天的玩家日（weekday，1 = 周一），start、end 是这周开始、下周开始的服务端时间。 */
-export function weekOf(rules: ParcelRules, weekday: number, now: number): { week: string; start: number; end: number } {
+export function weekOf(rules: ParcelRules, weekday: number, now: number): { week: string; start: number; end: number; first: number } {
   const d = dayIndex(rules, now);
   // 1970-01-01 那个玩家日是周四（第 0 天），周一是第 4 天。
   const first = d - ((((d + 4 - weekday) % 7) + 7) % 7);
   const shift = (rules.energy.day.utc_offset_hours - rules.energy.day.rollover_hour) * 3_600_000;
   const start = first * 86_400_000 - shift;
-  return { week: new Date(first * 86_400_000).toISOString().slice(0, 10), start, end: start + 7 * 86_400_000 };
+  return { week: new Date(first * 86_400_000).toISOString().slice(0, 10), start, end: start + 7 * 86_400_000, first };
 }
 
 /** SEN-C-844：每周订单补到 now（就地改 s.board.weekly）：换周时上一周的（没交的）去掉；这周还没出过、够条件就抽。 */
@@ -478,10 +484,10 @@ function settleWeekly(rules: ParcelRules, s: ParcelFarmState, now: number): void
     delete b.weekly;
     return;
   }
-  const { week, start } = weekOf(rules, w.weekday, now);
+  const { week, start, first } = weekOf(rules, w.weekday, now);
   if (b.weekly && b.weekly.week !== week) delete b.weekly;
   if (b.weekly || s.level < w.min_level) return;
-  const req = drawWeekly(rules, s, week, start);
+  const req = drawWeekly(rules, s, week, start, WEEKLY_ID_BASE + first);
   if (req) b.weekly = { week, req };
 }
 
@@ -492,16 +498,16 @@ export function goodsBuildings(rules: ParcelRules, s: ParcelFarmState): number {
 }
 
 /**
- * SEN-C-844：抽这一周（week，start 是这周开始）的每周订单，见文件头；做不出加工品或凑不到一样时返回 null。编号取 board.seq + 1。
+ * SEN-C-844：抽这一周（week，start 是这周开始）的每周订单，编号 id，见文件头；做不出加工品或凑不到一样时返回 null。不动 board.seq。
  */
-function drawWeekly(rules: ParcelRules, s: ParcelFarmState, week: string, start: number): BoardRequest | null {
-  const q = rules.requests!, w = q.weekly!, b = s.board;
+function drawWeekly(rules: ParcelRules, s: ParcelFarmState, week: string, start: number, id: number): BoardRequest | null {
+  const q = rules.requests!, w = q.weekly!;
   const goods = makeableGoods(rules, s);
   const kinds = goodsBuildings(rules, s);
   if (!kinds) return null;
   let size = w.sizes[0];
   for (const z of w.sizes) if (kinds >= z.buildings) size = z;
-  const seed = `${s.welcomed_at}:w:${week}:${b.seq + 1}`;
+  const seed = `${s.welcomed_at}:w:${week}`;
   const pick = <T extends string>(pool: T[], [lo, hi]: [number, number], tag: string): Set<T> => {
     const n = Math.min(pool.length, lo + (hash32(`${seed}:${tag}`) % (hi - lo + 1)));
     const rank = (id: string) => hash32(`${seed}:${tag}:${id}`);
@@ -517,8 +523,7 @@ function drawWeekly(rules: ParcelRules, s: ParcelFarmState, week: string, start:
     ...raws.filter(id => chosenRaw.has(id)).map(id => ({ template: id, item: q.templates[id].item!, qty: qtyOf(w.raw_qty[id], id) })),
   ];
   if (!parts.length) return null;
-  b.seq += 1;
-  const req: BoardRequest = { id: b.seq, template: w.template, item: parts[0].item, qty: parts.reduce((n, p) => n + p.qty, 0), bonus: w.bonus,
+  const req: BoardRequest = { id, template: w.template, item: parts[0].item, qty: parts.reduce((n, p) => n + p.qty, 0), bonus: w.bonus,
     drawn_at: start, status: 'open' };
   if (parts.length >= 2) {
     req.item = COMBO_ITEM;

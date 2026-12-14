@@ -606,8 +606,22 @@ func _weekly() -> void:
 	_check(v.board.weekly.week == "2026-11-16" and r.template == "weekly_order" and r.bonus == 100 and r.parts[0].item == "wheat_flour"
 		and r.parts[0].qty == 1 and r.parts.size() in [3, 4] and int(r.drawn_at) == int(wk.start), "weekly: Lv6 with a mill draws 1 wheat flour + 2–3 raw kinds (%s)" % [r])
 	_check(not ParcelFarm.view(rules, _board_farm({}), T0 + H).board.has("weekly"), "weekly: none at Lv1")
+	# Its id is WEEKLY_ID_BASE + the week's first player day and takes no `seq`; a slot refilled between a read and the first command
+	# leaves it as read (V-2974, C-844#27).
+	_check(int(r.id) == ParcelFarm.WEEKLY_ID_BASE + int(wk.first) and int(v.board.seq) == 2, "weekly: id outside the slots' seq (%d, seq %d)" % [int(r.id), int(v.board.seq)])
+	var unsaved := farm.duplicate(true)
+	unsaved.board.slots[1] = {"req": null, "refill_at": T0 + 2 * H}
+	var read := ParcelFarm.view(rules, unsaved, T0 + H)
+	var tracked := ParcelFarm.apply(rules, unsaved, [{"type": "accept_request", "request": int(read.board.weekly.req.id)}], T0 + 3 * H)
+	var after: Dictionary = tracked.state.board.weekly.req.duplicate(true) if tracked.ok else {}
+	after["status"] = "open"
+	_check(read.board.slots[1].req == null and tracked.ok and tracked.state.board.slots[1].req != null
+		and int(tracked.state.board.slots[1].req.id) != int(read.board.weekly.req.id) and after == read.board.weekly.req
+		and tracked.state.board.weekly.req.status == "accepted", "weekly: a slot refilled after the read leaves the weekly order (kinds, id) as read")
 	# The list: the slots' rows, then the weekly order.
 	for p: Dictionary in r.parts: v.bag[p.item] = int(v.bag.get(p.item, 0)) + int(p.qty)
+	v.bag["crop_carrot"] = int(v.bag.get("crop_carrot", 0)) + 3   # both slots ready too: the cap greys their keys
+	v.bag["egg"] = int(v.bag.get("egg", 0)) + 2
 	v.board.merge({"day": ParcelFarm.day_key(rules, T0 + H), "done_today": 6, "bonus_today": 100}, true)
 	var m: Dictionary = Board.model(rules, v, T0 + H)
 	var base := 0
@@ -616,7 +630,7 @@ func _weekly() -> void:
 	_check(m.cards.size() == 3 and c.title == "Weekly Order" and c.id == int(r.id) and c.noun == "items" and c.needs.size() == r.parts.size(),
 		"weekly row: the third row, `Weekly Order`, one tile per kind (%s)" % [c])
 	_check(c.reward == "%d coins · Ends in 7h" % (base + 100), "weekly row: Reward is its kinds' prices + 100 whatever the day's bonus, then `Ends in` (%s)" % c.reward)
-	_check(c.status == "Ready to deliver" and c.reason == "" and c.cmd == {"type": "deliver_request", "request": int(r.id)} and m.cards[0].cmd.is_empty(),
+	_check(c.status == "Ready to deliver" and c.reason == "" and c.cmd == {"type": "deliver_request", "request": int(r.id)} and m.cards[0].cmd.is_empty() and m.cards[1].cmd.is_empty(),
 		"weekly row: at the day's cap the slots' keys are grey, the weekly order's still goes")
 	var paid := ParcelFarm.apply(rules, v, [{"type": "deliver_request", "request": int(r.id)}], T0 + H)
 	_check(paid.ok and int(paid.state.coins) - int(v.coins) == base + 100 and paid.state.board.weekly.req == null and int(paid.state.board.done_today) == 6

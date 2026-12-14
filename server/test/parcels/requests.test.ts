@@ -10,7 +10,8 @@ import { DEFAULT_CONTENT_DIR } from '../../src/domain/content.js';
 import { dayKey, nextRollover } from '../../src/parcels/energy.js';
 import { applyFarmCommands, emptyFarm, parseFarmCommands, rebaseFarm, welcome, withEconomy, type FarmCommand, type ParcelFarmState } from '../../src/parcels/farm.js';
 import { emptyFishing } from '../../src/parcels/fishing.js';
-import { boardOf, floorPrice, goodsBuildings, habitMet, hash32, membersOf, partsOf, settleBoard, templateItem, tierFor, weekOf, type BoardRequest } from '../../src/parcels/requests.js';
+import { boardOf, floorPrice, goodsBuildings, habitMet, hash32, membersOf, partsOf, settleBoard, templateItem, tierFor, weekOf, WEEKLY_ID_BASE,
+  type BoardRequest } from '../../src/parcels/requests.js';
 import { makeableGoods } from '../../src/parcels/processing.js';
 import { loadParcelRules, parseParcelRules, type ParcelRules } from '../../src/parcels/rules.js';
 import type { SkillId } from '../../src/parcels/skills.js';
@@ -1008,6 +1009,30 @@ describe('weekly orders (SEN-C-844, final plan R18)', () => {
     expect(view(tracked, W.end, raised).board.weekly).toBeUndefined();
   });
 
+  it('its id is WEEKLY_ID_BASE + the week\'s first player day and takes no seq: the slots draw as without it', () => {
+    const s = view(lv(6, withMill(welcomed())), T0);
+    expect(weekly(s)!.id).toBe(WEEKLY_ID_BASE + W.first);
+    const without = view(lv(6, withMill(welcomed())), T0, noWeekly);
+    expect(s.board.seq).toBe(without.board.seq);
+    expect(s.board.slots).toEqual(without.board.slots);
+    expect(weekly(view(s, W.end))!.id).toBe(WEEKLY_ID_BASE + W.first + 7);
+  });
+
+  it('a slot refilled between the read and the first command leaves the weekly order as read (same kinds, same id)', () => {
+    // 存档里还没有这周的单（例如刚到 6 级），第二格放弃过、T0 + 2 h 补位。
+    const saved = view(lv(6, withMill(welcomed())), T0 - H);
+    delete saved.board.weekly;
+    saved.board.slots[1] = { req: null, refill_at: T0 + 2 * H };
+    const read = view(saved, T0 + H);   // 读档：第二格还空着，每周订单在副本上抽出来
+    const shown = weekly(read)!;
+    expect(read.board.slots[1].req).toBeNull();
+    // 第一条命令在第二格补位之后：补位先拿编号，每周订单照样是读档看到的那张。
+    const out = run(saved, [{ type: 'accept_request', request: shown.id }], T0 + 3 * H);
+    expect(out.board.slots[1].req).not.toBeNull();
+    expect(out.board.slots[1].req!.id).not.toBe(shown.id);
+    expect(weekly(out)).toEqual({ ...shown, status: 'accepted' });
+  });
+
   it('reaching Lv6 (or building a mill) mid-week draws that week\'s order at once, dated the week\'s start', () => {
     const s = view(lv(5, withMill(welcomed())), T0);
     expect(s.board.weekly).toBeUndefined();
@@ -1020,8 +1045,10 @@ describe('weekly orders (SEN-C-844, final plan R18)', () => {
 
   it('an old save without it reads as before; a malformed one is dropped and its id kept out of reuse', () => {
     expect(boardOf({ slots: [], seq: 3, day: null, done_today: 0, bonus_today: 0 }).weekly).toBeUndefined();
-    const good = { week: '2026-11-23', req: { id: 7, template: 'weekly_order', item: 'wheat_flour', qty: 1, bonus: 100, drawn_at: 1, status: 'open' } };
-    expect(boardOf({ slots: [], seq: 3, weekly: good })).toMatchObject({ seq: 7, weekly: good });
+    const good = { week: '2026-11-23', req: { id: WEEKLY_ID_BASE + 20415, template: 'weekly_order', item: 'wheat_flour', qty: 1, bonus: 100, drawn_at: 1,
+      status: 'open' } };
+    // 它的编号不算进 seq（日常单接着从 4 编）。
+    expect(boardOf({ slots: [], seq: 3, weekly: good })).toMatchObject({ seq: 3, weekly: good });
     expect(boardOf({ slots: [], seq: 3, weekly: { week: 'monday', req: null } }).weekly).toBeUndefined();
     expect(boardOf({ slots: [], seq: 3, weekly: { week: '2026-11-23', req: { id: 0 } } }).weekly).toBeUndefined();
     expect(boardOf({ slots: [], seq: 3, weekly: { week: '2026-11-23', req: null } }).weekly).toEqual({ week: '2026-11-23', req: null });

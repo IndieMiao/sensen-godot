@@ -125,6 +125,12 @@ describe('the new save', () => {
       cleared: 1, drops: 1, blueprints: 1, kitchen_upgrades: 1, kitchen_dishes: 2, requests_done: 17, fishing: 1, pizza: 0, wardrobe_parts: 2, outfits: 1 });
     expect(census.fields.skills).toBe(1);
     expect(census.fields.bag).toBe(2);
+    // SEN-C-844：委托板上的单子连这周的每周订单一起数（两格日常单 + 每周订单 = 3；交掉了的不算）。
+    const req = (id: number) => ({ id, template: 'fresh_greens', item: 'crop_carrot', qty: 3, bonus: 10, drawn_at: T0, status: 'open' });
+    const board = { slots: [{ req: req(1), refill_at: T0 }, { req: req(2), refill_at: T0 }], seq: 2, day: null, done_today: 0, bonus_today: 0 };
+    const weekly = { ...req(2_000_020_773), template: 'weekly_order' };
+    expect(addCensus(emptyCensus(), { ...richFarm(), board: { ...board, weekly: { week: '2026-12-07', req: weekly } } }).board_requests).toBe(3);
+    expect(addCensus(emptyCensus(), { ...richFarm(), board: { ...board, weekly: { week: '2026-12-07', req: null } } }).board_requests).toBe(2);
   });
 
   it('reads a save stored by plot (SEN-C-752): land items of every plot counted, the person once; the wardrobe comes back', () => {
