@@ -122,9 +122,23 @@ func _presentation() -> void:
 		var target: Node3D = packed.instantiate() if packed != null else null
 		var anim: AnimationPlayer = target.get_node_or_null("AnimationPlayer") if target != null else null
 		var mesh: MeshInstance3D = target.get_node_or_null("Plant/%s" % model) if target != null else null
-		_check(anim != null and anim.has_animation("hit") and anim.has_animation("collapse") and mesh != null
-			and mesh.material_override is StandardMaterial3D and (mesh.material_override as StandardMaterial3D).vertex_color_use_as_albedo,
-			"%s has its gathering scene: hit, collapse, vertex colours" % model)
+		_check(anim != null and anim.has_animation("hit") and anim.has_animation("collapse"),
+			"%s has hit and collapse animations" % model)
+		# SEN-C-849: the animated target uses vertex colours to distinguish bark, cuts and leaves.
+		var source := mesh.mesh if mesh != null else null
+		var colours = source.surface_get_arrays(0)[Mesh.ARRAY_COLOR] if source != null and source.get_surface_count() == 1 else null
+		_check(colours is PackedColorArray and not colours.is_empty(), "%s has vertex colours" % model)
+		var paint := mesh.material_override as ShaderMaterial if mesh != null else null
+		var pine := model in ["FirSapling", "FirYoung", "SpruceSapling", "SpruceYoung"]
+		_check(paint != null and paint.shader != null
+			and paint.shader.resource_path == "res://assets/dynamic_farm/gathering/gather_surface.gdshader"
+			and paint.get_shader_parameter("subject") == (2 if pine else 1),
+			"%s uses the gathering shader with its woodland subject" % model)
+		# Only crowns use the gradient. Tree scenes store the mesh top to the nearest centimetre.
+		if model != "FallenBranch":
+			var height = paint.get_shader_parameter("height_m") if paint != null else null
+			_check(source != null and height is float and is_equal_approx(height, snappedf(source.get_aabb().end.y, 0.01)),
+				"%s normalises foliage by its own height" % model)
 		if target != null: target.free()
 	for name in ["chop_hit", "tree_crack", "tree_thud", "stone_hit", "stone_crumble", "rustle", "pluck_pop", "item_pickup"]:
 		_check(GatherFx.sound(name) != null, "sound %s" % name)
