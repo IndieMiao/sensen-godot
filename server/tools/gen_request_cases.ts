@@ -176,6 +176,42 @@ add('Lv4 with a mill: the first 72 h swap drawing a combo order with goods in it
   goodsCombo(firstSwap(goodsCombo, r => Boolean(r.parts?.some(p => p.template === 'workshop_goods')))),
   firstSwap(goodsCombo, r => Boolean(r.parts?.some(p => p.template === 'workshop_goods'))));
 
+// SEN-C-844（最终版 R18：农场 6 级开，1–2 座设施 1 件加工品加原料，3 座以上 3–5 种；所有者 SEN-Q-1363：每个玩家日一张、完成奖 200，其余照方案 A）：
+// 每日订单。T0 是玩家日 11-22 晚上 8 点，T0 + 8 h 换到 11-23。
+const DAY_END = T0 + 8 * H;
+const millLv6 = () => welcomed({ buildings: [mill], level: 6 });
+add('Lv6 with a mill: the read draws the day\'s order (1 wheat flour + 2–3 raw kinds, +200), dated the day\'s start', millLv6(), T0 + 5000);
+add('the same at Lv5: no daily order', welcomed({ buildings: [mill], level: 5 }), T0 + 5000);
+add('Lv6 with no processing building: no daily order', welcomed({ level: 6 }), T0 + 5000);
+const loom = { id: 7, type: 'loom', model: 'loom', x: 40, y: 20, width: 3, depth: 3, rotation: 0, built_at: T0 };
+const threeKinds = welcomed({ buildings: [mill, oven, loom, pen], level: 8,
+  skills: { xp: { cooking: xpAt('cooking', 4), crafting: rules.skills!.list.crafting.xp[2], farming: xpAt('farming', 4) }, firsts: [] } });
+add('Lv8 with a mill, an oven and a loom (3 kinds): 3–5 processed goods, no raw', threeKinds, T0 + 5000);
+const orderBoard = view(millLv6(), T0);
+const od = orderBoard.board.daily_order!.req!;
+const orderStocked = (s: ParcelFarmState, short = 0): ParcelFarmState => {
+  const out = saved(s);
+  (out.board.daily_order!.req!.parts ?? []).forEach((p, i) => { out.bag[p.item] = (out.bag[p.item] ?? 0) + p.qty - (i === 0 ? short : 0); });
+  return out;
+};
+add('delivering the daily order at the day\'s cap: every piece at its price + 200, the day\'s counts unchanged',
+  { ...orderStocked(orderBoard), board: { ...orderBoard.board, day: '2026-11-22', done_today: 6, bonus_today: 100 } }, T0 + H,
+  [{ type: 'deliver_request', request: od.id }]);
+add('the daily order one piece short is refused whole', orderStocked(orderBoard, 1), T0 + H, [{ type: 'deliver_request', request: od.id }]);
+add('the daily order cannot be dropped', orderBoard, T0 + H, [{ type: 'accept_request', request: od.id }, { type: 'drop_request', request: od.id }]);
+const orderDone = run(orderStocked(orderBoard), [{ type: 'deliver_request', request: od.id }], T0 + H);
+add('delivered: none more before the rollover', orderDone, DAY_END - 1);
+add('delivered: after the rollover a new one for the new day', orderDone, DAY_END + 1000);
+// 读档在副本上抽出今天的单之后、第一条命令之前第二格补位：补位拿 seq，每日订单的内容和编号（DAILY_ORDER_ID_BASE + 这一天的序号）不变。
+const unsaved = view(millLv6(), T0 - H);
+delete unsaved.board.daily_order;
+unsaved.board.slots[1] = { req: null, refill_at: T0 + 2 * H };
+add('read before a slot refills: the daily order drawn on the copy, the slot still empty', unsaved, T0 + H);
+add('the first command after the slot refilled tracks the daily order by the id the read showed (same kinds)', unsaved, T0 + 3 * H,
+  [{ type: 'accept_request', request: view(unsaved, T0 + H).board.daily_order!.req!.id }]);
+add('not delivered by the rollover (tracked): gone, a new one for the new day',
+  run(orderBoard, [{ type: 'accept_request', request: od.id }], T0 + H), DAY_END);
+
 const expect = (c: Case) => {
   if (!c.commands) {
     const v = view(structuredClone(c.farm), c.now);
@@ -192,7 +228,8 @@ writeFileSync(OUT, `${JSON.stringify({
     + 'rules: Jasmine\'s price × count + bonus, count and bonus by item and farm level (owner SEN-Q-281, C-197); fish and dish requests '
     + '(C-237, SEN-C-223 §7, owner SEN-Q-342) take any of their group, each paid at its own price; combo orders (C-696, owner '
     + 'SEN-Q-1096 / Q-1104 / Q-1107) ask for 2–8 kinds at once, paid at their prices plus 40; a goods request (SEN-C-831, final plan R18, '
-    + 'SEN-Q-1349) names one processed good the farm can make now.',
+    + 'SEN-Q-1349) names one processed good the farm can make now; the daily order (SEN-C-844, final plan R18, owner SEN-Q-1363) sits in '
+    + '`board.daily_order` from Lv6, one a player day (seeded by entry time and day, its id outside the slots\' seq), by the kinds of processing building that can make something, outside the day\'s counts, and cannot be dropped.',
   cases: cases.map(c => ({ ...c, expect: expect(c) })),
 }, null, 1)}\n`);
 console.log(`${cases.length} cases → ${OUT}`);
