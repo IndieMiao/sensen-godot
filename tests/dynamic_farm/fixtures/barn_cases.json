@@ -3742,7 +3742,7 @@
    }
   },
   {
-   "name": "C-209: a C-192 8×6 barn (no cutouts) is taken down: its first price back (600 coins, 20 Timber, 10 Stone; SEN-C-776); the 11×6 goes down where it stood for the same with its cows (SEN-C-775), fed",
+   "name": "C-209: a C-192 8×6 barn (no cutouts) is taken down: its first price back (600 coins, 20 Timber, 10 Stone; SEN-C-776); the 11×6 goes down where it stood for the same, its cows placed from the bag (SEN-C-816), fed",
    "farm": {
     "v": 1,
     "buildings": [
@@ -3819,6 +3819,14 @@
      "rotation": 0
     },
     {
+     "type": "place_animal",
+     "building": 2
+    },
+    {
+     "type": "place_animal",
+     "building": 2
+    },
+    {
      "type": "feed",
      "building": 2
     }
@@ -3892,7 +3900,7 @@
    }
   },
   {
-   "name": "C-209: the old barn turned 90° is taken down too; the new one goes down turned over its cells",
+   "name": "C-209: the old barn turned 90° is taken down too; the new one goes down turned over its cells (its cows wait in the bag, SEN-C-816)",
    "farm": {
     "v": 1,
     "buildings": [
@@ -3994,10 +4002,7 @@
       "depth": 6,
       "rotation": 1,
       "built_at": 1795406400000,
-      "animals": [
-       "cow",
-       "cow"
-      ],
+      "animals": [],
       "cutouts": [
        [
         0,
@@ -4954,7 +4959,7 @@
    }
   },
   {
-   "name": "SEN-C-775: an empty barn's first cow at farm Lv4 and Ranching 3, fed at once",
+   "name": "SEN-C-775: an empty barn's first cow at farm Lv4 and Ranching 3, placed from the bag (SEN-C-816) and fed at once",
    "farm": {
     "v": 1,
     "buildings": [
@@ -5018,6 +5023,10 @@
    "commands": [
     {
      "type": "buy_animal",
+     "building": 1
+    },
+    {
+     "type": "place_animal",
      "building": 1
     },
     {

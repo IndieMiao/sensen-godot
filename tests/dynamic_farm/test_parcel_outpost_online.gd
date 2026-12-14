@@ -240,10 +240,10 @@ func _run() -> void:
 		{"id": 1, "player": "me00aa", "name": "Mia", "seat": ""}, {"id": 2, "player": "leo0bb", "name": "Leo", "seat": ""}]}))
 	_check(pill.visible and str(room.find_child("Count", true, false).text) == "2", "joined: the pill counts the layer, the player included")
 	_check(room._toasts.current_text() == "", "layer 1: no notice")
-	# C-530: the room channel's bar (parcel_room_chat.gd, its own test test_room_chat.gd) is on the square's room too: its
-	# drawer titled as the people drawer; no bar while the room names no channel.
-	_check(room.chat != null and room.chat.online == o and room.chat.title() == "Washington Square · Layer 1" and not room.chat.bar.visible,
-		"C-530: the chat on the square's room (%s), no bar without a channel" % [room.chat.title() if room.chat else ""])
+	# C-530 / C-828: the room channel's dock (parcel_room_chat.gd, its own test test_room_chat.gd) is on the square's room
+	# too, its mic key the voice team's; no dock while the room names no channel.
+	_check(room.chat != null and room.chat.online == o and room.chat.place == "Washington Square" and room.chat.team != null and not room.chat.bar.visible,
+		"C-530: the chat on the square's room (%s), no dock without a channel" % [room.chat.place if room.chat else ""])
 	# Leo walks in: his frames move him, his rig wears his name.
 	var tick := 1
 	for i in 40:
@@ -429,7 +429,7 @@ func _run() -> void:
 	quit(1 if failures else 0)
 
 ## SEN-C-656 (C-598#147): the room chat's terms card goes straight over the safety layer; the phone button steps aside
-## under it and under the chat's drawer (as the pier's), and is back once they go. The room's chat open as a join with a
+## under it and while typing (as the pier's), and is back once they go. The room's chat open as a join with a
 ## channel leaves it (test_room_chat.gd has the join), the terms' server scripted.
 func _phone_under_chat(room: Node3D) -> void:
 	var key: Control = room.phone_key
@@ -452,7 +452,7 @@ func _phone_under_chat(room: Node3D) -> void:
 	var badge: bool = key.button.badge
 	_check(key.visible and key.button.visible and not real.is_open(), "SEN-C-656: nothing open, the phone button shows")
 	for answer in [false, true]:
-		chat.open_drawer()
+		chat.start_typing()
 		for i in 20:
 			if gate.card != null: break
 			await _steps(room, 1)
@@ -467,17 +467,17 @@ func _phone_under_chat(room: Node3D) -> void:
 			card.consent.toggled.emit(true)
 			card.go.activated.emit()
 			for i in 20:
-				if chat.drawer != null: break
+				if chat.typing: break
 				await _steps(room, 1)
 			await _steps(room, 1)
-			_check(gate.card == null and chat.drawer != null and real.stack.drawer() == chat.drawer and not key.visible,
-				"Continue: the chat's drawer, no phone button under it (as the pier's)")
-			if chat.drawer != null: chat.drawer.close.pressed.emit()
+			_check(gate.card == null and chat.typing and chat.typing_layer.get_parent() == real and real.is_open() and not key.visible,
+				"Continue: typing over the square, no phone button under it (as the pier's)")
+			chat.end_typing()
 		else:
 			card.cancel.activated.emit()
 		await _steps(room, 2)
-		_check(gate.card == null and chat.drawer == null and not real.is_open() and key.visible and key.button.badge == badge,
-			"%s: the phone button back, its dot as it was" % ("Continue, then Close" if answer else "Not now"))
+		_check(gate.card == null and not chat.typing and not real.is_open() and key.visible and key.button.badge == badge,
+			"%s: the phone button back, its dot as it was" % ("Continue, then typing ended" if answer else "Not now"))
 	chat.open = false
 
 ## C-394: the fixed emotes here as at the pier (the pier's test has the rest): the join names them, a tap on one's own figure

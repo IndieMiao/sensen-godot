@@ -1,0 +1,10 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://modules/dynamic_farm/post_paint.gdshader" id="1_paint"]
+[ext_resource type="Texture2D" path="res://assets/dynamic_farm/processing/orchard.png" id="2_orchard"]
+
+[resource]
+shader = ExtResource("1_paint")
+shader_parameter/atlas = ExtResource("2_orchard")
+shader_parameter/tint = Color(1, 1, 1, 1)
+shader_parameter/leaves = false

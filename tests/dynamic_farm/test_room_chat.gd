@@ -1,36 +1,35 @@
 extends "res://tests/dynamic_farm/test_parcel_pier_online.gd"
-## C-604: Enter on a computer's keyboard opens the drawer as the pill does, its field typed in (W types, walks no one);
-## Esc in the field is Back, the drawer closes and the pier stays (V-2154).
-## C-530: the room channel's chat bar (parcel_room_chat.gd, room_chat_drawer.gd; SEN-C-515 D-1388 图 4; SEN-Q-835 R5 / D4;
-## the server SEN-C-529), at the pier, headless on the local stand-in for the parcel save and the pier online test's
-## RoomStub (the server's messages handed in, what the pier sends kept). Checked:
+## C-828 (SEN-C-826, the owner's SEN-Q-1329): C-530's bar and channel drawer became the bottom chat dock; the checks follow
+## it at the pier, headless on the local stand-in for the parcel save and the pier online test's RoomStub (the server's
+## messages handed in, what the pier sends kept). Checked:
 ##   the join       with the age page passed (or switched off) the join names channel 1; held back by it (a kept no) the
-##                  join names none and no bar ever shows; the line goes as `{t:'say', epoch, text, nonce}`, its words as
+##                  join names none and no dock ever shows; the line goes as `{t:'say', epoch, text, nonce}`, its words as
 ##                  they are (no \u escapes: 200 Chinese characters stay under the room's 1 KB);
-##   the bar        shown once joined to a room with a channel (`joined.chat`), the player alone too; none without one;
-##                  the pill 246 × 34, 10 from the left, its foot 8 over where the quick bar's top would be; over it the
-##                  latest 3 lines (24 high, the name then the words, `You` for the player's own), fading out 8 s after
-##                  the last and back in with the next; the lines take no touch; the HUD's top bar keeps its keys;
+##   the dock       shown once joined to a room with a channel (`joined.chat`), the player alone too; none without one;
+##                  the input 180 × 34, 10 from the left, its foot 8 over where the quick bar's top would be; the mic disc
+##                  Ø40 6 right of it, the row ending at 236; the bait chip at 264 on the row; the public screen over it
+##                  (the latest lines that stand whole, the name then the words, `You` for the player's own), its foot 6
+##                  over the input, lines 4 apart, near its top at 55% / 85%; 8 s after the last line at 60% (not away), a
+##                  new line back to full; its lines take no touch; the HUD's top bar keeps its keys;
 ##   bubbles        a line said rises over its speaker's name tag (the player's: over the head) and goes after 4 s;
-##   the drawer     the pill opens the Terms first (Not now: nothing opens), then the drawer in the safety layer's stack,
-##                  titled `Aquatic Park · Layer 1`; the bait chip steps aside meanwhile; Close / Back closes it;
+##   typing         the input asks the Terms first (Not now: nothing), then the typing layer over the room (no drawer):
+##                  the strip 64 high at the foot or on the keyboard, the screen 280 wide 8 over it, its lines a darker
+##                  glass; Back, Esc and a tap on the scene end it, the words kept; Enter (C-604) types, W types `w`;
 ##   sending        the line at once, faded with a clock; `say_result` ok then `said` keeps the server's words; FILTERED,
-##                  TOO_FAST (the send key's count), MUTED (the grey strip, the locked pill that opens nothing) and
+##                  TOO_FAST (the send key's count), MUTED (the grey strip, the locked input that opens nothing) and
 ##                  TERMS_REQUIRED keep the words in the field and add no line; NOT_IN_ROOM or no answer: `Not sent · tap
 ##                  to retry`, a tap sends it again; CHAT_CLOSED takes the channel away;
-##   report         a long press on another's line: the outline and a `Report` menu; Report opens the safety layer's Report
-##                  drawer with `Offensive chat` and `Attach messages` (the pressed line ticked, latest first); sent with
-##                  its id; the chat comes back after; the API sends `messages` and, refused offensive_message (the friends
-##                  switch off, SCHEMA), sends harassment instead;
-##   block / layers a Block hides the person's lines; a new layer clears them, a reconnect to the same one keeps them; a
-##                  dropped connection hides the bar; a page over the pier closes it all.
-##   muted join     SEN-C-568: joined with `muted_until` locks the pill from the start (`Muted until <time>`, the
-##                  drawer's strip `You can't chat until <time>`; opens nothing); a join without it, or the time over,
-##                  brings `Message` back; <time> is `22:57` the same day, `tomorrow 22:57` the next, `Dec 12, 22:57`
-##                  later (the phone's local time); the pill's line is never cut (its drawn width, V-2038).
-## C-572 (C-530's V-1988 / V-2011): the latest line's foot 6 over the pill (4A); a bubble kept whole under the top bar
-##   and in from the sides, its tail under the speaker; the drawer's `Slow down · try again in 10s` on one line at 360
-##   wide; the bar's lines not rebuilt under the drawer, rebuilt as it closes; a long line cut with … to the bar's width.
+##   report         a long press on another's line on the screen: the outline and a `Report` menu; Report opens the safety
+##                  layer's Report drawer with `Offensive chat` and `Attach messages` (the pressed line ticked, latest
+##                  first); sent with its id; typing comes back after; a tap on a name opens the name card;
+##   block / layers a Block hides the person's lines; a new layer clears them and the words typed, a reconnect to the same
+##                  one keeps them; a dropped connection hides the dock; a page over the pier closes it all.
+##   muted join     SEN-C-568: joined with `muted_until` locks the input from the start (`Muted until <time>`, the
+##                  strip `You can't chat until <time>`; opens nothing); a join without it, or the time over, brings
+##                  `Message` back; <time> is `22:57` the same day, `tomorrow 22:57` the next, `Dec 12, 22:57` later
+##                  (the phone's local time); the input's line is never cut (its drawn width, V-2038).
+## C-572 (C-530's V-1988 / V-2011): a bubble kept whole under the top bar and in from the sides, its tail under the
+##   speaker; `Slow down · try again in 10s` on one line at 360 wide; a long name or line cut with … to its width.
 ## C-577 (C-572's V-2050 / V-2027 3): bubbles pushed under the top bar stand one under another in the order they came, 4
 ##   apart, clear of a bubble over another head, each line whole (a new line from one of them goes to the stack's foot);
 ##   a bubble over a head down by the bar keeps its tail tip 4 over the bar's row and, over the bar, over its shown lines.
@@ -46,7 +45,10 @@ extends "res://tests/dynamic_farm/test_parcel_pier_online.gd"
 ##   by the chat page (the service's `muted`) locks the pill at once, its words as ever.
 ## SEN-C-590: a join with `muted_until` 0 (lifted while away) lets the friends service off too; one without it keeps it.
 ## SEN-C-656: the first Message's terms card (the real gate on a scripted server) over the safety layer takes the phone
-##   button away, `Not now` whole; Not now and Continue bring it back with its dot as it was (the drawer keeps it away).
+##   button away, `Not now` whole; Not now and Continue bring it back with its dot as it was (typing keeps it away).
+## C-845 (C-828's V-2948): while fishing the folded chip (on the phone layer, over the safety layer) steps aside under the
+##   name card and the Report drawer opened from typing with real taps, a real tap where it stood types nothing; once
+##   they close (Back) it is back and a real tap on it types again.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_room_chat.gd
 var Chat: GDScript
 var AgeGate: GDScript
@@ -122,13 +124,15 @@ func _run() -> void:
 	pier.safety.api = api
 	_check(room.chat_version == 1 and room.join_message().get("chat") == 1, "age page passed: the join names channel 1: %s" % [room.join_message()])
 	await _bar(pier, room)
-	await _drawer(pier, room, terms)
+	await _typing(pier, room, terms)
 	await _sending(pier, room)
 	await _refusals(pier, room, terms)
 	await _report(pier, room, api)
 	await _block_and_layers(pier, room, api)
 	await _muted_join(pier, room)
 	await _follow_ups(pier, room)
+	await _fishing_fold(pier, room)
+	await _fold_under_safety(pier, room)
 	root.remove_child(pier)
 	router.stack.erase(pier)
 	pier.free()
@@ -194,38 +198,35 @@ func _font_checks() -> void:
 		_check(ChatFont.text_font("？", w) != null and ChatFont.text_font("See you!", w) == null and ChatFont.text_font("🎣", w) == null,
 			"%s: a lone ？ takes it too; English and emoji-only Nunito alone" % w)
 	var private_chat: GDScript = load("res://scenes/dynamic_farm/chat_page.gd")
-	_check(private_chat.ChatFont == ChatFont and Chat.Drawer.ChatFont == ChatFont, "private chat, the drawer and the bar: one ChatFont")
+	_check(private_chat.ChatFont == ChatFont and Chat.Strip.ChatFont == ChatFont, "private chat, the strip and the public screen: one ChatFont")
 
-## C-741: a line of Chinese and full-width punctuation said in the room: every character has a glyph in the drawer's
-## bubble, the bar's line and the bubble over the head; the name and English lines keep Nunito alone.
-func _full_width(chat: Control, room: RoomStub, d: Control) -> void:
+## C-741: a line of Chinese and full-width punctuation said in the room: every character has a glyph on the typing screen,
+## on the public screen and in the bubble over the head; the name and English lines keep Nunito alone.
+func _full_width(chat: Control, room: RoomStub) -> void:
 	var words := "钓到了吗？好，走！时间：今天。"
 	_said(room, 2, words)
 	await _frames(3)
 	var has_all := func(f: Font) -> bool:
 		return f != null and Array(words.split("")).all(func(c: String) -> bool: return f.has_char(c.unicode_at(0)))
-	var row: Control = d.row(int(chat.lines.back().key))
-	var text: Label = row.find_child("Text", true, false) if row else null
-	_check(text != null and text.text == words and has_all.call(text.get_theme_font(&"font")),
-		"the drawer's bubble: a glyph for every character (%s)" % [text.get_theme_font(&"font").resource_path if text else ""])
-	var name_l: Label = row.find_child("Name", true, false) if row else null
-	_check(name_l != null and not name_l.has_theme_font_override(&"font"), "an English name: Nunito alone, its style's own")
-	var english: Label = d.row(int(chat.lines[0].key)).find_child("Text", true, false)
-	_check(not english.has_theme_font_override(&"font") and english.get_theme_font(&"font") == UiKit.font(&"bold"),
-		"an English line: Nunito alone, as before")
-	var bar_row: Control = chat._bar_line(chat.lines.back())   # (the bar's lines wait under the drawer, C-572)
-	var bar_line: RichTextLabel = bar_row.get_node("Text")
-	_check(bar_line.get_parsed_text() == "Mia " + words and has_all.call(bar_line.get_theme_font(&"normal_font"))
-		and bar_line.get_theme_font(&"bold_font") == UiKit.font(&"extrabold"), "the bar's line: a glyph for every character, the name Nunito alone")
-	bar_row.free()
+	var chip: Control = chat.typing_row(int(chat.lines.back().key))
+	var text: RichTextLabel = chip.find_child("Text", true, false) if chip else null
+	_check(text != null and text.get_parsed_text() == "Mia " + words and has_all.call(text.get_theme_font(&"normal_font"))
+		and text.get_theme_font(&"bold_font") == UiKit.font(&"extrabold"), "the typing screen's line: a glyph for every character, the name Nunito alone")
+	var english: RichTextLabel = chat.typing_row(int(chat.lines[0].key)).find_child("Text", true, false)
+	_check(english.get_theme_font(&"normal_font") == UiKit.font(&"bold"), "an English line: Nunito alone, as before")
+	var bar_chip: Control = chat._chip(chat.lines.back(), 236.0, false)
+	var bar_line: RichTextLabel = bar_chip.find_child("Text", true, false)
+	_check(bar_line.get_parsed_text() == "Mia " + words and has_all.call(bar_line.get_theme_font(&"normal_font")),
+		"the public screen's line: a glyph for every character")
+	bar_chip.free()
 	var b: Control = chat.bubble(2)
 	_check(b != null and has_all.call(b.label.get_theme_font(&"font")), "the bubble over the head: a glyph for every character")
-	d.field.text = "好？"
-	d.field.text_changed.emit(d.field.text)
-	_check(d.field.get_theme_font(&"font").has_char("？".unicode_at(0)), "the field typed in: ？ has its glyph")
-	d.field.text = ""
-	d.field.text_changed.emit("")
-	_check(d.field.get_theme_font(&"font") == UiKit.font(&"bold"), "the field emptied: Nunito alone again")
+	chat.field.text = "好？"
+	chat.field.text_changed.emit(chat.field.text)
+	_check(chat.field.get_theme_font(&"font").has_char("？".unicode_at(0)), "the field typed in: ？ has its glyph")
+	chat.field.text = ""
+	chat.field.text_changed.emit("")
+	_check(chat.field.get_theme_font(&"font") == UiKit.font(&"bold"), "the field emptied: Nunito alone again")
 
 ## C-572 (V-1988 S1): a bubble near the screen's top or right stays whole under the top bar and in from the edges, its tail
 ## still under the speaker; pushed down past a head under the top bar, no tail; in the open, as before.
@@ -567,85 +568,115 @@ func _bar(pier: Node3D, room: RoomStub) -> void:
 	var chat: Control = pier.chat
 	_join(pier, room, 1, false, false)
 	await _frames(3)
-	_check(not chat.bar.visible, "a room without a channel (joined.chat false): no bar")
+	_check(not chat.bar.visible, "a room without a channel (joined.chat false): no dock")
 	_join(pier, room)
 	var mia := _deck(pier, 1.4)
 	var leo := _deck(pier, -1.4)
 	var frame := func() -> void: room._frame(_frame(1, [{"id": 1, "x": pier.actor.position.x, "z": pier.actor.position.z}, {"id": 2, "x": mia.x, "z": mia.z}, {"id": 3, "x": leo.x, "z": leo.z}]))
 	await _until(func() -> bool: return _tag_of(pier, 2) == "Mia", 3.0, frame)
-	_check(chat.bar.visible and chat.lines.is_empty(), "joined to a room with a channel: the bar, no lines yet")
+	_check(chat.bar.visible and chat.lines.is_empty() and chat.feed_lines().is_empty(), "joined to a room with a channel: the dock, no lines (nothing drawn)")
 	var view: Vector2 = chat.size
 	var pill: Rect2 = chat.pill_rect()
 	var foot: float = view.y - chat.safe_bottom - UiTokens.SIZE_QUICK_BAR_BOTTOM - UiTokens.SIZE_QUICK_BAR_H - 8
-	_check(is_equal_approx(pill.size.x, 246.0) and is_equal_approx(pill.size.y, 34.0) and is_equal_approx(pill.position.x, 10.0)
-		and is_equal_approx(pill.end.y, foot), "the pill 246 × 34, 10 from the left, its foot 8 over the quick bar's top: %s (foot %s)" % [pill, foot])
-	_check((chat.pill_text as Label).text == "Message", "the pill says Message")
+	_check(is_equal_approx(pill.size.x, 180.0) and is_equal_approx(pill.size.y, 34.0) and is_equal_approx(pill.position.x, 10.0)
+		and is_equal_approx(pill.end.y, foot), "C-828 §1: the input 180 × 34, 10 from the left, its foot 8 over the quick bar's top: %s (foot %s)" % [pill, foot])
+	_check(is_equal_approx(chat.row_rect().end.x, 236.0) and is_equal_approx(chat.mic_rect().position.x, pill.end.x + 6.0)
+		and is_equal_approx(chat.mic_rect().get_center().y, pill.get_center().y) and is_equal_approx(chat.mic_rect().size.x, 40.0),
+		"the mic disc Ø40 6 right of the input, centred on it, the row ending at 236: %s" % [chat.mic_rect()])
+	_check((chat.pill_text as Label).text.replace("\n", " ") == "Message", "the input says Message")
 	pier.farm["bag"] = {"bait_worm": 2}
 	pier._refresh_bait()
 	await _frames(2)
 	var bait: Rect2 = pier._bait_key.get_global_rect()
-	_check(pier._bait_key.visible and not bait.intersects(pill) and is_equal_approx(bait.get_center().y, pill.get_center().y) and bait.position.x >= pill.end.x,
-		"the bait chip on the pill's row, right of it: %s / %s" % [bait, pill])
+	_check(pier._bait_key.visible and not bait.intersects(chat.row_rect()) and is_equal_approx(bait.get_center().y, pill.get_center().y)
+		and absf(bait.get_center().x - (264.0 + UiTokens.SIZE_HUD_SIDE_BUTTON * 0.5)) < 1.0,
+		"the bait chip on the row, right of the mic key where it stood (x 264): %s / %s" % [bait, chat.row_rect()])
 	_check(pier._top.get_child_count() == 4 and pier._top.get_children().map(func(c): return String(c.name)) == ["Back", "PeopleSlot", "Place", "EnergySlot"],
 		"no key added to the top bar: %s" % [pier._top.get_children().map(func(c): return String(c.name))])
 	_said(room, 2, "anyone selling bait?")
 	_said(room, 3, "jasmine has some at the post")
 	_said(room, 2, "morning all")
-	_said(room, 3, "[b]bold?[/b] fine")
+	_said(room, 3, "[b]ok[/b]")
 	await _frames(3)
-	var shown: Array = chat.bar_lines.get_children()
-	_check(shown.size() == 3, "the bar shows the latest 3 lines (%d)" % shown.size())
-	var first: String = (shown[0].get_node("Text") as RichTextLabel).get_parsed_text()
-	var last: String = (shown[2].get_node("Text") as RichTextLabel).get_parsed_text()
-	_check(first.begins_with("Sunflower_Fisher_2026 jasmine") and last == "Sunflower_Fisher_2026 [b]bold?[/b] fine",
+	var shown: Array = chat.feed_lines()
+	_check(shown.size() == 4, "the public screen shows the latest lines that stand whole in it (%d: %s)" % [shown.size(), shown.map(func(c: Control) -> Rect2: return c.get_rect())])
+	var first: String = (shown[0].find_child("Text", true, false) as RichTextLabel).get_parsed_text()
+	var last: String = (shown[3].find_child("Text", true, false) as RichTextLabel).get_parsed_text()
+	_check(first.begins_with("Mia anyone") and last == "Sunflower_Fisher_2026 [b]ok[/b]",
 		"each line: the name then the words, never read as markup: %s / %s" % [first, last])
-	_check(shown.all(func(c: Control) -> bool: return c.mouse_filter == Control.MOUSE_FILTER_IGNORE and is_equal_approx(c.get_combined_minimum_size().y, 24.0)),
-		"lines 24 high and take no touch")
-	var foot_3: float = chat.bar.position.y + chat.bar_lines.position.y + (shown[2] as Control).get_rect().end.y
-	var foot_2: float = chat.bar.position.y + chat.bar_lines.position.y + (shown[1] as Control).get_rect().end.y
-	_check(is_equal_approx(chat.pill_rect().position.y - foot_3, 6.0) and is_equal_approx((shown[2] as Control).position.y - (shown[1] as Control).position.y, 28.0),
-		"4A: the latest line's foot 6 over the pill, the lines 28 apart (gap %s, %s)" % [chat.pill_rect().position.y - foot_3, foot_3 - foot_2])
-	await _until(func() -> bool: return chat.bar_lines.modulate.a > 0.99, 1.0)
-	_check(chat.bar_lines.modulate.a > 0.99, "a line in: the lines shown")
+	_check(shown.all(func(c: Control) -> bool: return c.mouse_filter == Control.MOUSE_FILTER_IGNORE) and is_equal_approx((shown[0] as Control).size.y, 24.0)
+		and is_equal_approx((shown[2] as Control).size.y, 24.0), "one-line lines 24 high, taking no touch (%s)" % [shown.map(func(c: Control) -> float: return c.size.y)])
+	var two: RichTextLabel = shown[1].find_child("Text", true, false)
+	_check((shown[1] as Control).size.y > 36.0 and (shown[1] as Control).size.y <= 44.0 and (shown[1] as Control).size.x <= 236.0
+		and two.get_line_count() == 2 and two.get_parsed_text() == "Sunflower_Fisher_2026 jasmine has some at the post",
+		"a long line in two lines within 236, whole (%s, %d lines)" % [(shown[1] as Control).size, two.get_line_count()])
+	var foot_4: float = chat.bar.position.y + chat.feed.position.y + (shown[3] as Control).get_rect().end.y
+	_check(is_equal_approx(chat.pill_rect().position.y - foot_4, 6.0) and is_equal_approx((shown[3] as Control).position.y - (shown[2] as Control).get_rect().end.y, 4.0),
+		"the latest line's foot 6 over the input, the lines 4 apart (gap %s)" % [chat.pill_rect().position.y - foot_4])
+	var tops: Array = shown.map(func(c: Control) -> float: return c.position.y)
+	_check(shown.all(func(c: Control) -> bool: return c.position.y >= 0.0)
+		and shown.all(func(c: Control) -> bool: return is_equal_approx(c.modulate.a, 0.55 if c.position.y < 26.0 else (0.85 if c.position.y < 52.0 else 1.0))),
+		"the live-stream feel: lines near the screen's top at 55%% / 85%%, the rest whole (tops %s)" % [tops])
 	var bubble: Control = chat.bubble(3)
 	await _until(func() -> bool: return bubble != null and bubble.visible, 1.0, frame)
 	var tag: Control = pier.player_tags.tag(3)
 	_check(bubble != null and bubble.visible and tag != null and absf(bubble.position.y + bubble.size.y + 6.0 - (tag.position.y - 6.0)) < 1.5,
 		"the line rises over its speaker's name tag (%s over %s)" % [bubble.get_rect() if bubble else null, tag.get_rect() if tag else null])
-	# C-577 (V-2027 3): a head by the bar, over it in width: the bubble's tail tip 4 over the shown lines; beside it: 4
-	# over the bar's row
+	# C-577 (V-2027 3): a head by the row, over the public screen in width: the bubble's tail tip 4 over its top line;
+	# beside it: 4 over the row
 	var zone: Rect2 = chat.bar_lines_zone()
-	var lines_top: float = chat.bar.position.y + chat.bar_lines.position.y
+	var lines_top: float = chat.bar.position.y + chat.feed.position.y + (shown[0] as Control).position.y
 	var by: Control = Chat.Bubble.new("ok")
 	by.theme = UiKit.theme()
 	root.add_child(by)
 	by.place(Vector2(100, chat.pill_rect().get_center().y), chat.bubble_bounds(), zone)
 	_check(zone.has_area() and by.get_rect().end.y + 6.0 + 4.0 <= lines_top + 0.5 and by.tail_x >= 0.0,
-		"over the bar: the bubble's tail tip 4 over its lines (%s, lines from %s)" % [by.get_rect(), lines_top])
+		"over the screen: the bubble's tail tip 4 over its lines (%s, lines from %s)" % [by.get_rect(), lines_top])
 	by.place(Vector2(chat.size.x - 40.0, chat.pill_rect().get_center().y), chat.bubble_bounds(), zone)
 	_check(by.position.x >= zone.end.x and is_equal_approx(by.get_rect().end.y + 6.0 + 4.0, chat.pill_rect().position.y),
-		"beside the bar: 4 over the pill's row (%s, pill %s)" % [by.get_rect(), chat.pill_rect()])
+		"beside it: 4 over the row (%s, pill %s)" % [by.get_rect(), chat.pill_rect()])
 	by.free()
 	var bounds: Rect2 = chat.bubble_bounds()
 	_check(is_equal_approx(bounds.position.y, chat.top_limit) and chat.top_limit >= pier._top.get_global_rect().end.y and is_equal_approx(bounds.position.x, 12.0)
 		and is_equal_approx(bounds.end.x, chat.size.x - 12.0) and bounds.encloses(bubble.get_rect()),
 		"bubbles stand under the top bar (%s), 12 in from the sides: %s in %s" % [pier._top.get_global_rect().end.y, bubble.get_rect(), bounds])
-	# 8 s after the last line the lines fade to the pill alone; the bubble goes after 4 s.
+	# 8 s after the last line the screen goes quiet (60%), not away; the bubble goes after 4 s.
 	var real: Callable = chat.ticks_ms
 	var later := Time.get_ticks_msec() + 9000
 	chat.ticks_ms = func() -> int: return later
-	await _until(func() -> bool: return chat.bar_lines.modulate.a < 0.01, 1.0)
-	_check(chat.bar_lines.modulate.a < 0.01 and chat.pill.is_visible_in_tree(), "8 s after the last line: only the pill")
+	await _until(func() -> bool: return is_equal_approx(chat.feed.modulate.a, 0.6), 1.0)
+	_check(chat.quiet() and is_equal_approx(chat.feed.modulate.a, 0.6) and chat.feed_lines().size() == 4 and chat.pill.is_visible_in_tree(),
+		"8 s after the last line: the screen at 60%%, its lines still there (%s)" % chat.feed.modulate.a)
 	chat.ticks_ms = real
 	await _until(func() -> bool: return chat.bubble(3) == null, 5.0, frame)
 	_check(chat.bubble(3) == null, "the bubble goes after 4 s")
 	_said(room, 2, "back again")
-	await _until(func() -> bool: return chat.bar_lines.modulate.a > 0.99, 1.0)
-	_check(chat.bar_lines.modulate.a > 0.99, "a new line: the lines fade back in")
-	# A press on a line is the scene's (the joystick): nothing of the bar takes it but the pill.
+	await _until(func() -> bool: return chat.feed.modulate.a > 0.99, 1.0)
+	_check(chat.feed.modulate.a > 0.99 and not chat.quiet(), "a new line: the screen back to full")
+	_said(room, 3, "one more")
+	_said(room, 2, "and another")
+	await _frames(2)
+	var stand: Array = chat.feed_lines()
+	var used := 0.0
+	for c in stand: used += (c as Control).size.y
+	used += 4.0 * (stand.size() - 1)
+	_check(stand.size() < chat.lines.size() and (stand[0] as Control).position.y >= 0.0 and used <= 136.0 and used + 4.0 + 24.0 > 136.0,
+		"more lines than room: the oldest go off the top rather than be cut (%d of %d, %s high)" % [stand.size(), chat.lines.size(), used])
+	var five: Control = Chat.new()
+	five.theme = UiKit.theme()
+	root.add_child(five)
+	five.online = P0Online.new()
+	five.online.epoch = 1
+	five.open = true
+	for i in 7: five.lines.append({"key": i + 1, "msg": i + 1, "peer": 2, "handle": "", "name": "Leo", "text": "line %d" % i, "at": 0, "mine": false, "state": "sent", "nonce": 0})
+	five._refresh_bar()
+	_check(five.feed_lines().size() == 5, "five one-line lines stand in the screen, not more (%d)" % five.feed_lines().size())
+	five.online.free()
+	five.free()
+	# A press on a line is the scene's (the joystick, LOCK-01): nothing of the dock takes it but the input and the mic key.
 	_check(chat.mouse_filter == Control.MOUSE_FILTER_IGNORE and chat.bar.mouse_filter == Control.MOUSE_FILTER_IGNORE
-		and chat.bar_lines.mouse_filter == Control.MOUSE_FILTER_IGNORE and chat.pill.mouse_filter == Control.MOUSE_FILTER_STOP,
-		"the lines take no touch, the pill does")
+		and chat.feed.mouse_filter == Control.MOUSE_FILTER_IGNORE and chat.pill.mouse_filter == Control.MOUSE_FILTER_STOP,
+		"the screen takes no touch, the input does")
 
 func _tap(c: Control) -> void:
 	var down := InputEventMouseButton.new()
@@ -659,63 +690,77 @@ func _tap(c: Control) -> void:
 	c.gui_input.emit(up)
 	if c.has_method("_gui_input"): c._gui_input(up)
 
-func _drawer(pier: Node3D, room: RoomStub, terms: TermsStub) -> void:
+## C-828 (SEN-C-826 §2): the input types straight in, no drawer: the typing layer over the room (the strip on the keyboard,
+## the screen 280 wide over it); a tap on the scene, Back and Esc end it, the words kept.
+func _typing(pier: Node3D, room: RoomStub, terms: TermsStub) -> void:
 	var chat: Control = pier.chat
 	await _phone_under_terms(pier, terms)
 	terms.agree = false
 	_tap(chat.pill)
 	await _frames(4)
-	_check(terms.asked == 1 and chat.drawer == null, "the pill asks the Terms first; Not now: nothing opens")
+	_check(terms.asked == 1 and not chat.typing, "the input asks the Terms first; Not now: nothing opens")
 	terms.agree = true
 	_tap(chat.pill)
-	await _until(func() -> bool: return chat.drawer != null, 1.0)
-	var d: Control = chat.drawer
-	_check(d != null and pier.safety.stack.drawer() == d and terms.asked == 2, "agreed: the channel drawer in the safety layer's stack")
-	_check(d != null and d.title.text == "Aquatic Park · Layer 1" and d.close.label == "Close", "titled Aquatic Park · Layer 1, Close at its right: %s" % [d.title.text if d else ""])
-	_check(d.list.get_child_count() == chat.lines.size(), "every line kept is in the drawer (%d)" % d.list.get_child_count())
-	var row: Control = d.row(int(chat.lines[0].key))
-	_check(row != null and (row.find_child("Name", true, false) as Label).text == "Mia", "another's line has their name over it")
-	var rows_before: int = d.list.get_child_count()
-	_said(room, 3, "a line while the drawer is open")
+	await _until(func() -> bool: return chat.typing, 1.0)
+	_check(chat.typing and chat.typing_layer.get_parent() == pier.safety and pier.safety.stack.is_empty() and terms.asked == 2,
+		"agreed: the typing layer over the room, no drawer in the stack")
+	_check(not chat.bar.visible and chat.field.has_focus(), "typing: the row gives way, the field takes the keyboard")
+	var strip: Rect2 = chat.strip.get_global_rect()
+	var view: Vector2 = chat.size
+	_check(is_equal_approx(strip.size.y, 64.0) and is_equal_approx(strip.size.x, view.x) and is_equal_approx(strip.end.y, view.y - chat.safe_bottom),
+		"the strip 64 high across the screen at its foot (no keyboard on the desktop): %s" % [strip])
+	chat.keyboard = func() -> float: return 300.0
+	await _frames(3)
+	strip = chat.strip.get_global_rect()
+	var screen: Rect2 = chat.typing_scroll.get_global_rect()
+	_check(is_equal_approx(strip.end.y, view.y - 300.0) and is_equal_approx(screen.end.y, strip.position.y - 8.0)
+		and is_equal_approx(screen.size.x, 280.0) and screen.size.y <= 212.0 and is_equal_approx(screen.position.x, 10.0),
+		"the keyboard up: the strip on it, the screen 8 over it, 280 wide, at most 212 high: %s / %s" % [strip, screen])
+	_check(chat.typing_list.get_child_count() == chat.lines.size(), "every line kept is on the typing screen (%d)" % chat.typing_list.get_child_count())
+	var chip0: Control = chat.typing_row(int(chat.lines[0].key))
+	_check(chip0 != null and is_equal_approx((chip0.get_theme_stylebox(&"panel") as StyleBoxFlat).bg_color.a, 0.9),
+		"its lines a darker glass (the scene's name tags do not show through, V-2913 ②)")
+	var rows_before: int = chat.typing_list.get_child_count()
+	_said(room, 3, "a line while typing")
 	await _frames(2)
-	_check(d.row(int(chat.lines[0].key)) == row and is_instance_valid(row) and d.list.get_child_count() == rows_before + 1
-		and d.list.get_child(d.list.get_child_count() - 1) == d.row(int(chat.lines.back().key)),
+	_check(chat.typing_row(int(chat.lines[0].key)) == chip0 and is_instance_valid(chip0) and chat.typing_list.get_child_count() == rows_before + 1,
 		"a new line adds its row at the foot; the others are kept, not built again")
-	await _full_width(chat, room, d)
-	_check(not pier._bait_key.visible, "the bait chip steps aside under the drawer")
+	await _full_width(chat, room)
+	_check(not pier._bait_key.visible, "the bait chip steps aside while typing")
+	chat.field.text = "half a line"
+	chat.field.text_changed.emit(chat.field.text)
+	_check(pier.is_back_navigation_locked() and not chat.typing and pier.safety.stack.is_empty(), "Back ends typing, the pier stays")
 	await _frames(1)
-	_check(pier.is_back_navigation_locked() and chat.drawer == null and pier.safety.stack.is_empty(), "Back closes the drawer, the pier stays")
-	await _frames(1)
-	_check(pier._bait_key.visible, "the drawer gone: the bait chip back")
+	_check(pier._bait_key.visible and chat.bar.visible and chat.draft == "half a line", "typing over: the row and the bait chip back, the words kept")
 	_tap(chat.pill)
-	await _until(func() -> bool: return chat.drawer != null, 1.0)
-	_check(terms.asked == 3, "every open asks the gate (agreed: at once)")
-	chat.drawer.close.pressed.emit()
+	await _until(func() -> bool: return chat.typing, 1.0)
+	_check(terms.asked == 3 and chat.field.text == "half a line", "every open asks the gate (agreed: at once); the words still there")
+	_tap(chat.catcher)
 	await _frames(2)
-	_check(chat.drawer == null and pier.safety.stack.is_empty(), "Close closes it")
-	# C-604: Enter on a computer's keyboard opens it as the pill does, its field taking the typing: W types, walks no one.
+	_check(not chat.typing and pier.safety.stack.is_empty(), "a tap on the scene ends typing (no scrim)")
+	chat.keep_text("")
+	# C-604: Enter on a computer's keyboard types as the pill does, the field taking the typing: W types, walks no one.
 	Keys.tap(root, KEY_ENTER)
-	await _until(func() -> bool: return chat.drawer != null, 1.0)
-	var field: LineEdit = chat.drawer.field if chat.drawer != null else null
-	_check(terms.asked == 4 and field != null and field.has_focus() and field.is_editing(), "Enter opens the drawer, its field typed in")
+	await _until(func() -> bool: return chat.typing, 1.0)
+	var field: LineEdit = chat.field
+	_check(terms.asked == 4 and field.has_focus() and field.is_editing(), "Enter types in, the field focused")
 	var at: Vector3 = pier.actor.position
 	Keys.push(root, KEY_W, true)
 	await _frames(6)
 	Keys.push(root, KEY_W, false)
-	_check(field != null and field.text == "w" and pier.actor.position.is_equal_approx(at) and chat.drawer != null,
-		"W in the field types `w` and walks no one (%s)" % [field.text if field != null else ""])
-	if field != null: field.text = ""
-	# V-2154: Esc in the field is still Android Back: the drawer closes (one layer), the pier stays.
+	_check(field.text == "w" and pier.actor.position.is_equal_approx(at) and chat.typing, "W in the field types `w` and walks no one (%s)" % field.text)
+	field.text = ""
+	# V-2154: Esc in the field is Back: typing ends (one layer), the pier stays.
 	Keys.tap(root, KEY_ESCAPE)
 	await _frames(2)
-	_check(chat.drawer == null and pier.safety.stack.is_empty() and pier.is_inside_tree() and not pier._leaving
-		and (field == null or not is_instance_valid(field) or not field.has_focus()), "Esc in the field closes the drawer, the pier stays")
+	_check(not chat.typing and pier.safety.stack.is_empty() and pier.is_inside_tree() and not pier._leaving and not field.has_focus(),
+		"Esc in the field ends typing, the pier stays")
 	Keys.tap(root, KEY_ENTER)
-	await _until(func() -> bool: return chat.drawer != null, 1.0)
-	if chat.drawer != null: chat.drawer.field.release_focus()
+	await _until(func() -> bool: return chat.typing, 1.0)
+	chat.field.release_focus()
 
 ## SEN-C-656 (C-598#147): the terms card goes straight over the safety layer (not its own holder), and the phone button
-## on its layer over the HUD steps aside under it as under the drawer; back once the card is answered either way.
+## on its layer over the HUD steps aside under it as while typing; back once the card is answered either way.
 func _phone_under_terms(pier: Node3D, stub: TermsStub) -> void:
 	var chat: Control = pier.chat
 	var key: Control = pier.phone_key
@@ -744,82 +789,75 @@ func _phone_under_terms(pier: Node3D, stub: TermsStub) -> void:
 			card.consent.checked = true
 			card.consent.toggled.emit(true)
 			card.go.activated.emit()
-			await _until(func() -> bool: return chat.drawer != null, 1.0)
+			await _until(func() -> bool: return chat.typing, 1.0)
 			await _frames(2)
-			_check(gate.card == null and chat.drawer != null and not key.visible, "Continue: the drawer, still no phone button")
-			chat.drawer.close.pressed.emit()
+			_check(gate.card == null and chat.typing and not key.visible, "Continue: typing, still no phone button")
+			chat.end_typing()
 		else:
 			card.cancel.activated.emit()
 		await _frames(3)
-		_check(gate.card == null and chat.drawer == null and not pier.safety.is_open() and key.visible and key.button.badge == badge,
-			"%s: the phone button back, its dot as it was" % ("Continue, then Close" if answer else "Not now"))
+		_check(gate.card == null and not chat.typing and not pier.safety.is_open() and key.visible and key.button.badge == badge,
+			"%s: the phone button back, its dot as it was" % ("Continue, then typing ended" if answer else "Not now"))
 	chat.terms = stub
 
 func _sending(pier: Node3D, room: RoomStub) -> void:
 	var chat: Control = pier.chat
-	var d: Control = chat.drawer
 	room.sent.clear()
 	var ime: Array = []   # C-525 (V-2035): what the system keyboard was told
-	d.get_script().ime_sync = func(args: Array): ime.append([args[0], args[4], args.size()])
-	d.field.text = "  is the post busy?  "
-	d.field.text_changed.emit(d.field.text)
-	d.field.grab_focus()
-	_check(d.send_key.armed, "words in the field: the send key on")
-	d.send_key.pressed.emit()
+	Chat.Strip.ime_sync = func(args: Array): ime.append([args[0], args[4], args.size()])
+	chat.field.text = "  is the post busy?  "
+	chat.field.text_changed.emit(chat.field.text)
+	chat.field.grab_focus()
+	_check(chat.send_key.armed, "words in the field: the send key on")
+	chat.send_key.pressed.emit()
 	var says := room.sent.filter(func(m): return m.t == "say")
 	_check(says.size() == 1 and says[0].text == "is the post busy?" and says[0].epoch == 1, "the line goes to the room, trimmed: %s" % [says])
-	_check(d.field.text == "" and not d.send_key.armed, "the field empties, the key off")
+	_check(chat.field.text == "" and not chat.send_key.armed and chat.draft == "", "the field empties, the key off")
 	_check(ime == [["", 0, 5]], "the keyboard is told the field is empty again, the caret alone and no selection end (V-2055) (%s)" % [ime])
-	d.keep_text("try again")
+	chat.keep_text("try again")
 	_check(ime.back() == ["try again", 9, 5], "words handed back: the keyboard told them too")
-	d.field.release_focus()
-	d.keep_text("")
+	chat.field.release_focus()
+	chat.keep_text("")
 	_check(ime.size() == 2, "the field not typed in: the keyboard is not touched")
-	d.get_script().ime_sync = Callable()
-	_check(d.field.keep_editing_on_text_submit, "return sends and keeps the keyboard for the next line (V-2055)")
+	Chat.Strip.ime_sync = Callable()
+	_check(chat.field.keep_editing_on_text_submit, "return sends and keeps the keyboard for the next line (V-2055)")
 	await _frames(2)
 	var mine: Dictionary = chat.lines.back()
-	var row: Control = d.row(int(mine.key))
-	_check(mine.state == "sending" and row != null and is_equal_approx((row.find_child("Bubble", true, false) as Control).modulate.a, 0.6)
-		and row.find_child("Sending", true, false) != null, "sending: the line faded, with a clock")
+	var chip: Control = chat.typing_row(int(mine.key))
+	_check(mine.state == "sending" and chip != null and is_equal_approx(chip.modulate.a, 0.6) and chip.find_child("Sending", true, false) != null,
+		"sending: the line faded, with a clock")
 	room.say({"t": "say_result", "nonce": says[0].nonce, "ok": true, "msg": 500})
 	room.say({"t": "said", "epoch": 1, "id": 1, "msg": 500, "text": "is the post busy?", "at": 1})
 	await _frames(2)
 	_check(chat.lines.back().state == "sent" and chat.lines.filter(func(l): return l.mine).size() == 1, "the server's said: sent, one line")
-	_check(chat._bar_stale and (chat.bar_lines.get_children().back().get_node("Text") as RichTextLabel).get_parsed_text() != "You is the post busy?",
-		"under the drawer the bar's lines wait (C-572)")
-	var last: Control = chat._bar_line(chat.lines.back())
-	_check((last.get_node("Text") as RichTextLabel).get_parsed_text() == "You is the post busy?", "the bar names the player `You`")
-	last.free()
+	chip = chat.typing_row(int(chat.lines.back().key))
+	_check((chip.find_child("Text", true, false) as RichTextLabel).get_parsed_text() == "You is the post busy?" and is_equal_approx(chip.modulate.a, 1.0),
+		"the screen names the player `You`")
 	await _until(func() -> bool: return chat.bubble(-1) != null and chat.bubble(-1).visible, 1.0)
 	_check(chat.bubble(-1) != null and chat.bubble(-1).visible, "the player's own line over their head")
 	# not in the room any more: Not sent, a tap sends it again
-	d = chat.drawer
-	d.field.text = "hello?"
-	d.field.text_changed.emit(d.field.text)
-	d.send_key.pressed.emit()
+	chat.field.text = "hello?"
+	chat.field.text_changed.emit(chat.field.text)
+	chat.send_key.pressed.emit()
 	var say: Dictionary = room.sent.back()
 	room.say({"t": "say_result", "nonce": say.nonce, "ok": false, "code": "NOT_IN_ROOM"})
 	await _frames(2)
 	var failed: Dictionary = chat.lines.back()
-	row = chat.drawer.row(int(failed.key))
-	_check(failed.state == "failed" and row.find_child("NotSent", true, false) != null and (row.find_child("NotSent", true, false) as Label).text == "Not sent · tap to retry"
-		and row.find_child("NotSentDot", true, false) != null, "refused (NOT_IN_ROOM): `Not sent · tap to retry` and the red !")
+	chip = chat.typing_row(int(failed.key))
+	_check(failed.state == "failed" and chip.find_child("NotSent", true, false) != null and (chip.find_child("NotSent", true, false) as Label).text == "Not sent · tap to retry",
+		"refused (NOT_IN_ROOM): `Not sent · tap to retry`")
 	room.sent.clear()
-	var tap := InputEventMouseButton.new()
-	tap.button_index = MOUSE_BUTTON_LEFT
-	tap.pressed = true
-	(row.find_child("Bubble", true, false) as Control).gui_input.emit(tap)
+	_tap(chip)
 	await _frames(2)
 	_check(room.sent.size() == 1 and room.sent[0].t == "say" and room.sent[0].text == "hello?" and chat.lines.back().state == "sending", "a tap sends it again")
 	room.say({"t": "say_result", "nonce": room.sent[0].nonce, "ok": true, "msg": 501})
 	room.say({"t": "said", "epoch": 1, "id": 1, "msg": 501, "text": "hello?", "at": 2})
 	await _frames(2)
 	# no answer at all: not sent after the wait
-	chat.drawer.field.text = "anyone?"
-	chat.drawer.field.text_changed.emit("anyone?")
+	chat.field.text = "anyone?"
+	chat.field.text_changed.emit("anyone?")
 	var real_wait: float = chat.SEND_WAIT_S
-	chat.drawer.send_key.pressed.emit()
+	chat.send_key.pressed.emit()
 	await _until(func() -> bool: return chat.lines.back().state == "failed", real_wait + 2.0)
 	_check(chat.lines.back().state == "failed", "no answer in %ds: not sent" % int(real_wait))
 	# V-1967 1: the answer comes late after all: the same row is taken back by its nonce, no second line
@@ -829,106 +867,106 @@ func _sending(pier: Node3D, room: RoomStub) -> void:
 	room.say({"t": "said", "epoch": 1, "id": 1, "msg": 502, "text": "anyone?", "at": 3})
 	await _frames(2)
 	_check(chat.lines.size() == count and chat.lines.back().state == "sent" and chat.lines.back().text == "anyone?"
-		and chat.drawer.row(int(chat.lines.back().key)).find_child("NotSent", true, false) == null,
+		and chat.typing_row(int(chat.lines.back().key)).find_child("NotSent", true, false) == null,
 		"a late answer takes the `Not sent` line back: one sent line, nothing to retry")
 	# a late refusal of a line already marked `Not sent` leaves it so
-	chat.drawer.field.text = "later?"
-	chat.drawer.field.text_changed.emit("later?")
-	chat.drawer.send_key.pressed.emit()
+	chat.field.text = "later?"
+	chat.field.text_changed.emit("later?")
+	chat.send_key.pressed.emit()
 	var later_say: Dictionary = room.sent.filter(func(m): return m.t == "say").back()
 	chat.lines.back().state = "failed"
 	room.say({"t": "say_result", "nonce": later_say.nonce, "ok": false, "code": "ONLINE_UNAVAILABLE"})
 	await _frames(2)
 	_check(chat.lines.back().state == "failed" and chat.lines.size() == count + 1, "a late failure keeps it `Not sent`")
 	chat.lines.pop_back()
-	chat._refresh_drawer()
+	chat._refresh_typing()
 
 func _refusals(pier: Node3D, room: RoomStub, terms: TermsStub) -> void:
 	var chat: Control = pier.chat
-	var d: Control = chat.drawer
 	var count: int = chat.lines.size()
 	for c in [["FILTERED", {}, "Can't send that · try rewording"], ["TOO_FAST", {"retry_after": 3}, "Slow down · try again in 3s"]]:
-		d.field.text = "buy gold at example dot com"
-		d.field.text_changed.emit(d.field.text)
-		d.send_key.pressed.emit()
+		chat.field.text = "buy gold at example dot com"
+		chat.field.text_changed.emit(chat.field.text)
+		chat.send_key.pressed.emit()
 		var say: Dictionary = room.sent.back()
 		var r := {"t": "say_result", "nonce": say.nonce, "ok": false, "code": c[0]}
 		r.merge(c[1])
 		room.say(r)
 		await _frames(3)
-		_check(chat.lines.size() == count and d.field.text == "buy gold at example dot com" and chat.toast.current_text() == c[2],
+		_check(chat.lines.size() == count and chat.field.text == "buy gold at example dot com" and chat.toast.current_text() == c[2],
 			"%s: no line, the words kept, `%s` (%s)" % [c[0], c[2], chat.toast.current_text()])
-	_check(chat.waiting_s() == 3 and not d.send_key.armed and d.send_key.wait == 3, "TOO_FAST: the send key counts down 3")
+	_check(chat.waiting_s() == 3 and not chat.send_key.armed and chat.send_key.wait == 3, "TOO_FAST: the send key counts down 3")
 	# C-572 (V-1988 S5): on a 360 wide phone the sentence keeps one line, the card wider than R1's 232, inside the screen.
 	chat.send_ready_at = 0
-	d.field.text = "buy gold at example dot com"
-	d.field.text_changed.emit(d.field.text)
-	d.send_key.pressed.emit()
+	chat.field.text = "buy gold at example dot com"
+	chat.field.text_changed.emit(chat.field.text)
+	chat.send_key.pressed.emit()
 	room.say({"t": "say_result", "nonce": room.sent.back().nonce, "ok": false, "code": "TOO_FAST", "retry_after": 10})
 	await _frames(3)
 	var card: Control = chat.toast.label().get_parent().get_parent().get_parent()
 	_check(chat.toast.current_text() == "Slow down · try again in 10s" and chat.toast.label().get_line_count() == 1
-		and card.size.x > ToastLayer.WIDTH and card.get_global_rect().end.x <= chat.size.x - UiTokens.SPACE_PAGE + 0.5,
-		"`Slow down · try again in 10s` on one line at %d wide (%s)" % [int(chat.size.x), card.get_global_rect()])
+		and card.size.x > ToastLayer.WIDTH and card.get_global_rect().end.x <= chat.size.x - UiTokens.SPACE_PAGE + 0.5
+		and card.get_global_rect().end.y <= chat.strip.get_global_rect().position.y + 0.5,
+		"`Slow down · try again in 10s` on one line at %d wide, over the strip (%s)" % [int(chat.size.x), card.get_global_rect()])
 	chat.send_ready_at = int(chat.ticks_ms.call()) + 3000
 	await _frames(2)
 	chat.send_ready_at = 0
 	await _frames(2)
-	_check(d.send_key.armed, "the wait over: the key on again")
-	d.send_key.pressed.emit()
+	_check(chat.send_key.armed, "the wait over: the key on again")
+	chat.send_key.pressed.emit()
 	room.say({"t": "say_result", "nonce": room.sent.back().nonce, "ok": false, "code": "TERMS_REQUIRED"})
 	await _frames(3)
-	_check(terms.refusals == 1 and terms.asked >= 4 and chat.lines.size() == count and d.field.text != "", "TERMS_REQUIRED: the terms again, the words kept, no line")
+	_check(terms.refusals == 1 and terms.asked >= 4 and chat.lines.size() == count and chat.field.text != "", "TERMS_REQUIRED: the terms again, the words kept, no line")
 	# SEN-C-720: the server keeps no age answer for this account (or a no)
 	var age_again := [0]
 	chat.age_refused = func() -> void: age_again[0] += 1
-	d.send_key.pressed.emit()
+	chat.send_key.pressed.emit()
 	room.say({"t": "say_result", "nonce": room.sent.back().nonce, "ok": false, "code": "AGE_GATE"})
 	await _frames(3)
-	_check(chat.lines.size() == count and d.field.text != "" and chat.toast.current_text() == "Chat isn't available for this account."
+	_check(chat.lines.size() == count and chat.field.text != "" and chat.toast.current_text() == "Chat isn't available for this account."
 		and age_again[0] == 1 and terms.refusals == 1, "AGE_GATE: no line, the words kept, `%s`, the age sent again" % chat.toast.current_text())
 	_check(Chat.code_removes("AGE_GATE"), "AGE_GATE takes a line marked not sent away too")
-	d.send_key.pressed.emit()
+	chat.send_key.pressed.emit()
 	var until := int(Time.get_unix_time_from_system() * 1000.0) + 3600000
 	room.say({"t": "say_result", "nonce": room.sent.back().nonce, "ok": false, "code": "MUTED", "until": until})
 	await _frames(3)
-	_check(chat.lines.size() == count and d.muted_strip.visible and not d.field.visible and not d.send_key.visible
-		and d.muted_label.text == "You can't chat until %s" % Chat.until_text(until, until - 3600000), "MUTED: the field a grey strip, `%s`" % d.muted_label.text)
-	_check((chat.pill_text as Label).text == "Muted until %s" % Chat.until_text(until, until - 3600000) and chat.pill_icon.texture == chat.LOCK_ICON,
-		"the pill locked with the short line (C-568#50): `%s`" % (chat.pill_text as Label).text)
-	d.close.pressed.emit()
+	_check(chat.lines.size() == count and chat.muted_strip.visible and not chat.field.visible and not chat.send_key.visible
+		and chat.muted_label.text == "You can't chat until %s" % Chat.until_text(until, until - 3600000), "MUTED: the field a grey strip, `%s`" % chat.muted_label.text)
+	_check((chat.pill_text as Label).text.replace("\n", " ") == "Muted until %s" % Chat.until_text(until, until - 3600000) and chat.pill_icon.texture == chat.LOCK_ICON,
+		"the input locked with the short line (C-568#50): `%s`" % (chat.pill_text as Label).text)
+	chat.end_typing()
 	await _frames(2)
 	_tap(chat.pill)
 	await _frames(4)
-	_check(chat.drawer == null, "muted: the pill opens nothing")
+	_check(not chat.typing, "muted: the input opens nothing")
 	chat.muted_until = int(Time.get_unix_time_from_system() * 1000.0) - 1
 	await _frames(2)
-	_check((chat.pill_text as Label).text == "Message" and chat.pill_icon.texture != chat.LOCK_ICON, "the mute over: the pill back")
+	_check((chat.pill_text as Label).text.replace("\n", " ") == "Message" and chat.pill_icon.texture != chat.LOCK_ICON, "the mute over: the input back")
 	_tap(chat.pill)
-	await _until(func() -> bool: return chat.drawer != null, 1.0)
-	_check(chat.drawer != null and chat.drawer.field.visible and chat.drawer.field.text == "", "it opens again, the field empty (nothing typed is kept)")
+	await _until(func() -> bool: return chat.typing, 1.0)
+	_check(chat.typing and chat.field.visible and chat.field.text == "", "it types again (MUTED took the words, as before)")
+	chat.keep_text("")
 
 func _report(pier: Node3D, room: RoomStub, api: ApiStub) -> void:
 	var chat: Control = pier.chat
-	var d: Control = chat.drawer
 	var theirs: Array = chat.lines.filter(func(l): return int(l.peer) == 2)
 	var pressed: Dictionary = theirs[0]
-	var bubble: Control = d.row(int(pressed.key)).find_child("Bubble", true, false)
+	var chip: Control = chat.typing_row(int(pressed.key))
 	var down := InputEventMouseButton.new()
 	down.button_index = MOUSE_BUTTON_LEFT
 	down.pressed = true
-	down.position = Vector2(10, 10)
-	bubble.gui_input.emit(down)
-	await _until(func() -> bool: return d.menu_node() != null, 1.0)
-	_check(d.menu_node() != null and (d.menu_node().find_child("Report", true, false) as Label).text == "Report"
-		and (bubble.get_theme_stylebox(&"panel") as StyleBoxFlat).border_width_left == 2, "a long press: the line outlined and a menu with Report only")
+	down.position = Vector2(chip.size.x - 4.0, 10)
+	chip.gui_input.emit(down)
+	await _until(func() -> bool: return chat.menu_node() != null, 1.0)
+	_check(chat.menu_node() != null and (chat.menu_node().find_child("Report", true, false) as Label).text == "Report"
+		and (chip.get_theme_stylebox(&"panel") as StyleBoxFlat).border_width_left == 2, "a long press on the public screen: the line outlined and a menu with Report only")
 	var up := InputEventMouseButton.new()
 	up.button_index = MOUSE_BUTTON_LEFT
 	up.pressed = true
-	(d.menu_node().find_child("Report", true, false) as Control).gui_input.emit(up)
+	(chat.menu_node().find_child("Report", true, false) as Control).gui_input.emit(up)
 	await _frames(3)
 	var rd: Control = pier.safety.stack.drawer()
-	_check(rd != null and rd.name == "ReportDrawer" and chat.drawer == null, "Report: the Report drawer in the chat's place")
+	_check(rd != null and rd.name == "ReportDrawer" and not chat.typing, "Report: the Report drawer over the room, typing ended meanwhile")
 	var reasons: Array = rd.rows.keys()
 	_check(reasons == ["harassment", "offensive_message", "cheating", "offensive_name", "other"]
 		and (rd.rows.offensive_message.find_child("Text", true, false) as Label).text == "Offensive chat", "the chat's reasons, Offensive chat among them: %s" % [reasons])
@@ -937,20 +975,28 @@ func _report(pier: Node3D, room: RoomStub, api: ApiStub) -> void:
 	_check((rd.find_child("Attach", true, false).find_child("Title", false, false) as Label).text == "Attach messages", "titled Attach messages")
 	rd.choose("offensive_message")
 	rd.submit.activated.emit()
-	await _until(func() -> bool: return chat.drawer != null, 1.0)
+	await _until(func() -> bool: return chat.typing, 1.0)
 	_check(api.reports.size() == 1 and api.reports[0] == {"peer": 2, "reason": "offensive_message", "messages": [int(pressed.msg)]},
 		"sent with the line's id: %s" % [api.reports])
-	_check(chat.drawer != null and pier.safety.stack.drawer() == chat.drawer and pier.safety.toast.current_text() == "Report sent", "then back to the chat, `Report sent`")
+	_check(chat.typing and pier.safety.stack.is_empty() and pier.safety.toast.current_text() == "Report sent", "then back to typing, `Report sent`")
+	# §3: a tap on another's name opens their name card (its friend icon's Message: the private chat drawer)
+	chip = chat.typing_row(int(pressed.key))
+	chat.tap_line(int(pressed.key), float(chip.get_meta(&"name_end")) + 20.0)
+	await _frames(1)
+	_check(pier.safety.card == null, "a tap on the words (past the name) opens nothing")
+	chat.tap_line(int(pressed.key), 12.0)
+	await _frames(2)
+	_check(pier.safety.card != null and pier.safety.card_peer == 2 and chat.typing, "a tap on the name: their name card, typing goes on under it")
+	pier.safety._close_card()
 
 func _block_and_layers(pier: Node3D, room: RoomStub, api: ApiStub) -> void:
 	var chat: Control = pier.chat
-	chat.drawer.close.pressed.emit()
+	chat.end_typing()
 	await _frames(2)
 	var sent_lines: Array = chat.lines.filter(func(l): return l.state == "sent")
-	var bar_last: Control = chat.bar_lines.get_children().back()
-	_check(not chat._bar_stale and chat.bar_lines.get_child_count() == 3
-		and (bar_last.get_node("Text") as RichTextLabel).get_parsed_text().ends_with(str(sent_lines.back().text)),
-		"the drawer closed: the bar's lines rebuilt with the latest (%s)" % (bar_last.get_node("Text") as RichTextLabel).get_parsed_text())
+	var bar_last: Control = chat.feed_lines().back()
+	_check(chat.bar.visible and (bar_last.find_child("Text", true, false) as RichTextLabel).get_parsed_text().ends_with(str(sent_lines.back().text)),
+		"typing ended: the public screen with the latest (%s)" % (bar_last.find_child("Text", true, false) as RichTextLabel).get_parsed_text())
 	pier.safety.confirm_block(3)
 	await _frames(2)
 	pier.safety._confirm.move_pressed.emit()
@@ -959,23 +1005,24 @@ func _block_and_layers(pier: Node3D, room: RoomStub, api: ApiStub) -> void:
 	var kept: int = chat.lines.size()
 	room.connection_changed.emit(false)
 	await _frames(2)
-	_check(not chat.bar.visible, "a dropped connection: the bar goes")
+	_check(not chat.bar.visible, "a dropped connection: the dock goes")
 	_join(pier, room, 1, true)
 	await _frames(3)
-	_check(chat.bar.visible and chat.lines.size() == kept, "back into the same layer: the bar and the lines")
+	_check(chat.bar.visible and chat.lines.size() == kept, "back into the same layer: the dock and the lines")
+	chat.keep_text("not sent yet")
 	_join(pier, room, 2, false)
 	await _frames(3)
-	_check(chat.bar.visible and chat.lines.is_empty(), "a new layer: the lines cleared")
+	_check(chat.bar.visible and chat.lines.is_empty() and chat.draft == "", "a new layer: the lines and the words typed cleared")
 	_said(room, 2, "hi from layer 2")
 	await _frames(2)
 	room.say({"t": "say_result", "nonce": 0, "ok": false, "code": "CHAT_CLOSED"})
 	pier.suspend()
 	await _frames(2)
-	_check(not chat.bar.visible and chat.lines.is_empty() and chat.drawer == null, "a page over the pier: the chat closes, nothing kept")
+	_check(not chat.bar.visible and chat.lines.is_empty() and not chat.typing, "a page over the pier: the chat closes, nothing kept")
 	pier.resume()
 	_join(pier, room, 1, false, false)
 	await _frames(2)
-	_check(not chat.bar.visible, "a room whose channel is closed: no bar")
+	_check(not chat.bar.visible, "a room whose channel is closed: no dock")
 
 ## SEN-C-568: a muted player comes in (joined's `muted_until`): the pill a lock with its time from the start, opening
 ## nothing; a join that no longer says it (lifted meanwhile) unlocks it; the time over, `Message` and it opens again.
@@ -985,67 +1032,72 @@ func _muted_join(pier: Node3D, room: RoomStub) -> void:
 	var until := now + 26 * 3600000
 	_join(pier, room, 1, false, true, {"muted_until": until})
 	await _frames(3)
-	var text: String = (chat.pill_text as Label).text
+	var text: String = (chat.pill_text as Label).text.replace("\n", " ")
 	_check(chat.bar.visible and chat.muted() and chat.pill_icon.texture == chat.LOCK_ICON and text == "Muted until %s" % Chat.until_text(until, now)
 		and text != "Muted until %s" % Chat.clock_text(until), "muted on the way in: the pill locked at once, `%s`" % text)
 	await _pill_fits(chat)
 	_tap(chat.pill)
 	await _frames(4)
-	_check(chat.drawer == null and not chat.send("hi"), "the locked pill opens nothing, nothing can be sent")
+	_check(not chat.typing and not chat.send("hi"), "the locked input opens nothing, nothing can be sent")
 	_join(pier, room, 1, true, true)
 	await _frames(2)
-	_check(not chat.muted() and (chat.pill_text as Label).text == "Message" and chat.pill_icon.texture != chat.LOCK_ICON,
+	_check(not chat.muted() and (chat.pill_text as Label).text.replace("\n", " ") == "Message" and chat.pill_icon.texture != chat.LOCK_ICON,
 		"a join without it (lifted meanwhile): `Message` again")
 	_join(pier, room, 1, true, true, {"muted_until": int(Time.get_unix_time_from_system() * 1000.0) + 400})
 	await _frames(2)
 	_check(chat.muted() and chat.pill_icon.texture == chat.LOCK_ICON, "muted again till a moment from now")
-	await _until(func() -> bool: return (chat.pill_text as Label).text == "Message", 3.0)
+	await _until(func() -> bool: return (chat.pill_text as Label).text.replace("\n", " ") == "Message", 3.0)
 	_check(not chat.muted() and chat.pill_icon.texture != chat.LOCK_ICON, "the time over: the pill back")
 	_tap(chat.pill)
-	await _until(func() -> bool: return chat.drawer != null, 1.0)
-	_check(chat.drawer != null and chat.drawer.field.visible, "and it opens, the field there to type in")
-	chat.drawer.close.pressed.emit()
+	await _until(func() -> bool: return chat.typing, 1.0)
+	_check(chat.typing and chat.field.visible, "and it types, the field there to type in")
+	chat.end_typing()
 	await _frames(2)
 
-## V-2038: the locked pill shows its whole line, never cut with …: the three forms drawn in the pill as it is (246 wide),
-## and the widest any month, day or time can make, measured in the pill's own font against its text's laid-out width.
+## V-2038: the locked input shows its whole line, never cut with …: the three forms drawn in the input as it is (C-828:
+## 180 wide; one too long for one line goes on two, broken after `until`, at 11), and the widest any month, day or time
+## can make, measured in the input's own font against its text's laid-out width.
 func _pill_fits(chat: Control) -> void:
 	var label: Label = chat.pill_text
 	var font := label.get_theme_font(&"font")
-	var px := label.get_theme_font_size(&"font_size")
-	var width := func(t: String) -> float: return font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
 	var bias := int(Time.get_time_zone_from_system().get("bias", 0)) * 60000
 	var noon := 1796731200000 - bias   # 2026-12-08 12:00 local
 	var late := noon + (10 * 60 + 57) * 60000
 	var real_now: Callable = chat.now_ms
 	# C-757: the join's own mute put back after, or the last fixed time (2026-12-12 22:57 local) is left in place, over
-	# by the real clock since then: the pill unlocks and opens.
+	# by the real clock since then: the input unlocks and opens.
 	var real_until: int = chat.muted_until
 	chat.now_ms = func() -> int: return noon
 	var drawn: Array = []
+	var room: float = Chat.pill_room()
 	for at in [late, late + 86400000, late + 4 * 86400000]:
 		chat.muted_until = at
 		chat._refresh_bar()
 		await _frames(2)
-		var room_w: float = label.size.x
-		drawn.append("`%s` %.1f/%.1f" % [label.text, width.call(label.text), room_w])
-		_check(width.call(label.text) <= room_w and label.get_global_rect().end.x <= chat.pill.get_global_rect().end.x + 0.5
-			and is_equal_approx(chat.pill.size.x, 246.0), "the pill shows `%s` whole (%.1f of %.1f wide)" % [label.text, width.call(label.text), room_w])
+		var px := label.get_theme_font_size(&"font_size")
+		var widths: Array = Array(label.text.split("\n")).map(func(t: String) -> float: return font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x)
+		drawn.append("`%s` %s at %d of %.1f" % [label.text.replace("\n", " / "), widths, px, label.size.x])
+		_check(widths.all(func(w: float) -> bool: return w <= label.size.x) and widths.size() <= 2 and label.get_line_count() == widths.size()
+			and label.get_visible_line_count() == widths.size() and label.get_global_rect().end.x <= chat.pill.get_global_rect().end.x + 0.5
+			and label.get_combined_minimum_size().y <= 34.0 and is_equal_approx(chat.pill.size.x, 180.0) and is_equal_approx(chat.pill.size.y, 34.0),
+			"the input shows `%s` whole (%s of %.1f wide, %d px)" % [label.text.replace("\n", " / "), widths, label.size.x, px])
 	chat.now_ms = real_now
 	chat.muted_until = real_until
 	chat._refresh_bar()
 	var widest := ""
 	for h in 24:
 		for m in 60:
-			var t := "Muted until tomorrow %02d:%02d" % [h, m]
-			if width.call(t) > width.call(widest): widest = t
+			var t := "tomorrow %02d:%02d" % [h, m]
+			if font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x > font.get_string_size(widest, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x: widest = t
 	var clock := widest.substr(widest.length() - 5)
 	for month in ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]:
 		for day in range(1, 32):
-			var t := "Muted until %s %d, %s" % [month, day, clock]
-			if width.call(t) > width.call(widest): widest = t
-	print("ROOM_CHAT pill widths: %s; widest `%s` %.1f of %.1f" % [", ".join(drawn), widest, width.call(widest), label.size.x])
-	_check(width.call(widest) <= label.size.x, "the widest end any day can bring fits: `%s` %.1f of %.1f" % [widest, width.call(widest), label.size.x])
+			var t := "%s %d, %s" % [month, day, clock]
+			if font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x > font.get_string_size(widest, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x: widest = t
+	var w := font.get_string_size(widest, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
+	print("ROOM_CHAT pill widths: %s; widest second line `%s` %.1f of %.1f" % [", ".join(drawn), widest, w, room])
+	_check(w <= room and font.get_string_size("Muted until", HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x <= room,
+		"the widest end any day can bring fits its second line: `%s` %.1f of %.1f" % [widest, w, room])
 
 ## SEN-C-581: the private chat's Block takes the bubble by handle; muted mid-session (the server's push, or the chat page)
 ## the pill locks at once and unlocks when let off.
@@ -1066,11 +1118,11 @@ func _follow_ups(pier: Node3D, room: RoomStub) -> void:
 	var until := int(Time.get_unix_time_from_system() * 1000.0) + 3600000
 	room.say({"t": "chat_mute", "until": until})
 	await _frames(2)
-	_check(chat.muted() and chat.pill_icon.texture == chat.LOCK_ICON and (chat.pill_text as Label).text == "Muted until %s" % Chat.until_text(until, int(chat.now_ms.call()))
+	_check(chat.muted() and chat.pill_icon.texture == chat.LOCK_ICON and (chat.pill_text as Label).text.replace("\n", " ") == "Muted until %s" % Chat.until_text(until, int(chat.now_ms.call()))
 		and friends.muted_until == until, "the server's chat_mute: the pill locked at once with its line, the friends service told")
 	room.say({"t": "chat_mute", "until": 0})
 	await _frames(2)
-	_check(not chat.muted() and (chat.pill_text as Label).text == "Message" and friends.muted_until == 0, "let off early (until 0): `Message` again")
+	_check(not chat.muted() and (chat.pill_text as Label).text.replace("\n", " ") == "Message" and friends.muted_until == 0, "let off early (until 0): `Message` again")
 	friends.note_muted(until)   # as the chat page's MUTED
 	await _frames(2)
 	_check(chat.muted() and chat.pill_icon.texture == chat.LOCK_ICON, "muted in the private chat: back in the room the pill is already locked (C-525#145)")
@@ -1085,5 +1137,208 @@ func _follow_ups(pier: Node3D, room: RoomStub) -> void:
 	_check(not chat.muted() and friends.muted_until == until, "a join without muted_until (the look-up failed): the shared mute kept")
 	_join(pier, room, 1, true, true, {"muted_until": 0})
 	await _frames(2)
-	_check(not chat.muted() and (chat.pill_text as Label).text == "Message" and friends.muted_until == 0,
+	_check(not chat.muted() and (chat.pill_text as Label).text.replace("\n", " ") == "Message" and friends.muted_until == 0,
 		"a join with muted_until 0 (lifted while away): the shared mute let off too")
+
+## C-828 (SEN-C-826 §4): fishing folds the dock to its chip at the left of the row, clear of the Wait / Hook / Reel key; a
+## line meanwhile puts the dot on it; a bite while typing ends typing (the Hook key shows), the words kept; the result
+## gone, the dock is back with the lines that came, the dot gone.
+func _fishing_fold(pier: Node3D, room: RoomStub) -> void:
+	var chat: Control = pier.chat
+	var panel_script: GDScript = load("res://scenes/p0/p0_fishing_panel.gd")
+	var was_auto: bool = panel_script.auto_play
+	panel_script.auto_play = true
+	_join(pier, room)
+	await _frames(3)
+	_check(chat.mode() == "bar" and chat.bar.visible and not chat.chip.visible, "before the cast: the dock's row")
+	var spots: Array = _two_spots(pier)
+	_check(not spots.is_empty() and pier.tap_scene(pier.cam.unproject_position(spots[0])), "a tap on the water casts")
+	await _until(func() -> bool: return pier.panel.visible and pier.panel.phase == "waiting", WALK_S + REPLY_S)
+	await _frames(2)
+	var key: Control = pier.panel.get("_primary")
+	var chip: Rect2 = chat.chip_rect()
+	var wait: Rect2 = key.get_global_rect() if key != null else Rect2()
+	_check(chat.mode() == "folded" and chat.chip.visible and not chat.bar.visible and is_equal_approx(chip.size.x, 40.0)
+		and is_equal_approx(chip.position.x, 10.0) and is_equal_approx(chip.get_center().y, chat.pill_rect().get_center().y),
+		"fishing: the dock folded to the Ø40 chip at the row's left (%s)" % [chip])
+	_check(key != null and key.is_visible_in_tree() and not chip.intersects(wait), "the chip clear of the fishing key (%s / %s)" % [chip, wait])
+	var lines_before: int = chat.lines.size()
+	_said(room, 2, "biting yet?")
+	await _frames(2)
+	_check(chat.unread and chat.chip.unread, "a line while folded: the chip's dot")
+	# V-2945: a real tap through the viewport's hit test (the fishing panel's input shield, layer 30, covers the screen):
+	# the chip stands on the phone layer over it
+	var shield: Control = pier.panel.get_node("FishingInputShield")
+	var chip_layer := -1
+	var up: Node = chat.chip.get_parent()
+	while up != null and not up is CanvasLayer: up = up.get_parent()
+	if up is CanvasLayer: chip_layer = (up as CanvasLayer).layer
+	_check(shield.is_visible_in_tree() and shield.mouse_filter == Control.MOUSE_FILTER_STOP and chip_layer > int(pier.panel.layer),
+		"the chip on a layer over the fishing panel's input shield (%d over %d)" % [chip_layer, int(pier.panel.layer)])
+	var at: Vector2 = await _tap_chip(chat)
+	await _until(func() -> bool: return chat.typing, 1.0)
+	_check(chat.typing and not chat.unread, "waiting for a bite: a real tap on the chip types straight in, the dot gone (at %s)" % at)
+	chat.field.text = "not yet"
+	chat.field.text_changed.emit(chat.field.text)
+	await _until(func() -> bool: return pier.panel.phase != "waiting", REPLY_S + 30.0)
+	await _frames(2)
+	_check(not chat.typing and chat.draft == "not yet" and chat.mode() == "folded", "a bite ends typing (the Hook key shows), the words kept")
+	# V-2945 / C-828#48: while reeling too, a real tap on the chip types (the words still there); ended again for the reel
+	await _until(func() -> bool: return pier.panel.phase == "playing", REPLY_S)
+	_check(pier.panel.phase == "playing" and chat.mode() == "folded", "reeling: still folded")
+	at = await _tap_chip(chat)
+	await _until(func() -> bool: return chat.typing, 1.0)
+	_check(chat.typing and chat.field.text == "not yet", "reeling: a real tap on the chip types, the words kept (at %s)" % at)
+	# V-2951: the typing layer over the panel's input shield too: the send key and a tap on the scene take real touches
+	var typing_up: Node = chat.typing_layer.get_parent()
+	while typing_up != null and not typing_up is CanvasLayer: typing_up = typing_up.get_parent()
+	_check(typing_up is CanvasLayer and (typing_up as CanvasLayer).layer > int(pier.panel.layer),
+		"reeling: typing stands over the shield (layer %s)" % [(typing_up as CanvasLayer).layer if typing_up is CanvasLayer else -1])
+	chat.send_ready_at = 0
+	chat.field.text_changed.emit(chat.field.text)
+	room.sent.clear()
+	await _tap_at(chat.send_key.get_global_transform_with_canvas() * (chat.send_key.size * 0.5))
+	await _frames(2)
+	var says: Array = room.sent.filter(func(m): return m.t == "say")
+	_check(says.size() == 1 and says[0].text == "not yet" and chat.field.text == "" and chat.typing,
+		"reeling: a real tap on the send key sends the words (%s)" % [says])
+	chat.field.text = "brb"
+	chat.field.text_changed.emit("brb")
+	var view: Vector2 = chat.size
+	var blank := Vector2(view.x - 16.0, chat.top_limit + 24.0)
+	await _tap_at(blank)
+	await _frames(2)
+	_check(not chat.typing and chat.draft == "brb" and chat.typing_layer.get_parent() == null and chat.mode() == "folded",
+		"reeling: a real tap on the scene ends typing, the words kept, folded again (at %s)" % blank)
+	await _until(func() -> bool: return not pier.panel.visible, REEL_S + REPLY_S)
+	await _frames(3)
+	_check(chat.mode() == "bar" and chat.bar.visible and not chat.chip.visible and not chat.unread
+		and chat.lines.size() == lines_before + 2 and chat.lines.any(func(l): return str(l.text) == "biting yet?"),
+		"the result gone: the dock back, the line that came and the one sent meanwhile in it")
+	panel_script.auto_play = was_auto
+
+## C-845 (C-828's V-2948): the folded chip stands on the pier's phone layer (31), over the safety layer (20): while that
+## layer's name card or Report drawer is up the chip steps aside (as the phone key does), and comes back once they close.
+## Opened the way a finger does while fishing: a real tap on the chip types, a real tap on another's name opens their card,
+## a real long press on their line and a tap on `Report` the drawer; Back closes each (Back off the drawer does not bring
+## typing back: ModalStack.back closes it as it closes any drawer).
+func _fold_under_safety(pier: Node3D, room: RoomStub) -> void:
+	var chat: Control = pier.chat
+	var safety: Control = pier.safety
+	var panel_script: GDScript = load("res://scenes/p0/p0_fishing_panel.gd")
+	var was_auto: bool = panel_script.auto_play
+	panel_script.auto_play = true
+	_join(pier, room)
+	await _frames(3)
+	_said(room, 2, "nice spot")
+	await _frames(2)
+	var spots: Array = _two_spots(pier)
+	# the last line just stowed: a tap on the water is taken once the recast guard (C-347) is past
+	var cast := func() -> bool: return not spots.is_empty() and pier.tap_scene(pier.cam.unproject_position(spots[0]))
+	await _until(cast, REPLY_S)
+	await _until(func() -> bool: return pier.panel.visible and pier.panel.phase == "waiting", WALK_S + REPLY_S)
+	_check(pier.panel.visible and pier.panel.phase == "waiting", "C-845: a tap on the water casts again (%s)" % pier.panel.phase)
+	if not (pier.panel.visible and pier.panel.phase == "waiting"):
+		panel_script.auto_play = was_auto
+		return
+	# Mia on the deck beside the player (her figure for the name card to point at)
+	var mia := _deck(pier, 1.4)
+	var frame := func() -> void: room._frame(_frame(1, [{"id": 1, "x": pier.actor.position.x, "z": pier.actor.position.z}, {"id": 2, "x": mia.x, "z": mia.z}]))
+	await _until(func() -> bool: return pier.crowd.actors.has(2), 3.0, frame)
+	# the bite held off on the panel's own clock while the layers are tried; the line is cancelled after
+	pier.panel.set("_bite_at", float(Time.get_ticks_msec()) + 600000.0)
+	pier.panel.set("_hook_until", float(Time.get_ticks_msec()) + 1200000.0)
+	await _frames(2)
+	var spot: Vector2 = chat.chip.get_global_transform_with_canvas() * (chat.chip.size * 0.5)
+	_check(chat.mode() == "folded" and chat.chip.is_visible_in_tree() and not safety.is_open(),
+		"C-845: fishing, nothing of the safety layer up: the folded chip shows")
+	# the name card: a real tap on the chip types, a real tap on another's name opens their card over the scene
+	await _tap_chip(chat)
+	await _until(func() -> bool: return chat.typing, 1.0)
+	_check(chat.typing, "C-845: no safety layer up: a real tap on the chip types")
+	var theirs: Array = chat.lines.filter(func(l): return int(l.peer) == 2 and not bool(l.mine) and int(l.msg) > 0)
+	var row: Control = chat.typing_row(int(theirs.back().key)) if not theirs.is_empty() else null
+	_check(row != null and row.is_visible_in_tree(), "C-845: Mia's line in the typing screen")
+	if row == null:
+		panel_script.auto_play = was_auto
+		return
+	await _frames(3)   # the typing layer laid out (the strip on its place)
+	var name_at: Vector2 = row.get_global_transform_with_canvas() * Vector2(12.0, row.size.y * 0.5)
+	await _tap_at(name_at)
+	await _frames(2)
+	_check(safety.card != null and safety.card_peer == 2, "C-845: a real tap on her name opens her name card (her figure in: %s)" % pier.crowd.actors.has(2))
+	var blank := Vector2(chat.size.x - 16.0, chat.top_limit + 24.0)
+	await _tap_at(blank)
+	await _frames(2)
+	_check(not chat.typing and chat.mode() == "folded" and safety.card != null and safety.is_open(),
+		"C-845: a real tap on the scene ends typing, the card stays up")
+	_check(not chat.chip.visible and not chat.chip.is_visible_in_tree(), "C-845: the name card up: the folded chip steps aside")
+	await _tap_at(spot)
+	await _frames(2)
+	_check(not chat.typing and safety.card != null, "C-845: a real tap where the chip stood types nothing (at %s)" % spot)
+	_check(pier.is_back_navigation_locked() and safety.card == null and pier.panel.visible, "C-845: Back closes the card, the line still out")
+	await _frames(2)
+	_check(chat.mode() == "folded" and chat.chip.is_visible_in_tree() and not safety.is_open(), "C-845: the card closed: the chip back")
+	await _tap_chip(chat)
+	await _until(func() -> bool: return chat.typing, 1.0)
+	_check(chat.typing, "C-845: the card closed: a real tap on the chip types again")
+	# the Report drawer: a real long press on her line, a real tap on Report (_report's report of her this launch set
+	# aside, else `You already reported this` and no drawer)
+	safety.set("_reported", {})
+	await _frames(3)
+	row = chat.typing_row(int(theirs.back().key))
+	var at: Vector2 = row.get_global_transform_with_canvas() * Vector2(row.size.x - 4.0, row.size.y * 0.5)
+	var down := InputEventMouseButton.new()
+	down.button_index = MOUSE_BUTTON_LEFT
+	down.pressed = true
+	down.position = at
+	down.global_position = at
+	root.push_input(down, true)
+	await _until(func() -> bool: return chat.menu_node() != null, 1.0)
+	var up := down.duplicate() as InputEventMouseButton
+	up.pressed = false
+	root.push_input(up, true)
+	await _frames(1)
+	var item: Control = chat.menu_node().find_child("Report", true, false) if chat.menu_node() != null else null
+	_check(item != null, "C-845: a real long press on her line: the Report menu")
+	if item != null: await _tap_at(item.get_global_transform_with_canvas() * (item.size * 0.5))
+	await _frames(3)
+	var rd: Control = safety.stack.drawer()
+	_check(rd != null and rd.name == "ReportDrawer" and not chat.typing and chat.mode() == "folded",
+		"C-845: a real tap on Report: the Report drawer up, typing ended meanwhile")
+	_check(not chat.chip.visible and not chat.chip.is_visible_in_tree(), "C-845: the Report drawer up: the folded chip steps aside")
+	await _tap_at(spot)
+	await _frames(2)
+	_check(not chat.typing and safety.stack.drawer() == rd, "C-845: a real tap where the chip stood types nothing, the drawer stays")
+	_check(pier.is_back_navigation_locked() and safety.stack.drawer() == null, "C-845: Back closes the drawer")
+	await _frames(2)
+	_check(not chat.typing and chat.mode() == "folded" and chat.chip.is_visible_in_tree() and not safety.is_open(),
+		"C-845: the drawer closed, nothing of the safety layer up: the chip back")
+	await _tap_chip(chat)
+	await _until(func() -> bool: return chat.typing, 1.0)
+	_check(chat.typing, "C-845: a real tap on the chip types once more")
+	await _tap_at(blank)
+	await _frames(2)
+	# the line in: the dock back as it was
+	_check(not chat.typing and pier.is_back_navigation_locked(), "C-845: Back takes the line in")
+	await _until(func() -> bool: return not pier.panel.visible, REPLY_S)
+	await _frames(3)
+	_check(chat.mode() == "bar" and chat.bar.visible and not chat.chip.visible, "C-845: the line in: the dock's row back")
+	panel_script.auto_play = was_auto
+
+## A press and release through the viewport's hit test at the folded chip's centre (V-2945): what a finger does.
+func _tap_chip(chat: Control) -> Vector2:
+	var at: Vector2 = chat.chip.get_global_transform_with_canvas() * (chat.chip.size * 0.5)
+	await _tap_at(at)
+	return at
+
+## A press and release through the viewport's hit test at `at`.
+func _tap_at(at: Vector2) -> void:
+	for pressed in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.pressed = pressed
+		e.position = at
+		e.global_position = at
+		root.push_input(e, true)
+		await process_frame

@@ -166,7 +166,7 @@ func _levels() -> void:
 func _bag_and_names() -> void:
 	var rules := ParcelFarm.rules()
 	var cats := BagPages.categories(rules)
-	_check(BagPages.PAGES == ["All", "Seeds", "Materials", "Fish", "Goods"], "bag: All · Seeds · Materials · Fish · Goods")
+	_check(BagPages.PAGES == ["All", "Seeds", "Materials", "Fish", "Goods", "Animals"], "bag: All · Seeds · Materials · Fish · Goods · Animals (SEN-C-816)")
 	# Copy finalised in SEN-C-777#24 and #26: the oven's pie and the kitchen's dish told apart, the tea workshop not the town's Tea House.
 	_check(ParcelItems.name_of("pumpkin_pie") == "Pumpkin Pie" and KitchenCopy.dish_name("pumpkin_pie") == "Pumpkin Pie Slice"
 		and ParcelItems.name_of("blueprint_tea_house") == "Tea Stall Blueprint" and ProcessingCopy.FILL == "Fill Queue"

@@ -1,11 +1,14 @@
 [gd_scene format=3]
 
+[ext_resource type="Material" path="res://assets/dynamic_farm/gathering/billet.tres" id="billet"]
 [ext_resource type="PackedScene" path="res://assets/dynamic_farm/gathering/OrchardElm.glb" id="geo"]
 [ext_resource type="Shader" path="res://assets/dynamic_farm/gathering/gather_surface.gdshader" id="paint"]
 
 [sub_resource type="ShaderMaterial" id="active"]
 resource_local_to_scene = true
 shader = ExtResource("paint")
+shader_parameter/subject = 1
+shader_parameter/height_m = 3.4
 
 [sub_resource type="Animation" id="stage_0"]
 resource_name = "stage_0"
@@ -133,6 +136,9 @@ _data = {&"stage_0": SubResource("stage_0"), &"stage_1": SubResource("stage_1"),
 [node name="OrchardElmTarget" type="Node3D"]
 
 [node name="Art" parent="." instance=ExtResource("geo")]
+
+[node name="Stump" parent="Art/OrchardElm"]
+material_override = ExtResource("billet")
 
 [node name="Crown" parent="Art/OrchardElm/CrownPivot"]
 material_override = SubResource("active")

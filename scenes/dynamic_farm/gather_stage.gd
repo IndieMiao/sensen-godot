@@ -94,6 +94,12 @@ func focus(key_: String, model: String, kind_: String, rest: Transform3D, drawn:
 				if part != null: part.basis = turn * part.basis
 	else:
 		_target.transform = rest
+	# Broadleaf batches carry the crown swatch separately from the bark (C-833).
+	# Read it here only. A spent stump must not inherit the canopy's colour.
+	if _kind == "tree" and drawn.size() >= 2 and is_instance_valid(drawn[0]):
+		var mm: MultiMesh = drawn[0].multimesh
+		if mm.use_custom_data and int(drawn[1]) < mm.instance_count:
+			tint = mm.get_instance_custom_data(drawn[1])
 	_paint(tint, plant)
 	_play("reset")
 	if drawn.size() >= 2 and is_instance_valid(drawn[0]):

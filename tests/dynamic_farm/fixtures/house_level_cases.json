@@ -637,7 +637,7 @@
    }
   },
   {
-   "name": "a Lv1 coop with 6 hens is full: ANIMAL_LIMIT max 6",
+   "name": "a Lv1 coop with 6 hens is full: HOUSE_FULL max 6",
    "farm": {
     "v": 1,
     "buildings": [
@@ -665,11 +665,9 @@
     "cleared": [],
     "tilled": [],
     "crops": {},
-    "bag": {
-     "crop_carrot": 99
-    },
+    "bag": {},
     "welcomed_at": 1796356800000,
-    "coins": 9999,
+    "coins": 0,
     "sales": 3,
     "gathered": {},
     "blueprints_claimed": {
@@ -692,11 +690,16 @@
       "ranching": 4500
      },
      "firsts": []
+    },
+    "bag_animals": {
+     "coop": [
+      "hen_brown"
+     ]
     }
    },
    "commands": [
     {
-     "type": "buy_animal",
+     "type": "place_animal",
      "building": 1
     }
    ],
@@ -704,7 +707,7 @@
    "expect": {
     "ok": false,
     "index": 0,
-    "code": "ANIMAL_LIMIT",
+    "code": "HOUSE_FULL",
     "detail": {
      "building": 1,
      "max": 6
@@ -712,7 +715,7 @@
    }
   },
   {
-   "name": "a Lv2 coop takes a 7th hen at 165 coins and 5 carrots",
+   "name": "a Lv2 coop takes a 7th hen from the bag",
    "farm": {
     "v": 1,
     "buildings": [
@@ -741,11 +744,9 @@
     "cleared": [],
     "tilled": [],
     "crops": {},
-    "bag": {
-     "crop_carrot": 99
-    },
+    "bag": {},
     "welcomed_at": 1796356800000,
-    "coins": 9999,
+    "coins": 0,
     "sales": 3,
     "gathered": {},
     "blueprints_claimed": {
@@ -768,11 +769,17 @@
       "ranching": 4500
      },
      "firsts": []
+    },
+    "bag_animals": {
+     "coop": [
+      "hen_brown",
+      "hen_white"
+     ]
     }
    },
    "commands": [
     {
-     "type": "buy_animal",
+     "type": "place_animal",
      "building": 1
     }
    ],
@@ -797,20 +804,23 @@
        "hen_brown",
        "hen_white",
        "hen_brown",
-       "hen_white"
+       "hen_brown"
       ],
       "level": 2
      }
     ],
     "drops": [],
-    "coins": 9834,
-    "bag": {
-     "crop_carrot": 94
+    "coins": 0,
+    "bag": {},
+    "bag_animals": {
+     "coop": [
+      "hen_white"
+     ]
     }
    }
   },
   {
-   "name": "a Lv2 coop is full at 10: ANIMAL_LIMIT max 10",
+   "name": "a Lv2 coop is full at 10: HOUSE_FULL max 10",
    "farm": {
     "v": 1,
     "buildings": [
@@ -843,11 +853,9 @@
     "cleared": [],
     "tilled": [],
     "crops": {},
-    "bag": {
-     "crop_carrot": 99
-    },
+    "bag": {},
     "welcomed_at": 1796356800000,
-    "coins": 9999,
+    "coins": 0,
     "sales": 3,
     "gathered": {},
     "blueprints_claimed": {
@@ -870,11 +878,16 @@
       "ranching": 4500
      },
      "firsts": []
+    },
+    "bag_animals": {
+     "coop": [
+      "hen_brown"
+     ]
     }
    },
    "commands": [
     {
-     "type": "buy_animal",
+     "type": "place_animal",
      "building": 1
     }
    ],
@@ -882,7 +895,7 @@
    "expect": {
     "ok": false,
     "index": 0,
-    "code": "ANIMAL_LIMIT",
+    "code": "HOUSE_FULL",
     "detail": {
      "building": 1,
      "max": 10
@@ -949,12 +962,9 @@
     "cleared": [],
     "tilled": [],
     "crops": {},
-    "bag": {
-     "crop_corn": 99,
-     "wild_herb": 99
-    },
+    "bag": {},
     "welcomed_at": 1796356800000,
-    "coins": 9999,
+    "coins": 0,
     "sales": 3,
     "gathered": {},
     "blueprints_claimed": {
@@ -977,15 +987,23 @@
       "ranching": 4500
      },
      "firsts": []
+    },
+    "bag_animals": {
+     "barn": [
+      "cow"
+     ],
+     "sheep_pen": [
+      "sheep"
+     ]
     }
    },
    "commands": [
     {
-     "type": "buy_animal",
+     "type": "place_animal",
      "building": 1
     },
     {
-     "type": "buy_animal",
+     "type": "place_animal",
      "building": 2
     }
    ],
@@ -1047,11 +1065,8 @@
      }
     ],
     "drops": [],
-    "coins": 9079,
-    "bag": {
-     "crop_corn": 89,
-     "wild_herb": 93
-    }
+    "coins": 0,
+    "bag": {}
    }
   },
   {
@@ -2682,7 +2697,7 @@
    }
   },
   {
-   "name": "V-2873: a Lv3 coop's 14 hens kept (a dataset rebase): a coop built again is Lv1 and takes 6, the other 8 stay kept",
+   "name": "SEN-C-816: a Lv3 coop's 14 hens kept (SEN-C-600 stored_animals) are read into the bag; a coop built again is Lv1 and goes down empty",
    "farm": {
     "v": 1,
     "buildings": [],
@@ -2763,37 +2778,34 @@
       "depth": 5,
       "rotation": 0,
       "built_at": 1797220800000,
-      "animals": [
-       "hen_white",
-       "hen_brown",
-       "hen_white",
-       "hen_brown",
-       "hen_white",
-       "hen_brown"
-      ]
+      "animals": []
      }
     ],
     "drops": [],
     "coins": 0,
     "bag": {},
-    "stored_animals": {
+    "bag_animals": {
      "coop": [
-      [
-       "hen_white",
-       "hen_brown",
-       "hen_white",
-       "hen_brown",
-       "hen_white",
-       "hen_brown",
-       "hen_white",
-       "hen_brown"
-      ]
+      "hen_white",
+      "hen_brown",
+      "hen_white",
+      "hen_brown",
+      "hen_white",
+      "hen_brown",
+      "hen_white",
+      "hen_brown",
+      "hen_white",
+      "hen_brown",
+      "hen_white",
+      "hen_brown",
+      "hen_white",
+      "hen_brown"
      ]
     }
    }
   },
   {
-   "name": "V-2873: a second coop then takes 6 more, the last 2 still kept",
+   "name": "SEN-C-816: from 14 hens in the bag a new Lv1 coop takes 6, the other 8 wait there",
    "farm": {
     "v": 1,
     "buildings": [
@@ -2807,24 +2819,14 @@
       "depth": 5,
       "rotation": 0,
       "built_at": 1797217200000,
-      "animals": [
-       "hen_white",
-       "hen_brown",
-       "hen_white",
-       "hen_brown",
-       "hen_white",
-       "hen_brown"
-      ]
+      "animals": []
      }
     ],
     "house": null,
     "cleared": [],
     "tilled": [],
     "crops": {},
-    "bag": {
-     "wood": 10,
-     "stone": 5
-    },
+    "bag": {},
     "welcomed_at": 1796356800000,
     "coins": 0,
     "sales": 3,
@@ -2850,28 +2852,49 @@
      },
      "firsts": []
     },
-    "stored_animals": {
+    "bag_animals": {
      "coop": [
-      [
-       "hen_white",
-       "hen_brown",
-       "hen_white",
-       "hen_brown",
-       "hen_white",
-       "hen_brown",
-       "hen_white",
-       "hen_brown"
-      ]
+      "hen_white",
+      "hen_brown",
+      "hen_white",
+      "hen_brown",
+      "hen_white",
+      "hen_brown",
+      "hen_white",
+      "hen_brown",
+      "hen_white",
+      "hen_brown",
+      "hen_white",
+      "hen_brown",
+      "hen_white",
+      "hen_brown"
      ]
     }
    },
    "commands": [
     {
-     "type": "place_building",
-     "building": "coop",
-     "x": 12,
-     "y": 4,
-     "rotation": 0
+     "type": "place_animal",
+     "building": 1
+    },
+    {
+     "type": "place_animal",
+     "building": 1
+    },
+    {
+     "type": "place_animal",
+     "building": 1
+    },
+    {
+     "type": "place_animal",
+     "building": 1
+    },
+    {
+     "type": "place_animal",
+     "building": 1
+    },
+    {
+     "type": "place_animal",
+     "building": 1
     }
    ],
    "now": 1797220800000,
@@ -2896,36 +2919,21 @@
        "hen_white",
        "hen_brown"
       ]
-     },
-     {
-      "id": 2,
-      "type": "coop",
-      "model": "chicken_yard",
-      "x": 12,
-      "y": 4,
-      "width": 7,
-      "depth": 5,
-      "rotation": 0,
-      "built_at": 1797220800000,
-      "animals": [
-       "hen_white",
-       "hen_brown",
-       "hen_white",
-       "hen_brown",
-       "hen_white",
-       "hen_brown"
-      ]
      }
     ],
     "drops": [],
     "coins": 0,
     "bag": {},
-    "stored_animals": {
+    "bag_animals": {
      "coop": [
-      [
-       "hen_white",
-       "hen_brown"
-      ]
+      "hen_white",
+      "hen_brown",
+      "hen_white",
+      "hen_brown",
+      "hen_white",
+      "hen_brown",
+      "hen_white",
+      "hen_brown"
      ]
     }
    }

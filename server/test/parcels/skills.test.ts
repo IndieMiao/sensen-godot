@@ -301,8 +301,10 @@ describe('R6 the opening order', () => {
     expect(coop.state.buildings[0].animals).toEqual([]);
     expect(applyFarmCommands(rules, coop.state, [{ type: 'buy_animal', building: 1 }], T0))
       .toEqual({ ok: false, index: 0, code: 'CONDITION_NOT_MET', detail: { level: 1, min_level: 2, skill: 'ranching' } });
-    const two = applyFarmCommands(rules, { ...farm(2), bag: { wood: 8, stone: 4 } }, [{ type: 'place_building', building: 'coop', x: 20, y: 20, rotation: 0 }], T0);
-    expect(two.ok && two.state.buildings[0].animals).toEqual(['hen_white']);
+    // At Lv2 the hens are open: the coop can buy (SEN-C-816: it still goes down empty; Lv2's hen comes into the bag, livestock_bag.test.ts).
+    const two = applyFarmCommands(rules, { ...farm(2), bag: { wood: 8, stone: 4 } }, [{ type: 'place_building', building: 'coop', x: 20, y: 20, rotation: 0 },
+      { type: 'buy_animal', building: 1 }], T0);
+    expect(two.ok && two.state.bag_animals).toEqual({ coop: ['hen_brown'] });
     expect(openRefusal(rules, farm(15), 'smelting')).toEqual({ code: 'CONDITION_NOT_MET', detail: { level: 15, min_level: null, skill: 'smelting' } });
     expect(openRefusal(rules, farm(1), 'foraging')).toBeNull();
     expect(openRefusal(rules, farm(1), 'mining')).toBeNull();

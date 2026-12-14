@@ -8,7 +8,9 @@ extends SceneTree
 ##   keys and their order as before;
 ## - the sheet: Chicken, Cow, Sheep always, a house not built a grey row (`Coop needed`), its keys' gaps in the server's
 ##   order (needed → full → feed → coins), the price as NEED-TILEs;
-## - Buy: every key still while it is out, the answer redraws the sheet, `Chicken added`; a refusal from a changed save says
+## - SEN-C-816 (design SEN-C-784 v5 §3, LOCK-16 reconsidered): a bought animal goes into the bag (`Chicken added to Bag`), the
+##   count is every one of the kind (houses and bag) over the quota, `Max reached` at the quota, a full house no gate;
+## - Buy: every key still while it is out, the answer redraws the sheet, `Chicken added to Bag`; a refusal from a changed save says
 ##   nothing and shows the grey key; a failed send says `Couldn't buy. Try again.` and takes nothing;
 ## - the farm draws a bought animal in its house (ParcelLivestock redraws a yard whose herd grew);
 ## - SEN-C-655: in 简体中文 under a UI that translates, the key, the sheet and its toasts read PM's final copy (the short
@@ -171,7 +173,7 @@ func _shared_cases() -> void:
 		var frozen := JSON.stringify(farm, "", true)
 		var r := ParcelFarm.apply(rules, farm, c.commands, int(c.now))
 		var got := {"ok": true, "buildings": r.state.buildings, "drops": r.state.drops, "drop_seq": r.state.drop_seq, "bag": r.state.bag,
-			"energy": r.state.energy, "coins": r.state.coins} if r.ok \
+			"energy": r.state.energy, "coins": r.state.coins, "bag_animals": r.state.get("bag_animals", {})} if r.ok \
 			else {"ok": false, "index": r.index, "code": r.code, "detail": r.get("detail", {})}
 		var want := JSON.stringify(_ints(c.expect), "", true)
 		_check(JSON.stringify(_ints(got), "", true) == want, "buy case '%s': %s, server %s" % [c.name, JSON.stringify(_ints(got)), want])
@@ -187,7 +189,7 @@ func _model() -> void:
 		"no house: `Coop needed` / `Barn needed` / `Sheep Pen needed`, no price")
 	var rows: Array = Sheet.model(rules, _farm([_coop(["hen_white"]), _barn(["cow"]), _pen(["sheep", "sheep"])],
 		{"crop_carrot": 12, "crop_corn": 9, "wild_herb": 20}, 640))
-	_check(rows.map(func(e): return [e.count, e.max]) == [[1, 6], [1, 4], [2, 8]], "counts and most: 1/6, 1/4, 2/8")
+	_check(rows.map(func(e): return [e.count, e.max]) == [[1, 14], [1, 8], [2, 16]], "counts over the quota (buy.max, SEN-C-795's numbers): 1/14, 1/8, 2/16")
 	_check(rows[0].tiles == [{"id": "crop_carrot", "name": "Carrot", "have": 12, "need": 5}, {"id": "coins", "name": "Coins", "have": 640, "need": 60}],
 		"the hen's price: Carrot 12/5, Coins 640/60")
 	_check(rows[1].tiles[0].name == "Corn" and rows[1].tiles[0].need == 10 and rows[1].tiles[1].need == 200, "the cow's: Corn …/10, Coins …/200")
@@ -198,15 +200,25 @@ func _model() -> void:
 		{"crop_carrot": 2, "crop_corn": 10, "wild_herb": 3}, 180))
 	_check(short.map(func(e): return e.reason) == ["Buy", "Buy", "Buy"] and short[1].tiles[1].have < short[1].tiles[1].need,
 		"feed or coins short: a grey `Buy` each, the tiles show what is short")
-	var full: Array = Sheet.model(rules, _farm([_coop(["hen_white", "hen_brown", "hen_white", "hen_brown", "hen_white", "hen_brown"])], {}, 0))
-	_check(full[0].reason == "Coop full" and full[0].tiles.is_empty() and full[0].count == 6, "a full coop: `Coop full`, no price, 6/6")
+	var six := ["hen_white", "hen_brown", "hen_white", "hen_brown", "hen_white", "hen_brown"]
+	var full: Array = Sheet.model(rules, _farm([_coop(six)], {}, 0).merged({"bag_animals": {"coop": six + ["hen_white", "hen_brown"]}}, true))
+	_check(full[0].reason == "Max reached" and full[0].tiles.is_empty() and full[0].count == 14, "six hens in the coop, eight in the bag: `Max reached`, no price, 14/14")
+	var lv1_full: Array = Sheet.model(rules, _farm([_coop(six)], {"crop_carrot": 5}, 500))
+	_check(lv1_full[0].reason == "" and lv1_full[0].count == 6 and lv1_full[0].tiles[1].need == 165, "a full Lv1 coop under the quota still sells the 7th (into the bag), 6/14")
+	# SEN-C-816: the bag's animals count too, and the price follows; a full coop is no gate while the quota has room.
+	var bagged: Array = Sheet.model(rules, _farm([_coop(["hen_white", "hen_brown"])], {"crop_carrot": 5}, 500).merged({"bag_animals": {"coop": ["hen_white", "hen_brown"]}}, true))
+	_check(bagged[0].count == 4 and bagged[0].reason == "" and bagged[0].tiles[1].need == 120, "two in the coop, two in the bag: 4/14, the 5th's price")
+	var quota: Array = Sheet.model(rules, _farm([_coop(["hen_white"])], {"crop_carrot": 50}, 5000).merged({"bag_animals": {"coop": six + six + ["hen_white"]}, "other_animals": {}}, true))
+	_check(quota[0].count == 14 and quota[0].reason == "Max reached", "one in the coop, 13 in the bag: the quota")
+	var elsewhere: Array = Sheet.model(rules, _farm([_coop(["hen_white"])], {"crop_carrot": 50}, 5000).merged({"other_animals": {"coop": 13}}, true))
+	_check(elsewhere[0].count == 14 and elsewhere[0].reason == "Max reached", "one here, 13 on the player's other parcels: the quota (other_animals)")
 	_check(full[1].reason == "Barn needed" and full[2].reason == "Sheep Pen needed", "only the coop built: the others' grey keys")
 	# SEN-C-775 (R15): an empty barn and pen sell their first animal (buy.first: 200, 100 coins, no feed); an animal not open yet
 	# says its gate, the farm level before Ranching (the server's order).
 	var empty: Array = Sheet.model(rules, _farm([_coop(["hen_white"]), _barn([]), _pen([])], {}, 640))
 	_check(empty[1].count == 0 and empty[1].animal == "cow" and empty[1].tiles.map(func(t): return [t.id, t.need]) == [["coins", 200]]
 		and empty[1].reason == "" and empty[2].tiles.map(func(t): return [t.id, t.need]) == [["coins", 100]] and empty[2].reason == "",
-		"empty barn and pen: 0/4 and 0/8, the first cow 200 coins, the first sheep 100, no feed tile")
+		"empty barn and pen: 0/8 and 0/16, the first cow 200 coins, the first sheep 100, no feed tile")
 	var gated: Array = Sheet.model(rules, _farm([_coop(["hen_white", "hen_brown", "hen_white"]), _barn([]), _pen([])], {"crop_carrot": 5}, 640, 4, 2))
 	_check(gated.map(func(e): return e.reason) == ["Ranching Lv3 needed", "Ranching Lv3 needed", "Farm Lv6 needed"],
 		"farm Lv4, Ranching 2: the 4th hen and the first cow wait for Ranching 3, the first sheep for farm Lv6 (%s)" % [gated.map(func(e): return e.reason)])
@@ -240,8 +252,8 @@ func _sheet_rows() -> void:
 	_check(is_instance_valid(sheet) and sheet.title == "Animals" and town.stack.drawer() == sheet, "Animals opens the Animals sheet")
 	_check(sheet.cards.keys() == ["coop", "barn", "sheep_pen"], "three cards in order (%s)" % [sheet.cards.keys()])
 	var coop: Control = sheet.cards.coop
-	_check((coop.find_child("Name", true, false) as Label).text == "Chicken" and (coop.find_child("Count", true, false) as Label).text == "1/6",
-		"the chicken's card: Chicken 1/6")
+	_check((coop.find_child("Name", true, false) as Label).text == "Chicken" and (coop.find_child("Count", true, false) as Label).text == "1/14",
+		"the chicken's card: Chicken 1/14 (SEN-C-816: over the quota)")
 	var tiles: Array = coop.find_child("Needs", true, false).get_children().map(func(t): return [str(t.name), t.item_name, t.have, t.need])
 	_check(tiles == [["Need_crop_carrot", "Carrot", 12, 5], ["Need_coins", "Coins", 640, 60]], "its NEED-TILEs (%s)" % [tiles])
 	_check(sheet.keys.coop.label == "Buy" and sheet.keys.coop.reason == "", "Buy")
@@ -269,7 +281,7 @@ func _sheet_rows() -> void:
 	var centred: bool = range(ts.size()).all(func(i: int) -> bool:
 		return absf(ts[i].position.x + ts[i].size.x * 0.5 - grid.column_width() * (i + 0.5)) < 1.0 and ts[i].size.x <= grid.column_width())
 	_check(kr.position.x >= lr.end.x + 7.0 and kr.end.x >= cr.end.x - 13.0 and kr.end.y <= gr.position.y and absf(kr.get_center().y - lr.get_center().y) < 1.5
-		and kr.size.x >= 104.0 and kr.size.x < cr.size.x * 0.5, "the hen's Buy top right beside Chicken 1/6, above the tiles (key %s card %s)" % [kr, cr])
+		and kr.size.x >= 104.0 and kr.size.x < cr.size.x * 0.5, "the hen's Buy top right beside Chicken 1/14, above the tiles (key %s card %s)" % [kr, cr])
 	_check(grid.column_count() == 4 and gr.size.x >= cr.size.x - 25.0 and centred and is_equal_approx(ts[0].position.y, ts[1].position.y),
 		"its Carrot and Coins tiles in four equal columns across the card, centred (%s)" % [gr])
 	# C-707 (SEN-C-701 design v2's row heights): with its tiles the card is 144 high, the Kitchen Upgrades card's height
@@ -317,14 +329,14 @@ func _buy() -> void:
 	for i in 4: await process_frame
 	sheet = town.animals_sheet
 	var saved: Dictionary = store.read().farm
-	_check(saved.coins == 580 and saved.bag.crop_carrot == 7 and saved.buildings[0].animals == ["hen_white", "hen_brown"],
-		"bought: 60 coins and 5 carrots taken, a brown hen in the coop")
-	_check((sheet.cards.coop.find_child("Count", true, false) as Label).text == "2/6" and sheet.keys.coop.label == "Buy"
-		and not sheet.keys.values().any(func(k: UiCommandButton): return k.is_busy()), "the sheet redrawn: 2/6, Buy again")
+	_check(saved.coins == 580 and saved.bag.crop_carrot == 7 and saved.buildings[0].animals == ["hen_white"]
+		and saved.get("bag_animals", {}) == {"coop": ["hen_brown"]}, "bought: 60 coins and 5 carrots taken, a brown hen in the bag (SEN-C-816)")
+	_check((sheet.cards.coop.find_child("Count", true, false) as Label).text == "2/14" and sheet.keys.coop.label == "Buy"
+		and not sheet.keys.values().any(func(k: UiCommandButton): return k.is_busy()), "the sheet redrawn: 2/14, Buy again")
 	var tiles: Array = sheet.cards.coop.find_child("Needs", true, false).get_children().map(func(t): return [t.have, t.need])
 	_check(tiles == [[7, 5], [580, 80]], "the next hen's price and the balances follow the save (%s)" % [tiles])
 	_check(sheet.cards.sheep_pen.find_child("Needs", true, false).get_children()[1].have == 580, "every row's coins follow it")
-	_check(town.toast.current_text() == "Chicken added", "the purchase is announced: Chicken added")
+	_check(town.toast.current_text() == "Chicken added to Bag", "the purchase is announced: Chicken added to Bag")
 	_toast_under(town, sheet)
 	town.close()
 	await process_frame
@@ -365,7 +377,7 @@ func _short_screen_toasts() -> void:
 	await create_timer(0.5).timeout   # M-04, its top kept
 	sheet.keys.coop.activated.emit()
 	for i in 3: await process_frame
-	_check(town.toast.current_text() == "Chicken added", "bought: Chicken added")
+	_check(town.toast.current_text() == "Chicken added to Bag", "bought: Chicken added to Bag")
 	var places := []
 	for h in [800, 640]:
 		root.size = Vector2i(360, h)
@@ -476,14 +488,17 @@ func _chinese() -> void:
 		{"crop_carrot": 2, "crop_corn": 10, "wild_herb": 3}, 180), true)
 	_check(short.map(func(e): return e.reason) == ["购买", "购买", "购买"], "short: a grey 购买 each (%s)" % [short.map(func(e): return e.reason)])
 	var six := ["hen_white", "hen_brown", "hen_white", "hen_brown", "hen_white", "hen_brown"]
-	var full: Array = Sheet.model(rules, _farm([_coop(six), _barn(["cow", "cow", "cow", "cow"]), _pen(["sheep", "sheep", "sheep", "sheep",
-		"sheep", "sheep", "sheep", "sheep"])], {}, 0), true)
-	_check(full.map(func(e): return e.reason) == ["鸡舍已满", "牛棚已满", "羊圈已满"], "full: %s" % [full.map(func(e): return e.reason)])
+	var cows := ["cow", "cow", "cow", "cow"]
+	var sheep := ["sheep", "sheep", "sheep", "sheep", "sheep", "sheep", "sheep", "sheep"]
+	# SEN-C-816: at the quota, the houses' and the bag's.
+	var full: Array = Sheet.model(rules, _farm([_coop(six), _barn(cows), _pen(sheep)], {}, 0).merged({"bag_animals":
+		{"coop": six + ["hen_white", "hen_brown"], "barn": cows, "sheep_pen": sheep}}, true), true)
+	_check(full.map(func(e): return e.reason) == ["已达上限", "已达上限", "已达上限"], "full: %s" % [full.map(func(e): return e.reason)])
 	# C-707: the gap lines went with C-704's grey `Buy` (the amber tile shows the gap): no `Need N more Carrot` here.
 	_check(Sheet.get_script_method_list().all(func(m: Dictionary) -> bool: return m.name != "short_of") and not Sheet.COPY.has("short") and not Sheet.COPY.has("coins")
 		and raw.keys().filter(func(k: String) -> bool: return k.begins_with("Need ") and k.ends_with("@animals")).is_empty(),
 		"no gap lines: short_of, its copy and the table's `Need %d more …@animals` are gone")
-	_check(["Chicken", "Cow", "Sheep"].map(func(n): return Sheet.added(n, true)) == ["买到一只鸡", "买到一头奶牛", "买到一只羊"], "bought toasts")
+	_check(["Chicken", "Cow", "Sheep"].map(func(n): return Sheet.added(n, true)) == ["买到一只鸡，已放进背包", "买到一头奶牛，已放进背包", "买到一只羊，已放进背包"], "bought toasts")
 	# A UI that translates: the greeting, the sheet and a purchase in PM's Chinese.
 	_clean()
 	var store := _store(_farm([_coop(["hen_white"])], {"crop_carrot": 12}, 640))
@@ -499,7 +514,7 @@ func _chinese() -> void:
 	_check(tiles == ["胡萝卜", "金币"], "its NEED-TILEs: 胡萝卜, 金币 (%s)" % [tiles])
 	var r: Dictionary = await town.buy_animal(1)
 	for i in 3: await process_frame
-	_check(r.ok and town.toast.current_text() == "买到一只鸡", "bought: 买到一只鸡 (%s)" % town.toast.current_text())
+	_check(r.ok and town.toast.current_text() == "买到一只鸡，已放进背包", "bought: 买到一只鸡，已放进背包 (%s)" % town.toast.current_text())
 	town.close()
 	await process_frame
 	_clean()
@@ -532,7 +547,7 @@ func _chinese() -> void:
 	_check(not sheet.tag().can_auto_translate() and sheet.tag().text == "Animals", "its name tag is not translated either (English like the page)")
 	r = await town.buy_animal(1)
 	for i in 3: await process_frame
-	_check(r.ok and town.toast.current_text() == "Chicken added", "bought: Chicken added (%s)" % town.toast.current_text())
+	_check(r.ok and town.toast.current_text() == "Chicken added to Bag", "bought: Chicken added to Bag (%s)" % town.toast.current_text())
 	town.close()
 	await process_frame
 	_clean()
@@ -565,9 +580,13 @@ func _farm_draws_it() -> void:
 	host.sync(farm, rules, T0)
 	var first: Node = host._yards[1].root
 	_check(host.snapshot()[1].animals.size() == 1, "farm: one hen in the coop")
+	# SEN-C-816: a bought hen waits in the bag; placed, she is drawn in the coop at once.
 	var bought := ParcelFarm.apply(rules, farm.merged({"bag": {"crop_carrot": 5}, "coins": 60}, true), [{"type": "buy_animal", "building": 1}], T0)
 	host.sync(bought.state, rules, T0)
-	_check(host.snapshot()[1].animals.size() == 2 and host._yards[1].root != first, "farm: the bought hen is drawn in the coop at once")
+	_check(host.snapshot()[1].animals.size() == 1, "farm: a bought hen is in the bag, not the coop")
+	bought = ParcelFarm.apply(rules, bought.state, [{"type": "place_animal", "building": 1}], T0)
+	host.sync(bought.state, rules, T0)
+	_check(host.snapshot()[1].animals.size() == 2 and host._yards[1].root != first, "farm: the placed hen is drawn in the coop at once")
 	host.sync(bought.state, rules, T0)
 	_check(host.snapshot()[1].animals.size() == 2, "farm: the same herd is not drawn again")
 	host.free()

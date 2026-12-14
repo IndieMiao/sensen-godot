@@ -65,6 +65,8 @@ func build(pier: Node3D, entrance: Vector3, walk: PackedVector2Array) -> bool:
 	node = (load(MODEL) as PackedScene).instantiate()
 	node.name = PROP
 	node.transform = placement(entrance)
+	for m: MeshInstance3D in node.find_children("*", "MeshInstance3D", true, false):
+		m.material_override = preload("res://assets/dynamic_farm/gathering/stall.tres")
 	pier.add_child(node)
 	return true
 

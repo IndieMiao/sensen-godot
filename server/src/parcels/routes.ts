@@ -657,7 +657,7 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
   });
 
   /**
-   * SEN-C-779 放弃一块买来的地：{parcel_id}。地上的建筑按拆掉退 1/5、已下的产物进背包、动物记下，作物不赔，地价退 1/5
+   * SEN-C-779 放弃一块买来的地：{parcel_id}。地上的建筑按拆掉退 1/5、已下的产物进背包、动物进背包（SEN-C-816），作物不赔，地价退 1/5
    * （farm.ts abandonPlotFarm，所有者 SEN-Q-1254 选 A）；这块地回到没人占。回 {abandoned, refund: {coins, items}, parcel: 第一块地, plots}。
    * 第一块地（主农场）不能放弃：403 HOME_PLOT（SEN-Q-1245）；不是自己的地 404 NO_PARCEL。
    */

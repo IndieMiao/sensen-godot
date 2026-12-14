@@ -1,72 +1,83 @@
 extends Control
-## C-530: the room channel's chat bar at the pier and Washington Square (SEN-C-513's second batch; the server is SEN-C-529,
-## docs/plans/C-529.md; the design SEN-C-515 D-1388 图 4, 4A–4E; the owner's SEN-Q-835 R5, which adds it to the HUD
-## under LOCK-06 / LOCK-30, and D4: the age page goes on with it). One layer in a room's HUD, over the other players'
-## names and emote bubbles, under its top bar and its safety layer (whose drawers and cards cover it with their scrim):
+## C-530: the room channel's chat at the pier and Washington Square (SEN-C-513's second batch; the server is SEN-C-529,
+## docs/plans/C-529.md; SEN-Q-835 R5 under LOCK-06 / LOCK-30, and D4: the age page goes on with it). C-828 replaces its bar
+## and channel drawer with the bottom chat dock the owner approved on SEN-C-826 (SEN-Q-1329; docs/plans/C-826.md, boards
+## 1–5; LOCK-01 / LOCK-06 / LOCK-30 as revised there): the pier, the Travel Post and the farms (one's own and a visited
+## one, SEN-C-827's farm channel) all show it, and every later multiplayer 3D space takes the same. One layer in a room's
+## HUD, over the other players' names and emote bubbles, under its top bar and its safety layer:
 ##
-## - The bar (4A / 4B): over the bottom left, where the quick bar's top would be less 8 (10 in from the left, 246 wide, the
-##   action key's side kept clear): the input pill (34 high, `glass/fill`, a chat icon 16 and `Message` 13 ExtraBold at
-##   60% white), and over it at most SHOWN of the latest lines (24 high, `glass/fillStrong`, white caption; the name
-##   ExtraBold, another's in `action/selected`, the player's own `You` in light green). FADE_S after the last line the
-##   lines fade out (M-05) to the pill alone; a new one fades them back in (M-14). The lines take no touch (a press there
-##   is the scene's: the joystick); only the pill does. Shown while the room is joined and has a channel, the player
-##   alone too; hidden while it reconnects, and not at all for a player the age page holds back (age_gate.gd), whose
-##   join names no channel (P0Online.chat_version 0), so no line ever reaches them.
-## - The pill opens the channel drawer (4C, room_chat_drawer.gd) in the safety layer's stack, as its people drawer: the
-##   first time after the Terms of Service (C-526: `await terms.ensure`, Not now opens nothing). Muted (4E, the server's
-##   MUTED, or SEN-C-568 the join's `muted_until` from the start), the pill is a lock and `Muted until <time>` (the short
-##   line: the long one is cut at 246 wide, V-2038; PM C-568#50) and does not open; <time> is the phone's local `22:57`
-##   the same day, `tomorrow 22:57` the next, else `Dec 12, 22:57`.
-## - Sending (the drawer's): the line shows at once, faded, with a clock (sending); the server's `say_result` keeps it
+## - The row (§1): the quick bar's top less 8 is the input's foot (bar_row_top; the same height where there is no quick
+##   bar): 10 in from the left the input pill (180 × 34, `glass/fill`, a chat icon 16 and `Message` 13 ExtraBold at 60%
+##   white), 6 to its right the mic key (Ø40 in a 44 hit area, centred on the pill); the row ends at 236 (the farm's main
+##   key keeps its gap, the pier's bait chip stays at SIDE_KEY_X). Shown while the room is joined and has a channel, the
+##   player alone too; hidden while it reconnects, and not at all for a player the age page holds back (age_gate.gd),
+##   whose join names no channel (P0Online.chat_version 0), so no line ever reaches them.
+## - The public screen (§1): 6 over the input, 236 wide, at most FEED_MAX_H (about 5 one-line lines), the newest at the
+##   foot. Each line as C-530's: `glass/fillStrong` round 12, 8 in, 12 white, the name ExtraBold (another's in
+##   `action/selected`, the player's own `You` light green); a long one in 2 lines, then cut with …. Live-stream feel: a
+##   line whose top is in the screen's top FADE_BANDS shows at 55% / 85%, a line that would be cut is not drawn, nothing is
+##   drawn with no lines. FADE_S after the last line the screen goes to QUIET_ALPHA (it no longer goes away); a new line
+##   brings it back to full. It takes no touch (a press there is the scene's: the joystick, LOCK-01); the pill and the mic
+##   key do.
+## - Typing (§2): a tap on the pill (the first time after the Terms of Service, C-526) types straight in: no drawer. The
+##   typing layer goes over the room (in the safety layer): the strip on the keyboard (paper, 64, a line over it; the 44
+##   field, white, 2 `action/primary` focused; the Ø44 send key, green with words, grey without; return sends too) — the
+##   channel drawer's and the private chat's strip —, and over it, 8 up, the public screen 280 wide and up to TYPING_MAX_H,
+##   scrolled through the layer's lines (KEEP), its lines a darker glass (C-826 V-2913 ②: the scene's name tags do not show
+##   through). No scrim: a tap on the scene ends typing. Scrolled up when a line comes, `New messages ↓` at its foot takes
+##   it back to the latest. A tap on another's name opens their name card (room_safety.gd: the friend icon's `Message`
+##   opens the private chat drawer, §3); a long press on another's line outlines it and opens `Report` beside it (4D,
+##   moved here from the drawer). Android Back and Esc end typing. What was typed and not sent stays in the field till the
+##   player leaves the space (§4, §6).
+## - Muted (the server's MUTED, SEN-C-568 the join's `muted_until`, SEN-C-581 a mute pushed or shared with the chat page):
+##   the pill is a lock and `Muted until <time>` and opens nothing; while typing, the strip is the grey `You can't chat
+##   until <time>`. <time> is the phone's local `22:57` the same day, `tomorrow 22:57` the next, else `Dec 12, 22:57`.
+## - Sending: the line shows at once in the typing screen, faded, with a clock (sending); the server's `say_result` keeps it
 ##   (its id) and its `said` brings the line as the server cleaned it, which is what everyone sees, the player too.
 ##   Refused: FILTERED → no line, `Can't send that · try rewording`, the words kept in the field; TOO_FAST → no line,
-##   `Slow down · try again in <n>s` and the send key counts down; MUTED → no line, the field a grey strip (lock +
-##   `You can't chat until <time>`); TERMS_REQUIRED (the terms moved on) → no line, the words kept, the terms card again;
-##   AGE_GATE (SEN-C-720: the server keeps no age answer for the account, or a no) → no line, the words kept,
+##   `Slow down · try again in <n>s` and the send key counts down; MUTED → no line, the grey strip; TERMS_REQUIRED (the
+##   terms moved on) → no line, the words kept, the terms card again; AGE_GATE (SEN-C-720) → no line, the words kept,
 ##   `Chat isn't available for this account.`, and this phone's answer sent to the server again (ParcelAgeApi);
-##   CHAT_CLOSED → the channel is gone (bar and drawer); anything else, or no answer within SEND_WAIT_S, or a send while
-##   the room is away → the line stays marked `Not sent · tap to retry` (a tap sends it again). The server decides all of
-##   them; the client never guesses (a line past MAX_CHARS cannot be typed).
+##   CHAT_CLOSED → the channel is gone; anything else, or no answer within SEND_WAIT_S, or a send while the room is away →
+##   the line stays marked `Not sent · tap to retry` (a tap sends it again). The server decides; the client never guesses.
+## - Folded (§4): while a play puts keys at the screen's foot (the pier's fishing from the cast to its result: Wait / Hook /
+##   Reel), the scene folds the dock (fold()): the screen and the row become one Ø40 glass disc at the row's left (a chat
+##   icon 18, a 44 hit area, spoken `Chat`), a Ø8 `badge/unread` dot at its top right when a line came meanwhile, and a
+##   Ø16 green mic at its foot while the player's mic is on in a team. A tap types straight in (§2); a bite while typing
+##   ends typing (the scene's), the words kept. Unfolded, the dock is back as it was, the lines that came meanwhile in it.
+##   C-845: the chip steps aside while the safety layer has a card, drawer or menu up, and is back once they close.
+## - The mic key (§5): in a team C-542's key as ever (off, on, speaking, banned, refused; a tap turns the mic on / off at
+##   once); not in a team, the glass key with a white mic and a Ø16 green plus at its foot, spoken `Invite to voice`, whose
+##   tap opens the `Invite to voice` drawer (voice_team_ui.gd InviteDrawer: the online friends with C-542's invite icon, or
+##   `No friends online`); banned outside a team, the banned key, whose tap says the ban. Shown only while the voice team
+##   shows (ParcelVoiceTeam.shows()); the team pill stays in the scene row (SceneRow.key_in_dock takes its key away).
 ## - A line said (`said`) also rises over its speaker's head (their name tag; the player's own head) for BUBBLE_S.
 ## - Kept: the latest KEEP lines of this layer, in memory only (nothing saved, no history from before one came in). A new
-##   layer (not a reconnect to the same one) or leaving the room clears them; Block (the safety layer's `blocked`) hides
-##   that person's lines at once. Long-pressing another's line in the drawer reports it (4D): the safety layer's Report
-##   drawer with that line ticked under `Attach messages`, back to the chat once done.
-## Copy: SEN-C-515 README §5 (PM settles it under SEN-C-45). Names and players' words are never translated.
-## C-572 (C-530's V-1988 / V-2011 suggestions; docs/plans/C-572.md): a bubble stays whole on the screen, under the top
-## bar (top_limit) and SIZE_SCREEN_EDGE in from the sides, its tail still pointing at the speaker; the latest line's foot
-## is PILL_GAP over the pill (4A); the chat's toasts in the drawer widen to keep their sentence on one line (`Slow down ·
-## try again in 4s` on a 360 wide phone); while the drawer covers the bar, the bar's lines wait to be rebuilt till it
-## closes.
-## C-577 (C-572's V-2050 / V-2027 suggestions; docs/plans/C-577.md): bubbles pushed down under the top bar (their speakers'
-## name tags up there) stand one under another in the order they came, BUBBLE_GAP apart and clear of the bubbles over
-## other heads, each line whole; no bubble (its tail included) comes down onto the chat bar's row (the pill, the bait chip
-## beside it and the quick bar's place under it) nor, over the bar, onto its shown lines.
-## C-579 (C-577's V-2079 / V-2078 / V-2077; docs/plans/C-579.md): bubbles lifted up to that floor (their speakers low on
-## the screen) stand one over another the same way, BUBBLE_GAP apart, the newest line's on the floor; a bubble the stacking
-## moves (up or down) has no tail.
-## C-588 (C-579's V-2090 / V-2094; docs/plans/C-588.md): bubbles over heads in the open (neither pushed nor lifted) stand
-## clear of one another the same way, BUBBLE_GAP apart: the newest where place() put it, with its tail, the earlier ones
-## up from it in turn (with no room up there, down under it instead); moved, no tail. V-2120: a bubble with a tail takes
-## the tail too, another keeps BUBBLE_GAP from its tip (in all three stackings).
-## SEN-C-581 (C-525's follow-ups; SEN-C-568's known gap):
-## - Muted mid-session, the pill locks at once (and unlocks when let off early): the server's `chat_mute` on this room
-##   (P0Online.chat_muted, a mute placed by reports or by the ops command), and this sign-in's mute shared with the chat
-##   page (ParcelFriends.muted: muted in a private chat, back in the room it is already locked). Its words stay as ever.
-## - A Block from the private chat (the safety layer's `blocked` with peer -1) takes that person's bubble too, found by
-##   their handle (V-2026); the player's own bubble stays.
+##   layer (not a reconnect to the same one) or leaving the room clears them and the words typed; Block (the safety layer's
+##   `blocked`) hides that person's lines at once.
+## Copy: SEN-C-515 README §5 and C-826 §7 as PM settled them under SEN-C-45 (C-826#32). Names and players' words are
+## never translated.
+## C-572 / C-577 / C-579 / C-588: the bubbles stay whole under the top bar and in from the sides, stack clear of one
+## another (pushed under the top bar, lifted to the floor over the chat row, or over heads in the open), and keep their
+## tails off the chat row and, over it, off the public screen (bar_lines_zone).
+## SEN-C-581: a Block from the private chat (the safety layer's `blocked` with peer -1) takes that person's bubble too,
+## found by their handle; the player's own bubble stays.
 
-signal drawer_opened
-signal drawer_closed
+## Typing began / ended (the pier's bait chip steps aside meanwhile).
+signal typing_started
+signal typing_ended
 
-const Drawer := preload("res://scenes/dynamic_farm/room_chat_drawer.gd")
 const ChatFont := preload("res://modules/dynamic_farm/chat_font.gd")
 const AgeGate := preload("res://modules/dynamic_farm/age_gate.gd")
 const Terms := preload("res://modules/dynamic_farm/parcel_chat_terms.gd")
 const AgeApi := preload("res://modules/dynamic_farm/parcel_age_api.gd")
 const RoomOnline := preload("res://modules/dynamic_farm/parcel_room_online.gd")
+const Strip := preload("res://scenes/dynamic_farm/room_chat_drawer.gd")
+const VoiceUi := preload("res://scenes/dynamic_farm/voice_team_ui.gd")
 const CHAT_ICON := preload("res://assets/ui/icons/lucide/message-circle.svg")
 const LOCK_ICON := preload("res://assets/ui/icons/lucide/lock-keyhole.svg")
+const CLOCK_ICON := preload("res://assets/ui/icons/lucide/clock-3.svg")
+const MIC_ICON := preload("res://assets/ui/icons/lucide/mic.svg")
 
 ## The channel version this build shows (the join's `chat`, SEN-C-529).
 const VERSION := 1
@@ -76,28 +87,58 @@ const YOU := "You"
 const FILTERED := "Can't send that · try rewording"
 const TOO_FAST := "Slow down · try again in %ds"
 const MUTED_UNTIL := "You can't chat until %s"
-## The locked pill's (SEN-C-568, C-568#50): the drawer's strip and the MUTED answer keep MUTED_UNTIL.
+## The locked pill's (SEN-C-568, C-568#50): the strip and the MUTED answer keep MUTED_UNTIL.
 const PILL_MUTED_UNTIL := "Muted until %s"
 const MUTED := "You can't chat right now"
 const NOT_SENT := "Not sent · tap to retry"
-## SEN-C-720: the server's AGE_GATE (no age answer kept with the account, or a no). A short line for now; PM settles it
-## under SEN-C-45 on SEN-C-720.
+## SEN-C-720: the server's AGE_GATE (no age answer kept with the account, or a no).
 const AGE_REFUSED := "Chat isn't available for this account."
+## C-826 §7, settled by PM on C-826#32 (C-45).
+const NEW_MESSAGES := "New messages ↓"
+const CHAT_SPOKEN := "Chat"
+const REPORT := "Report"
 
-## Sizes (D-1388 README §2, 4A).
-const BAR_W := 246.0
+## Sizes (C-826 §1, 360 wide, logical px).
+const LEFT := 10.0
+const PILL_W := 180.0
 const PILL_H := 34.0
 const PILL_ICON := 16.0
+## A locked input's line too long for one line: two at this size.
+const PILL_SMALL_PX := 11
+const MIC_GAP := 6.0
+const MIC_SIDE := 40.0
+## The row's right end: the pill, the gap and the mic disc (236).
+const ROW_END := LEFT + PILL_W + MIC_GAP + MIC_SIDE
+## The pier's bait chip beside the row stays where it stood beside C-530's pill (§1: x≈264).
+const SIDE_KEY_X := 264.0
+## The public screen: 236 wide, its foot FEED_GAP over the pill, at most FEED_MAX_H.
+const FEED_W := 236.0
+const FEED_MAX_H := 136.0
+const FEED_GAP := 6.0
+## Kept for the bubbles' floor and older callers: the screen's foot to the pill (C-572's 6).
+const PILL_GAP := FEED_GAP
+## Typing: 280 wide, at most TYPING_MAX_H, TYPING_GAP over the strip.
+const TYPING_W := 280.0
+const TYPING_MAX_H := 212.0
+const TYPING_GAP := 8.0
+const STRIP_H := 64.0
+## A line: round 12, 8 in at the sides, 3 over and under (a one-line line LINE_H high: five stand in FEED_MAX_H), 12 px
+## words, at most 2 lines.
 const LINE_H := 24.0
 const LINE_GAP := 4.0
-## The latest line's foot to the pill's top (4A: 12 at 2x; C-572, V-1988 measured 4.5 against the design's ~6.5).
-const PILL_GAP := 6.0
 const LINE_PAD := 8.0
-const LEFT := 10.0
-## The quick bar's top (UiTokens.SIZE_QUICK_BAR_BOTTOM + SIZE_QUICK_BAR_H over the foot) less this: the pill's bottom.
+const LINE_PAD_Y := 3.0
+const LINE_RADIUS := 12
+const LINE_PX := 12
+const LINE_MAX := 2
+## A line whose top is within these of the screen's top shows at these alphas (55%, then 85%).
+const FADE_BANDS := [26.0, 52.0]
+const FADE_ALPHAS := [0.55, 0.85]
+## Typing: the lines' glass darker (C-826 V-2913 ②).
+const TYPING_GLASS_ALPHA := 0.9
 const OVER_QUICK_BAR := 8.0
-const SHOWN := 3
 const FADE_S := 8.0
+const QUIET_ALPHA := 0.6
 ## M-14 in, M-05 out.
 const FADE_IN_MS := 200
 const FADE_OUT_MS := 200
@@ -105,27 +146,38 @@ const KEEP := 100
 const MAX_CHARS := 200
 const SEND_WAIT_S := 10.0
 const BUBBLE_S := 4.0
-## Between two stacked bubbles (C-577, C-579, C-588), and from a bubble's tail tip to the chat bar (C-577).
+## Between two stacked bubbles (C-577, C-579, C-588), and from a bubble's tail tip to the chat row (C-577).
 const BUBBLE_GAP := 4.0
 const SELF_COLOR := Color("C9E59A")
 ## A name takes at most this share of a line (a longer one is cut with …).
 const NAME_SHARE := 0.7
+## The folded chip (§4): Ø40 in a 44 hit area, a chat icon 18, the unread dot Ø8, the mic badge Ø16.
+const FOLD_SIDE := 40.0
+const FOLD_ICON := 18.0
+const UNREAD_DOT := 8.0
+const MIC_BADGE := 16.0
+## A long press on another's line (typing): the outline and `Report` (as the drawer's, 4D).
+const LONG_PRESS_MS := 450
+const PRESS_SLOP := 10.0
+const MENU_ROW_H := 44.0
 
 ## SEN-C-720: what an AGE_GATE answer starts besides its line: this phone's answer sent to the server again when it has
 ## none (ParcelAgeApi.sync_signed_in, not waited for); tests count the calls.
 var age_refused := func() -> void: AgeApi.sync_signed_in()
-## The room (null before attach), the safety layer whose stack the drawer opens in and whose Report it uses, the terms
-## gate (one a sign-in), the place for the drawer's title (`Aquatic Park`), and the scene's name tags and emotes (where
-## the bubbles go).
+## The room (null before attach), the safety layer the typing layer goes into and whose name card and Report it uses, the
+## terms gate (one a sign-in), the place (kept for the scenes' own titles), and the scene's name tags and emotes (where the
+## bubbles go).
 var online: P0Online
 var safety: Control
 var terms: RefCounted
 var place := ""
 var tags: Control
 var emotes: Control
+## The voice team (ParcelVoiceTeam; the scene hands VoiceTeam.service() in, tests their own): the mic key reads it.
+var team: Node
 ## The player's own head on the screen (INF: off it); the scene sets it a frame.
 var self_head := Vector2.INF
-## The system's bottom inset (a gesture bar) and the top bar's bottom edge (the drawer stays under it).
+## The system's bottom inset (a gesture bar) and the top bar's bottom edge.
 var safe_bottom := 0.0
 var top_limit := 120.0
 ## Every line kept, oldest first: {key, msg, peer, handle, name, text, at, mine, state ("sent" | "sending" | "failed"), nonce}.
@@ -136,28 +188,59 @@ var open := false
 var muted_until := 0
 ## The send key waits till then (device ticks ms; 0 ready).
 var send_ready_at := 0
-var drawer: Control
+## Typing (§2): the typing layer is up over the room.
+var typing := false
+## The scene asked to fold the dock (§4: a play's keys at the foot).
+var folded := false
+## A line came while folded (§4: the chip's dot).
+var unread := false
+## What was typed and not sent (kept till the player leaves the space, §4 / §6).
+var draft := ""
 ## SEN-C-581: the friends service whose chat mute this sign-in shares (the safety layer's `friends`; tests set their own).
 var friends: Node
 ## Device clock (unix ms) and ticks (ms); tests set their own.
 var now_ms := func() -> int: return int(Time.get_unix_time_from_system() * 1000.0)
 var ticks_ms := func() -> int: return Time.get_ticks_msec()
+## Tests: () -> float, the keyboard's height in view units.
+var keyboard := Callable()
 
 var bar: Control
+var feed: Control
 var pill: PanelContainer
 var pill_icon: TextureRect
 var pill_text: Label
-var bar_lines: VBoxContainer
+var mic: DockMic
+var chip: FoldChip
 var bubbles: Control
 var toast: ToastLayer
+## The typing layer (in the safety layer while typing): the catcher, the screen, `New messages`, the strip, the menu.
+var typing_layer: Control
+var catcher: Control
+var typing_scroll: TouchScrollContainer
+var typing_list: VBoxContainer
+var new_pill: PanelContainer
+var strip: PanelContainer
+var field: LineEdit
+var send_key: Control
+var muted_strip: PanelContainer
+var muted_label: Label
+## The open long-press menu: {holder, menu, key, line}; {} none.
+var menu := {}
+## The invite drawer the solo mic key opened (voice_team_ui.gd InviteDrawer), null when none.
+var invite_drawer: Control
 var _key := 0
 var _nonce := 0
-var _faded_in := false
 var _last_line_ms := -1
+var _quiet := false
 var _fade: Tween
 var _opening := false
-## The bar's lines changed while the drawer covered them (rebuilt when it closes).
-var _bar_stale := false
+var _typing_rows := {}     # line key → its row in the typing screen
+var _typing_keys: Array = []
+var _press := {}           # a press on a line while typing: {key, at, ms, row}
+var _field_style: StyleBoxFlat
+var _wait := -1
+var _strip_bottom := -1.0
+var _away := false         # the connection dropped: the dock waits for the room to come back (joined)
 
 func _init() -> void:
 	name = "RoomChat"
@@ -169,13 +252,14 @@ func _init() -> void:
 	bubbles.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(bubbles)
 	_build_bar()
+	_build_typing()
 	toast = ToastLayer.new()
 	toast.name = "ChatToasts"
 
 # ---------------------------------------------------------------- wiring
 ## The room's connection: its join names the channel only for a player the age page lets through (SEN-Q-835 D4); the
-## safety layer (room_safety.gd) holds the drawer, the Report drawer and the Block; `client` is the sign-in whose terms
-## the first open asks (ParcelChatTerms.for_client; tests hand in their own `terms` first).
+## safety layer (room_safety.gd) holds the typing layer, the name card, the Report drawer and the Block; `client` is the
+## sign-in whose terms the first tap asks (ParcelChatTerms.for_client; tests hand in their own `terms` first).
 func attach(o: P0Online, safety_: Control, place_: String, client: ApiClient = null) -> void:
 	online = o
 	safety = safety_
@@ -190,7 +274,7 @@ func attach(o: P0Online, safety_: Control, place_: String, client: ApiClient = n
 	o.roster_changed.connect(_on_roster)
 	o.chat_muted.connect(_on_chat_muted)
 	if safety != null and safety.has_signal(&"blocked"): safety.connect(&"blocked", hide_person)
-	if safety != null and safety.get("stack") is ModalStack: (safety.stack as ModalStack).closed.connect(_on_stack_closed)
+	if safety != null and "chat_layer" in safety: safety.set("chat_layer", self)   # Back / is_open / close reach the typing
 	if friends == null and safety != null:   # its friends are found in its _ready (room_safety.gd)
 		if safety.is_node_ready(): share_mute(safety.get("friends"))
 		else: safety.ready.connect(func(): share_mute(safety.get("friends")), CONNECT_ONE_SHOT)
@@ -202,27 +286,31 @@ func share_mute(f: Node) -> void:
 	friends = f
 	if not f.is_connected(&"muted", _on_shared_mute): f.connect(&"muted", _on_shared_mute)
 
-## Told elsewhere (the chat page's MUTED, the social connection's push): the pill and the drawer follow.
+## Told elsewhere (the chat page's MUTED, the social connection's push): the pill and the strip follow.
 func _on_shared_mute(until: int) -> void:
 	if until == muted_until: return
 	muted_until = until
 	_refresh_bar()
-	_refresh_drawer()
+	_refresh_typing()
 
 ## The server's push on this room: muted till `until`, or let off (0).
 func _on_chat_muted(until: int) -> void:
 	muted_until = until
 	_tell_mute()
 	_refresh_bar()
-	_refresh_drawer()
+	_refresh_typing()
 
 func _tell_mute() -> void:
 	if is_instance_valid(friends) and friends.has_method(&"note_muted"): friends.call("note_muted", muted_until)
 
 func _on_joined(info: Dictionary) -> void:
 	var was_open := open
+	_away = false
 	open = online != null and online.chat_version > 0 and info.get("chat") == true
-	if not bool(info.get("rejoined", false)) or not was_open: _clear()
+	if not bool(info.get("rejoined", false)) or not was_open:
+		_clear()
+		draft = ""
+		if is_instance_valid(field): field.text = ""
 	# SEN-C-568: a muted player's join says till when; none: not muted (lifted meanwhile, or never)
 	var until = info.get("muted_until")
 	var told := open and (until is int or until is float)
@@ -230,27 +318,34 @@ func _on_joined(info: Dictionary) -> void:
 	# SEN-C-581: a join without it may only mean the look-up failed: not told. SEN-C-590: 0 says not muted (lifted
 	# while away), so the chat page's strip goes too.
 	if told: _tell_mute()
-	if not open: _close_drawer()
+	if not open: end_typing()
 	_refresh_bar()
-	_refresh_drawer()
+	_refresh_typing()
 
-## The connection dropped: the bar goes till the room is back; lines on their way are not sent.
+## The connection dropped: the dock goes till the room is back (typing ends, the words kept); lines on their way are
+## not sent.
 func _on_connection(connected: bool) -> void:
 	if connected: return
 	for l in lines:
 		if l.state == "sending": l.state = "failed"
-	bar.visible = false
-	_refresh_drawer()
+	_away = true
+	end_typing()
+	_refresh_bar()
+	_refresh_typing()
 
 func _on_roster() -> void:
-	_refresh_drawer()
+	_refresh_typing()
 
-## Leaving the room or a page over it: the drawer and the bubbles go, the lines with them (nothing is kept).
+## Leaving the room or a page over it: typing ends, the bubbles and the lines go and so do the words typed (nothing is
+## kept).
 func close() -> void:
-	_close_drawer()
+	end_typing()
+	_close_invite()
 	_clear()
+	draft = ""
+	if is_instance_valid(field): field.text = ""
 	open = false
-	bar.visible = false
+	_refresh_bar()
 
 # ---------------------------------------------------------------- lines in
 func _on_said(m: Dictionary) -> void:
@@ -273,8 +368,9 @@ func _on_said(m: Dictionary) -> void:
 	line.state = "sent"
 	_trim()
 	_last_line_ms = int(ticks_ms.call())
+	if not mine and mode() == "folded": unread = true   # C-828 (§4): the folded chip's dot till it opens again
 	_refresh_bar(true)
-	_refresh_drawer()
+	_refresh_typing()
 	show_bubble(-1 if mine else peer, str(m.text))
 
 func _line(peer: int, handle: String, who: String, mine: bool) -> Dictionary:
@@ -287,12 +383,13 @@ func _trim() -> void:
 
 func _clear() -> void:
 	lines.clear()
+	unread = false
 	for b in bubbles.get_children(): b.queue_free()
 	_last_line_ms = -1
 	_refresh_bar()
-	_refresh_drawer()
+	_refresh_typing()
 
-## Block (the safety layer's): their lines go from the bar and the drawer, and their bubble — by its peer, or by the handle
+## Block (the safety layer's): their lines go from the public screen, and their bubble — by its peer, or by the handle
 ## when the Block came from the private chat (peer -1, SEN-C-581); never the player's own.
 func hide_person(peer: int, handle: String) -> void:
 	lines = lines.filter(func(l): return not (int(l.peer) == peer or (handle != "" and str(l.handle) == handle)))
@@ -300,10 +397,10 @@ func hide_person(peer: int, handle: String) -> void:
 		var p := int(b.get_meta(&"peer", -1))
 		if p >= 0 and (p == peer or (handle != "" and str(b.get_meta(&"handle", "")) == handle)): b.queue_free()
 	_refresh_bar()
-	_refresh_drawer()
+	_refresh_typing()
 
 # ---------------------------------------------------------------- sending
-## A line from the drawer's field: shown at once as sending; false when it could not go (the words stay in the field).
+## A line from the typing strip's field: shown at once as sending; false when it could not go (the words stay in the field).
 func send(text: String) -> bool:
 	var t := text.strip_edges()
 	if t == "" or online == null or not open or muted() or waiting_s() > 0: return false
@@ -331,7 +428,7 @@ func _go(line: Dictionary) -> void:
 	line.msg = 0
 	if online == null or not online.say_line(str(line.text), _nonce): line.state = "failed"
 	else: _expire(line, _nonce)
-	_refresh_drawer()
+	_refresh_typing()
 
 ## No answer in SEND_WAIT_S: not sent.
 func _expire(line: Dictionary, nonce: int) -> void:
@@ -339,7 +436,7 @@ func _expire(line: Dictionary, nonce: int) -> void:
 	await get_tree().create_timer(SEND_WAIT_S).timeout
 	if int(line.nonce) == nonce and line.state == "sending" and int(line.msg) == 0:
 		line.state = "failed"
-		_refresh_drawer()
+		_refresh_typing()
 
 func _on_answer(r: Dictionary) -> void:
 	var nonce := int(r.get("nonce", -1))
@@ -351,7 +448,7 @@ func _on_answer(r: Dictionary) -> void:
 	if r.get("ok") == true:
 		line.msg = int(r.get("msg", 0))   # sending again till its `said` comes back (one row, not a second one)
 		line.state = "sending"
-		_refresh_drawer()
+		_refresh_typing()
 		return
 	if line.state == "failed" and not code_removes(str(r.get("code", ""))): return   # already marked as not sent
 	var code := str(r.get("code", ""))
@@ -362,11 +459,11 @@ func _on_answer(r: Dictionary) -> void:
 		"CHAT_CLOSED":
 			lines.erase(line)
 			open = false
-			_close_drawer()
+			end_typing()
 			_refresh_bar()
 		_:
 			line.state = "failed"
-	_refresh_drawer()
+	_refresh_typing()
 
 ## A refusal that takes the line away (the words go back to the field or the channel closes) rather than marking it.
 static func code_removes(code: String) -> bool:
@@ -391,17 +488,18 @@ func _refused(code: String, r: Dictionary, text: String) -> void:
 		"AGE_GATE":
 			say(AGE_REFUSED, ToastLayer.Severity.REFUSED)
 			age_refused.call()
-	if is_instance_valid(drawer) and code != "MUTED": drawer.call("keep_text", text)
+	if code != "MUTED": keep_text(text)
 
 func _ask_terms_again() -> void:
 	if terms == null or not is_instance_valid(safety): return
 	if safety.get("toast") is ToastLayer: terms.set("toast", safety.toast)
 	await terms.call("ensure", safety)
 
-## A toast in the chat's place: over the drawer's field while it is open, else the room's own (the safety layer's).
+## A toast in the chat's place: over the typing strip while typing, else the room's own (the safety layer's).
 func say(text: String, severity := ToastLayer.Severity.INFO) -> void:
-	if is_instance_valid(drawer) and toast.is_inside_tree():
-		toast.anchor_above(drawer.call("input_bar"), ToastLayer.WIDTH, true)
+	_keep_typing_nodes()
+	if typing and toast.is_inside_tree():
+		toast.anchor_above(strip, ToastLayer.WIDTH, true)
 		toast.show_toast(text, severity)
 	elif is_instance_valid(safety) and safety.get("toast") is ToastLayer:
 		(safety.toast as ToastLayer).show_toast(text, severity)
@@ -445,16 +543,17 @@ static func clock_text(unix_ms: int) -> String:
 	var t := Time.get_datetime_dict_from_unix_time(floori(unix_ms / 1000.0) + bias * 60)
 	return "%02d:%02d" % [int(t.hour), int(t.minute)]
 
-# ---------------------------------------------------------------- the drawer
-## C-604: Enter on the keyboard: the pill as tapped (while the bar shows), and the drawer's field then takes the typing.
-func open_typing() -> void:
-	if bar == null or not bar.is_visible_in_tree(): return
-	open_drawer(true)
 
-## The pill: the terms first (the first time), then the drawer in the safety layer's stack. Muted, nothing. `typing`
-## (C-604): the field has the focus once the drawer is up.
-func open_drawer(typing := false) -> void:
-	if not open or muted() or _opening or is_instance_valid(drawer) or not is_instance_valid(safety): return
+# ---------------------------------------------------------------- typing (§2)
+## C-604: Enter on the keyboard: the pill as tapped (while the dock shows).
+func open_typing() -> void:
+	if not shows(): return
+	start_typing()
+
+## The pill (or the folded chip): the terms first (the first time), then the typing layer over the room, its field
+## focused (the system keyboard comes up). Muted, nothing.
+func start_typing() -> void:
+	if not open or muted() or _opening or typing or not is_instance_valid(safety): return
 	if is_instance_valid(emotes) and emotes.has_method("close_ring"): emotes.call("close_ring")
 	_opening = true
 	var ok := true
@@ -463,52 +562,435 @@ func open_drawer(typing := false) -> void:
 		ok = await terms.call("ensure", safety)
 	_opening = false
 	if not ok or not open or not is_inside_tree() or not is_instance_valid(safety): return
-	_show_drawer()
-	if typing and is_instance_valid(drawer): drawer.call(&"type_in")
+	_show_typing()
 
-func _show_drawer() -> void:
-	var stack: ModalStack = safety.get("stack")
-	if stack == null: return
-	var d: Control = Drawer.new(self)
-	d.theme = UiKit.theme()
-	stack.open_drawer(d)
-	drawer = d
+## The typing layer and the toasts go into the safety layer while typing: a safety layer freed meanwhile (a room swapped
+## under the chat) took them along; they are built again and typing counts as ended.
+func _keep_typing_nodes() -> void:
+	if not is_instance_valid(typing_layer):
+		typing = false
+		menu = {}
+		_typing_rows = {}
+		_typing_keys = []
+		_build_typing()
+	if not is_instance_valid(toast):
+		toast = ToastLayer.new()
+		toast.name = "ChatToasts"
+
+func _show_typing() -> void:
+	_keep_typing_nodes()
+	if typing or not is_instance_valid(safety): return
+	typing = true
+	unread = false
+	_close_invite()
+	_host_typing()
 	if toast.get_parent() != null: toast.get_parent().remove_child(toast)
-	safety.add_child(toast)   # over the stack: the toasts sit over the drawer's field
+	typing_layer.add_child(toast)   # over the strip: the toasts sit over the field
+	field.text = draft
+	field.caret_column = draft.length()
+	ChatFont.fit(field, draft)
+	_typing_keys = []
+	_strip_bottom = -1.0
+	_refresh_typing()
+	_place_typing()
+	_scroll_to_end()
+	if field.is_visible_in_tree() and field.editable:
+		field.grab_focus()
+		field.edit()
 	_refresh_bar()
-	drawer_opened.emit()
+	typing_started.emit()
 
-func _close_drawer() -> void:
-	if is_instance_valid(drawer) and is_instance_valid(safety):
-		var stack: ModalStack = safety.get("stack")
-		if stack != null and stack.drawer() == drawer: stack.close_drawer()
-	_drawer_gone()
-
-func _on_stack_closed(_layer: int, content: Control) -> void:
-	if content == drawer: _drawer_gone()
-
-func _drawer_gone() -> void:
-	if drawer == null: return
-	drawer = null
+## Typing ends (a tap on the scene, Back, Esc, a bite, a page over the room): the keyboard goes down, the words stay in
+## `draft` till the player leaves the space.
+func end_typing() -> void:
+	_keep_typing_nodes()
+	if not typing: return
+	typing = false
+	close_menu()
+	_press = {}
+	if is_instance_valid(field):
+		draft = field.text
+		if field.has_focus(): field.release_focus()
 	if toast.get_parent() != null:
 		toast.dismiss()
 		toast.get_parent().remove_child(toast)
-	_refresh_bar(_bar_stale and _last_line_ms >= 0 and int(ticks_ms.call()) - _last_line_ms < int(FADE_S * 1000.0))
-	drawer_closed.emit()
+	if typing_layer.get_parent() != null: typing_layer.get_parent().remove_child(typing_layer)
+	_refresh_bar(_last_line_ms >= 0 and int(ticks_ms.call()) - _last_line_ms < int(FADE_S * 1000.0))
+	typing_ended.emit()
 
-func _refresh_drawer() -> void:
-	if is_instance_valid(drawer): drawer.call("refresh")
+## Android Back: a menu, then typing; false when neither was up.
+func back() -> bool:
+	if not menu.is_empty():
+		close_menu()
+		return true
+	if typing:
+		end_typing()
+		return true
+	if is_instance_valid(invite_drawer):
+		_close_invite()
+		return true
+	return false
 
-## The drawer's title: `Aquatic Park · Layer 1` (the people drawer's).
-func title() -> String:
-	var layer := maxi(1, online.room) if online != null else 1
-	return "%s · Layer %d" % [place, layer] if place != "" else "Layer %d" % layer
+## Words a refusal hands back (FILTERED, TOO_FAST, TERMS_REQUIRED): in the field again to change and send.
+func keep_text(text: String) -> void:
+	draft = text
+	if not is_instance_valid(field): return
+	field.text = text
+	field.caret_column = text.length()
+	ChatFont.fit(field, text)
+	Strip.sync_ime(field)
+	_refresh_send()
 
-## A line's long press (4D): the safety layer's Report with that line ticked among the person's latest; the chat opens
-## again once the report is done or closed.
+func _send_field() -> void:
+	if not send_key.get("armed"): return
+	if send(field.text):
+		field.text = ""
+		draft = ""
+		ChatFont.fit(field, "")   # the placeholder back in Nunito alone
+		Strip.sync_ime(field)
+		_refresh_send()
+
+func _refresh_send() -> void:
+	if not is_instance_valid(send_key): return
+	var wait := waiting_s()
+	send_key.set("wait", wait)
+	send_key.set("armed", wait == 0 and field.text.strip_edges() != "")
+
+func _build_typing() -> void:
+	typing_layer = Control.new()
+	typing_layer.name = "ChatTyping"
+	typing_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	typing_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	typing_layer.theme = UiKit.theme()
+	# No scrim (§2): an invisible catcher, whose tap on the scene ends typing.
+	catcher = Control.new()
+	catcher.name = "Catcher"
+	catcher.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	catcher.mouse_filter = Control.MOUSE_FILTER_STOP
+	catcher.gui_input.connect(func(e: InputEvent):
+		if (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT and e.pressed) or (e is InputEventScreenTouch and e.pressed):
+			catcher.accept_event()
+			end_typing())
+	typing_layer.add_child(catcher)
+	typing_scroll = TouchScrollContainer.new()
+	typing_scroll.name = "Screen"
+	typing_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	typing_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	typing_scroll.mouse_filter = Control.MOUSE_FILTER_PASS
+	typing_layer.add_child(typing_scroll)
+	typing_list = VBoxContainer.new()
+	typing_list.name = "Lines"
+	typing_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	typing_list.add_theme_constant_override(&"separation", int(LINE_GAP))
+	typing_scroll.add_child(typing_list)
+	new_pill = PanelContainer.new()
+	new_pill.name = "NewMessages"
+	new_pill.mouse_filter = Control.MOUSE_FILTER_STOP
+	var nsb := StyleBoxFlat.new()
+	nsb.bg_color = UiTokens.COLOR_SURFACE_RAISED
+	nsb.set_corner_radius_all(14)
+	nsb.content_margin_left = 12
+	nsb.content_margin_right = 12
+	nsb.content_margin_top = 5
+	nsb.content_margin_bottom = 5
+	nsb.shadow_color = UiTokens.ELEVATION_E1_COLOR
+	nsb.shadow_size = int(UiTokens.ELEVATION_E1_BLUR * 0.5)
+	nsb.shadow_offset = Vector2(0, UiTokens.ELEVATION_E1_OFFSET_Y)
+	nsb.anti_aliasing = true
+	new_pill.add_theme_stylebox_override(&"panel", nsb)
+	var nl := UiKit.label(NEW_MESSAGES, UiTokens.STYLE_C12_XB, UiTokens.COLOR_TEXT)
+	nl.name = "Text"
+	nl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	ChatFont.fit(nl, nl.text, &"extrabold")   # the arrow is not in Nunito
+	new_pill.add_child(nl)
+	new_pill.gui_input.connect(func(e: InputEvent):
+		if _released(e):
+			new_pill.accept_event()
+			_scroll_to_end())
+	new_pill.visible = false
+	typing_layer.add_child(new_pill)
+	_build_strip()
+
+## The strip on the keyboard: the channel drawer's and the private chat's (room_chat_drawer.gd): paper, 64, a line over it,
+## the 44 field and the Ø44 send key; muted, the grey strip.
+func _build_strip() -> void:
+	strip = PanelContainer.new()
+	strip.name = "Field"
+	strip.mouse_filter = Control.MOUSE_FILTER_STOP
+	strip.custom_minimum_size.y = STRIP_H
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = UiTokens.COLOR_SURFACE_PAPER
+	bg.border_color = UiTokens.COLOR_BORDER
+	bg.border_width_top = 1
+	bg.content_margin_top = 10
+	bg.content_margin_bottom = 10
+	bg.content_margin_left = UiTokens.SPACE_PAGE
+	bg.content_margin_right = UiTokens.SPACE_PAGE
+	strip.add_theme_stylebox_override(&"panel", bg)
+	typing_layer.add_child(strip)
+	var row := HBoxContainer.new()
+	row.name = "Row"
+	row.add_theme_constant_override(&"separation", 8)
+	strip.add_child(row)
+	field = LineEdit.new()
+	field.name = "Input"
+	field.placeholder_text = PLACEHOLDER
+	field.max_length = MAX_CHARS
+	field.custom_minimum_size.y = Strip.FIELD_H
+	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	field.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	field.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	field.select_all_on_focus = false
+	field.keep_editing_on_text_submit = true   # return sends and the keyboard stays for the next line (V-2055)
+	field.add_theme_font_override(&"font", UiKit.font(&"bold"))
+	field.add_theme_font_size_override(&"font_size", 14)
+	field.add_theme_color_override(&"font_color", UiTokens.COLOR_TEXT)
+	field.add_theme_color_override(&"font_placeholder_color", UiTokens.COLOR_TEXT_MUTED)
+	field.add_theme_color_override(&"caret_color", UiPalette.primary())
+	_field_style = StyleBoxFlat.new()
+	_field_style.bg_color = UiTokens.COLOR_SURFACE_RAISED
+	_field_style.set_corner_radius_all(int(Strip.FIELD_H * 0.5))
+	_field_style.content_margin_left = 16
+	_field_style.content_margin_right = 16
+	_field_style.anti_aliasing = true
+	for s in [&"normal", &"focus", &"read_only"]: field.add_theme_stylebox_override(s, _field_style)
+	field.focus_entered.connect(_restyle_field)
+	field.focus_exited.connect(_restyle_field)
+	field.focus_entered.connect(Strip.forget_ime)   # SEN-C-582: a fresh read of the keyboard as it comes up / goes down
+	field.focus_exited.connect(Strip.forget_ime)
+	field.text_changed.connect(func(_t):
+		ChatFont.fit(field, field.text)
+		_refresh_send())
+	field.text_submitted.connect(func(_t): _send_field())
+	field.gui_input.connect(func(e: InputEvent):   # Esc in the field is Back (V-2154)
+		if e is InputEventKey and e.pressed and not e.echo and e.keycode == KEY_ESCAPE:
+			field.accept_event()
+			end_typing())
+	row.add_child(field)
+	send_key = Strip.SendKey.new()
+	send_key.name = "Send"
+	send_key.pressed.connect(_send_field)
+	row.add_child(send_key)
+	muted_strip = PanelContainer.new()
+	muted_strip.name = "Muted"
+	muted_strip.custom_minimum_size.y = Strip.FIELD_H
+	muted_strip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	muted_strip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var ms := StyleBoxFlat.new()
+	ms.bg_color = UiTokens.COLOR_SURFACE_SUNKEN
+	ms.set_corner_radius_all(int(Strip.FIELD_H * 0.5))
+	ms.content_margin_left = 16
+	ms.content_margin_right = 16
+	muted_strip.add_theme_stylebox_override(&"panel", ms)
+	var line := HBoxContainer.new()
+	line.add_theme_constant_override(&"separation", 8)
+	muted_strip.add_child(line)
+	var lock := UiKit.icon(LOCK_ICON, 16)
+	lock.modulate = UiTokens.COLOR_TEXT_MUTED
+	lock.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	line.add_child(lock)
+	muted_label = UiKit.label("", UiTokens.STYLE_C13_XB, UiTokens.COLOR_TEXT_MUTED)
+	muted_label.name = "Text"
+	muted_label.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	muted_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	muted_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	line.add_child(muted_label)
+	muted_strip.visible = false
+	row.add_child(muted_strip)
+	_restyle_field()
+
+func _restyle_field() -> void:
+	var on := field.has_focus()
+	_field_style.border_color = UiPalette.primary() if on else Strip.FIELD_EDGE
+	_field_style.set_border_width_all(2 if on else 1)
+	field.queue_redraw()
+
+## The typing screen's lines again (a line in, an answer, the roster, a mute): rows kept while their line is as it was
+## (a busy room adds one every second or two), held at the latest when it was there.
+func _refresh_typing() -> void:
+	_keep_typing_nodes()
+	if not typing: return
+	var is_muted := muted()
+	field.visible = not is_muted
+	send_key.visible = not is_muted
+	muted_strip.visible = is_muted
+	muted_label.text = muted_text() if is_muted else ""
+	if is_muted and field.has_focus(): field.release_focus()
+	var at_end := typing_at_end()
+	var keys := lines.map(func(l): return int(l.key))
+	var kept := {}
+	for l in lines:
+		var row: Control = _typing_rows.get(int(l.key))
+		if row != null and row.get_meta(&"look", "") == _look(l): kept[int(l.key)] = row
+	if not menu.is_empty() and not kept.has(int(menu.key)): close_menu()
+	for key in _typing_rows:
+		if not kept.has(key):
+			var gone: Control = _typing_rows[key]
+			typing_list.remove_child(gone)
+			gone.queue_free()
+	_typing_rows = kept
+	for i in lines.size():
+		var key := int(lines[i].key)
+		if not _typing_rows.has(key):
+			_typing_rows[key] = _typing_row(lines[i])
+			typing_list.add_child(_typing_rows[key])
+		if (_typing_rows[key] as Control).get_index() != i: typing_list.move_child(_typing_rows[key], i)
+	var grew := keys != _typing_keys
+	var came := grew and not keys.is_empty() and (_typing_keys.is_empty() or int(keys[-1]) != int(_typing_keys[-1]))
+	_typing_keys = keys
+	_refresh_send()
+	_place_typing()
+	if at_end or (came and bool(lines[-1].mine)): _scroll_to_end()
+	elif came: new_pill.visible = true
+
+## What a line's row shows (its row is built again when this changes).
+static func _look(l: Dictionary) -> String:
+	return "%s|%s|%s|%s" % [l.state, l.name, l.text, int(l.msg) > 0]
+
+## The typing screen scrolled to its foot (within a few px).
+func typing_at_end() -> bool:
+	var bar_ := typing_scroll.get_v_scroll_bar()
+	return bar_.value >= bar_.max_value - typing_scroll.size.y - 4.0
+
+func _scroll_to_end() -> void:
+	new_pill.visible = false
+	if not is_inside_tree(): return
+	await get_tree().process_frame
+	if not is_instance_valid(typing_scroll): return
+	typing_scroll.scroll_vertical = int(typing_scroll.get_v_scroll_bar().max_value)
+
+func _typing_row(l: Dictionary) -> Control:
+	var row := HBoxContainer.new()
+	row.name = "Line_%d" % int(l.key)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var p := _chip(l, TYPING_W, true)
+	p.mouse_filter = Control.MOUSE_FILTER_STOP
+	var key := int(l.key)
+	p.gui_input.connect(func(e: InputEvent): _press_input(e, key, p))
+	row.add_child(p)
+	row.set_meta(&"look", _look(l))
+	return row
+
+## A line's row in the typing screen (tests, shots).
+func typing_row(key: int) -> Control:
+	var row: Control = _typing_rows.get(key)
+	return row.get_child(0) if row != null and row.get_child_count() > 0 else null
+
+## The typing layer in place: the strip on the keyboard (or the gesture bar), the screen TYPING_GAP over it.
+func _place_typing() -> void:
+	if not typing: return
+	var view := typing_layer.size if typing_layer.size.y > 0.0 else get_viewport_rect().size
+	var kb := keyboard_height() if field.has_focus() else 0.0   # SEN-C-582 (V-2061 ①): read only while typed in
+	var bottom := maxf(safe_bottom, kb)
+	strip.position = Vector2(0, view.y - bottom - STRIP_H)
+	strip.size = Vector2(view.x, STRIP_H)
+	var foot := strip.position.y - TYPING_GAP
+	var h := minf(typing_list.get_combined_minimum_size().y, TYPING_MAX_H)
+	typing_scroll.position = Vector2(LEFT, foot - h)
+	typing_scroll.size = Vector2(TYPING_W, h)
+	var s := new_pill.get_combined_minimum_size()
+	new_pill.size = s
+	new_pill.position = Vector2(LEFT + (TYPING_W - s.x) * 0.5, foot - s.y - 6.0)
+	if not is_equal_approx(bottom, _strip_bottom):
+		_strip_bottom = bottom
+		if toast.is_inside_tree(): toast.anchor_above(strip, ToastLayer.WIDTH, true)
+
+func keyboard_height() -> float:
+	if keyboard.is_valid(): return float(keyboard.call())
+	if not is_inside_tree() or not DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD): return 0.0
+	var px := Strip.keyboard_px()   # Godot's figure, or the window's own inset when that reads 0 (V-2055)
+	if px <= 0: return 0.0
+	return float(px) * get_viewport_rect().size.y / maxf(1.0, float(DisplayServer.window_get_size().y))
+
+# ---------------------------------------------------------------- a line's tap / long press while typing
+func _press_input(e: InputEvent, key: int, p: Control) -> void:
+	if (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch:
+		if e.pressed:
+			_press = {"key": key, "at": e.position, "ms": int(ticks_ms.call())}
+			_hold(key, p, int(_press.ms))
+		elif not _press.is_empty() and int(_press.key) == key:
+			var at: Vector2 = _press.at
+			_press = {}
+			if (e.position - at).length() <= PRESS_SLOP: tap_line(key, e.position.x)
+	elif (e is InputEventMouseMotion or e is InputEventScreenDrag) and not _press.is_empty():
+		if (e.position - (_press.at as Vector2)).length() > PRESS_SLOP: _press = {}
+
+func _hold(key: int, p: Control, ms: int) -> void:
+	await get_tree().create_timer(LONG_PRESS_MS / 1000.0).timeout
+	if _press.is_empty() or int(_press.key) != key or int(_press.ms) != ms or not is_instance_valid(p): return
+	_press = {}
+	open_menu(key)
+
+## A tap on a line's chip at `x` (its own coordinates): a line not sent goes again; another's name opens their name card
+## (§3: its friend icon's `Message` opens the private chat drawer).
+func tap_line(key: int, x: float) -> void:
+	var line := _line_of(key)
+	if line.is_empty(): return
+	if str(line.state) == "failed":
+		retry(key)
+		return
+	var p := typing_row(key)
+	if bool(line.mine) or p == null or x > float(p.get_meta(&"name_end", 0.0)): return
+	if is_instance_valid(safety) and safety.has_method("open_card"): safety.call("open_card", int(line.peer))
+
+func _line_of(key: int) -> Dictionary:
+	for l in lines: if int(l.key) == key: return l
+	return {}
+
+## The `Report` menu beside another's line `key` (its chip outlined), over the typing layer; a tap off it closes it.
+func open_menu(key: int) -> void:
+	close_menu()
+	var line := _line_of(key)
+	var p := typing_row(key)
+	if line.is_empty() or bool(line.mine) or int(line.msg) <= 0 or p == null or not typing: return
+	p.add_theme_stylebox_override(&"panel", _chip_style(true, true))
+	var holder := Control.new()
+	holder.name = "MenuHolder"
+	holder.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	holder.mouse_filter = Control.MOUSE_FILTER_STOP
+	holder.gui_input.connect(func(e: InputEvent): if (e is InputEventMouseButton or e is InputEventScreenTouch) and e.pressed: close_menu())
+	typing_layer.add_child(holder)
+	var m := PanelContainer.new()
+	m.name = "Menu"
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = UiTokens.COLOR_SURFACE_RAISED
+	sb.set_corner_radius_all(12)
+	sb.content_margin_left = 16
+	sb.content_margin_right = 16
+	sb.shadow_color = UiTokens.ELEVATION_E2_COLOR
+	sb.shadow_size = UiTokens.ELEVATION_E2_BLUR
+	sb.shadow_offset = Vector2(0, UiTokens.ELEVATION_E2_OFFSET_Y)
+	sb.anti_aliasing = true
+	m.add_theme_stylebox_override(&"panel", sb)
+	var item := UiKit.label(REPORT, UiTokens.STYLE_BODY_XB14)
+	item.name = "Report"
+	item.custom_minimum_size = Vector2(72, MENU_ROW_H)
+	item.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	item.mouse_filter = Control.MOUSE_FILTER_STOP
+	item.gui_input.connect(func(e: InputEvent): if P0Ui.is_tap(e):
+		close_menu()
+		report(key))
+	m.add_child(item)
+	holder.add_child(m)
+	var r := typing_layer.get_global_transform().affine_inverse() * p.get_global_rect()
+	var s := m.get_combined_minimum_size()
+	var view := typing_layer.size if typing_layer.size.y > 0.0 else get_viewport_rect().size
+	m.position = Vector2(minf(r.end.x + 8.0, view.x - UiTokens.SPACE_PAGE - s.x), clampf(r.position.y, 0.0, view.y - s.y))
+	m.size = s
+	menu = {"holder": holder, "menu": m, "key": key, "chip": p}
+
+func close_menu() -> void:
+	if menu.is_empty(): return
+	if is_instance_valid(menu.chip): (menu.chip as Control).add_theme_stylebox_override(&"panel", _chip_style(true, false))
+	if is_instance_valid(menu.holder): (menu.holder as Node).queue_free()
+	menu = {}
+
+func menu_node() -> Control: return menu.get("menu") if not menu.is_empty() else null
+
+## A line's long press (4D, now on the public screen): the safety layer's Report with that line ticked among the person's
+## latest; typing comes back once the report is done or closed.
 func report(key: int) -> void:
-	var line: Dictionary = {}
-	for l in lines: if int(l.key) == key: line = l
+	var line := _line_of(key)
 	if line.is_empty() or bool(line.mine) or not is_instance_valid(safety) or not safety.has_method("start_report"): return
 	var theirs := lines.filter(func(l): return int(l.peer) == int(line.peer) and not l.mine and int(l.msg) > 0)
 	theirs = theirs.slice(maxi(0, theirs.size() - 5))
@@ -516,28 +998,64 @@ func report(key: int) -> void:
 	for l in theirs:
 		attach.append({"msg": int(l.msg), "text": str(l.text), "at": int(l.at), "on": int(l.key) == key})
 	attach.reverse()   # the latest first
-	drawer = null   # the Report drawer takes the stack's place; the chat comes back after
-	if toast.get_parent() != null: toast.get_parent().remove_child(toast)
-	safety.call("start_report", int(line.peer), attach, func(): if open: _show_drawer())
-	drawer_closed.emit()
+	end_typing()   # the Report drawer takes the room; typing comes back after
+	safety.call("start_report", int(line.peer), attach, func(): if open: _show_typing())
 
-# ---------------------------------------------------------------- the bar
+# ---------------------------------------------------------------- the dock (§1)
+## The dock shows (the row or the folded chip): the channel open, the room joined and not away.
+func shows() -> bool:
+	return open and online != null and online.epoch > 0 and not _away
+
+## "typing", "folded" or "bar".
+func mode() -> String:
+	if typing: return "typing"
+	return "folded" if folded else "bar"
+
+## C-828 (V-2945): the folded chip goes into `host` (a full-rect Control on a layer over the play's own input: the pier's
+## phone layer, over the fishing panel's input shield), so a tap on it reaches it; it stands where it would stand here.
+## C-828 (V-2951): typing from the folded chip goes onto that layer too (the play's input shield under it), so the
+## send key, the field and a tap on the scene (ending typing) all take their touches there and the screen stands over the
+## play's own gauge; unfolded, typing stays in the safety layer (under the name card it opens).
+func put_chip_in(host: Control) -> void:
+	if host == null or chip.get_parent() == host: return
+	chip.get_parent().remove_child(chip)
+	host.add_child(chip)
+	_place_bar()
+
+## Where the typing layer stands now: over the play's input with the dock folded (the chip's host), else the safety layer.
+func _typing_host() -> Control:
+	if folded and chip.get_parent() != self and chip.get_parent() is Control: return chip.get_parent() as Control
+	return safety if is_instance_valid(safety) else null
+
+func _host_typing() -> void:
+	var host := _typing_host()
+	if host == null or typing_layer.get_parent() == host: return
+	if typing_layer.get_parent() != null: typing_layer.get_parent().remove_child(typing_layer)
+	host.add_child(typing_layer)
+	_strip_bottom = -1.0
+
+## §4: a play puts keys at the screen's foot (`on`), or took them away: the dock folds to the chip / comes back.
+func fold(on: bool) -> void:
+	if on == folded: return
+	folded = on
+	if not on: unread = false
+	if typing: _host_typing()   # the play over (or begun) while typing: the layer to where it now belongs
+	_refresh_bar()
+
 func _build_bar() -> void:
 	bar = Control.new()
 	bar.name = "ChatBar"
 	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bar.visible = false
 	add_child(bar)
-	bar_lines = VBoxContainer.new()
-	bar_lines.name = "Lines"
-	bar_lines.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bar_lines.add_theme_constant_override(&"separation", int(LINE_GAP))
-	bar_lines.modulate.a = 0.0
-	bar.add_child(bar_lines)
+	feed = Control.new()
+	feed.name = "Lines"
+	feed.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar.add_child(feed)
 	pill = PanelContainer.new()
 	pill.name = "Pill"
 	pill.mouse_filter = Control.MOUSE_FILTER_STOP
-	pill.custom_minimum_size = Vector2(BAR_W, PILL_H)
+	pill.custom_minimum_size = Vector2(PILL_W, PILL_H)
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = UiTokens.COLOR_GLASS_FILL
 	sb.set_corner_radius_all(int(PILL_H * 0.5))
@@ -562,81 +1080,202 @@ func _build_bar() -> void:
 	pill_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pill_text.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	row.add_child(pill_text)
+	mic = DockMic.new()
+	mic.pressed.connect(press_mic)
+	mic.visible = false
+	bar.add_child(mic)
+	chip = FoldChip.new()
+	chip.pressed.connect(start_typing)
+	chip.visible = false
+	add_child(chip)
 
 func _pill_input(e: InputEvent) -> void:
-	var up: bool = (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT and not e.pressed) or (e is InputEventScreenTouch and not e.pressed)
 	if (e is InputEventMouseButton or e is InputEventScreenTouch) and e.get("pressed") == true: pill.accept_event()
-	if up:
+	if _released(e):
 		pill.accept_event()
-		open_drawer()
+		start_typing()
 
-## The bar's state: shown with the channel, the pill (muted or not), the latest lines (`fresh`: one just came in).
+static func _released(e: InputEvent) -> bool:
+	return (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT and not e.pressed) or (e is InputEventScreenTouch and not e.pressed)
+
+## The dock's state: the row (or the chip) with the channel, the pill (muted or not), the screen's lines (`fresh`: one
+## just came in).
 func _refresh_bar(fresh := false) -> void:
 	if bar == null: return
-	bar.visible = open and online != null and online.epoch > 0
+	var showing := shows()
+	bar.visible = showing and mode() == "bar"
+	chip.visible = _chip_shows()
 	var is_muted := muted()
 	pill_icon.texture = LOCK_ICON if is_muted else CHAT_ICON
-	pill_text.text = pill_muted_text() if is_muted else PLACEHOLDER
+	_set_pill_text(pill_muted_text() if is_muted else PLACEHOLDER)
 	pill_text.add_theme_color_override(&"font_color", UiTokens.COLOR_TEXT_ON_DARK if is_muted else Color(1, 1, 1, 0.6))
-	# C-572: under the drawer the lines are not seen; a busy room's lines are built once it closes (V-2011).
-	if is_instance_valid(drawer) and bar.visible:
-		_bar_stale = true
-		return
-	_bar_stale = false
-	var shown := lines.filter(func(l): return l.state == "sent")
-	shown = shown.slice(maxi(0, shown.size() - SHOWN))
-	for c in bar_lines.get_children():
-		bar_lines.remove_child(c)
-		c.queue_free()
-	for l in shown: bar_lines.add_child(_bar_line(l))
-	if fresh: _fade_lines(true)
-	elif shown.is_empty(): bar_lines.modulate.a = 0.0
+	pill_icon.modulate = Color.WHITE if is_muted else Color(1, 1, 1, 0.6)
+	_sync_mic()
+	_build_feed()
+	if fresh: _set_quiet(false)
 	_place_bar()
 
-func _bar_line(l: Dictionary) -> Control:
+## The input's words: on one line at 13 ExtraBold; a locked line too long for the 180 input (`Muted until tomorrow 22:57`,
+## `Muted until Dec 12, 22:57`: C-828 narrowed C-530's 246 pill) on two at PILL_SMALL_PX, broken after `until`, never cut
+## with … (V-2038).
+func _set_pill_text(t: String) -> void:
+	var font := UiKit.font(&"extrabold")
+	var one := font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x <= pill_room()
+	pill_text.add_theme_font_size_override(&"font_size", 13 if one else PILL_SMALL_PX)
+	pill_text.autowrap_mode = TextServer.AUTOWRAP_OFF if one else TextServer.AUTOWRAP_WORD_SMART
+	pill_text.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS if one else TextServer.OVERRUN_NO_TRIMMING
+	pill_text.add_theme_constant_override(&"line_spacing", 0 if one else -2)
+	pill_text.text = t if one or not t.contains(" until ") else t.replace(" until ", " until\n")
+
+## The input's room for its words: 180 less its 12 sides, the icon and the gap.
+static func pill_room() -> float:
+	return PILL_W - 24.0 - PILL_ICON - 8.0
+
+## The folded chip shows: the dock up and folded, and this layer showing (the chip may stand on another layer).
+## C-845 (C-828's V-2948): not while the safety layer has something up (a name card, a drawer such as Report, a menu, the
+## terms card): on the pier's phone layer the chip stands over that layer, so it steps aside as the phone key does, and
+## comes back once they close.
+func _chip_shows() -> bool:
+	return shows() and mode() == "folded" and is_visible_in_tree() and not _safety_open()
+
+func _safety_open() -> bool:
+	return is_instance_valid(safety) and safety.has_method(&"is_open") and bool(safety.call(&"is_open"))
+
+## The screen's lines (§1): the sent ones, newest at the foot, as many as stand whole in FEED_MAX_H.
+func _build_feed() -> void:
+	for c in feed.get_children():
+		feed.remove_child(c)
+		c.queue_free()
+	if not bar.visible: return
+	var y := FEED_MAX_H
+	for i in range(lines.size() - 1, -1, -1):
+		var l: Dictionary = lines[i]
+		if l.state != "sent": continue
+		var c := _chip(l, FEED_W, false)
+		feed.add_child(c)
+		feed.move_child(c, 0)
+		var s := c.get_combined_minimum_size()
+		if y - s.y < 0.0:   # a line that would be cut is not drawn (§1)
+			feed.remove_child(c)
+			c.free()
+			break
+		y -= s.y
+		c.position = Vector2(0, y)
+		c.size = s
+		y -= LINE_GAP
+	# the live-stream feel: the lines near the top fade (FADE_BANDS)
+	for c in feed.get_children():
+		var top := (c as Control).position.y
+		(c as Control).modulate.a = 1.0
+		for b in FADE_BANDS.size():
+			if top < float(FADE_BANDS[b]):
+				(c as Control).modulate.a = float(FADE_ALPHAS[b])
+				break
+
+## The screen's lines as shown (tests, shots): oldest first.
+func feed_lines() -> Array:
+	return feed.get_children()
+
+## §1: FADE_S after the last line the screen goes to QUIET_ALPHA; a new line brings it back.
+func _set_quiet(on: bool) -> void:
+	if on == _quiet and (_fade == null or not _fade.is_valid()): return
+	_quiet = on
+	if _fade != null and _fade.is_valid(): _fade.kill()
+	_fade = create_tween()
+	_fade.tween_property(feed, ^"modulate:a", QUIET_ALPHA if on else 1.0, UiKit.secs(FADE_OUT_MS if on else FADE_IN_MS)) \
+		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN if on else Tween.EASE_OUT)
+
+## The screen is quiet (QUIET_ALPHA).
+func quiet() -> bool: return _quiet
+
+## A line on the public screen (§1): `glass/fillStrong` round 12, LINE_PAD in at the sides and LINE_PAD_Y over and
+## under, 12 white words after the name (ExtraBold; another's `action/selected`, the player's own light green); at most
+## `w` wide, a long one in LINE_MAX lines and then cut with …; `typing`: the darker glass, and a line sending (faded, a
+## clock) or not sent (`Not sent · tap to retry`) shown as such. The name's right end is kept as meta `name_end`.
+func _chip(l: Dictionary, w: float, typing_: bool) -> PanelContainer:
 	var p := PanelContainer.new()
 	p.name = "Line_%d" % int(l.key)
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	p.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = UiTokens.COLOR_GLASS_FILL_STRONG
-	sb.set_corner_radius_all(int(LINE_H * 0.5))
-	sb.content_margin_left = LINE_PAD
-	sb.content_margin_right = LINE_PAD
-	sb.anti_aliasing = true
-	p.add_theme_stylebox_override(&"panel", sb)
+	p.add_theme_stylebox_override(&"panel", _chip_style(typing_, false))
+	var col := VBoxContainer.new()
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_theme_constant_override(&"separation", 0)
+	p.add_child(col)
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override(&"separation", 4)
+	col.add_child(row)
+	var state := str(l.state)
+	var who := str(l.name)
+	var text := str(l.text).replace("\n", " ")
+	# players' names and words: Noto Sans SC behind Nunito when they hold Chinese (C-741), measured as drawn
+	var bold := ChatFont.font_for(who, &"extrabold")
+	var plain := ChatFont.font_for(text, &"bold")
+	var room := w - LINE_PAD * 2.0 - (16.0 if state == "sending" else 0.0)
+	who = _cut(who, bold, LINE_PX, room * NAME_SHARE)
+	var name_w := bold.get_string_size(who + " ", HORIZONTAL_ALIGNMENT_LEFT, -1, LINE_PX).x
+	var natural := name_w + plain.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, LINE_PX).x
+	var count := 1
+	if natural > room:
+		text = _cut_lines(who, text, bold, plain, LINE_PX, room, LINE_MAX)
+		count = _lines_of(who, text, bold, plain, LINE_PX, room)
+	var line_h := maxf(bold.get_string_size(who, HORIZONTAL_ALIGNMENT_LEFT, -1, LINE_PX).y,
+		plain.get_string_size(text if text != "" else " ", HORIZONTAL_ALIGNMENT_LEFT, -1, LINE_PX).y)
 	var rt := RichTextLabel.new()
 	rt.name = "Text"
 	rt.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	rt.bbcode_enabled = true
-	rt.fit_content = true
+	rt.fit_content = false
 	rt.scroll_active = false
-	rt.autowrap_mode = TextServer.AUTOWRAP_OFF
 	rt.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	rt.text_direction = Control.TEXT_DIRECTION_LTR
-	var size_px := 12
-	var who := str(l.name)
-	var text := str(l.text)
-	# players' names and words: Noto Sans SC behind Nunito when they hold Chinese (C-741), measured as drawn
-	var bold := ChatFont.font_for(who, &"extrabold")
-	var plain := ChatFont.font_for(text, &"bold")
 	rt.add_theme_font_override(&"normal_font", plain)
 	rt.add_theme_font_override(&"bold_font", bold)
-	rt.add_theme_font_size_override(&"normal_font_size", size_px)
-	rt.add_theme_font_size_override(&"bold_font_size", size_px)
+	rt.add_theme_font_size_override(&"normal_font_size", LINE_PX)
+	rt.add_theme_font_size_override(&"bold_font_size", LINE_PX)
 	rt.add_theme_color_override(&"default_color", UiTokens.COLOR_TEXT_ON_DARK)
+	rt.add_theme_constant_override(&"line_separation", 0)
 	var name_color := SELF_COLOR if bool(l.mine) else UiTokens.COLOR_ACTION_SELECTED
-	# one line, cut with … to the bar's width (the name kept whole up to NAME_SHARE of it)
-	var room_w := BAR_W - LINE_PAD * 2.0
-	who = _cut(who, bold, size_px, room_w * NAME_SHARE)
-	var who_w := bold.get_string_size(who + " ", HORIZONTAL_ALIGNMENT_LEFT, -1, size_px).x
-	text = _cut(text.replace("\n", " "), plain, size_px, room_w - who_w)
 	rt.text = "[b][color=#%s]%s[/color][/b] %s" % [name_color.to_html(false), _escape(who), _escape(text)]
-	rt.custom_minimum_size.y = LINE_H
-	rt.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	p.add_child(rt)
+	if count <= 1:
+		rt.autowrap_mode = TextServer.AUTOWRAP_OFF
+		rt.custom_minimum_size = Vector2(ceilf(minf(natural, room)) + 1.0, ceilf(line_h))
+	else:
+		rt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		rt.custom_minimum_size = Vector2(room, ceilf(line_h * count))
+	rt.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(rt)
+	if state == "sending":
+		var clock := UiKit.icon(CLOCK_ICON, 12)
+		clock.name = "Sending"
+		clock.modulate = Color(1, 1, 1, 0.7)
+		clock.size_flags_vertical = Control.SIZE_SHRINK_END
+		row.add_child(clock)
+		p.modulate.a = 0.6
+	elif state == "failed":
+		var note := UiKit.label(NOT_SENT, UiTokens.STYLE_C12_XB, Color("FF9E8A"))
+		note.name = "NotSent"
+		note.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		col.add_child(note)
 	p.custom_minimum_size.y = LINE_H
+	p.set_meta(&"name_end", LINE_PAD + name_w)
 	return p
+
+func _chip_style(typing_: bool, picked: bool) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = UiTokens.COLOR_GLASS_FILL_STRONG
+	if typing_: sb.bg_color.a = TYPING_GLASS_ALPHA
+	sb.set_corner_radius_all(LINE_RADIUS)
+	sb.content_margin_left = LINE_PAD
+	sb.content_margin_right = LINE_PAD
+	sb.content_margin_top = LINE_PAD_Y
+	sb.content_margin_bottom = LINE_PAD_Y
+	sb.anti_aliasing = true
+	if picked:
+		sb.border_color = UiPalette.primary()
+		sb.set_border_width_all(2)
+	return sb
 
 static func _escape(s: String) -> String:
 	return s.replace("[", "[lb]")
@@ -653,34 +1292,184 @@ static func _cut(s: String, font: Font, size: int, w: float) -> String:
 		else: hi = mid - 1
 	return s.substr(0, lo).strip_edges(false, true) + "…"
 
-func _fade_lines(show: bool) -> void:
-	if _fade != null and _fade.is_valid(): _fade.kill()
-	_faded_in = show
-	_fade = create_tween()
-	_fade.tween_property(bar_lines, ^"modulate:a", 1.0 if show else 0.0, UiKit.secs(FADE_IN_MS if show else FADE_OUT_MS)) \
-		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT if show else Tween.EASE_IN)
+## How many lines `who` and `text` (`who` bold, a space, then `text`) take wrapped at `w` (word-smart, as the label).
+static func _lines_of(who: String, text: String, bold: Font, plain: Font, size: int, w: float) -> int:
+	var p := TextParagraph.new()
+	p.width = w
+	p.break_flags = TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
+	p.add_string(who + " ", bold, size)
+	p.add_string(text, plain, size)
+	return p.get_line_count()
+
+## `text` after `who` cut with … to stand in `most` lines at `w`: the longest start that does, by halving.
+static func _cut_lines(who: String, text: String, bold: Font, plain: Font, size: int, w: float, most: int) -> String:
+	if _lines_of(who, text, bold, plain, size, w) <= most: return text
+	var lo := 0
+	var hi := text.length() - 1
+	while lo < hi:
+		var mid := (lo + hi + 1) / 2
+		if _lines_of(who, text.substr(0, mid).strip_edges(false, true) + "…", bold, plain, size, w) <= most: lo = mid
+		else: hi = mid - 1
+	return text.substr(0, lo).strip_edges(false, true) + "…"
 
 func _place_bar() -> void:
-	var view := size if size.y > 0.0 else get_viewport_rect().size
-	var bottom := view.y - safe_bottom - float(UiTokens.SIZE_QUICK_BAR_BOTTOM + UiTokens.SIZE_QUICK_BAR_H) - OVER_QUICK_BAR
-	pill.size = Vector2(BAR_W, PILL_H)
-	pill.position = Vector2(0, -PILL_H)
-	var h := bar_lines.get_combined_minimum_size().y
-	bar_lines.position = Vector2(0, -PILL_H - (PILL_GAP + h if h > 0.0 else 0.0))
-	bar_lines.size = Vector2(BAR_W, h)
-	bar.position = Vector2(LEFT, bottom)
-	bar.size = Vector2(BAR_W, 0)
+	var top := bar_row_top()
+	bar.position = Vector2(LEFT, top)
+	bar.size = Vector2(ROW_END - LEFT, PILL_H)
+	pill.position = Vector2.ZERO
+	pill.size = Vector2(PILL_W, PILL_H)
+	mic.size = Vector2(UiTokens.SIZE_TOUCH_MIN, UiTokens.SIZE_TOUCH_MIN)
+	mic.position = Vector2(PILL_W + MIC_GAP - (UiTokens.SIZE_TOUCH_MIN - MIC_SIDE) * 0.5, (PILL_H - UiTokens.SIZE_TOUCH_MIN) * 0.5)
+	feed.position = Vector2(0, -FEED_GAP - FEED_MAX_H)
+	feed.size = Vector2(FEED_W, FEED_MAX_H)
+	chip.size = Vector2(UiTokens.SIZE_TOUCH_MIN, UiTokens.SIZE_TOUCH_MIN)
+	var at := Vector2(LEFT - (UiTokens.SIZE_TOUCH_MIN - FOLD_SIDE) * 0.5, top + (PILL_H - UiTokens.SIZE_TOUCH_MIN) * 0.5)
+	if chip.get_parent() == self: chip.position = at
+	elif chip.get_parent() is Control and is_inside_tree() and chip.is_inside_tree():   # on another layer: the same place on the screen
+		chip.position = (chip.get_parent() as Control).get_global_transform_with_canvas().affine_inverse() * (get_global_transform_with_canvas() * at)
 
-## The pill's rect in this layer (tests, shots).
+## The pill's rect in this layer (tests, shots, the pier's bait chip).
 func pill_rect() -> Rect2: return Rect2(bar.position + pill.position, pill.size)
 
+## The row's rect in this layer: the pill to the mic disc's right edge (ROW_END).
+func row_rect() -> Rect2: return Rect2(bar.position, Vector2(ROW_END - LEFT, PILL_H))
+
+## The mic disc's rect (Ø40) in this layer.
+func mic_rect() -> Rect2:
+	var c := bar.position + mic.position + mic.size * 0.5
+	return Rect2(c - Vector2(MIC_SIDE, MIC_SIDE) * 0.5, Vector2(MIC_SIDE, MIC_SIDE))
+
+## The folded chip's disc (Ø40) in this layer (wherever the chip stands, put_chip_in).
+func chip_rect() -> Rect2:
+	var c := chip.position + chip.size * 0.5
+	if chip.get_parent() != self and chip.is_inside_tree() and is_inside_tree():
+		c = get_global_transform_with_canvas().affine_inverse() * (chip.get_global_transform_with_canvas() * (chip.size * 0.5))
+	return Rect2(c - Vector2(FOLD_SIDE, FOLD_SIDE) * 0.5, Vector2(FOLD_SIDE, FOLD_SIDE))
+
 func _process(dt: float) -> void:
-	if bar.visible:
+	if chip.visible != _chip_shows(): chip.visible = _chip_shows()   # this layer hidden or shown by its scene
+	if bar.visible or chip.visible:
 		_place_bar()
-		if _faded_in and _last_line_ms >= 0 and int(ticks_ms.call()) - _last_line_ms >= int(FADE_S * 1000.0): _fade_lines(false)
+		if not _quiet and _last_line_ms >= 0 and int(ticks_ms.call()) - _last_line_ms >= int(FADE_S * 1000.0): _set_quiet(true)
 		# the mute over, or its day changed (`tomorrow 22:57` at midnight: `22:57`)
-		if muted_until != 0 and (not muted() or pill_text.text != pill_muted_text()): _refresh_bar()
+		if muted_until != 0 and (not muted() or pill_text.text.replace("\n", " ") != pill_muted_text()): _refresh_bar()
+		_sync_mic()
+	if typing and not is_instance_valid(typing_layer):
+		_keep_typing_nodes()
+		_refresh_bar()
+	if typing:
+		var wait := waiting_s()
+		if wait != _wait:
+			_wait = wait
+			_refresh_send()
+		if muted() != muted_strip.visible or (muted() and muted_label.text != muted_text()): _refresh_typing()
+		_place_typing()
+		if new_pill.visible and typing_at_end(): new_pill.visible = false
 	_step_bubbles(dt)
+
+# ---------------------------------------------------------------- the mic key (§5)
+## The mic key's look from the voice team: hidden ("") while it does not show; in a team C-542's; else "banned" or "solo".
+func mic_look() -> String:
+	if team == null or not is_instance_valid(team) or not bool(team.call("shows")): return ""
+	if bool(team.call("in_team")):
+		if not bool(team.call("can_speak")): return "banned"
+		if bool(team.call("microphone_on")): return "speaking" if bool(team.call("speaking", team.call("self_handle"))) else "on"
+		return "refused" if bool(team.call("microphone_refused")) else "off"
+	return "banned" if bool(team.call("banned")) else "solo"
+
+## The mic key shows in the dock (the scene row leaves its own key out meanwhile: SceneRow.key_in_dock).
+func has_mic() -> bool:
+	return shows() and mic_look() != ""
+
+func _sync_mic() -> void:
+	var look := mic_look()
+	mic.visible = look != ""
+	if look != "" and look != mic.look:
+		mic.look = look
+		if look == "solo": mic.tooltip_text = VoiceUi.INVITE   # spoken `Invite to voice` (C-826 §7)
+	chip.mic_on = look in ["on", "speaking"]
+	chip.unread = unread
+	chip.queue_redraw()
+
+## The mic key: in a team the mic on / off (at once, C-542); banned outside one, the ban's line; else the invite drawer.
+func press_mic() -> void:
+	if team == null or not is_instance_valid(team): return
+	if bool(team.call("in_team")):
+		team.call("toggle_microphone")
+	elif bool(team.call("banned")):
+		var f = team.get("friends")
+		if f != null: f.call("say", str(team.call("banned_text")), ToastLayer.Severity.INFO)
+	else: open_invite()
+	_sync_mic()
+
+## Not in a team (6A): the `Invite to voice` drawer in the safety layer's stack.
+func open_invite() -> void:
+	if not is_instance_valid(safety): return
+	var stack: ModalStack = safety.get("stack")
+	if stack == null or (is_instance_valid(invite_drawer) and stack.drawer() == invite_drawer): return
+	var d: Control = VoiceUi.InviteDrawer.new(team, safety)
+	d.theme = UiKit.theme()
+	d.set("safe_bottom", safe_bottom)
+	d.connect(&"close_requested", _close_invite)
+	stack.open_drawer(d)
+	invite_drawer = d
+
+func _close_invite() -> void:
+	if not is_instance_valid(invite_drawer):
+		invite_drawer = null
+		return
+	if is_instance_valid(safety):
+		var stack: ModalStack = safety.get("stack")
+		if stack != null and stack.drawer() == invite_drawer: stack.close_drawer()
+	invite_drawer = null
+
+## C-826 §5: the mic key in the dock: C-542's looks and the new "solo" (not in a team): glass, a white mic and a Ø16
+## green plus at its foot, spoken `Invite to voice`.
+class DockMic extends VoiceUi.MicKey:
+	const PLUS := preload("res://assets/ui/icons/lucide/plus.svg")
+	const MIC := preload("res://assets/ui/icons/lucide/mic.svg")
+	func _draw() -> void:
+		if look != "solo":
+			super._draw()
+			return
+		var c := size * 0.5
+		var r := SIDE * 0.5
+		draw_circle(c, r, UiTokens.COLOR_GLASS_FILL, true, -1.0, true)
+		var g := Vector2(20, 20)
+		draw_texture_rect(MIC, Rect2(c - g * 0.5, g), false, Color.WHITE)
+		var at := c + Vector2(r * 0.72, r * 0.72)
+		draw_circle(at, 8.0, UiPalette.primary(), true, -1.0, true)
+		draw_arc(at, 8.0, 0, TAU, 24, Color(UiTokens.COLOR_GLASS_FILL, 0.62), 1.5, true)
+		draw_texture_rect(PLUS, Rect2(at - Vector2(5, 5), Vector2(10, 10)), false, Color.WHITE)
+
+## C-826 §4: the folded dock: a Ø40 glass disc (44 to tap) with the chat icon 18, a Ø8 `badge/unread` dot at its top
+## right when a line came meanwhile, a Ø16 green mic at its foot while the mic is on; spoken `Chat`.
+class FoldChip extends Control:
+	signal pressed
+	var unread := false
+	var mic_on := false
+	func _init() -> void:
+		name = "ChatFolded"
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		tooltip_text = CHAT_SPOKEN
+		set("accessibility_name", CHAT_SPOKEN)
+	func _draw() -> void:
+		var c := size * 0.5
+		draw_circle(c, FOLD_SIDE * 0.5, UiTokens.COLOR_GLASS_FILL, true, -1.0, true)
+		draw_texture_rect(CHAT_ICON, Rect2(c - Vector2(FOLD_ICON, FOLD_ICON) * 0.5, Vector2(FOLD_ICON, FOLD_ICON)), false, Color.WHITE)
+		if unread:
+			var at := c + Vector2(14, -14)
+			draw_circle(at, UNREAD_DOT * 0.5 + 1.5, Color(UiTokens.COLOR_GLASS_FILL, 0.62), true, -1.0, true)
+			draw_circle(at, UNREAD_DOT * 0.5, UiTokens.COLOR_UNREAD_BADGE, true, -1.0, true)
+		if mic_on:
+			var at := c + Vector2(14.4, 14.4)
+			draw_circle(at, MIC_BADGE * 0.5, UiPalette.primary(), true, -1.0, true)
+			draw_texture_rect(MIC_ICON, Rect2(at - Vector2(5, 5), Vector2(10, 10)), false, Color.WHITE)
+	func _gui_input(e: InputEvent) -> void:
+		if (e is InputEventMouseButton or e is InputEventScreenTouch) and e.get("pressed") == true: accept_event()
+		if (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT and not e.pressed) or (e is InputEventScreenTouch and not e.pressed):
+			accept_event()
+			pressed.emit()
 
 # ---------------------------------------------------------------- bubbles over heads
 ## The line `text` over `peer`'s name tag (-1: over the player's head) for BUBBLE_S, in place of one already there.
@@ -826,14 +1615,15 @@ func bar_row_top(view := Vector2.ZERO) -> float:
 	if view == Vector2.ZERO: view = size if size.y > 0.0 else get_viewport_rect().size
 	return view.y - safe_bottom - float(UiTokens.SIZE_QUICK_BAR_BOTTOM + UiTokens.SIZE_QUICK_BAR_H) - OVER_QUICK_BAR - PILL_H
 
-## The bar's shown lines (C-577), the bar's width from their top to the pill, made for Bubble.place: a bubble over it in
-## width keeps its tail tip BUBBLE_GAP over it. Empty while the bar is hidden or its lines faded out.
+## The public screen's lines (C-577; C-828 the screen of §1), the screen's width from the top line to the pill, made for
+## Bubble.place: a bubble over it in width keeps its tail tip BUBBLE_GAP over it. Empty while the row is hidden (folded,
+## typing, away) or the screen has no lines.
 func bar_lines_zone() -> Rect2:
-	if not bar.visible or bar_lines.get_child_count() == 0 or (not _faded_in and bar_lines.modulate.a <= 0.0): return Rect2()
-	var top := bar.position.y + bar_lines.position.y
+	if not bar.visible or feed.get_child_count() == 0: return Rect2()
+	var top := bar.position.y + feed.position.y + (feed.get_child(0) as Control).position.y
 	var bottom := bar.position.y + pill.position.y
 	if bottom - top <= 0.0: return Rect2()
-	return Rect2(LEFT, top - Bubble.TAIL - BUBBLE_GAP, BAR_W, bottom - top + Bubble.TAIL + BUBBLE_GAP)
+	return Rect2(LEFT, top - Bubble.TAIL - BUBBLE_GAP, FEED_W, bottom - top + Bubble.TAIL + BUBBLE_GAP)
 
 ## Where a bubble's tail points: over the name tag (another) or the head (the player), over an emote bubble showing there.
 func _tip(peer: int) -> Vector2:

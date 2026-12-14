@@ -9,7 +9,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_CONTENT_DIR } from '../../src/domain/content.js';
 import { migrate, truncateAll } from '../../src/db/migrate.js';
-import { applyFarmCommands, emptyFarm, parseFarmCommands, rebaseFarm, welcome, withEconomy, type DropState, type FarmCommand,
+import { applyFarmCommands, emptyFarm, ownedAnimals, parseFarmCommands, rebaseFarm, welcome, withEconomy, type DropState, type FarmCommand,
   type ParcelFarmState } from '../../src/parcels/farm.js';
 import { LIVESTOCK_TRIM_ID, trimLivestock, trimLivestockOnce } from '../../src/parcels/livestock_trim.js';
 import { loadParcelRules, MAX_ANIMALS, nextAnimal, parseParcelRules, type ParcelRules } from '../../src/parcels/rules.js';
@@ -20,6 +20,8 @@ const MIN = 60_000;
 const TYPES = { coop: 'crop_carrot', barn: 'crop_corn', sheep_pen: 'wild_herb' } as const;
 type Pen = keyof typeof TYPES;
 const buyOne = (building: number): FarmCommand => ({ type: 'buy_animal', building });
+/** SEN-C-816：买到的进背包，放进这座棚要另一条命令。 */
+const placeOne = (building: number): FarmCommand => ({ type: 'place_animal', building });
 
 function run(state: ParcelFarmState, commands: FarmCommand[], now = T0, r: ParcelRules = rules): ParcelFarmState {
   const out = applyFarmCommands(r, state, commands, now);
@@ -28,7 +30,8 @@ function run(state: ParcelFarmState, commands: FarmCommand[], now = T0, r: Parce
 }
 /**
  * 农场 15 级、养殖 15 级（SEN-C-775：动物按农场等级、养殖等级开放，这里都开了），盖好一栋 type（编号 1；SEN-C-776：牛棚、羊圈的蓝图
- * 领过，第一座的金币和材料先补进来、盖的时候扣掉）带 1 只（牛棚、羊圈盖下是空的，第一只按 buy.first 买好）；金币、饲料按 coins / feed。
+ * 领过，第一座的金币和材料先补进来、盖的时候扣掉）带 1 只（SEN-C-816：盖下都是空的；鸡舍放进升 2 级送的那只，牛棚、羊圈第一只按 buy.first
+ * 买好）；金币、饲料按 coins / feed。
  */
 function withPen(type: Pen, coins = 0, feed = 0): ParcelFarmState {
   const s = welcome(rules, emptyFarm(), T0 - 86_400_000)!;
@@ -38,12 +41,14 @@ function withPen(type: Pen, coins = 0, feed = 0): ParcelFarmState {
   s.blueprints_claimed = { barn: T0, sheep_pen: T0 };
   s.coins = rule.coins ?? 0;
   s.bag = { ...s.bag, ...rule.materials };
-  let placed = run(s, [{ type: 'place_building', building: type, x: 20, y: 20, rotation: 0 }]);
+  // SEN-C-816: a house goes down empty; the coop gets the hen farm Lv2 gave (in the bag), the barn and pen buy their first.
+  if (rule.livestock!.animals.length) s.bag_animals = { [type]: [...rule.livestock!.animals] };
+  let placed = run(s, [{ type: 'place_building', building: type, x: 20, y: 20, rotation: 0 }, ...(s.bag_animals ? [placeOne(1)] : [])]);
   if (!placed.buildings[0].animals!.length) {
     const first = rule.livestock!.buy!.first!;
     placed.coins = first.coins;
     placed.bag[TYPES[type]] = first.feed;
-    placed = run(placed, [buyOne(1)]);
+    placed = run(placed, [buyOne(1), placeOne(1)]);
   }
   placed.coins = coins;
   if (feed) placed.bag[TYPES[type]] = feed;
@@ -144,19 +149,22 @@ describe('SEN-C-600 buy_animal at Scott\'s', () => {
   });
 
   for (const type of ['coop', 'barn', 'sheep_pen'] as const) {
-    it(`${type}: each one takes its coins and feed from the config and joins the pen; at the cap it is refused`, () => {
+    it(`${type}: each one takes its coins and feed from the config and goes into the bag (SEN-C-816); at the quota it is refused`, () => {
       const l = rules.buildings[type].livestock!;
       const buy = l.buy!;
       const coins = buy.prices.reduce((sum, p) => sum + p.coins, 0) + 7;
       const feed = buy.prices.reduce((sum, p) => sum + p.feed, 0) + 2;
       let s = withPen(type, coins, feed);
       const energy = s.energy;
-      // SEN-C-795: a Lv1 building holds `capacity`; the rest wait for its upgrades (house_levels.test.ts).
-      const room = l.capacity!;
+      // SEN-C-816: the quota is buy.max, every one owned counted (in houses and in the bag), however many a Lv1 house holds
+      // (SEN-C-795 `capacity`; placing them is house_levels.test.ts').
+      const room = buy.max;
       for (let have = 1; have < room; have++) {
         const before = s;
         s = run(s, [buyOne(1)]);
-        expect(s.buildings[0].animals).toHaveLength(have + 1);
+        expect(s.buildings[0].animals).toHaveLength(1);
+        expect(s.bag_animals![type]).toHaveLength(have);
+        expect(ownedAnimals(s, type)).toBe(have + 1);
         expect(s.coins).toBe(before.coins - buy.prices[have - 1].coins);
         expect(s.bag[l.feed]).toBe(before.bag[l.feed] - buy.prices[have - 1].feed);
       }
@@ -179,7 +187,8 @@ describe('SEN-C-600 buy_animal at Scott\'s', () => {
     const s = run(withPen('coop', p.coins, p.feed), [buyOne(1)]);
     expect(s.coins).toBe(0);
     expect(s.bag.crop_carrot).toBeUndefined();
-    expect(s.buildings[0].animals).toEqual(['hen_white', 'hen_brown']);
+    expect(s.buildings[0].animals).toEqual(['hen_white']);
+    expect(s.bag_animals).toEqual({ coop: ['hen_brown'] });
   });
 
   it('no pen, not a livestock building, or a rule without buy: refused', () => {
@@ -197,49 +206,44 @@ describe('SEN-C-600 buy_animal at Scott\'s', () => {
     const s = withPen('coop', a.coins + b.coins, a.feed + b.feed);
     refused(s, [buyOne(1), buyOne(1), buyOne(1)], { index: 2, code: 'NOT_ENOUGH', detail: { item: 'crop_carrot', have: 0, need: expect.any(Number) } });
     const two = run(s, [buyOne(1), buyOne(1)]);
-    expect(two.buildings[0].animals).toEqual(['hen_white', 'hen_brown', 'hen_white']);
+    expect(two.bag_animals).toEqual({ coop: ['hen_brown', 'hen_white'] });
     expect(two.coins).toBe(0);
   });
 
   it('a bought hen is fed and lays like the first; feeding, laying and the ground cap are unchanged', () => {
     const [p] = rules.buildings.coop.livestock!.buy!.prices;
-    let s = run(withPen('coop', p.coins, p.feed + 2), [buyOne(1)]);
+    let s = run(withPen('coop', p.coins, p.feed + 2), [buyOne(1), placeOne(1)]);
     s = run(s, [{ type: 'feed', building: 1 }, { type: 'feed', building: 1 }]);
     expect(s.drops.map(d => d.animal)).toEqual([0, 1]);
     expect(applyFarmCommands(rules, s, [{ type: 'feed', building: 1 }], T0)).toMatchObject({ ok: false, code: 'NO_FEED' });
     expect(run(s, [{ type: 'pick_up', drop: 2 }], T0 + 2 * MIN).bag.egg).toBe(1);
   });
 
-  it('a pen with animals is not demolished yet (SEN-C-800 until SEN-C-784); bought animals are kept through a dataset rebase', () => {
+  it('bought animals go into the bag when the pen is demolished (SEN-C-816, even one; C-800\'s HAS_ANIMALS gone) and through a dataset rebase; a new pen goes down empty', () => {
     const [p, q] = rules.buildings.sheep_pen.livestock!.buy!.prices;
-    const s = run(withPen('sheep_pen', p.coins + q.coins, p.feed + q.feed), [buyOne(1), buyOne(1)]);
+    const s = run(withPen('sheep_pen', p.coins + q.coins, p.feed + q.feed), [buyOne(1), buyOne(1), placeOne(1), placeOne(1)]);
     expect(s.buildings[0].animals).toEqual(['sheep', 'sheep', 'sheep']);
-    expect(applyFarmCommands(rules, s, [{ type: 'save_layout', moves: [], demolish: [1] }], T0))
-      .toEqual({ ok: false, index: 0, code: 'HAS_ANIMALS', detail: { building: 1, animals: 3 } });
-    // Rebase onto a newer dataset: the pen's price back (the blueprint stays claimed) and the bought sheep kept for the new pen.
-    const stored = rebaseFarm(rules, s, T0);
+    const demolish = { type: 'save_layout', moves: [], demolish: [1] } as FarmCommand;
+    const stored = run(s, [demolish]);
     expect(stored.buildings).toEqual([]);
-    expect(stored.coins).toBe(s.coins + 1200);
-    expect(stored.blueprints_claimed.sheep_pen).toBe(T0);
-    expect(stored.stored_animals).toEqual({ sheep_pen: [['sheep', 'sheep', 'sheep']] });
+    expect(stored.bag_animals).toEqual({ sheep_pen: ['sheep', 'sheep', 'sheep'] });
     // Survives the database (JSON) and a read.
     const reread = withEconomy(JSON.parse(JSON.stringify(stored)));
-    expect(reread.stored_animals).toEqual(stored.stored_animals);
+    expect(reread.bag_animals).toEqual(stored.bag_animals);
     const funded = { ...reread, coins: 1200, bag: { ...reread.bag, wood: 15, stone: 15 } };
     const again = run(funded, [{ type: 'place_building', building: 'sheep_pen', x: 40, y: 40, rotation: 1 }]);
-    expect(again.buildings[0].animals).toEqual(['sheep', 'sheep', 'sheep']);
-    expect(again.stored_animals).toBeUndefined();
-    // A refused placement keeps them stored.
-    const blocked = { ...funded, tilled: ['40,40'] };
-    expect(applyFarmCommands(rules, blocked, [{ type: 'place_building', building: 'sheep_pen', x: 40, y: 40, rotation: 0 }], T0)).toMatchObject({ ok: false });
-    expect(blocked.stored_animals).toEqual({ sheep_pen: [['sheep', 'sheep', 'sheep']] });
-    // A coop with only the hen it came with leaves nothing behind; SEN-C-775: a pen's one sheep was bought, so she is kept.
-    expect(rebaseFarm(rules, withPen('coop'), T0).stored_animals).toBeUndefined();
-    expect(rebaseFarm(rules, withPen('sheep_pen'), T0).stored_animals).toEqual({ sheep_pen: [['sheep']] });
-    // Malformed stored animals are dropped on read.
-    const odd = { ...stored, stored_animals: { sheep_pen: [[], ['sheep', 3], ['sheep']], coop: 'x' } } as unknown as ParcelFarmState;
-    expect(withEconomy(odd).stored_animals).toEqual({ sheep_pen: [['sheep']] });
-    expect(withEconomy({ ...stored, stored_animals: { coop: [] } } as unknown as ParcelFarmState).stored_animals).toBeUndefined();
+    expect(again.buildings[0].animals).toEqual([]);
+    expect(run(again, [placeOne(1), placeOne(1), placeOne(1)]).buildings[0].animals).toEqual(['sheep', 'sheep', 'sheep']);
+    // A coop with only its one hen: that hen too (SEN-Q-1254 A); a pen's one sheep likewise.
+    expect(run(withPen('coop'), [demolish]).bag_animals).toEqual({ coop: ['hen_white'] });
+    expect(run(withPen('sheep_pen'), [demolish]).bag_animals).toEqual({ sheep_pen: ['sheep'] });
+    // Rebase onto a newer dataset: the pen's price back (the blueprint stays claimed) and its sheep into the bag.
+    const moved = rebaseFarm(rules, s, T0);
+    expect(moved.buildings).toEqual([]);
+    expect(moved.coins).toBe(s.coins + 1200);
+    expect(moved.blueprints_claimed.sheep_pen).toBe(T0);
+    expect(moved.bag_animals).toEqual({ sheep_pen: ['sheep', 'sheep', 'sheep'] });
+    expect(moved.stored_animals).toBeUndefined();
   });
 });
 
@@ -379,7 +383,7 @@ describe('SEN-C-601 the client runs the same buy_animal cases (shared fixture)',
     it(c.name, () => {
       const r = applyFarmCommands(rules, structuredClone(c.farm), c.commands, c.now);
       expect(r.ok ? { ok: true, buildings: r.state.buildings, drops: r.state.drops, drop_seq: r.state.drop_seq, bag: r.state.bag, energy: r.state.energy,
-        coins: r.state.coins } : { ok: false, index: r.index, code: r.code, detail: r.detail ?? {} }).toEqual(c.expect);
+        coins: r.state.coins, bag_animals: r.state.bag_animals ?? {} } : { ok: false, index: r.index, code: r.code, detail: r.detail ?? {} }).toEqual(c.expect);
     });
   }
 });

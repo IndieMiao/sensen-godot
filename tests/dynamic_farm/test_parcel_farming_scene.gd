@@ -44,7 +44,7 @@ const Building = preload("res://modules/dynamic_farm/farm_building.gd")
 const Space = preload("res://modules/dynamic_farm/parcel_space.gd")
 const Regrow = preload("res://modules/dynamic_farm/parcel_regrow.gd")
 const WildArt = preload("res://modules/dynamic_farm/parcel_wild_art.gd")
-const FarmArt = preload("res://modules/farm/farm_art.gd")
+const Kit = preload("res://modules/dynamic_farm/parcel_fieldkit.gd")
 ## Pixels the quick bar's global rect may sit off its rest after M-16's slide back (C-147). Control only refreshes its
 ## cached global transform when the position moves by more than is_equal_approx (relative 1e-5, about 0.006 px at
 ## y 600), so a tween's last sub-0.006 px step leaves get_global_rect() one frame behind, for good. Far below the
@@ -263,19 +263,21 @@ func _keyboard() -> void:
 	for name in DirAccess.get_files_at(own_dir): DirAccess.remove_absolute(own_dir.path_join(name))
 	DirAccess.remove_absolute(own_dir)
 
-## SEN-C-833: scenery batches paint with parcel_paint (it reads their vertex colours) in a scenery finish, at the batch
-## mesh's own height (parcel_fieldkit.paint, farm_scenery.build).
-func _flat_paint(batch: MultiMeshInstance3D) -> bool:
+## SEN-C-849: only the regrowth models with their own meshes reach this check. Both conifer ages use
+## YOUNG_PINE, broadleaf saplings, broadleaf young trees and the fallen branch use SAPLING.
+func _flat_paint(batch: MultiMeshInstance3D, model: String) -> bool:
+	if batch == null or batch.multimesh == null or batch.multimesh.mesh == null: return false
 	var paint := batch.material_override as ShaderMaterial
 	if paint == null or paint.shader == null or paint.shader.resource_path != "res://modules/dynamic_farm/parcel_paint.gdshader":
 		return false
-	var Kit := preload("res://modules/dynamic_farm/parcel_fieldkit.gd")
-	return int(paint.get_shader_parameter("surface_kind")) in [Kit.Finish.MEADOW, Kit.Finish.CONIFER, Kit.Finish.BROADLEAF,
-		Kit.Finish.ROCK] and is_equal_approx(float(paint.get_shader_parameter("height_m")),
-		maxf(batch.multimesh.mesh.get_aabb().end.y, 0.001))
+	var pine := model in ["FirSapling", "FirYoung", "SpruceSapling", "SpruceYoung"]
+	var expected := Kit.Finish.YOUNG_PINE if pine else Kit.Finish.SAPLING
+	var height = paint.get_shader_parameter("height_m")
+	return paint.get_shader_parameter("surface_kind") == expected and height is float \
+		and is_equal_approx(height, maxf(batch.multimesh.mesh.get_aabb().end.y, 0.001))
 
-## C-345: saplings, young trees and fallen branches are drawn with SEN-C-308's models in FarmArt's vertex-colour material
-## (V-1016), grown trees with the groves' four; a cell keeps its species from sapling to grown tree.
+## C-345: saplings, young trees and fallen branches use SEN-C-308's vertex-coloured models, grown trees
+## use the groves' four. A cell keeps its species from sapling to grown tree.
 func _regrowth_art(farming: Node, wild: Dictionary) -> void:
 	var art: Dictionary = WildArt.art()
 	var own := {"sapling": "Sapling", "tree_small": "Young", "twig": "FallenBranch"}
@@ -287,11 +289,12 @@ func _regrowth_art(farming: Node, wild: Dictionary) -> void:
 			continue
 		var pair: Array = farming._wild_drawn.get(cell, [])
 		var batch: MultiMeshInstance3D = pair[0] if pair.size() == 2 else null
-		var mesh: Mesh = batch.multimesh.mesh if batch != null else null
-		var colours = mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR] if mesh != null else null
+		var mesh: Mesh = batch.multimesh.mesh if batch != null and batch.multimesh != null else null
+		var colours = mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR] if mesh != null and mesh.get_surface_count() == 1 else null
 		_check(str(item.asset).ends_with(own[item.kind]) and mesh == WildArt.model_record(item.asset).get("mesh")
-			and _flat_paint(batch) and colours is PackedColorArray and not (colours as PackedColorArray).is_empty(),
-			"regrowth art: %s at %s is %s in vertex colours, flat painted" % [item.kind, cell, item.asset])
+			and colours is PackedColorArray and not colours.is_empty(),
+			"regrowth art: %s at %s is %s in vertex colours" % [item.kind, cell, item.asset])
+		_check(_flat_paint(batch, item.asset), "regrowth art: %s at %s has its species finish and mesh height" % [item.asset, cell])
 		drawn += 1
 	_check(drawn > 0, "regrowth art: some saplings, young trees or branches came up (%d)" % drawn)
 	# Every species from sapling to grown tree, on the same cells: one species per cell; a young tree blocks, a sapling not.
