@@ -99,6 +99,7 @@
  *
  * 买动物（SEN-C-600，所有者 SEN-C-592#3）：新建的鸡棚、牛棚、羊圈各只带 1 只（规则 livestock.animals）；buy_animal 在 Scott 处给已建的
  * 这栋加 1 只，扣规则 livestock.buy 里这一只的金币和饲料（鸡胡萝卜、牛玉米、羊野草药），到上限、饲料或金币不够整批拒绝。
+ * （SEN-C-816 起买到的进背包，SEN-C-825 起一次买一批，见下面“动物进出背包”。）
  * 新动物接在 animals 末尾，喂养、产出、掉落照旧按只。不花体力。买过的动物不因收回、换数据集丢掉：拆掉时不止 1 只的记进
  * stored_animals（v1 上追加的可选字段），再摆这一类时带回来；版本号不变。
  * 老存档里多出的动物由部署时的一次性迁移删掉（livestock_trim.ts），不在读档、命令里做。
@@ -123,7 +124,7 @@
  *   拆掉不退（价钱是 0）；占开垦区的地。
  *   种树苗（升级送的也一样）要种植到 sapling.farming（SKILL_LOW）。
  * - 养殖（R15–R17）：动物按 livestock.open 的农场等级和养殖等级开放；开放前盖下的棚是空的（牛棚、羊圈规则里本来就不带动物），
- *   在 Scott 处买第一只（buy.first，CONDITION_NOT_MET / SKILL_LOW），之后每一只照 buy.prices，带 ranching 的要养殖到级。
+ *   在 Scott 处买第一只（buy.first，CONDITION_NOT_MET / SKILL_LOW），之后照 buy.batches 一批一批买（SEN-C-825），带 ranching 的要养殖到级。
  *   饲料槽（R16）：feed 带 count，一次往饲料槽加几份（每份 feed_amount 个饲料、1 体力），每份排进最早空下来的那只的队：
  *   开始吃的时刻 = max(现在, 它上一份下的时刻)，下的时刻 = 开始 + 这一份的周期（首次进入后 newbie.hours 小时内按新手期）。
  *   掉落物在喂的那一刻就写好（和以前一样），所以不用结算，你不在也照下。这栋地上的产物（喂了没下的加下了没捡的）不超过
@@ -133,6 +134,8 @@
  * - buy_animal 买到的进背包，不再住进棚：这一种一共几只（所有地块上同种棚里的 + 背包里的；别的地块上的由存储层记在 other_animals）
  *   到 buy.max（名额，rules.ts animalQuota）就拒（ANIMAL_LIMIT），
  *   价钱按一共几只取（没有就是第一只 buy.first，开放等级照旧只管第一只），棚满了也能买；命令里的 building 只用来认这一种，要是这块地上的这种棚。
+ * - SEN-C-825（设计 SEN-C-784 v5 §3，SEN-C-771 细则 4，批价照 SEN-C-748 R15）：一条 buy_animal 买下一整批（rules.ts nextAnimals：
+ *   第 2–3 只鸡一批 2 只 140 金……），整批进背包；名额剩不下这一批（ANIMAL_LIMIT）或养殖等级不到这一批（SKILL_LOW）整批拒绝。
  * - place_animal：把背包里这一种最早进来的一只放进这座棚，棚满了（这座的等级住得下的，SEN-C-795 houseCapacity）拒 HOUSE_FULL；
  *   背包里没有这一种拒 NO_ANIMAL。
  * - stow_animal：这座棚里最后住进来的一只收回背包；它已经下了的产物进背包、照常给经验，正在产的那一份没了，饲料槽里排在它后面的
@@ -168,7 +171,7 @@ import { claimCoffee, drinkCoffee, isCoffeeAt } from './coffee.js';
 import { emptyKitchen, kitchenCommand, kitchenOf, parseDish, parseKitchenCommand, sellPrice, type KitchenCommand, type KitchenState } from './kitchen.js';
 import { fishingCommand, fishingOf, goodsRefusal, parseFishingCommand, type FishingCommand, type FishingState } from './fishing.js';
 import { parsePizzaCommand, pizzaCommand, pizzaOf, settlePizza, type PizzaCommand, type PizzaState } from './pizza.js';
-import { animalQuota, buildingMax, clearDropOf, FISH_ANY, gatherSourceOf, hasPump, HOME_BUILDING, MAX_BUILDINGS, nextAnimal, nextFarmLevel, MARKET_SHOP, ownCells, pailUses, saplingTree, seedLevel,
+import { animalQuota, buildingMax, clearDropOf, FISH_ANY, gatherSourceOf, hasPump, HOME_BUILDING, MAX_BUILDINGS, nextAnimals, nextFarmLevel, MARKET_SHOP, ownCells, pailUses, saplingTree, seedLevel,
   seedSkill, shopDaily, shopOf, troughCap, houseBonus, houseCapacity, houseLevelOf, nextHouseLevel, upgradesCost, type Cutout, type LivestockRule,
   type ParcelRules } from './rules.js';
 import { onClear, onFruit, onGather, onHarvest, onPickUp, openRefusal, skillLevel, skillsOf, skillShort, type SkillState } from './skills.js';
@@ -1666,7 +1669,9 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         if (!rule.buy) return fail('NOT_FOR_SALE', { building: c.building });
         const owned = ownedAnimals(s, b.type);
         if (owned >= rule.buy.max) return fail('ANIMAL_LIMIT', { building: c.building, max: rule.buy.max });
-        const next = nextAnimal(rule, owned);
+        // SEN-C-825（R15）：一次买下一整批（nextAnimals）。名额剩得下这一批才能买：各批到 buy.max 为止，所以 buy.max 只在用完时挡；
+        // 养殖等级定“你一共能有几只”，这一批要的养殖等级不到时整批拒（SKILL_LOW）。
+        const next = nextAnimals(rule, owned);
         if (!next) return fail('NOT_FOR_SALE', { building: c.building });
         if (!owned && rule.open && s.level < rule.open.level)
           return fail('CONDITION_NOT_MET', { level: s.level, min_level: rule.open.level, skill: 'ranching' });
@@ -1679,7 +1684,7 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         if (s.coins < next.coins) return fail('NOT_ENOUGH_COINS', { coins: s.coins, need: next.coins });
         if (next.feed > 0) take(s.bag, rule.feed, next.feed);
         s.coins -= next.coins;
-        toBag(s, b.type, [next.animal]);
+        toBag(s, b.type, next.animals);
         break;
       }
       case 'place_animal': {

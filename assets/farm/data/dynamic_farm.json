@@ -39,20 +39,11 @@
           "max": 14,
           "animals": ["hen_brown", "hen_white"],
           "first": { "coins": 0, "feed": 0 },
-          "prices": [
-            { "coins": 60, "feed": 5, "ranching": 1 },
-            { "coins": 80, "feed": 5, "ranching": 1 },
-            { "coins": 100, "feed": 5, "ranching": 3 },
-            { "coins": 120, "feed": 5, "ranching": 3 },
-            { "coins": 140, "feed": 5, "ranching": 3 },
-            { "coins": 165, "feed": 5, "ranching": 10 },
-            { "coins": 175, "feed": 5, "ranching": 10 },
-            { "coins": 185, "feed": 5, "ranching": 10 },
-            { "coins": 195, "feed": 5, "ranching": 10 },
-            { "coins": 235, "feed": 5, "ranching": 15 },
-            { "coins": 245, "feed": 5, "ranching": 15 },
-            { "coins": 255, "feed": 5, "ranching": 15 },
-            { "coins": 265, "feed": 5, "ranching": 15 }
+          "batches": [
+            { "to": 3, "coins": 140, "feed": 10, "ranching": 1 },
+            { "to": 6, "coins": 360, "feed": 15, "ranching": 3 },
+            { "to": 10, "coins": 720, "feed": 20, "ranching": 10 },
+            { "to": 14, "coins": 1000, "feed": 20, "ranching": 15 }
           ]
         },
         "feed": "crop_carrot",
@@ -88,14 +79,10 @@
           "max": 8,
           "animals": ["cow"],
           "first": { "coins": 200, "feed": 0 },
-          "prices": [
-            { "coins": 200, "feed": 10, "ranching": 5 },
-            { "coins": 300, "feed": 10, "ranching": 5 },
-            { "coins": 400, "feed": 10, "ranching": 5 },
-            { "coins": 450, "feed": 10, "ranching": 12 },
-            { "coins": 550, "feed": 10, "ranching": 12 },
-            { "coins": 550, "feed": 10, "ranching": 15 },
-            { "coins": 650, "feed": 10, "ranching": 15 }
+          "batches": [
+            { "to": 4, "coins": 900, "feed": 30, "ranching": 5 },
+            { "to": 6, "coins": 1000, "feed": 20, "ranching": 12 },
+            { "to": 8, "coins": 1200, "feed": 20, "ranching": 15 }
           ]
         },
         "feed": "crop_corn",
@@ -130,22 +117,10 @@
           "max": 16,
           "animals": ["sheep"],
           "first": { "coins": 100, "feed": 0 },
-          "prices": [
-            { "coins": 100, "feed": 6, "ranching": 8 },
-            { "coins": 130, "feed": 6, "ranching": 8 },
-            { "coins": 160, "feed": 6, "ranching": 8 },
-            { "coins": 190, "feed": 6, "ranching": 8 },
-            { "coins": 220, "feed": 6, "ranching": 8 },
-            { "coins": 250, "feed": 6, "ranching": 8 },
-            { "coins": 280, "feed": 6, "ranching": 8 },
-            { "coins": 370, "feed": 6, "ranching": 14 },
-            { "coins": 390, "feed": 6, "ranching": 14 },
-            { "coins": 410, "feed": 6, "ranching": 14 },
-            { "coins": 430, "feed": 6, "ranching": 14 },
-            { "coins": 470, "feed": 6, "ranching": 15 },
-            { "coins": 490, "feed": 6, "ranching": 15 },
-            { "coins": 510, "feed": 6, "ranching": 15 },
-            { "coins": 530, "feed": 6, "ranching": 15 }
+          "batches": [
+            { "to": 8, "coins": 1330, "feed": 42, "ranching": 8 },
+            { "to": 12, "coins": 1600, "feed": 24, "ranching": 14 },
+            { "to": 16, "coins": 2000, "feed": 24, "ranching": 15 }
           ]
         },
         "feed": "wild_herb",

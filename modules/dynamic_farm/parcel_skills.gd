@@ -420,7 +420,8 @@ static func opened(rule_set: Dictionary, skill: String, at_level: int, names: Di
 			for type: String in rule_set.get("buildings", {}):
 				var l: Dictionary = rule_set.buildings[type].get("livestock", {})
 				if l.is_empty(): continue
-				var gates: Array = [int(l.get("open", {}).get("ranching", 0))] + (l.get("buy", {}).get("prices", []) as Array).map(func(p): return int(p.get("ranching", 0)))
+				# SEN-C-825: the batches (R15) carry the Ranching levels SEN-C-795's per-head prices did.
+				var gates: Array = [int(l.get("open", {}).get("ranching", 0))] + (l.get("buy", {}).get("batches", []) as Array).map(func(p): return int(p.get("ranching", 0)))
 				if gates.has(at_level): add.call(str(l.product))
 		"fishing":
 			for fish: String in k.fishing.fish: if int(k.fishing.fish[fish]) == at_level: add.call(fish)

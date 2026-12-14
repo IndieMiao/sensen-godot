@@ -65,7 +65,7 @@ describe('SEN-C-797 the shipped level gifts', () => {
       farming: [...Object.values(k.farming), ...Object.values(rules.buildings).flatMap(b => b.sapling ? [b.sapling.farming] : []),
         rules.fertilizer!.farming],
       ranching: Object.values(rules.buildings).flatMap(b => b.livestock
-        ? [b.livestock.open?.ranching ?? 1, ...(b.livestock.buy?.prices ?? []).map(p => p.ranching ?? 1)] : []),
+        ? [b.livestock.open?.ranching ?? 1, ...(b.livestock.buy?.batches ?? []).map(p => p.ranching ?? 1)] : []),
       fishing: [...Object.values(k.fishing.fish), ...Object.values(rules.fishing!.goods ?? {}).flatMap(g => g.fishing ? [g.fishing] : [])],
     };
     for (const [id, levels] of Object.entries(opens)) for (const lv of levels) expect([id, lv, MAP[id as SkillId].includes(lv)]).toEqual([id, lv, true]);

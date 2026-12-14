@@ -625,22 +625,26 @@ static func upgrade_refusal(rule_set: Dictionary, state: Dictionary, building: D
 	return {"code": "", "detail": {}}
 
 ## SEN-C-601: a livestock rule's `buy` with the server's bounds (rules.ts parseLivestock, SEN-C-600): `max` from the
-## animals a new building brings to MAX_ANIMALS, exactly max − 1 `prices` of {coins 0–100000, feed 0–999}, optional
-## `animals` (1–MAX_ANIMALS ids, the bought ones' looks). {} when out of them (the rules are refused, as the server's).
-## SEN-C-775: a price's optional `ranching` (1–99), and `first` {coins, feed} for an empty building's first animal.
+## animals a new building brings to MAX_ANIMALS, optional `animals` (1–MAX_ANIMALS ids, the bought ones' looks). {} when out
+## of them (the rules are refused, as the server's).
+## SEN-C-775: `first` {coins, feed} for an empty building's first animal.
+## SEN-C-825 (R15): `batches` from the 2nd animal on, each {to, coins 0–100000, feed 0–999, optional ranching 1–99}, `to`
+## growing from 2, the last at `max` (none when max is 1); SEN-C-795's per-head `prices` are gone.
 static func _parse_animal_buy(raw: Variant, brought: int) -> Dictionary:
-	if not raw is Dictionary or not whole_in(raw.get("max"), maxi(1, brought), MAX_ANIMALS) or not raw.get("prices") is Array \
-			or (raw.prices as Array).size() != int(raw.max) - 1:
+	if not raw is Dictionary or not whole_in(raw.get("max"), maxi(1, brought), MAX_ANIMALS) or not raw.get("batches") is Array:
 		return {}
-	var prices := []
-	for p in raw.prices:
-		if not p is Dictionary or not whole_in(p.get("coins"), 0, 100000) or not whole_in(p.get("feed"), 0, 999) \
-				or (p.has("ranching") and not whole_in(p.ranching, 1, 99)):
+	var batches := []
+	var after := 1
+	for p in raw.batches:
+		if not p is Dictionary or not whole_in(p.get("to"), after + 1, int(raw.max)) or not whole_in(p.get("coins"), 0, 100000) \
+				or not whole_in(p.get("feed"), 0, 999) or (p.has("ranching") and not whole_in(p.ranching, 1, 99)):
 			return {}
-		var price := {"coins": int(p.coins), "feed": int(p.feed)}
-		if p.has("ranching"): price.ranching = int(p.ranching)
-		prices.append(price)
-	var out := {"max": int(raw.max), "prices": prices}
+		var batch := {"to": int(p.to), "coins": int(p.coins), "feed": int(p.feed)}
+		if p.has("ranching"): batch.ranching = int(p.ranching)
+		batches.append(batch)
+		after = int(p.to)
+	if after != int(raw.max): return {}
+	var out := {"max": int(raw.max), "batches": batches}
 	if raw.has("first"):
 		var f = raw.first
 		if not f is Dictionary or not whole_in(f.get("coins"), 0, 100000) or not whole_in(f.get("feed"), 0, 999) or f.has("ranching"): return {}
@@ -652,21 +656,35 @@ static func _parse_animal_buy(raw: Variant, brought: int) -> Dictionary:
 		out.animals = raw.animals.duplicate()
 	return out
 
-## SEN-C-601: buying one more animal for a livestock building that has `have` (the server's rules.ts nextAnimal):
-## {coins, feed, animal, ranching} (the price and the new one's look, the `n`-th from the 2nd taking buy.animals[(n − 2) % size],
-## else the rule's animals; the Ranching level it asks, 0 for none), {} when the rule sells none or the building is full.
-## SEN-C-775: an empty building's first at `buy.first`, looking like buy.animals' first, asking `open.ranching`; {} without `first`.
-static func next_animal(rule: Dictionary, have: int) -> Dictionary:
+## SEN-C-825 (R15; the server's rules.ts nextAnimals): the batch the player buys next when they have `have` of the kind:
+## {count, coins, feed (the whole batch's), animals (the looks, the `n`-th from the 2nd taking buy.animals[(n − 2) % size], else
+## the rule's animals), ranching (the level it asks, 0 for none)}; {} when the rule sells none or the quota is reached.
+## - `have` 0: the first (buy.first, a batch of one), looking like buy.animals' first, asking `open.ranching`; {} without `first`.
+## - else the batch the (have + 1)-th is in. Only an old save bought one at a time stands inside one: the rest of it, its coins
+##   and feed by the share of it left (rounded half up), the batch's sum kept.
+static func next_animals(rule: Dictionary, have: int) -> Dictionary:
 	var buy: Dictionary = rule.get("buy", {})
 	if buy.is_empty() or have >= int(buy.max): return {}
 	var looks: Array = buy.get("animals", rule.get("animals", []))
 	if have < 1:
 		if not buy.has("first"): return {}
-		return {"coins": int(buy.first.coins), "feed": int(buy.first.feed), "animal": str(looks[0]),
+		return {"count": 1, "coins": int(buy.first.coins), "feed": int(buy.first.feed), "animals": [str(looks[0])],
 			"ranching": int(rule.get("open", {}).get("ranching", 0))}
-	var price: Dictionary = buy.prices[have - 1]
-	return {"coins": int(price.coins), "feed": int(price.feed), "animal": str(looks[(have - 1) % looks.size()]),
-		"ranching": int(price.get("ranching", 0))}
+	var after := 1
+	for batch: Dictionary in buy.batches:
+		if int(batch.to) > have:
+			var size := int(batch.to) - after
+			var count := int(batch.to) - have
+			var animals: Array = []
+			for i in count: animals.append(str(looks[(have + i - 1) % looks.size()]))
+			return {"count": count, "coins": _share(int(batch.coins), count, size), "feed": _share(int(batch.feed), count, size),
+				"animals": animals, "ranching": int(batch.get("ranching", 0))}
+		after = int(batch.to)
+	return {}
+
+## SEN-C-825: `part` of `whole` animals' `n` (coins or feed), rounded half up (the server's share in nextAnimals).
+static func _share(n: int, part: int, whole: int) -> int:
+	return n if part == whole else int(floor(float(n) * part / whole + 0.5 + 1e-9))
 
 ## SEN-C-816: how many animals of house type `type` the player has: in this parcel's houses of that type, in the other
 ## parcels' (`other_animals`, filled by the server) and in the bag (the quota counts them all; the server's ownedAnimals).
@@ -713,7 +731,8 @@ static func buy_animal_refusal(rule_set: Dictionary, state: Dictionary, building
 	# SEN-C-816: the limit is the kind's quota (every one in its houses here and in the bag), the price by that count.
 	var owned := owned_animals(state, str(building.type))
 	if owned >= int(rule.buy.max): return {"code": "ANIMAL_LIMIT", "detail": {"building": at, "max": int(rule.buy.max)}}
-	var next := next_animal(rule, owned)
+	# SEN-C-825 (R15): a whole batch; its Ranching level is how many the player can have (SKILL_LOW below).
+	var next := next_animals(rule, owned)
 	if next.is_empty(): return {"code": "NOT_FOR_SALE", "detail": {"building": at}}
 	if owned == 0 and rule.has("open") and farm_level(state) < int(rule.open.level):
 		return {"code": "CONDITION_NOT_MET", "detail": {"level": farm_level(state), "min_level": int(rule.open.level), "skill": "ranching"}}
@@ -2568,6 +2587,7 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 			"buy_animal":
 				# SEN-C-601 (the server's SEN-C-600): one more animal at Scott's for a built livestock building, its coins and
 				# feed taken; no energy, feeding and drops untouched. Refused in the server's order, nothing taken.
+				# SEN-C-825: a whole batch of R15's (next_animals).
 				var b := {}
 				for x: Dictionary in next.buildings:
 					if int(x.id) == int(command.building): b = x
@@ -2576,11 +2596,12 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 				detail = refusal.detail
 				if failure.is_empty():
 					# SEN-C-816: bought animals go into the bag, priced by how many of the kind the player has.
+					# SEN-C-825: the whole batch at once.
 					var rule := livestock_of(rule_set, b)
-					var bought := next_animal(rule, owned_animals(next, str(b.type)))
+					var bought := next_animals(rule, owned_animals(next, str(b.type)))
 					if int(bought.feed) > 0: _take(next.bag, rule.feed, int(bought.feed))
 					next.coins = int(next.coins) - int(bought.coins)
-					_to_bag(next, str(b.type), [bought.animal])
+					_to_bag(next, str(b.type), bought.animals)
 			"place_animal":
 				# SEN-C-816 (C-784 §4): the kind's first in the bag into this house, after its animals; no Energy.
 				var b := {}

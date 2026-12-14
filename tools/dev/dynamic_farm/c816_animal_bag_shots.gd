@@ -440,8 +440,8 @@ func _town() -> void:
 		"animals": ["hen_white"]}
 	local._save(ParcelFarm.normalize({"v": 1, "buildings": [coop], "house": null, "cleared": [], "tilled": [], "crops": {},
 		"bag": {"crop_carrot": 12}, "welcomed_at": T0 - 86400000, "coins": 640, "sales": 3, "gathered": {}, "blueprints_claimed": {},
-		"energy": {"value": 200, "at": T0, "rested_on": null}, "drops": [], "drop_seq": 0, "level": 2, "requests_done": 0,
-		"bag_animals": {"coop": ["hen_brown"]}}), 1)
+		"energy": {"value": 200, "at": T0, "rested_on": null}, "drops": [], "drop_seq": 0, "level": 2, "requests_done": 0}), 1)
+	# SEN-C-825: one hen (farm Lv2's), so Buy gets the 2nd–3rd as one batch (R15: 140 coins, 10 carrots) — T2's `2 Chicken added to Bag`.
 	var town: Control = Town.open(root, Town.CARPENTER, local, PARCEL, dir.path_join("met.json"))
 	town.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED   # English, as the dynamic farm's root has it
 	await _frames(40)
