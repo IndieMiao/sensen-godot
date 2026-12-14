@@ -168,6 +168,33 @@ func _build_anchors() -> void:
 		_data[str(a.name)] = a
 	refresh_modules()
 
+## P0 and North Beach both reuse this kit or its shell. Only the Travel Post
+## scene opts in. Leave glass, emissive lamps and the shared plant atlas intact.
+func _build_lights() -> void:
+	super._build_lights()
+	if not has_meta(&"avatar_finish"): return
+	environment.ambient_light_color = Color("c4e5ed")
+	environment.ambient_light_energy = 0.48
+	var sun := room.get_node("RoomSun") as DirectionalLight3D
+	sun.light_color = Color("fff4e0")
+	sun.light_energy = 0.90
+	var finishes := {}
+	for piece: MeshInstance3D in art.find_children("*", "MeshInstance3D", true, false):
+		if piece.mesh == null: continue
+		for i in piece.mesh.get_surface_count():
+			var src := piece.get_active_material(i) as StandardMaterial3D
+			if src == null or src.albedo_texture == null or src.emission_enabled \
+					or src.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED: continue
+			if not finishes.has(src):
+				var mat := ShaderMaterial.new()
+				mat.shader = preload("res://modules/dynamic_farm/post_paint.gdshader")
+				mat.set_shader_parameter("atlas", src.albedo_texture)
+				mat.set_shader_parameter("tint", src.albedo_color)
+				mat.set_shader_parameter("leaves", src.resource_name == "SharedBotanicalAtlas")
+				finishes[src] = mat
+			if piece.material_override != null: piece.material_override = finishes[src]
+			else: piece.set_surface_override_material(i, finishes[src])
+
 func _room_ready() -> void:
 	super._room_ready()
 	_build_hud()

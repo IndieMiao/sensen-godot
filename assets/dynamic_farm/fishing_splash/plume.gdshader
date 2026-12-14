@@ -12,8 +12,8 @@ uniform float lean = 0.0;
 uniform float thickness = 1.0;
 uniform int sheets = 5;
 uniform bool looping = false;
-uniform vec4 body : source_color = vec4(0.46, 0.77, 0.78, 1.0);
-uniform vec4 tip : source_color = vec4(0.87, 0.95, 0.89, 1.0);
+uniform vec4 body : source_color = vec4(0.29, 0.86, 0.86, 1.0);
+uniform vec4 tip : source_color = vec4(0.98, 1.0, 0.94, 1.0);
 varying float foam_tint;
 
 void vertex() {
@@ -58,5 +58,5 @@ void vertex() {
 }
 
 void fragment() {
-	ALBEDO = mix(body.rgb, tip.rgb, foam_tint);
+	ALBEDO = mix(body.rgb, tip.rgb, smoothstep(0.39, 0.48, foam_tint));
 }
