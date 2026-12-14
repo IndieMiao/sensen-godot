@@ -269,7 +269,16 @@ export interface EconomyRules {
   demolish?: DemolishRule;
   /** C-290：清理院子杂物的掉落，键是核心区障碍物的 role；没有这一项（或没有这一类）等于清了不给东西、按 energy.costs.clear_obstacle 收体力。 */
   clear_drops?: Record<string, ClearDrop>;
+  /**
+   * SEN-C-818（设计 SEN-C-799 v4，所有者 SEN-Q-1290 选 A）：玩家给一样东西锁定的个数最多多少（1–99999，不看拥有数）；不写为 LOCK_MAX_DEFAULT。
+   * 只有 sell_prices 里的东西能锁，锁住的部分只挡卖出（farm.ts set_lock、sell）。
+   */
+  lock_max?: number;
 }
+/** SEN-C-818：economy.lock_max 不写时的锁定上限（设计稿 SEN-C-799 v4 的 0–999）。 */
+export const LOCK_MAX_DEFAULT = 999;
+/** SEN-C-818：一样东西最多能锁几个（economy.lock_max）。 */
+export const lockMax = (rules: ParcelRules): number => rules.economy.lock_max ?? LOCK_MAX_DEFAULT;
 export interface ParcelRules {
   version: 1;
   /** 地块数据集归哪个社区：社区编号由服务端按数据集推出，客户端不能自报。datasets 按发布先后排列，新的在后（C-136）。 */
@@ -641,6 +650,8 @@ function parseEconomy(e: EconomyRules | undefined, fail: (what: string) => never
   const share = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1;
   if (dem !== undefined && (!isMap(dem) || !share(dem.refund) || (dem.sapling !== undefined && !share(dem.sapling))))
     fail('economy.demolish 不对');
+  // SEN-C-818：锁定上限 1–99999。
+  if (e!.lock_max !== undefined && !count(e!.lock_max, 1, 99_999)) fail('economy.lock_max 不对');
   // SEN-C-778：每个摊至少卖一样、都在 buy_prices 里、一样东西只在一个摊上；限量 1–999 个、只限这个摊卖的东西。
   if (e!.shops !== undefined) {
     if (!isMap(e!.shops)) fail('economy.shops 不对');
