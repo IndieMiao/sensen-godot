@@ -25,10 +25,11 @@ const BUYING := "Buying…"
 ## SEN-C-779: an offer the network lost is asked again after this long (the card redraws far more often).
 const OFFER_RETRY_MS := 10000
 const OUTSIDE_ZONE := "Not in the starter area."
-## SEN-C-805: the toast while the home moves, and its refusals (English first drafts; PM finalises them per SEN-C-45).
+## SEN-C-805: the toast while the home moves, and its refusals (finalised by PM per SEN-C-45 in SEN-C-805#6).
 const MOVING := "Moving…"
-const REPICK_GONE := "You can no longer move your home."
-const MOVE_FAILED := "Could not move. Try again."
+const REPICK_GONE := "You can't move again."
+const MOVE_FAILED := "Couldn't move. Try again."
+const KEEP_FAILED := "Couldn't save. Try again."
 ## The zone marker (its own native layer): UI v3 primary green dashed edge, the cream panel tone washing the map
 ## outside it.
 const ZONE_STYLE := {"line_color": "#3E7D43", "line_width": 3.0, "mask_color": "#FBF8F1", "mask_opacity": 0.55}
@@ -368,7 +369,7 @@ func decline_repick() -> bool:
 	if epoch != _epoch: return false
 	busy = false
 	if r.ok: repick = false; repicking = false
-	else: message = "Could not save. Try again."
+	else: message = KEEP_FAILED
 	_sync(); changed.emit()
 	return not repick
 

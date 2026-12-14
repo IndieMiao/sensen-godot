@@ -616,7 +616,12 @@ func _repick_flow() -> void:
 	await page._claims.start(); page._render(); await process_frame
 	check(page._claims.repick and page._repick_dialog.visible, "an old player with the re-pick open is asked once as the map frames the home")
 	var keys: Array = page._repick_dialog.find_children("*", "Button", true, false).map(func(b): return b.text)
-	check(keys == [page.REPICK_GO, page.REPICK_KEEP] and _says(page._repick_dialog, page.REPICK_TITLE), "the question offers 'Choose a new home' and 'Keep this home' (%s)" % [keys])
+	check(keys == [page.REPICK_GO, page.REPICK_KEEP] and _says(page._repick_dialog, page.REPICK_TITLE), "the question offers 'Move home' and 'Stay here' (%s)" % [keys])
+	# The copy PM finalised in SEN-C-805#6 (SEN-C-45, LOCK-23).
+	check([page.REPICK_TITLE, page.REPICK_LINE, page.REPICK_GO, page.REPICK_KEEP, page.PICK_NEW, page.MOVE_KEY, page.MOVE_ASK, page.MOVE_NOTE,
+		Claims.MOVING, Claims.REPICK_GONE, Claims.MOVE_FAILED, Claims.KEEP_FAILED] == ["Move your home?", "Free, one time only.", "Move home", "Stay here",
+		"Tap a house to move there.", "Move here", "Move here?", "Only once.", "Moving…", "You can't move again.", "Couldn't move. Try again.",
+		"Couldn't save. Try again."], "the re-pick's copy is PM's final (SEN-C-805#6)")
 	page._close_repick(); page._render()
 	check(not page._repick_dialog.visible and page._claims.repick, "a tap outside closes it and keeps the choice")
 	page._render()
@@ -624,12 +629,12 @@ func _repick_flow() -> void:
 	# The home's card: Enter my farm asks first (entering keeps the home), and has the same key.
 	selector.selection = Fixture.metadata(ids[0]); selector.selection.block_id = ids[0]
 	page._render(); await process_frame
-	check(page._repick_key.visible and page._repick_key.text == page.REPICK_GO and page._enter.visible, "the home's card has 'Choose a new home' beside Enter my farm")
+	check(page._repick_key.visible and page._repick_key.text == page.REPICK_GO and page._enter.visible, "the home's card has 'Move home' beside Enter my farm")
 	var opened: int = selector.opened
 	page._enter.pressed.emit(); await process_frame
 	check(page._repick_dialog.visible and selector.opened == opened, "Enter my farm asks the question first and does not open the farm yet")
 	page._start_repick(); await process_frame
-	check(page._claims.repicking and not page._repick_dialog.visible and page._repick_key.text == page.REPICK_KEEP, "Choose a new home: picking, the key now reads 'Keep this home'")
+	check(page._claims.repicking and not page._repick_dialog.visible and page._repick_key.text == page.REPICK_KEEP, "Move home: picking, the key now reads 'Stay here'")
 	selector.selection = {}
 	page._render()
 	check(page._message.text == page.PICK_NEW, "nothing selected: '%s'" % page._message.text)
@@ -648,10 +653,10 @@ func _repick_flow() -> void:
 	page._render(); await process_frame
 	await _until(func(): return page._claims.status(ids[2]) == "none")
 	page._render()
-	check(page._claim.visible and page._claim.text == page.MOVE_KEY and page._details.text == page.NOT_CLAIMED, "a free starter-zone house offers 'Move my home here'")
+	check(page._claim.visible and page._claim.text == page.MOVE_KEY and page._details.text == page.NOT_CLAIMED, "a free starter-zone house offers 'Move here'")
 	page._claim.pressed.emit()
 	check(page._move_confirm.visible and not page._confirm.visible and _says(page._move_confirm, page.MOVE_ASK) and _says(page._move_confirm, page.MOVE_NOTE),
-		"moving asks 'Move your home here?' and says it is only once")
+		"moving asks 'Move here?' and says 'Only once.'")
 	page._claim_selection()
 	await _until(func(): return not page._claims.busy)
 	page._render(); await process_frame
@@ -680,7 +685,7 @@ func _repick_flow() -> void:
 	check(page2._repick_dialog.visible and selector2.opened == 0, "Bea: Enter my farm asks first")
 	await page2._keep_home(); await process_frame
 	check(not page2._claims.repick and not server.repick.has("fake-b") and selector2.opened == 1 and page2._entering == ids[1],
-		"Keep this home: the server forgets the re-pick and the farm opens")
+		"Stay here: the server forgets the re-pick and the farm opens")
 	check(not page2._repick_key.visible, "kept: the home's card no longer offers a new home")
 	page2.queue_free(); selector2.queue_free(); page2._claims.queue_free()
 	await process_frame

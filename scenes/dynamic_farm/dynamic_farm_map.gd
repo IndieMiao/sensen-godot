@@ -66,8 +66,8 @@ extends Control
 ## the map opens (ParcelAgeApi.sync).
 ## SEN-C-805 (owner SEN-Q-1233 ①, A): after the farm wipe an old player may move their home once, for free, to a free
 ## starter-zone house (Claims.repick, from the server). The map asks once a visit as it frames the home (REPICK_TITLE):
-## Choose a new home lets the player pick one as a first home is picked (the free starter-zone houses offer
-## MOVE_KEY), Keep this home declines it for good. The home's card has the same choice while it lasts, and Enter my farm
+## REPICK_GO lets the player pick one as a first home is picked (the free starter-zone houses offer MOVE_KEY),
+## REPICK_KEEP declines it for good. The home's card has the same choice while it lasts, and Enter my farm
 ## asks first (entering the farm keeps the home). The server decides the move and celebrates it as a claim.
 ## SEN-C-614 (SEN-C-609: one device per account): signed in on another device, Net's card (NetService.session_lost) stands
 ## over everything; its OK clears the account and takes the scenes over the map away (AppRouter.pop_to_root): the map
@@ -220,15 +220,15 @@ const PLOT_GIVE_UP_NOTE := "Crops are lost."
 const PLOT_GIVE_UP_KEY := "Give up"
 const NOT_NOW := "Not now"
 ## SEN-C-805: the one free re-pick after the farm wipe: the question, the home card's key while it lasts, the hint and
-## keys while choosing, the move's confirm. English first drafts; PM finalises them per SEN-C-45 (LOCK-23).
-const REPICK_TITLE := "Choose a new home?"
-const REPICK_LINE := "Farms have started over. You can move your home once, for free."
-const REPICK_GO := "Choose a new home"
-const REPICK_KEEP := "Keep this home"
-const PICK_NEW := "Tap a building to choose your new home."
-const MOVE_KEY := "Move my home here"
-const MOVE_ASK := "Move your home here?"
-const MOVE_NOTE := "You can only move once."
+## keys while choosing, the move's confirm; finalised by PM per SEN-C-45 (LOCK-23) in SEN-C-805#6.
+const REPICK_TITLE := "Move your home?"
+const REPICK_LINE := "Free, one time only."
+const REPICK_GO := "Move home"
+const REPICK_KEEP := "Stay here"
+const PICK_NEW := "Tap a house to move there."
+const MOVE_KEY := "Move here"
+const MOVE_ASK := "Move here?"
+const MOVE_NOTE := "Only once."
 const PREVIEW_NOTE := "Explore and walk. Farming actions come later."
 const READY_TO_PREVIEW := "Ready to preview this farm."
 const CHOOSE_PREVIEW := "Choose a parcel to preview."
@@ -273,7 +273,7 @@ var _toasts: ToastLayer
 ## Tests: the visit's server answer (parcel_visit.gd `request`: (path) -> {ok, status, json}); unset, the server's.
 var visit_request := Callable()
 var _confirm: Control
-## SEN-C-805: the re-pick's question, its move confirm and the home card's key (Choose a new home / Keep this home).
+## SEN-C-805: the re-pick's question, its move confirm and the home card's key (REPICK_GO / REPICK_KEEP).
 var _repick_dialog: Control
 var _move_confirm: Control
 var _repick_key: Button
@@ -847,7 +847,7 @@ func _ask_claim() -> void:
 func _cancel_claim() -> void:
 	_confirm.hide(); _move_confirm.hide(); _render()
 
-## SEN-C-805: the home card's key: the question while not choosing, Keep this home while choosing.
+## SEN-C-805: the home card's key: the question while not choosing, REPICK_KEEP while choosing.
 func _repick_pressed() -> void:
 	if _claims == null: return
 	if _claims.repicking: _keep_home()
@@ -856,13 +856,13 @@ func _repick_pressed() -> void:
 func _close_repick() -> void:
 	_repick_then_enter = false; _repick_dialog.hide(); _render()
 
-## Choose a new home: free starter-zone houses offer MOVE_KEY.
+## REPICK_GO: free starter-zone houses offer MOVE_KEY.
 func _start_repick() -> void:
 	_repick_then_enter = false; _repick_dialog.hide()
 	_claims.start_repick()
 	_render()
 
-## Keep this home: the server forgets the re-pick; asked from Enter my farm, the farm opens then.
+## REPICK_KEEP: the server forgets the re-pick; asked from Enter my farm, the farm opens then.
 func _keep_home() -> void:
 	var enter := _repick_then_enter
 	_repick_then_enter = false; _repick_dialog.hide(); _render()
