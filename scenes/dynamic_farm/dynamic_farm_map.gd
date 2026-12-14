@@ -595,6 +595,9 @@ func _build_ui() -> void:
 	if not _own_farm_entry():
 		_preview_note = MapUi.wrap(MapUi.label(PREVIEW_NOTE, UiTokens.STYLE_TYPE_CAPTION_ON_DARK, UiTokens.COLOR_TEXT_ON_DARK_MUTED))
 		_preview_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; lines.add_child(_preview_note)
+	# SEN-C-823: a wrapping label in the shrunk capsule has no width of its own; without its line width the first
+	# "Loading dynamic farm map…" (up until the map first renders) stood one letter per line.
+	_set_hint(_message.text)
 	_bottom = VBoxContainer.new(); _bottom.name = "Bottom"; _bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE); _bottom.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_bottom.offset_left = UiTokens.SIZE_SCREEN_EDGE; _bottom.offset_right = -UiTokens.SIZE_SCREEN_EDGE
