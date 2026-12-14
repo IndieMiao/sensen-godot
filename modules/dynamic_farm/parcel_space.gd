@@ -28,6 +28,8 @@ const PAIL_EMPTY := "pail_empty"
 const PAIL_FULL := "pail_full"
 ## SEN-C-776 (R29): the parcel's land is used up (tilled cells and buildings); Scott sells more.
 const LAND_FULL := "land_full"
+## SEN-C-793 (R29): a core cell outside the land's rectangles (the server's OUTSIDE_LAND); Scott's steps reach further.
+const OUTSIDE_LAND := "outside_land"
 
 ## Core cells of the protected path, as {Vector2i: true}.
 static func protected_path(data: Dictionary) -> Dictionary:
@@ -63,9 +65,12 @@ static func _mark_core(data: Dictionary, into: Dictionary, center: Vector2i, rad
 				into[at] = true
 
 ## Why an empty cell cannot be tilled, or "" when it can (the hoe is checked separately).
+## SEN-C-793: `data.land_zone` ({Vector2i: true}, the land's core cells: in_land) set by the owner's farm holds tilling
+## inside the land; without it (a preview, a visit) nothing more is checked.
 static func till_refusal(data: Dictionary, path: Dictionary, state: Dictionary, cell: Vector2i) -> String:
 	if not Data.permits(data, cell, "till"): return OUTSIDE
 	if ParcelFarm.building_cells(state).has(cell): return HOUSE
+	if not in_land(data, cell): return OUTSIDE_LAND
 	if path.has(cell): return PATH
 	return ""
 
@@ -117,6 +122,11 @@ static func action(rules: Dictionary, data: Dictionary, path: Dictionary, obstac
 	if refusal.is_empty() and not ParcelFarm.land_refusal(rules, state, 1, core_cells(data)).is_empty(): refusal = LAND_FULL
 	return {"verb": "till", "refusal": refusal,
 		"command": {"type": "till", "cell": key} if refusal.is_empty() else {}}
+
+## SEN-C-793: whether `cell` lies in the land's rectangles (`data.land_zone`, set by the owner's farm from ParcelLand.zone_of);
+## true when the data has none.
+static func in_land(data: Dictionary, cell: Vector2i) -> bool:
+	return not data.get("land_zone") is Dictionary or (data.land_zone as Dictionary).has(cell)
 
 ## SEN-C-776: the parcel's core cells (its land's cap), -1 when the data has no counts.
 static func core_cells(data: Dictionary) -> int:

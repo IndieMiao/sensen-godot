@@ -109,6 +109,7 @@ const LayoutJob := preload("res://modules/dynamic_farm/farm_layout_job.gd")
 const LocalFarmStore := preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
 const RemoteFarmStore := preload("res://modules/dynamic_farm/parcel_farm_remote_store.gd")
 const ParcelFarm := preload("res://modules/dynamic_farm/parcel_farm.gd")
+const ParcelLand := preload("res://modules/dynamic_farm/parcel_land.gd")
 const ParcelCoins := preload("res://modules/dynamic_farm/parcel_coins.gd")
 const Guide := preload("res://modules/dynamic_farm/parcel_guide.gd")
 const FarmWarmup := preload("res://modules/dynamic_farm/farm_warmup.gd")
@@ -139,6 +140,9 @@ const CLAIMED_TITLE := "Welcome home!"
 const CLAIMED_LINE := "This house is yours. Your farm is ready."
 const CLAIMED_LATER := "Later"
 const CELLS_LINE := "%d farm & build tiles · %d walk-only tiles"
+## SEN-C-793 (final plan SEN-C-748 §10 R31; LOCK-24 card lines, SEN-Q-1231): the most land this parcel can open (its
+## cap: ParcelLand.cap, the server's landCap), with no comparison; copy finalised by PM (SEN-C-793#22, C-45).
+const LAND_LINE := "Land up to %d tiles"
 ## The first framing for a player without a home: on the lit house at this zoom, where single houses read clearly;
 ## config.json first_home.zoom overrides (clamped to the camera's 13–21). Parcels can be picked from minzoom (16).
 const FIRST_HOME_ZOOM := 18.0
@@ -215,6 +219,7 @@ var _card_hero: TextureRect
 var _card_tag: UiTagPill
 var _card_name: Label
 var _card_cells: Label
+var _card_land: Label
 var _owner_row: HBoxContainer
 var _owner_dot: Panel
 var _guide: Label
@@ -705,6 +710,7 @@ func _build_card() -> void:
 	var column := VBoxContainer.new(); column.add_theme_constant_override("separation", int(UiTokens.SPACE_S2)); box.add_child(column)
 	_card_name = MapUi.wrap(MapUi.label("", UiTokens.STYLE_TYPE_HEADLINE)); _card_name.name = "Name"; column.add_child(_card_name)
 	_card_cells = MapUi.wrap(MapUi.label("", UiTokens.STYLE_TYPE_CAPTION, UiTokens.COLOR_TEXT_MUTED)); _card_cells.name = "Cells"; column.add_child(_card_cells)
+	_card_land = MapUi.wrap(MapUi.label("", UiTokens.STYLE_TYPE_CAPTION, UiTokens.COLOR_TEXT_MUTED)); _card_land.name = "Land"; column.add_child(_card_land)
 	_owner_row = HBoxContainer.new(); _owner_row.name = "Owner"; _owner_row.add_theme_constant_override("separation", int(UiTokens.SPACE_S3))
 	column.add_child(_owner_row)
 	_owner_dot = MapUi.dot(); _owner_dot.name = "Dot"; _owner_row.add_child(_owner_dot)
@@ -873,7 +879,7 @@ func _render_card(id: String, state: String) -> void:
 	var mine := state == "mine"
 	_card_tag.text = HOME_TAG if mine else PARCEL_TAG
 	_card_hero.texture = UiArt.hero("home" if mine else "parcel")
-	for node in [_card_name, _card_cells]: node.visible = not id.is_empty()
+	for node in [_card_name, _card_cells, _card_land]: node.visible = not id.is_empty()
 	_guide.text = guide_line() if mine else ""
 	_guide.visible = not _guide.text.is_empty()
 	if id.is_empty():
@@ -881,6 +887,8 @@ func _render_card(id: String, state: String) -> void:
 	var p: Dictionary = _selector.selection
 	_card_name.text = str(p.name)
 	_card_cells.text = CELLS_LINE % [p.core_cell_count, p.extension_cell_count]
+	_card_land.text = land_line(int(p.core_cell_count))
+	_card_land.visible = not _card_land.text.is_empty()
 	var line := ""
 	var color := UiTokens.COLOR_ACTION_DISABLED_INK
 	if mine: line = "Your home"; color = UiPalette.primary()
@@ -893,6 +901,12 @@ func _render_card(id: String, state: String) -> void:
 	elif state == "none" and not _claims.in_zone(id): line = Claims.OUTSIDE_ZONE
 	elif state == "none": line = NOT_CLAIMED
 	_details.text = line; MapUi.set_dot(_owner_dot, color); _owner_row.visible = not line.is_empty()
+
+## SEN-C-793 (R31): the parcel card's land line for a parcel of `core` core cells; "" when the rules have no land.
+static func land_line(core: int) -> String:
+	var land: Dictionary = ParcelFarm.rules().get("land", {})
+	if land.is_empty() or core < 1: return ""
+	return LAND_LINE % ParcelLand.cap(land, core)
 
 ## The hint line, the load-failure card and the claim toast.
 func _render_feedback(id: String) -> void:

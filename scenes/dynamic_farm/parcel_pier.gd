@@ -79,6 +79,10 @@ const Skills = preload("res://modules/dynamic_farm/parcel_skills.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const Entry = preload("res://scenes/dynamic_farm/town_entry.gd")
+## SEN-C-778 (R48; LOCK-19 reconsidered, SEN-Q-1231 ②): the tackle stall by the way in and the panel it opens (ParcelTown's
+## TACKLE_STALL: no keeper, no greeting). Rods and baits are sold here, no longer at Jasmine's.
+const TackleStall = preload("res://scenes/dynamic_farm/tackle_stall.gd")
+const Town = preload("res://scenes/dynamic_farm/parcel_town.gd")
 const PierPanel = preload("res://scenes/dynamic_farm/parcel_fishing_panel.gd")
 const CameraRules = preload("res://modules/farm/farm_camera.gd")
 const ElasticZoom = preload("res://modules/p0/p0_elastic_zoom.gd")
@@ -343,6 +347,10 @@ var _line_left := 0.0
 var phone_key: Control
 var phone_layer: CanvasLayer
 var phone_arg := {}
+## SEN-C-778: the tackle stall's world key (null on a deck with no room for it), its panel while open, and a walk to it.
+var tackle_key: Control
+var stall: Control
+var _stall_walk := false
 
 func setup(args: Dictionary) -> void:
 	store = args.get("store") as RefCounted
@@ -407,6 +415,11 @@ func _build_world() -> void:
 		read_contours(pier)
 		add_child(pier)
 	_build_shore()
+	# SEN-C-778: the tackle stall on the deck by the way in (none where the deck does not hold it).
+	tackle_key = TackleStall.new(self)
+	if not tackle_key.build(pier, entrance, walk_polygon):
+		tackle_key.free()
+		tackle_key = null
 
 ## C-368 (V-1347): what the kit's drawing is recorded under (_kit_warmed) as done once: the build and engine, the renderer
 ## and the driver.
@@ -615,11 +628,15 @@ func _build_walk() -> void:
 	var lo := Vector2i(floori(box.position.x / CELL_M), floori(-box.end.y / CELL_M))
 	var hi := Vector2i(floori(box.end.x / CELL_M), floori(-box.position.y / CELL_M))
 	var rows := PackedStringArray()
+	# SEN-C-778: no one walks through the tackle stall.
+	var stall_foot := TackleStall.foot(entrance) if tackle_key != null else PackedVector2Array()
 	for j in range(lo.y, hi.y + 1):
 		var row := ""
 		for i in range(lo.x, hi.x + 1):
 			var w := Vector2((i + 0.5) * CELL_M, -(j + 0.5) * CELL_M)
-			row += "1" if Geometry2D.is_point_in_polygon(w, walk_polygon) else "0"
+			var walks := Geometry2D.is_point_in_polygon(w, walk_polygon)
+			if walks and not stall_foot.is_empty() and Geometry2D.is_point_in_polygon(w, stall_foot): walks = false
+			row += "1" if walks else "0"
 		rows.append(row)
 	bp.grid_origin = lo
 	bp.grid = hi - lo + Vector2i.ONE
@@ -917,6 +934,13 @@ func _process(dt: float) -> void:
 	_place_bait()
 	if online: online.spawn_at = Vector2(actor.position.x, actor.position.z)   # a rejoin (reconnect, resume) puts us where we are
 	_tell_line(dt)
+	if tackle_key != null:
+		tackle_key.refresh(actor.position, not farm.is_empty() and not _leaving and not _opening and not is_instance_valid(view)
+			and not stall_open() and not (safety != null and bool(safety.call(&"is_open")))
+			and not (phone_key != null and phone_key.phone_open()))
+	if _stall_walk and not actor.mover.is_moving():
+		_stall_walk = false
+		if _near_stall(): _open_stall()
 	if not plan.is_empty() and not actor.mover.is_moving():
 		var at := Vector2(actor.position.x, actor.position.z)
 		var want := Vector2(plan.origin.x, plan.origin.z)
@@ -1063,6 +1087,7 @@ static func view_size(normal: float, zoom: float) -> float:
 func p0_joystick(v: Vector2) -> void:
 	_joy = v
 	if not v.is_zero_approx():
+		_stall_walk = false   # SEN-C-778: walking away drops the way to the stall
 		plan = {}
 		tap_waiting = {}
 		_drop_wait()
@@ -1125,6 +1150,9 @@ func tap_scene(screen: Vector2, double := false) -> bool:
 		return false
 	if _leaving or busy or _opening: return false
 	if safety != null and bool(safety.call("pick", screen)): return true   # SEN-C-330: the name card took the tap
+	_stall_walk = false
+	# SEN-C-778: the tackle stall's button, strip or the stall itself.
+	if tackle_key != null and tackle_key.tap(screen, cam.project_ray_origin(screen), cam.project_ray_normal(screen)): return true
 	tap_waiting = {}
 	var deck := ground_at(screen, 0.0)
 	if deck.is_finite() and Geometry2D.is_point_in_polygon(Vector2(deck.x, deck.z), walk_polygon):
@@ -1595,6 +1623,41 @@ func line_state() -> Dictionary:
 	return out
 
 # ---------------------------------------------------------------- leaving
+# ---------------------------------------------------------------- the tackle stall (SEN-C-778)
+## The tackle stall: the player walks up to its front, then its panel opens over the pier, the save the pier holds drawn
+## at once; closing it reads the save again (coins, rods, baits for the bait chip). Not while fishing or leaving.
+func open_tackle_stall() -> void:
+	if tackle_key == null or stall_open() or _leaving or _opening or is_instance_valid(view) or farm.is_empty(): return
+	plan = {}
+	tap_waiting = {}
+	_drop_wait()
+	if _near_stall():
+		_open_stall()
+		return
+	_stall_walk = walk_to(tackle_key.stand_point())
+	if not _stall_walk and _near_stall(): _open_stall()
+
+## Whether the player stands within the stall's reach (its strip's).
+func _near_stall() -> bool:
+	if tackle_key == null: return false
+	var front: Vector3 = tackle_key.stand_point()
+	return Vector2(actor.position.x - front.x, actor.position.z - front.z).length() <= TackleStall.OPEN_M * 0.5
+
+func _open_stall() -> void:
+	if stall_open() or _leaving or _suspended or store == null: return
+	_joy = Vector2.ZERO
+	stall = Town.open(_hud_root, Town.TACKLE_STALL, store, parcel_id, Town.MET_PATH, farm, farm_version)
+	stall.closed.connect(_stall_closed.bind(stall))
+
+func _stall_closed(closed: Control) -> void:
+	if stall == closed: stall = null
+	if store == null or not is_inside_tree(): return
+	var result: Dictionary = await store.read()
+	if is_inside_tree() and int(result.get("farm_version", -1)) >= farm_version: _adopt(result)
+
+## SEN-C-778: whether the tackle stall's panel is open over the pier.
+func stall_open() -> bool: return is_instance_valid(stall) and not stall.is_queued_for_deletion()
+
 func leave() -> void:
 	if _leaving: return
 	if is_instance_valid(view) and panel.visible:
@@ -1615,6 +1678,7 @@ func keys_reach_world() -> bool:
 ## no phone over the pier (SEN-C-643: its scrim stops a finger, so it stops the keys too).
 func keys_reach_pier() -> bool:
 	if phone_key != null and phone_key.phone_open(): return false
+	if stall_open(): return false   # SEN-C-778: the tackle stall's panel takes the keys
 	return not _suspended and not _leaving and not (safety != null and bool(safety.call(&"is_open")))
 
 ## Android Back: fishing stops first; otherwise back to the map.
@@ -1625,6 +1689,9 @@ func is_back_navigation_locked() -> bool:
 	if emotes != null and emotes.ring_open:   # C-394: the emote ring folds first
 		emotes.close_ring()
 		return true
+	if stall_open():   # SEN-C-778: the tackle stall's panel
+		if not stall.step_back(): stall.close()
+		return true
 	if is_instance_valid(view) and panel.visible:
 		panel.close()
 		return true
@@ -1633,6 +1700,8 @@ func is_back_navigation_locked() -> bool:
 
 func suspend() -> void:
 	_suspended = true
+	_stall_walk = false
+	if stall_open(): stall.close()   # SEN-C-778: the tackle stall's panel does not wait under another page
 	if panel and panel.visible: panel.interrupt()
 	if _hud: _hud.hide()
 	_refresh_phone()
@@ -1680,6 +1749,9 @@ func _build_hud() -> void:
 	world_hints.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	world_hints.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(world_hints)
+	if tackle_key != null:   # SEN-C-778: the tackle stall's button and strip, with the world hints, under the names and the bar
+		tackle_key.open_requested.connect(open_tackle_stall)
+		root.add_child(tackle_key)
 	player_tags = RoomOnline.NameTags.new()
 	root.add_child(player_tags)
 	# C-394: the emote bubbles and ring over the names (the ring over every name and bubble), under the bar and the keys.
@@ -1736,7 +1808,7 @@ func _build_hud() -> void:
 func _refresh_phone() -> void:
 	if phone_layer == null: return
 	phone_layer.visible = _hud.visible
-	phone_key.visible = not (safety != null and bool(safety.call("is_open")))
+	phone_key.visible = not (safety != null and bool(safety.call("is_open"))) and not stall_open()
 
 ## The room's top bar (parcel_outpost.gd): a Ø36 glass back and a glass capsule with the place over the city.
 func _top_bar() -> HBoxContainer:

@@ -1,5 +1,5 @@
 {
- "source": "tools/audio/play_sfx.py (SEN-C-691, SEN-C-692); levels relative to chop_hit at -6 dB, SEN-C-690 §2",
+ "source": "tools/audio/play_sfx.py (SEN-C-691, SEN-C-692, SEN-C-814); levels relative to chop_hit at -6 dB, SEN-C-690 §2",
  "sounds": {
   "sfx_ui_tap": {
    "path": "res://assets/audio/ui/sfx_ui_tap.wav",
@@ -50,6 +50,13 @@
    "path": "res://assets/audio/gather/item_pickup.wav",
    "volume_db": -6.0,
    "pitch_jitter": 0.0
+  },
+  "bgm_farm_01": {
+   "path": "res://assets/audio/music/bgm_farm_01.ogg",
+   "volume_db": -9.3,
+   "pitch_jitter": 0.0,
+   "loop": true,
+   "music": true
   },
   "sfx_fish_bite": {
    "path": "res://assets/audio/fish/sfx_fish_bite.wav",

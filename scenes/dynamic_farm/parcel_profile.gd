@@ -28,6 +28,7 @@ extends Control
 ## Map data) in the v3 page type (P0SettingsPage `paper`): cream paper, the profile's top bar (white back disc and the
 ## name tag), white radius-16 lists of 48 rows; the same rows, words, order and actions as before.
 ## C-689 (SEN-C-675 ③): General's second row, after `Reduce motion`, is the `Sound` slider (sound_row).
+## SEN-C-814: its third, under `Sound`, the `Music` slider (music_row): the background music's own bus (MusicBus).
 ## English only (C-82#48): the dynamic farm keeps Journey's 中文 table loaded, so the locale is English while these pages
 ## are open and comes back when they close.
 ## ‹ and Android Back (back()) close the page on top, the profile last; `closed` then.
@@ -55,7 +56,8 @@ const SafetyApi := preload("res://modules/dynamic_farm/parcel_safety_api.gd")
 const VisitsApi := preload("res://modules/dynamic_farm/parcel_visits_api.gd")
 ## C-392 (SEN-C-327 D-819 5A / 5B; C-327#33): the Privacy group's first row, signed in.
 const FARM_VISITS := "Farm visits"
-const SOUND := "Sound"   # C-689: PM's wording by SEN-C-45 (C-689#7); `Music` when music comes
+const SOUND := "Sound"   # C-689: PM's wording by SEN-C-45 (C-689#7)
+const MUSIC := "Music"   # SEN-C-814: the word C-689#7 kept for the music's slider (by SEN-C-45)
 const RoomSafety := preload("res://scenes/dynamic_farm/room_safety.gd")
 const Friends := preload("res://modules/dynamic_farm/parcel_friends.gd")
 ## SEN-C-754: the profile's skill cards from the home's save.
@@ -289,7 +291,7 @@ func open_settings() -> P0SettingsPage:
 	var blocked := P0SettingsPage.BLOCKED_NONE
 	if signed_in(): blocked = _blocked.size() if _blocked_read else P0SettingsPage.BLOCKED_UNREAD
 	var page := P0SettingsPage.settings(version_line(), _safe_top(), _safe_bottom(), {}, "", blocked,
-		false, "", privacy, "", "", "", false, [visits_row()] if signed_in() else [], true, [reduce_motion_row(), sound_row()])
+		false, "", privacy, "", "", "", false, [visits_row()] if signed_in() else [], true, [reduce_motion_row(), sound_row(), music_row()])
 	if signed_in(): page.add_account_foot() # `Delete account ›` alone (C-243#9), then Sign out, the last (C-293)
 	page.back_pressed.connect(back)
 	page.open_pressed.connect(func(what: String):
@@ -341,6 +343,16 @@ func sound_row() -> UiSettingRow:
 	row.level = SfxBus.percent()
 	row.slid.connect(func(level: int): SfxBus.set_percent(level, false))
 	row.slid_done.connect(func(level: int): SfxBus.set_percent(level))
+	return row
+
+## Settings › General › `Music` (SEN-C-814): the Music bus's volume, as `Sound` is the sounds' — 80 by default, a drag
+## heard at once, letting go keeps it on this phone (MusicBus), the left end silent. The two sliders never move each other.
+func music_row() -> UiSettingRow:
+	var row := UiSettingRow.new(UiSettingRow.Kind.SLIDER, MUSIC)
+	row.name = "Music"
+	row.level = MusicBus.percent()
+	row.slid.connect(func(level: int): MusicBus.set_percent(level, false))
+	row.slid_done.connect(func(level: int): MusicBus.set_percent(level))
 	return row
 
 # ---------------------------------------------------------------- Farm visits (C-392)
