@@ -751,6 +751,26 @@ for (const [name, enabled, makeStores] of makers) {
       expect((await command(app, ada, v + 2, [{ type: 'buy', item: 'wood', count: 1, shop: 'Home Stall' }])).json().code).toBe('SCHEMA');
     });
 
+    it('SEN-C-780 (V-2962) over HTTP: entering salts the rare rolls once, the salt stays in the save and never reaches the client', async () => {
+      const reg = await app.inject({ method: 'POST', url: '/v1/auth/email/register',
+        payload: { email: 'ada@example.com', password: 'correct horse', display_name: 'Ada' } });
+      const { token: ada, player_id } = reg.json();
+      await claim(app, ada, A);
+      const first = await enter(app, ada);
+      expect(first.json().parcel.farm.rare).toEqual({ since: {}, rolls: 0 });
+      const salt = withEconomy((await stores.parcels.mine(player_id))!.farm).rare!.salt;
+      expect(Number.isInteger(salt)).toBe(true);
+      // Entering again writes nothing (the salt is there) and keeps the same salt.
+      const version = (await mine(app, ada)).farm_version;
+      expect((await enter(app, ada)).json().parcel.farm_version).toBe(version);
+      expect(withEconomy((await stores.parcels.mine(player_id))!.farm).rare!.salt).toBe(salt);
+      // A command's answer hides it too.
+      const res = await command(app, ada, version, [{ type: 'till', cell: '1,1' }]);
+      expect(res.statusCode).toBe(200);
+      expect(res.json().parcel.farm.rare).toEqual({ since: {}, rolls: 0 });
+      expect(JSON.stringify(res.json())).not.toContain('salt');
+    });
+
     it('C-152 / SEN-C-754 upgrade_farm: short of the goods or coins is refused and the save stays; paid, the farm is Lv2 with 15 more max Energy', async () => {
       const reg = await app.inject({ method: 'POST', url: '/v1/auth/email/register',
         payload: { email: 'ada@example.com', password: 'correct horse', display_name: 'Ada' } });

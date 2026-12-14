@@ -18,6 +18,7 @@ import { GeometryUnavailable, type ParcelGeometry, type ParcelGeometrySource } f
 import { parseYard, type YardMap } from './regrow.js';
 import { planYard, type YardRecipe } from './yard.js';
 import { castView } from './fishing.js';
+import { rareView, withRareSalt } from './rare.js';
 import { settlePizza } from './pizza.js';
 import { mapMini } from './map_mini.js';
 import { settleBoard } from './requests.js';
@@ -127,6 +128,7 @@ function parseBbox(raw: unknown): [number, number, number, number] | null {
  * C-241：水里那一竿到咬钩时刻之前不带 rarity 和 seed（fishing.ts castView），客户端到咬钩时再读一次拿到。
  * C-307：资源刷新和空耕地退回也补到现在（settleFarm，和下一条命令开头补到的一样）。
  * SEN-C-437：过期没交的披萨订单按放弃显示（settlePizza，和下一条命令开头补到的一样）。
+ * SEN-C-780（V-2962）：稀有材料的盐（rare.salt）不给客户端（rare.ts rareView）；进农场时还没有盐的存档在 enter 的写入里定下。
  */
 const farmView = (rules: ParcelRules, p: OwnedParcel, at: number) => {
   const f = withEconomy(p.farm);
@@ -135,6 +137,8 @@ const farmView = (rules: ParcelRules, p: OwnedParcel, at: number) => {
   settleBoard(rules, f, at);
   settleFarm(rules, f, at, p.parcel_id, p.claimed_at);
   if (f.fishing !== undefined) f.fishing = castView(f.fishing, at);
+  // SEN-C-780（V-2962）：稀有材料的盐不回给客户端（rare.ts rareView）。
+  if (f.rare !== undefined) f.rare = rareView(f.rare);
   settlePizza(rules, f, at);
   return f;
 };
@@ -398,6 +402,8 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
         const cap = landCap(deps.rules.land, landed.core_count);
         if (settled.land_cap !== cap) { settled.land_cap = cap; regrown = true; }
       }
+      // SEN-C-780（V-2962）：还没有稀有材料的盐的存档在这次写入里定下（之后的命令按它掷，重发同一批结果相同）。
+      if (withRareSalt(deps.rules, settled, castSeed)) regrown = true;
       const next = regrown ? settled : topped?.state ?? gifted;
       return next || rebased || tookDown ? { farm: next ?? farm, dataset_version: dataset, granted: Boolean(gifted) } : null;
     }, at, which);
@@ -446,7 +452,7 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
     const out = await deps.store.updateFarm(p.id, b!.base_version as number, (farm, parcel): FarmOutcome => {
       if (geo && (geometry ? parcel.dataset_version !== geometry.dataset_version || parcel.parcel_id !== geometry.parcel_id
         : geo.covers(parcel.dataset_version))) return { ok: false, index: 0, code: 'PARCEL_CHANGED' };
-      return applyFarmCommands(deps.rules, farm, commands, at, { parcel_id: parcel.parcel_id, cast_seed: castSeed, pizza_seed: castSeed, fertilizer_seed: castSeed, rare_seed: castSeed, claimed_at: parcel.claimed_at,
+      return applyFarmCommands(deps.rules, farm, commands, at, { parcel_id: parcel.parcel_id, cast_seed: castSeed, pizza_seed: castSeed, fertilizer_seed: castSeed, rare_salted: true, claimed_at: parcel.claimed_at,
         geometry, ...(geometry ? { yard: planYard(geometry, deps.yardRecipe!) } : {}), retired: geo?.retired(parcel.dataset_version) ?? false,
         ...(deps.wardrobe ? { wardrobe: deps.wardrobe } : {}), debug_coins: deps.debugCoins === true });
     }, at, which);

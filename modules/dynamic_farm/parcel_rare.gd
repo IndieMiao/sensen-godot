@@ -10,8 +10,9 @@ extends RefCounted
 ##     roll % 10000 below that gives one.
 ##   - The pity (`pity`, 150): each rare material counts the tries since its last one (`since`); at pity − 1 (149 in a row)
 ##     the next always gives one, and the count starts again (until_sure: how far off; not shown, SEN-C-780#7).
-##   - The roll: the server's random source on the live server (the reply's save holds the result); here, as the server
-##     without one, hash32("<parcel>:rare:<rolls>") with the save's roll count.
+##   - The roll: hash32("<salt>:rare:<rolls>") with the save's roll count. On the live server the salt is the server's own
+##     (set on entering, never sent to the client; V-2962: the same batch sent again rolls the same, so it cannot be rerolled)
+##     and the reply's save holds the result; here, as the server without a salt, the parcel id stands in for it.
 ## The save's `rare` = {since: {material: tries}, rolls} goes with the player, as the server reads it (rare_of).
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 

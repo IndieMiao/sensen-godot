@@ -433,8 +433,11 @@ export interface FarmContext {
   pizza_seed?: () => number;
   /** C-775#48：施肥零头那一掷的服务端随机来源（同 cast_seed）；不传时按地块、格子、种下和施肥时刻算。 */
   fertilizer_seed?: () => number;
-  /** SEN-C-780：稀有材料那一掷的服务端随机来源（同 cast_seed）；不传时按地块和存档里掷过的次数算（rare.ts）。 */
-  rare_seed?: () => number;
+  /**
+   * SEN-C-780（V-2962）：正式服为 true：稀有材料按存档里服务端定的盐掷（rare.ts，同一份存档重发同一批结果相同），还没有盐的存档不掷；
+   * 不传时（本地替身、共用用例）按地块编号代替盐。
+   */
+  rare_salted?: boolean;
   /** C-307：认领时间；只在存档第一次结算刷新时用来定新地前 3 天不刷。不传按下一个时段起。 */
   claimed_at?: number;
   /**
@@ -1183,8 +1186,8 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
   if (ctx) settleFarm(rules, s, now, ctx.parcel_id, ctx.claimed_at);
   // SEN-C-437：过期没交的披萨订单按过期收店（SEN-C-478 起不退体力）。
   settlePizza(rules, s, now);
-  // SEN-C-780（R41）：稀有材料的掷数来源（rare.ts）：服务端随机数，没有时按地块编号和存档里掷过的次数算。
-  const rare: RareRoll = { parcel: ctx?.parcel_id ?? '', ...(ctx?.rare_seed ? { seed: ctx.rare_seed } : {}) };
+  // SEN-C-780（R41、V-2962）：稀有材料的掷数（rare.ts）：存档里的盐和掷过的次数，同一份存档上可以复现；没有盐时按地块编号。
+  const rare: RareRoll = { parcel: ctx?.parcel_id ?? '', ...(ctx?.rare_salted ? { salted: true } : {}) };
   for (const [index, c] of commands.entries()) {
     const fail = (code: string, detail?: Record<string, unknown>): FarmOutcome => ({ ok: false, index, code, ...(detail ? { detail } : {}) });
     const cost = energyCost(rules, c);
