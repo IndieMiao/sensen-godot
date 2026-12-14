@@ -37,6 +37,7 @@ import { parsePizzaRules, type PizzaRules } from './pizza.js';
 import { parseWardrobeRules, type WardrobeRules } from './wardrobe.js';
 import { parseSkillRules, SKILLS, type SkillId, type SkillRules } from './skills.js';
 import { parseLandRules, type LandRules } from './land.js';
+import { parseNewPlotRules, type NewPlotRules } from './new_plots.js';
 
 /**
  * energy：播一格这种作物花的体力（C-148，照 P0 作物表：胡萝卜 3）。
@@ -238,6 +239,8 @@ export interface ParcelRules {
   skills?: SkillRules;
   /** SEN-C-776 开垦区和扩地（R29–R31，见 land.ts）；没有这一项等于不限能用的地。 */
   land?: LandRules;
+  /** SEN-C-779 第二、三块地：门槛、开垦区、价钱、特色产线、放弃退多少（R31–R35，见 new_plots.ts）；没有这一项等于不卖新地。 */
+  new_plots?: NewPlotRules;
 }
 
 export const RULES_FILE = 'dynamic_farm.json';
@@ -316,6 +319,7 @@ export function parseParcelRules(raw: unknown): ParcelRules {
   parseWardrobeRules(r, fail);
   parseSkillRules(r, fail);
   parseLandRules(r, fail);
+  parseNewPlotRules(r, fail);
   return r;
 }
 
