@@ -317,6 +317,15 @@ describe.skipIf(!DSN)('farm wipe (PostgreSQL)', () => {
     expect((await listWipeRuns(pool!))[0]).toMatchObject({ options: { backup: false }, backup_sha256: null });
   });
 
+  it('refuses while bought second or third parcels exist (SEN-C-779): nothing changes', async () => {
+    await new PgParcelStore(pool!).buyPlot(ada.player, { community_id: COMMUNITY, layer: 0, parcel_id: 'p-0009001', dataset_version: DATASET,
+      center: { lat: 37.7, lng: -122.5 } }, home => ({ farm: home.farm, land: {} }), clock);
+    const before = await allRows();
+    await expect(wipeFarms(pool!, { backupText: null, confirmDatabase: database, actor, options: { ...OPTS, backup: false }, prices: PRICES, now }))
+      .rejects.toThrow(/第二、三块地/);
+    expect(await allRows()).toBe(before);
+  });
+
   it('folds the wardrobe into coins when switched', async () => {
     const coins: WipeOptions = { ...OPTS, wardrobe: 'coins' };
     const plan = await planFarmWipe(pool!, coins, PRICES);

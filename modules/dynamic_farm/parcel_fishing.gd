@@ -30,6 +30,11 @@ extends RefCounted
 ## SEN-C-775 (R40, C-748 final §12): a fish bites only at its Fishing level (`skills.fishing.fish`; fish_gate), as if its rod or
 ## bait were missing; the level-5-and-up fish need the Carbon Rod (fish_needs); tackle sells by Fishing level (`goods.<item>.fishing`,
 ## SKILL_LOW).
+## SEN-C-796 (R40 / R50, C-748 final §12): ten fishing spots along the pier (`fishing.spots`), opening by Fishing level (1, 3 … 19),
+## the Carbon Rod from Lv5 (`rod`, a better rod would do). Where the cast stands decides the spot (`zone`, the first holding it; the
+## Dock outside them all); below its level or without its rod a cast is refused SPOT_LOCKED, no Energy taken. A spot bites its own fish
+## and the lower spots' (the gate's top is the spot's level), gives its level's experience, and each catch pays the fish's price ×
+## (coins − 1) on top, the fraction kept in `fishing.carry` (thousandths) until it makes a coin (`last.coins`). spot_at, spot_lack.
 const Skills = preload("res://modules/dynamic_farm/parcel_skills.gd")
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const COMMANDS := ["visit_pier", "cast_line", "reel_line", "cancel_line"]
@@ -150,7 +155,47 @@ static func parse_rules(raw: Variant, parsed: Dictionary) -> Variant:
 				or not _polygon(p.get("walk_polygon")) or not _polygon(p.get("water_polygon")):
 			return null
 		out.pier = {"reach_m": float(p.reach_m), "tap_weight": float(p.tap_weight), "require_spot": p.require_spot, "walk_polygon": _points(p.walk_polygon), "water_polygon": _points(p.water_polygon)}
+	# SEN-C-796: the fishing spots, by Fishing level from 1 (server parseFishingRules).
+	if raw.has("spots"):
+		var list = raw.spots
+		if not list is Array or list.is_empty() or list.size() > 99: return null
+		out.spots = []
+		var spot_ids := {}
+		var below := 0
+		for sp in list:
+			if not sp is Dictionary or not ParcelFarm._is_id(sp.get("id")) or spot_ids.has(sp.id) or not w.call(sp.get("fishing"), below + 1, 99) \
+					or not _real(sp.get("coins"), 1.0, 10.0) or (sp.has("rod") and _rod_index(out, str(sp.rod)) < 0) or not _polygon(sp.get("zone")):
+				return null
+			for key in sp:
+				if not key in ["id", "fishing", "coins", "rod", "zone"]: return null
+			if spot_ids.is_empty() and int(sp.fishing) != 1: return null
+			spot_ids[sp.id] = true
+			below = int(sp.fishing)
+			var spot := {"id": sp.id, "fishing": int(sp.fishing), "coins": float(sp.coins), "zone": _points(sp.zone)}
+			if sp.has("rod"): spot.rod = str(sp.rod)
+			out.spots.append(spot)
 	return out
+
+## SEN-C-796: the spot one stands in at `at` ([x, z]; server spotAt): the first whose zone holds it, the first spot (the Dock)
+## outside them all or without a position; {} without spots in the rules.
+static func spot_at(f: Dictionary, at: Variant) -> Dictionary:
+	if not f.has("spots"): return {}
+	if is_spot(at):
+		for sp: Dictionary in f.spots:
+			if inside(float(at[0]), float(at[1]), sp.zone): return sp
+	return f.spots[0]
+
+## SEN-C-796: what a cast at `sp` lacks (server spotLack): {need: its Fishing level} below it, {rod} with a worse rod; {} when open.
+static func spot_lack(f: Dictionary, sp: Dictionary, level: int, rod: String) -> Dictionary:
+	if level < int(sp.fishing): return {"need": int(sp.fishing)}
+	if sp.has("rod") and _rod_index(f, rod) < _rod_index(f, str(sp.rod)): return {"rod": str(sp.rod)}
+	return {}
+
+## SEN-C-796: the spot by id, {} for none.
+static func spot_of(f: Dictionary, id: Variant) -> Dictionary:
+	for sp: Dictionary in f.get("spots", []):
+		if sp.id == id: return sp
+	return {}
 
 ## [x, z] in metres (server isSpot).
 static func is_spot(v: Variant) -> bool:
@@ -219,9 +264,10 @@ static func fishing_of(raw: Variant) -> Dictionary:
 	var c = raw.get("cast")
 	if c is Dictionary and ParcelFarm._number(c.get("at")) and ParcelFarm._number(c.get("bite_at")) and w.call(c.get("hook_ms"), 0, 600000) \
 			and (c.get("bait") == null or ParcelFarm._is_id(c.get("bait"))) and ParcelFarm._is_id(c.get("rod")) \
-			and (not c.has("spot") or is_spot(c.spot)):
+			and (not c.has("spot") or is_spot(c.spot)) and (not c.has("site") or ParcelFarm._is_id(c.site)):
 		var line := {"at": int(c.at), "bite_at": int(c.bite_at), "hook_ms": int(c.hook_ms), "bait": c.get("bait"), "rod": c.rod}
 		if c.has("spot"): line.spot = [float(c.spot[0]), float(c.spot[1])]   # C-297: where the cast stood
+		if c.has("site"): line.site = c.site   # SEN-C-796: the fishing spot it went in at
 		# Before the bite the server leaves out the tier and the seed (C-241): a line all the same, not yet shown.
 		if w.call(c.get("rarity"), 1, 9) and w.call(c.get("seed"), 0, 0xFFFFFFFF):
 			line.rarity = int(c.rarity)
@@ -245,7 +291,10 @@ static func fishing_of(raw: Variant) -> Dictionary:
 	if l is Dictionary and str(l.get("result", "")) in ["landed", "escaped", "cancelled"] and ParcelFarm._number(l.get("at")) \
 			and (l.get("fish") == null or ParcelFarm._is_id(l.get("fish"))) and w.call(l.get("refund"), 0, 10000):
 		out.last = {"result": l.result, "at": int(l.at), "fish": l.get("fish"), "refund": int(l.refund)}
+		if w.call(l.get("coins"), 1, 1000000): out.last.coins = int(l.coins)   # SEN-C-796: the spot's coins on top
 	out.bites = int(raw.bites) if w.call(raw.get("bites"), 0, ParcelFarm.MAX_ID) else maxi(0, int(out.casts) - (1 if out.cast != null else 0))
+	# SEN-C-796: the coins-per-cast fraction not paid yet (thousandths).
+	if _real(raw.get("carry"), 0.001, 1.0) and float(raw.carry) < 1.0: out.carry = roundf(float(raw.carry) * 1000.0) / 1000.0
 	return out
 
 ## The line in the water is one of the account's first `sure_bites` bites (server sureBite): it lands once it has bitten.
@@ -331,10 +380,12 @@ static func cast_seed(parcel: String, now: int, casts: int) -> int:
 	return ParcelFarm.hash32("%s:%d:%d" % [parcel, now, casts])
 
 ## SEN-C-775: the save's Fishing gate {levels: fish → level, top: its Fishing level}; {} without skills in the rules (server fishGate).
-static func fish_gate(rule_set: Dictionary, state: Dictionary) -> Dictionary:
+## SEN-C-796: at the spot `site` (its id) the top is the spot's level.
+static func fish_gate(rule_set: Dictionary, state: Dictionary, site: Variant = null) -> Dictionary:
 	var k: Dictionary = rule_set.get("skills", {})
 	if k.is_empty(): return {}
-	return {"levels": k.fishing.fish, "top": Skills.level(rule_set, state, "fishing")}
+	var sp := spot_of(rule_set.get("fishing", {}), site) if site is String else {}
+	return {"levels": k.fishing.fish, "top": int(sp.fishing) if not sp.is_empty() else Skills.level(rule_set, state, "fishing")}
 
 ## Whether `fish` can bite on a cast with `rod` (the best in the bag) and `bait` (server catchable, C-310); SEN-C-775: with a
 ## `gate`, only at its Fishing level.
@@ -427,11 +478,15 @@ static func _settle(rule_set: Dictionary, next: Dictionary, fs: Dictionary, now:
 	var c: Dictionary = fs.cast
 	fs.cast = null
 	var back := 0
+	var coins := 0
 	if result == "landed" and fish is String:
 		next.bag[fish] = int(next.bag.get(fish, 0)) + 1
 		fs.caught[fish] = int(fs.caught.get(fish, 0)) + 1
 		fs.landed_at = now
-		Skills.on_landed(rule_set, next, fish)   # SEN-C-754: a landed fish is Fishing experience
+		# SEN-C-754: a landed fish is Fishing experience; SEN-C-796: at a spot, its level's, and its coins per cast on top.
+		var sp := spot_of(f, c.get("site")) if c.get("site") is String else {}
+		Skills.on_landed(rule_set, next, fish, int(sp.get("fishing", 0)))
+		if not sp.is_empty() and float(sp.coins) > 1.0: coins = _spot_coins(rule_set, next, fs, fish, float(sp.coins))
 	else:
 		var n := int(f.refund_fail)
 		if result == "cancelled": n = int(f.cast_energy)
@@ -441,6 +496,19 @@ static func _settle(rule_set: Dictionary, next: Dictionary, fs: Dictionary, now:
 	if result != "cancelled": fs.bites = int(fs.bites) + 1
 	if result != "cancelled" and c.bait is String and int(next.bag.get(c.bait, 0)) > 0: ParcelFarm._take(next.bag, c.bait)
 	fs.last = {"result": result, "at": now, "fish": fish if result == "landed" else null, "refund": back}
+	if coins > 0: fs.last.coins = coins
+
+## SEN-C-796 coins per cast (server spotCoins): the price × (coins − 1) plus the fraction carried, in thousandths; the whole coins
+## paid (up to the coin cap), the rest carried. Returns what was paid.
+static func _spot_coins(rule_set: Dictionary, next: Dictionary, fs: Dictionary, fish: String, mult: float) -> int:
+	var price := float(rule_set.economy.sell_prices.get(fish, 0))
+	var milli := roundi(price * (mult - 1.0) * 1000.0) + roundi(float(fs.get("carry", 0.0)) * 1000.0)
+	var whole := floori(milli / 1000.0)
+	if milli > whole * 1000: fs.carry = float(milli - whole * 1000) / 1000.0
+	else: fs.erase("carry")
+	var paid := maxi(0, mini(whole, ParcelFarm.MAX_COINS - int(next.coins)))
+	next.coins = int(next.coins) + paid
+	return paid
 
 ## One fishing command on `next` (ParcelFarm.apply, Energy settled to now): {code, detail}, code "" when done.
 static func command(rule_set: Dictionary, next: Dictionary, cmd: Dictionary, now: int, parcel_id: String) -> Dictionary:
@@ -465,6 +533,16 @@ static func command(rule_set: Dictionary, next: Dictionary, cmd: Dictionary, now
 					return {"code": "SPOT_FAR", "detail": {"reach_m": f.pier.reach_m}}
 			var rod := best_rod(f, next.bag)
 			if rod.is_empty(): return {"code": "NO_ROD", "detail": {"item": f.starter_rod}}
+			# SEN-C-796: the spot it stands in must be open (its Fishing level, its rod).
+			var site := spot_at(f, spot)
+			if not site.is_empty():
+				var level := Skills.level(rule_set, next, "fishing")
+				var lack := spot_lack(f, site, level, str(rod.id))
+				if not lack.is_empty():
+					var detail := {"spot": site.id, "fishing": int(site.fishing), "level": level}
+					if site.has("rod"): detail.rod = site.rod
+					detail.merge(lack, true)
+					return {"code": "SPOT_LOCKED", "detail": detail}
 			if bait != null and (not f.baits.has(bait) or int(next.bag.get(bait, 0)) <= 0): return {"code": "NO_BAIT", "detail": {"item": bait}}
 			if active != null: _settle(rule_set, next, fs, now, "escaped", null, true)
 			if bait != null and int(next.bag.get(bait, 0)) <= 0: return {"code": "NO_BAIT", "detail": {"item": bait}}
@@ -479,8 +557,9 @@ static func command(rule_set: Dictionary, next: Dictionary, cmd: Dictionary, now
 			var wait := float(f.baits[bait].wait) if bait != null else 1.0
 			var bite := roundi(float(int(f.bite_min_ms) + ParcelFarm.hash32("%d:b" % seed_value) % int(f.bite_spread_ms)) * wait)
 			fs.cast = {"at": now, "bite_at": now + bite, "hook_ms": int(f.hook_window_ms) + int(rod.hook_bonus_ms),
-				"rarity": roll_rarity(f, seed_value, bait, str(rod.id), fish_gate(rule_set, next)), "seed": seed_value, "bait": bait, "rod": rod.id}
+				"rarity": roll_rarity(f, seed_value, bait, str(rod.id), fish_gate(rule_set, next, site.get("id"))), "seed": seed_value, "bait": bait, "rod": rod.id}
 			if f.has("pier") and spot != null: fs.cast.spot = [float(spot[0]), float(spot[1])]
+			if not site.is_empty(): fs.cast.site = site.id
 		"reel_line":
 			if active == null: return {"code": "NO_CAST", "detail": {}}
 			if now < int(active.bite_at): return {"code": "TOO_EARLY", "detail": {"bite_at": int(active.bite_at)}}
@@ -489,7 +568,7 @@ static func command(rule_set: Dictionary, next: Dictionary, cmd: Dictionary, now
 				# P0 q(219): the window stays open and the trace is not replayed; only a trace faster than the clock is refused.
 				if int(active.bite_at) + int(cmd.hook_ms) + inputs.length() * int(f.reel.step_ms) > now + REPLAY_SLACK_MS:
 					return {"code": "REEL_INPUT", "detail": {"reason": "too_fast"}}
-				_settle(rule_set, next, fs, now, "landed", pick_fish(f, int(active.seed), int(active.rarity), str(active.rod), active.bait, fish_gate(rule_set, next)))
+				_settle(rule_set, next, fs, now, "landed", pick_fish(f, int(active.seed), int(active.rarity), str(active.rod), active.bait, fish_gate(rule_set, next, active.get("site"))))
 			elif now > deadline(f, active):
 				_settle(rule_set, next, fs, now, "escaped", null)
 			elif int(cmd.hook_ms) > int(active.hook_ms):
@@ -503,7 +582,7 @@ static func command(rule_set: Dictionary, next: Dictionary, cmd: Dictionary, now
 				if sim.is_empty(): return {"code": "REEL_INPUT", "detail": {"reason": "unfinished"}}
 				var caught: bool = sim.outcome == "caught"
 				_settle(rule_set, next, fs, now, "landed" if caught else "escaped",
-					pick_fish(f, int(active.seed), int(active.rarity), str(active.rod), active.bait, fish_gate(rule_set, next)) if caught else null)
+					pick_fish(f, int(active.seed), int(active.rarity), str(active.rod), active.bait, fish_gate(rule_set, next, active.get("site"))) if caught else null)
 		"cancel_line":
 			if active == null: return {"code": "NO_CAST", "detail": {}}
 			_settle(rule_set, next, fs, now, "cancelled" if now < int(active.bite_at) else "escaped", null, now >= int(active.bite_at))

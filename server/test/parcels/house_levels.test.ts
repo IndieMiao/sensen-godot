@@ -7,8 +7,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONTENT_DIR } from '../../src/domain/content.js';
-import { demolishRefund } from '../../src/parcels/blueprints.js';
-import { applyFarmCommands, emptyFarm, houseExtra, parseFarmCommands, rebaseFarm, welcome, type FarmCommand,
+import { demolishRefund, upgradeRefund } from '../../src/parcels/blueprints.js';
+import { abandonPlotFarm, applyFarmCommands, emptyFarm, houseExtra, parseFarmCommands, rebaseFarm, welcome, type FarmCommand,
   type ParcelFarmState } from '../../src/parcels/farm.js';
 import { houseBonus, houseCapacity, houseLevelOf, loadParcelRules, nextHouseLevel, parseParcelRules, upgradesCost,
   type ParcelRules } from '../../src/parcels/rules.js';
@@ -279,6 +279,16 @@ describe('SEN-C-795 demolishing an upgraded one gives back a fifth of its upgrad
     // A dataset rebase keeps them the same way: the next Lv1 coop takes at most 6.
     const moved = rebaseFarm(rules, s, T0);
     expect(moved.stored_animals?.coop?.flat()).toHaveLength(14);
+  });
+
+  it('abandoning a bought plot (SEN-C-779) counts an upgraded building\'s upgrades as a demolish would: a fifth of them back', () => {
+    const lv3 = run(fund(farmWith('coop', 1), 'coop', 1, 3), [up(1), up(1)]);
+    const plain = abandonPlotFarm(rules, farmWith('coop', 1), T0).refund;
+    const back = abandonPlotFarm(rules, lv3, T0).refund;
+    expect(back.coins - plain.coins).toBe(2280);
+    expect([(back.materials.wood ?? 0) - (plain.materials.wood ?? 0), (back.materials.stone ?? 0) - (plain.materials.stone ?? 0)]).toEqual([18, 12]);
+    expect(upgradeRefund(rules, 'coop', 1)).toEqual({ coins: 0, materials: {} });
+    expect(upgradeRefund(rules, 'coop', 3)).toEqual({ coins: 2280, materials: { wood: 18, stone: 12 } });
   });
 
   it('a dataset rebase gives the upgrades back whole, with the buildings\' price', () => {

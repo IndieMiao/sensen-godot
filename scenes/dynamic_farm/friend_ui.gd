@@ -2,7 +2,9 @@ extends RefCounted
 ## C-524: the small pieces the dynamic farm's friends share (SEN-C-515 D-1388, README §2; the owner's SEN-Q-834 / Q-835):
 ## - Face: a player's round avatar (PlayerChip's place) — a light disc, a grey head and shoulders in a colour of their
 ##   own (from their handle), 32 / 40 / 44 across; with `online` set, the Ø12 dot at its foot (online `action/primary`,
-##   offline #B9B5A9, a 2 white ring). Nobody's picture reaches another phone yet, so every face is drawn this way.
+##   offline #B9B5A9, a 2 white ring). SEN-C-824: with `picture` set (the player's own avatar photo, cut round) the photo
+##   is drawn on the light disc instead of the grey head and shoulders; the voice team's faces set it
+##   (ParcelTeamPictures), the other places still draw everybody this way.
 ## - FriendIcon: the friend key, Ø36 in a 44 hit area, no words (the four states' names are for screen readers only):
 ##   "none" `action/primary` with the white person-plus (Add friend); "outgoing" `action/disabled` with the grey
 ##   person-and-clock, not tappable (Requested); "incoming" `action/primary` with the white person-check (Accept);
@@ -32,6 +34,8 @@ class Face extends Control:
 	var handle := ""
 	## null: no dot (the server says nothing about it); true / false: the dot.
 	var online: Variant = null: set = set_online
+	## SEN-C-824: the player's avatar photo (round), null for the stand-in head and shoulders.
+	var picture: Texture2D: set = set_picture
 	func _init(side_ := 40.0, handle_ := "", online_: Variant = null) -> void:
 		side = side_
 		handle = handle_
@@ -40,8 +44,13 @@ class Face extends Control:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 		custom_minimum_size = Vector2(side, side)
 		size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS   # the 256 px photo drawn 20–44 across
 	func set_online(v: Variant) -> void:
 		online = v
+		queue_redraw()
+	func set_picture(v: Texture2D) -> void:
+		if v == picture: return
+		picture = v
 		queue_redraw()
 	func shirt() -> Color:
 		return SHIRTS[absi(hash(handle)) % SHIRTS.size()] if handle != "" else SHIRTS[0]
@@ -49,6 +58,15 @@ class Face extends Control:
 		var c := Vector2(side, side) * 0.5
 		var r := side * 0.5
 		draw_circle(c, r, UiTokens.COLOR_SURFACE_SUNKEN, true, -1.0, true)
+		if picture != null: draw_texture_rect(picture, Rect2(Vector2.ZERO, Vector2(side, side)), false)
+		else: _draw_stand_in(c, r)
+		if online is bool:
+			var d := 12.0
+			var at := Vector2(side - d * 0.5, side - d * 0.5)
+			draw_circle(at, d * 0.5 + 2.0, Color.WHITE, true, -1.0, true)
+			draw_circle(at, d * 0.5, UiPalette.primary() if online else OFFLINE, true, -1.0, true)
+	## The grey head and shoulders in the handle's shirt colour.
+	func _draw_stand_in(c: Vector2, r: float) -> void:
 		# shoulders: the lower part of a disc under the head, inside the face
 		var pts := PackedVector2Array()
 		var sr := r * 0.78
@@ -60,11 +78,6 @@ class Face extends Control:
 			else: pts.append(c + (p - c).normalized() * r)
 		draw_colored_polygon(pts, shirt())
 		draw_circle(c + Vector2(0, -r * 0.18), r * 0.36, Color("C9C6BD"), true, -1.0, true)
-		if online is bool:
-			var d := 12.0
-			var at := Vector2(side - d * 0.5, side - d * 0.5)
-			draw_circle(at, d * 0.5 + 2.0, Color.WHITE, true, -1.0, true)
-			draw_circle(at, d * 0.5, UiPalette.primary() if online else OFFLINE, true, -1.0, true)
 
 class FriendIcon extends Button:
 	const DISC := 36.0

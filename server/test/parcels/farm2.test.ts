@@ -114,7 +114,7 @@ describe('dynamic_farm.json batch 2 (SEN-C-775)', () => {
     const gifts = (level_gifts: unknown) => () => parseParcelRules(structuredClone({ ...rules, skills: { ...rules.skills!, level_gifts } }));
     expect(gifts({ 'farming:15': { seed_artichoke: 3 } })).not.toThrow();
     for (const bad of [{ 'baking:3': { egg: 1 } }, { 'farming:1': { egg: 1 } }, { 'farming:3': {} }, { 'farming:3': { egg: 0 } }, { farming: { egg: 1 } },
-      { 'farming:3:x': { egg: 1 } }])
+      { 'farming:3:x': { egg: 1 } }, { 'mining:6': { stone: 1 } }, { 'farming:21': { egg: 1 } }])   // SEN-C-797: not past the skill's cap
       expect(gifts(bad)).toThrow(/level_gifts/);
     const xp = (xp_by_level: unknown) => () => parseParcelRules(structuredClone({ ...rules, skills: { ...rules.skills!,
       fishing: { ...rules.skills!.fishing, xp_by_level } } }));
@@ -202,8 +202,7 @@ describe('fertilizer, fruit trees and saplings (SEN-C-775, R14)', () => {
     expect(out.bag.seed_pea).toBeUndefined();   // level 2 was crossed before this harvest
     const low = { ...s, skills: { xp: { farming: 60 }, firsts: [] } };
     expect(run(low, [{ type: 'harvest', cell: '1,1' }], T0, gifted).bag).toMatchObject({ seed_pea: 2 });
-    // The shipped rules have no gifts yet (the values wait for the owner): nothing is given.
-    expect(rules.skills!.level_gifts).toBeUndefined();
+    // SEN-C-797: the shipped rules give nothing at Farming 2 and 3 (each opens crops; the shipped gifts: level_gifts.test.ts).
     expect(run(low, [{ type: 'harvest', cell: '1,1' }]).bag.seed_pea).toBeUndefined();
   });
 });

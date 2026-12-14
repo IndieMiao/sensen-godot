@@ -22,6 +22,9 @@ extends SceneTree
 ##   is joined again once they are agreed to (anywhere), and the mic key asks them.
 ## SEN-C-763: banned and not in a team, the ban lifted early: the server's voice_changed reads the status again, the
 ## Friends page's invite icons come back without leaving it.
+## SEN-C-824: the faces show each player's own avatar picture: the members' sha256 read, the picture asked for by handle
+## once per sha256 (a newer one asks again, a refusal waits before asking again), this player's own from this phone's
+## photo; the team zone and the invite card draw them, a player without one keeps the stand-in head.
 var Api: GDScript
 var Team: GDScript
 var Ui: GDScript
@@ -662,6 +665,7 @@ func _run() -> void:
 	await _c642()
 	await _c740()
 	await _c763()
+	await _c824()
 	remove_mutes()
 	if FileAccess.file_exists(AGE): DirAccess.remove_absolute(ProjectSettings.globalize_path(AGE))
 	print("VOICE_TEAM checks=%d failures=%d" % [checks, failures])
@@ -947,4 +951,115 @@ func _c763() -> void:
 		"C-763: the ban lifted: the online friends' invite icons back on the Friends page, without leaving it")
 	verify(v.named("invalidate").is_empty() and not v.active(), "C-763: not in a team: no voice room asked")
 	page.queue_free()
+	await teardown(p)
+
+# ---------------------------------------------------------------- SEN-C-824
+func png_of(color: Color) -> PackedByteArray:
+	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	img.fill(color)
+	return img.save_png_to_buffer()
+
+func picture_answer(handle: String, color: Color, sha: String) -> Dictionary:
+	return {"ok": true, "status": 200, "json": {"ok": true, "handle": handle, "png_base64": Marshalls.raw_to_base64(png_of(color)), "sha256": sha}}
+
+## The colour in the middle of a face's picture (null: the stand-in head).
+func middle(tex: Texture2D) -> Variant:
+	if tex == null: return null
+	var img := tex.get_image()
+	return img.get_pixel(img.get_width() / 2, img.get_height() / 2)
+
+func same(c: Variant, want: Color) -> bool:
+	return c is Color and absf(c.r - want.r) < 0.02 and absf(c.g - want.g) < 0.02 and absf(c.b - want.b) < 0.02
+
+func team_with(avatars: Dictionary) -> Dictionary:
+	var members: Array = []
+	for h in avatars: members.append({"handle": h, "name": {LEO: "Leo", MIA: "Mia", TOM: "Tom"}.get(h, "Me"), "avatar": avatars[h]})
+	return {"t": "team", "id": "0123456789abcdef", "leader": members[0].handle, "members": members, "max": 8}
+
+func _c824() -> void:
+	# ---- the API: the members' sha256, the picture by handle
+	var a: RefCounted = api()
+	status = base_status()
+	status.team = {"id": "0123456789abcdef", "leader": LEO, "members": [{"handle": LEO, "name": "Leo", "avatar": "a1"}, {"handle": me(), "name": "Me", "avatar": null}], "max": 8}
+	status.invites = [{"team": "fedcba9876543210", "from": MIA, "name": "Mia", "members": [{"handle": MIA, "name": "Mia", "avatar": "m1"}], "expires": 99}]
+	var got = await a.status()
+	verify(got.team.members[0].avatar == "a1" and got.team.members[1].avatar == "" and got.invites[0].members[0].avatar == "m1",
+		"C-824: the members' avatar sha256 read (\"\" for none)")
+	var older: Variant = Api.read_team({"id": "0123456789abcdef", "leader": LEO, "members": [{"handle": LEO, "name": "Leo"}]})
+	verify(older.members[0].avatar == "", "C-824: an older server (no avatar): none")
+	answers["/parcels/voice/team/avatar/" + LEO] = picture_answer(LEO, Color.RED, "a1")
+	var r: Dictionary = await a.picture(LEO)
+	verify(sent[-1] == ["GET", "/parcels/voice/team/avatar/" + LEO, null] and r.ok and r.png == png_of(Color.RED) and r.sha256 == "a1",
+		"C-824: picture: GET /v1/parcels/voice/team/avatar/<handle>, the PNG's bytes")
+	answers["/parcels/voice/team/avatar/" + MIA] = {"ok": false, "status": 404, "json": {"ok": false, "code": "NO_AVATAR"}}
+	r = await a.picture(MIA)
+	verify(not r.ok and r.code == "NO_AVATAR", "C-824: picture: a refusal's code")
+	answers.clear()
+
+	# ---- the team zone: each face its own picture
+	var p := await setup()
+	var t: Node = p[0]
+	var f: Node = p[1]
+	var mine := ImageTexture.create_from_image(Image.create_empty(64, 64, false, Image.FORMAT_RGBA8))
+	var green := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	green.fill(Color.GREEN)
+	mine = ImageTexture.create_from_image(green)
+	t.own_picture = func() -> Texture2D: return mine
+	answers["/parcels/voice/team/avatar/" + LEO] = picture_answer(LEO, Color.RED, "a1")
+	answers["/parcels/voice/team/avatar/" + MIA] = picture_answer(MIA, Color.BLUE, "m1")
+	var asks := func(h: String) -> int: return sent.filter(func(x): return x[1] == "/parcels/voice/team/avatar/" + h).size()
+	f.social.message.emit(team_with({LEO: "a1", me(): null, MIA: "m1", TOM: null}))
+	await frames()
+	var zone: Control = Ui.TeamZone.new(t)
+	zone.size = Vector2(336, 148)
+	root.add_child(zone)
+	await frames(3)
+	var pic := func(h: String) -> Texture2D: return zone.face(h).face.picture if zone.face(h) != null else null
+	verify(same(middle(pic.call(LEO)), Color.RED) and same(middle(pic.call(MIA)), Color.BLUE),
+		"C-824: the team zone: each teammate's face shows their own picture (not the stand-in)")
+	verify(same(middle(pic.call(me())), Color.GREEN), "C-824: this player's own face: this phone's photo")
+	verify(pic.call(TOM) == null, "C-824: a teammate without a picture: the stand-in head")
+	verify(asks.call(LEO) == 1 and asks.call(MIA) == 1 and asks.call(TOM) == 0 and asks.call(me()) == 0,
+		"C-824: asked once each; none for a player without one, none for this player")
+	f.social.message.emit(team_with({LEO: "a1", me(): null, MIA: "m1", TOM: null}))
+	await frames(3)
+	verify(asks.call(LEO) == 1 and asks.call(MIA) == 1, "C-824: the same team again: not asked again")
+	# Leo saves a new look: a new sha256, asked again, the face follows
+	answers["/parcels/voice/team/avatar/" + LEO] = picture_answer(LEO, Color.YELLOW, "a2")
+	f.social.message.emit(team_with({LEO: "a2", me(): null, MIA: "m1", TOM: null}))
+	await frames(3)
+	verify(asks.call(LEO) == 2 and same(middle(pic.call(LEO)), Color.YELLOW), "C-824: a new picture (new sha256): asked again, the face shows it")
+	# Tom's server copy is not there (yet): the stand-in; not asked again until RETRY_MS
+	answers["/parcels/voice/team/avatar/" + TOM] = {"ok": false, "status": 404, "json": {"ok": false, "code": "NO_AVATAR"}}
+	f.social.message.emit(team_with({LEO: "a2", me(): null, MIA: "m1", TOM: "t1"}))
+	await frames(3)
+	verify(asks.call(TOM) == 1 and pic.call(TOM) == null, "C-824: refused: the stand-in")
+	t.pictures.texture(TOM, "t1")
+	verify(asks.call(TOM) == 1, "C-824: refused: not asked again at once")
+	answers["/parcels/voice/team/avatar/" + TOM] = picture_answer(TOM, Color.MAGENTA, "t1")
+	clock_ms += t.pictures.RETRY_MS + 1
+	t.pictures.texture(TOM, "t1")
+	await frames(3)
+	verify(asks.call(TOM) == 2 and same(middle(pic.call(TOM)), Color.MAGENTA), "C-824: after RETRY_MS asked again; it came: the face shows it")
+
+	# ---- the invite card: the inviter's face and the team's
+	var host := Control.new()
+	host.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.add_child(host)
+	t.push_host(host, func() -> float: return 140.0)
+	var exp := int(Time.get_unix_time_from_system() * 1000.0) + 60000
+	f.social.message.emit({"t": "team_invite", "team": "fedcba9876543210", "from": MIA, "name": "Mia",
+		"members": [{"handle": MIA, "name": "Mia", "avatar": "m1"}, {"handle": TOM, "name": "Tom", "avatar": null}], "expires": exp})
+	await frames(3)
+	var card: Control = t.invite_card()
+	var faces: Array = card.get("_faces") if card != null else []
+	verify(faces.size() == 3 and same(middle(faces[0].picture), Color.BLUE) and same(middle(faces[1].picture), Color.BLUE) and faces[2].picture == null,
+		"C-824: the invite card: the inviter's 40 face and the team's 20 faces show their own pictures; one without, the stand-in")
+
+	# ---- another account: the pictures go
+	t.pictures.clear()
+	answers["/parcels/voice/team/avatar/" + LEO] = {"ok": false, "status": 404, "json": {"ok": false, "code": "NOT_FOUND"}}
+	verify(t.pictures.texture(LEO, "a2") == null, "C-824: cleared (another account): none kept")
+	zone.queue_free()
+	host.queue_free()
 	await teardown(p)

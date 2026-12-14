@@ -16,7 +16,8 @@
  *   养殖：捡起一份产物给 products[产物][1]，内容等级 products[产物][0]（蛋 3、牛奶 6、羊毛 6）；喂不给。
  *   采集、挖矿：花 1 点体力给 1 点；外围采集按 gather[类]（树、花归采集，石堆归挖矿），清院子杂物、刷出来的东西按清理类别
  *   clear[类]（杂草、灌木、树归采集，碎石归挖矿；LOCK-02 复议 SEN-Q-1231 / SEN-Q-1232：采集归采集、敲石块归挖矿）。
- *   钓鱼：钓上一条给 fishing.xp（8，现在只有码头一个钓点），内容等级 fishing.fish[鱼]。
+ *   钓鱼：钓上一条给 fishing.xp（8，现在只有码头一个钓点），内容等级 fishing.fish[鱼]；SEN-C-796 起按钓点：经验
+ *   xp_by_level[钓点等级]、内容等级是钓点等级，“现在能做的最高内容”是现在能去的最高钓点（onLanded、contentLevels）。
  *   烹饪：出锅一道给 cooking.xp（10），每个玩家日前 cooking.daily 道（12），内容等级按菜谱档 cooking.tiers（一档 1、二档 3、三档 10）。
  *   披萨的经验和等级是披萨店自己的（SEN-C-753 pizza.ts），这里只有它的经验表给个人页显示；制造、冶炼现在没有来源。
  * - R6 开放顺序：list.<技能>.open 是农场到几级开这个技能（种植、采集、挖矿、披萨 1；养殖、钓鱼 2；烹饪 3；制造 4；冶炼不写，
@@ -24,7 +25,8 @@
  *   （采集 5、挖矿 7），之前照攒经验、显示时一次补上。
  * 动态农场第 2 批（SEN-C-775）：果树每个果子给 fruit.xp（2）点种植经验，内容等级 fruit.farming（onFruit）；钓上一条按鱼的内容等级给
  * skills.fishing.xp_by_level；竿饵按钓鱼等级卖（goods.fishing），“现在能做”跟着看钓鱼等级。R2 升级礼物：level_gifts["技能:级"] 是升到
- * 这一级时放进背包的东西（攒经验跨过几级就给几份），没写的级不给；初值等所有者批（项目规则 1），规则表先不写。
+ * 这一级时放进背包的东西（攒经验跨过几级就给几份），没写的级不给；级数不超过这个技能的上限。
+ * SEN-C-797：规则表里的礼物只放在第 5 节图谱上“什么都不开”的等级（清单见 SEN-C-797#6，所有者批在 SEN-Q-1300）。
  * 存档 skills = { xp: {技能: 累计经验}, firsts: [...], cook_day?, cooked_today? }，是在 v1 上追加的可选字段：没有时按都没攒过读。
  * 动态农场第 1 批按清档后的新档设计，不给旧存档迁移。客户端 modules/dynamic_farm/parcel_skills.gd 照同一套算。
  */
@@ -125,7 +127,8 @@ export function parseSkillRules(r: ParcelRules, fail: (what: string) => never): 
     for (const [key, items] of Object.entries(k.level_gifts as Record<string, unknown>)) {
       const parts = key.split(':');
       const [skill, lv] = parts;
-      if (parts.length !== 2 || !isSkill(skill) || !/^([2-9]|[1-9]\d)$/.test(lv ?? '') || !isMap(items) || !Object.keys(items).length) fail(`skills.level_gifts.${key} 不对`);
+      if (parts.length !== 2 || !isSkill(skill) || !/^([2-9]|[1-9]\d)$/.test(lv ?? '') || Number(lv) > skillCap(k, skill)
+        || !isMap(items) || !Object.keys(items).length) fail(`skills.level_gifts.${key} 不对`);
       for (const [id, n] of Object.entries(items as Record<string, unknown>)) if (!ID_RE.test(id) || !count(n, 1, 999)) fail(`skills.level_gifts.${key}.${id} 不对`);
     }
   }
@@ -214,11 +217,14 @@ function contentLevels(rules: ParcelRules, s: ParcelFarmState, id: SkillId): num
     case 'fishing': {
       const f = rules.fishing;
       if (!f) return [];
-      return Object.entries(k.fishing.fish).filter(([fish]) => {
-        if (!Object.hasOwn(f.fish, fish)) return false;
-        const need = f.fish_needs?.[fish];
+      const fish = Object.entries(k.fishing.fish).filter(([id]) => {
+        if (!Object.hasOwn(f.fish, id)) return false;
+        const need = f.fish_needs?.[id];
         return (!need?.rod || obtainable(rules, s, need.rod)) && (!need?.bait || obtainable(rules, s, need.bait));
       }).map(([, n]) => n);
+      // SEN-C-796：有钓点时按钓点算——鱼竿够得着（5 级起碳素竿在背包里或能买）、它的新鱼有一条钓得上的钓点。
+      if (!f.spots) return fish;
+      return f.spots.filter(sp => (!sp.rod || obtainable(rules, s, sp.rod)) && fish.includes(sp.fishing)).map(sp => sp.fishing);
     }
     case 'cooking': {
       const bought = s.kitchen?.upgrades ?? {};
@@ -309,11 +315,11 @@ export function onClear(rules: ParcelRules, s: ParcelFarmState, role: string | u
   if (c) earn(rules, s, c[0], energy, c[1]);
 }
 
-/** 钓上一条鱼。 */
-export function onLanded(rules: ParcelRules, s: ParcelFarmState, fish: string): void {
+/** 钓上一条鱼；SEN-C-796：spot 是在几级的钓点钓的（经验和内容等级都按钓点），没有钓点时按鱼的等级。 */
+export function onLanded(rules: ParcelRules, s: ParcelFarmState, fish: string, spot?: number): void {
   const k = rules.skills;
   if (!k) return;
-  const content = k.fishing.fish[fish] ?? 1;
+  const content = spot ?? k.fishing.fish[fish] ?? 1;
   earn(rules, s, 'fishing', k.fishing.xp_by_level?.[String(content)] ?? k.fishing.xp, content);
 }
 

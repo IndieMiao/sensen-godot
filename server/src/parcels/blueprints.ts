@@ -59,11 +59,26 @@ export function demolishRefund(rules: ParcelRules, type: string, standing: numbe
     }
   };
   add(back);
+  const up = upgradeRefund(rules, type, level);
+  out.coins += up.coins;
+  for (const [item, v] of Object.entries(up.materials)) out.materials[item] = (out.materials[item] ?? 0) + v;
+  return out;
+}
+
+/**
+ * SEN-C-795（SEN-Q-1254 A ②）：拆掉（或放弃新地时按拆掉算）一座 level 级的养殖建筑，升级部分退多少：R17 表里这座升过的各级合计
+ * × economy.demolish.refund，四舍五入；一级、不是养殖建筑或没有 demolish 规则时什么都不退。
+ */
+export function upgradeRefund(rules: ParcelRules, type: string, level: number): BuildingPrice {
+  const refund = rules.economy.demolish?.refund ?? 0;
   const l = rules.buildings[type]?.livestock;
-  if (l && level > 1) {
-    const up = upgradesCost(l, houseLevelOf(l, { level }));
-    out.coins += roundHalfUp(up.coins * refund);
-    add(up);
+  const out: BuildingPrice = { coins: 0, materials: {} };
+  if (!l || level <= 1) return out;
+  const up = upgradesCost(l, houseLevelOf(l, { level }));
+  out.coins = roundHalfUp(up.coins * refund);
+  for (const [item, n] of Object.entries(up.materials)) {
+    const v = roundHalfUp(n * refund);
+    if (v > 0) out.materials[item] = v;
   }
   return out;
 }
