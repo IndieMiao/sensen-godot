@@ -1031,6 +1031,7 @@ for (const [name, enabled, makeStores] of makers) {
       cheap.economy.blueprints.sheep_pen = { min_level: 1 };
       cheap.buildings.sheep_pen.coins = 2;
       cheap.buildings.sheep_pen.materials = { wood: 1 };
+      delete cheap.skills!.level_gifts;   // SEN-C-797: Foraging 2's Wild Herbs would join the four counted into the trough
       const penApp = await appFor(stores, { rules: cheap });
       try {
         const ada = await account(penApp, 'Ada');

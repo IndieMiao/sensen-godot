@@ -16,8 +16,9 @@ extends RefCounted
 ## SEN-C-775 (batch 2): a fruit tree's fruit `fruit.xp` (2) each, content `fruit.farming` (on_fruit), the trees counting as Farming
 ## content once standing or once the farm reaches their sapling's level; a landed fish by its content level
 ## (`fishing.xp_by_level`, 8 … 17); tackle sold by Fishing level (`fishing.goods.<item>.fishing`) holds its fish back until then.
-## R2 level gifts: `level_gifts["<skill>:<level>"]` go into the bag for every level crossed (none shipped yet: their values wait
-## for the owner).
+## R2 level gifts: `level_gifts["<skill>:<level>"]` go into the bag for every level crossed, up to the skill's cap.
+## SEN-C-797: the shipped gifts sit on the levels C-748 §5 opens nothing at (the list SEN-C-797#6, the owner's SEN-Q-1300);
+## a level that opens something or gives a gift says so once (level_ups, level_up_line).
 
 const SKILLS := ["farming", "ranching", "foraging", "fishing", "cooking", "pizza", "crafting", "mining", "smelting"]
 ## Player-visible names (LOCK-23 English), as on SEN-C-754#22 until PM finalises them (SEN-C-45).
@@ -97,7 +98,7 @@ static func parse_rules(raw: Variant, crops: Dictionary) -> Variant:
 	for tier in c.tiers:
 		if not tier is String or RegEx.create_from_string("^[1-9]\\d?$").search(tier) == null or not _whole(c.tiers[tier], 1, 99): return null
 		out.cooking.tiers[tier] = int(c.tiers[tier])
-	# SEN-C-775 (R2): "<skill>:<level 2–99>" → {item: 1–999}, at least one item.
+	# SEN-C-775 (R2): "<skill>:<level 2–99>" → {item: 1–999}, at least one item; SEN-C-797: no higher than the skill's cap.
 	if raw.has("level_gifts"):
 		if not raw.level_gifts is Dictionary: return null
 		out.level_gifts = {}
@@ -105,7 +106,7 @@ static func parse_rules(raw: Variant, crops: Dictionary) -> Variant:
 			var parts: PackedStringArray = str(key).split(":")
 			var items = raw.level_gifts[key]
 			if parts.size() != 2 or not parts[0] in SKILLS or RegEx.create_from_string("^([2-9]|[1-9]\\d)$").search(parts[1]) == null \
-					or not items is Dictionary or items.is_empty():
+					or int(parts[1]) > cap(out, parts[0]) or not items is Dictionary or items.is_empty():
 				return null
 			out.level_gifts[key] = {}
 			for id in items:
@@ -397,13 +398,32 @@ static func opened(rule_set: Dictionary, skill: String, at_level: int, names: Di
 			for id: String in goods: if int(goods[id].get("fishing", 0)) == at_level: add.call(id)
 	return out
 
-## SEN-C-775: the skills that went up from `before` to `after` (two saves) and what each new level opens:
-## [{skill, name, level, opened}] for the levels that open something, in SKILLS order, lowest level first.
+## SEN-C-797 (R2): what reaching `skill` Lv`at_level` puts into the bag, {item: count} in the rules' order; {} for none.
+static func gifts(rule_set: Dictionary, skill: String, at_level: int) -> Dictionary:
+	return rule_set.get("skills", {}).get("level_gifts", {}).get("%s:%d" % [skill, at_level], {})
+
+## SEN-C-775: the skills that went up from `before` to `after` (two saves), each new level with what it opens and (SEN-C-797)
+## what it gives: [{skill, name, level, opened, gifts}] for the levels that open something or give a gift, in SKILLS order,
+## lowest level first. A level that does neither says nothing (R2).
 static func level_ups(rule_set: Dictionary, before: Dictionary, after: Dictionary, names: Dictionary) -> Array:
 	var out: Array = []
 	if rule_set.get("skills", {}).is_empty(): return out
 	for id: String in SKILLS:
 		for lv in range(level(rule_set, before, id) + 1, level(rule_set, after, id) + 1):
 			var what := opened(rule_set, id, lv, names)
-			if not what.is_empty(): out.append({"skill": id, "name": NAMES[id], "level": lv, "opened": what})
+			var given := gifts(rule_set, id, lv)
+			if not what.is_empty() or not given.is_empty():
+				out.append({"skill": id, "name": NAMES[id], "level": lv, "opened": what, "gifts": given})
 	return out
+
+## SEN-C-797: a level up's toast as PM finalised it (SEN-C-797#11, C-45): `Farming Lv6 · Fertilizer, Lemon Sapling`,
+## `Fishing Lv14 · +10 Worm Bait, +10 Spinner Lure`, both parts when a level has both (`… · Fertilizer · +5 Carrot Seeds`).
+## `name_of` names a gift's item (id → the bag's name).
+const LEVEL_UP := "%s Lv%d"
+const GIFT := "+%d %s"
+static func level_up_line(up: Dictionary, name_of: Callable) -> String:
+	var parts: Array = [LEVEL_UP % [up.name, int(up.level)]]
+	if not (up.opened as Array).is_empty(): parts.append(", ".join(up.opened))
+	var given: Dictionary = up.get("gifts", {})
+	if not given.is_empty(): parts.append(", ".join(given.keys().map(func(id): return GIFT % [int(given[id]), str(name_of.call(id))])))
+	return " · ".join(parts)

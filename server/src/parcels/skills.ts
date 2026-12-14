@@ -24,7 +24,8 @@
  *   （采集 5、挖矿 7），之前照攒经验、显示时一次补上。
  * 动态农场第 2 批（SEN-C-775）：果树每个果子给 fruit.xp（2）点种植经验，内容等级 fruit.farming（onFruit）；钓上一条按鱼的内容等级给
  * skills.fishing.xp_by_level；竿饵按钓鱼等级卖（goods.fishing），“现在能做”跟着看钓鱼等级。R2 升级礼物：level_gifts["技能:级"] 是升到
- * 这一级时放进背包的东西（攒经验跨过几级就给几份），没写的级不给；初值等所有者批（项目规则 1），规则表先不写。
+ * 这一级时放进背包的东西（攒经验跨过几级就给几份），没写的级不给；级数不超过这个技能的上限。
+ * SEN-C-797：规则表里的礼物只放在第 5 节图谱上“什么都不开”的等级（清单见 SEN-C-797#6，所有者批在 SEN-Q-1300）。
  * 存档 skills = { xp: {技能: 累计经验}, firsts: [...], cook_day?, cooked_today? }，是在 v1 上追加的可选字段：没有时按都没攒过读。
  * 动态农场第 1 批按清档后的新档设计，不给旧存档迁移。客户端 modules/dynamic_farm/parcel_skills.gd 照同一套算。
  */
@@ -125,7 +126,8 @@ export function parseSkillRules(r: ParcelRules, fail: (what: string) => never): 
     for (const [key, items] of Object.entries(k.level_gifts as Record<string, unknown>)) {
       const parts = key.split(':');
       const [skill, lv] = parts;
-      if (parts.length !== 2 || !isSkill(skill) || !/^([2-9]|[1-9]\d)$/.test(lv ?? '') || !isMap(items) || !Object.keys(items).length) fail(`skills.level_gifts.${key} 不对`);
+      if (parts.length !== 2 || !isSkill(skill) || !/^([2-9]|[1-9]\d)$/.test(lv ?? '') || Number(lv) > skillCap(k, skill)
+        || !isMap(items) || !Object.keys(items).length) fail(`skills.level_gifts.${key} 不对`);
       for (const [id, n] of Object.entries(items as Record<string, unknown>)) if (!ID_RE.test(id) || !count(n, 1, 999)) fail(`skills.level_gifts.${key}.${id} 不对`);
     }
   }
