@@ -474,7 +474,9 @@
       "fish_catfish": 14,
       "fish_sturgeon": 28,
       "fish_eel": 30,
-      "fish_salmon": 32
+      "fish_salmon": 32,
+      "crab": 20,
+      "raisins": 146
     },
     "buy_prices": {
       "seed_carrot": 9,
@@ -571,10 +573,10 @@
       { "coins": 30000, "items": { "wood": 80, "stone": 80 } }
     ],
     "line_value": [400, 500],
-    "line_batches": 1,
+    "line_batches": 2,
     "lines": {
-      "crab_pots": { "item": "fish_seabass" },
-      "grape_trellis": { "item": "crop_strawberry" },
+      "crab_pots": { "item": "crab" },
+      "grape_trellis": { "item": "raisins" },
       "greenhouse": { "item": "crop_melon" }
     },
     "refund": 0.2,

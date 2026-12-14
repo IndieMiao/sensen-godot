@@ -13,8 +13,8 @@ import { migrate, truncateAll } from '../../src/db/migrate.js';
 import { newInstallKey } from '../../src/http/auth.js';
 import type { Store } from '../../src/http/store.js';
 import { DEFAULT_CONTENT_DIR, contentVersion, loadContent } from '../../src/domain/content.js';
-import { abandonPlotFarm, applyFarmCommands, emptyFarm, landAreaOf, settleFarm, welcome, withEconomy, type FarmCommand, type ParcelFarmState } from '../../src/parcels/farm.js';
-import { collectLine, DAY_MS, linePerDay, plotCells, plotOffer, plotRefund, resourcePointOf, type BoughtPlot } from '../../src/parcels/new_plots.js';
+import { abandonPlotFarm, applyFarmCommands, emptyFarm, grant, landAreaOf, settleFarm, welcome, withEconomy, type FarmCommand, type ParcelFarmState } from '../../src/parcels/farm.js';
+import { collectLine, DAY_MS, lineCarryStart, linePerDay, lineValue, plotCells, plotOffer, plotRefund, resourcePointOf, type BoughtPlot } from '../../src/parcels/new_plots.js';
 import { farmFor, type FarmSave } from '../../src/parcels/plots.js';
 import { eligibleTemplates } from '../../src/parcels/requests.js';
 import { loadParcelRules, parseParcelRules } from '../../src/parcels/rules.js';
@@ -29,7 +29,7 @@ const plots = rules.new_plots!;
 const T0 = Date.UTC(2026, 11, 14, 4);
 const ME = { parcel_id: 'p-3512101' };
 const bought = (over: Partial<BoughtPlot> = {}): BoughtPlot =>
-  ({ nth: 1, at: T0, cells: 200, paid: { coins: 5000, items: { wood: 40, stone: 40 } }, line: 'crab_pots', line_at: T0, ...over });
+  ({ nth: 1, at: T0, cells: 200, paid: { coins: 5000, items: { wood: 40, stone: 40 } }, line: 'crab_pots', line_at: T0, carry: 10, ...over });
 const run = (s: ParcelFarmState, commands: FarmCommand[], now = T0): ParcelFarmState => {
   const out = applyFarmCommands(rules, s, commands, now, ME);
   if (!out.ok) throw new Error(`${out.code} @${out.index} ${JSON.stringify(out.detail ?? {})}`);
@@ -55,14 +55,35 @@ describe('rules: the second and third parcel (R31, R32)', () => {
     expect(plotOffer(rules, 3, 717)).toBeNull();
   });
 
-  it('a line makes 400 / 500 coins of goods a day at 200 cells, with the cells (R31, R33); the player picks one of three', () => {
+  it('a line makes 400 / 500 coins of goods a day at 200 cells, with the cells (R31, R33); the player picks one of three (SEN-C-815)', () => {
     expect(Object.keys(plots.lines)).toEqual(['crab_pots', 'grape_trellis', 'greenhouse']);
-    // Sea Bass sells at 14: 400 / 14 → 29; a 320-cell second parcel 640 / 14 → 46; a third parcel 500 / 14 → 36.
-    expect(linePerDay(rules, 1, 200, 'crab_pots')).toBe(29);
-    expect(linePerDay(rules, 1, 320, 'crab_pots')).toBe(46);
-    expect(linePerDay(rules, 2, 200, 'crab_pots')).toBe(36);
-    expect(plotOffer(rules, 1, 717)!.lines).toEqual({ crab_pots: { item: 'fish_seabass', per_day: 29 },
-      grape_trellis: { item: 'crop_strawberry', per_day: 50 }, greenhouse: { item: 'crop_melon', per_day: 15 } });
+    expect([plots.lines.crab_pots.item, plots.lines.grape_trellis.item]).toEqual(['crab', 'raisins']);
+    expect(plots.line_batches).toBe(2);
+    expect([lineValue(rules, 1, 200, 'crab_pots'), lineValue(rules, 2, 200, 'crab_pots'), lineValue(rules, 2, 390, 'grape_trellis'), lineValue(rules, 2, 210, 'crab_pots')])
+      .toEqual([400, 500, 975, 525]);
+    // The "about N a day" (C-815 §3: (2 × value + price) ÷ (2 × price)): Crab 20, Raisins 3 (2.74), on a second 200-cell parcel; 25 / 3 on a third.
+    expect([linePerDay(rules, 1, 200, 'crab_pots'), linePerDay(rules, 1, 200, 'grape_trellis'), linePerDay(rules, 2, 200, 'crab_pots'),
+      linePerDay(rules, 2, 200, 'grape_trellis'), linePerDay(rules, 1, 160, 'crab_pots'), linePerDay(rules, 2, 400, 'grape_trellis')]).toEqual([20, 3, 25, 3, 16, 7]);
+    expect(lineCarryStart(rules, 'crab_pots')).toBe(10);
+    expect(lineCarryStart(rules, 'grape_trellis')).toBe(73);
+  });
+
+  it('a batch is the value plus the carry over the price, the rest carried to the next (SEN-C-815 §3 cases)', () => {
+    const days = (line: string, nth: number, cells: number, n: number) => {
+      const b = bought({ line, nth, cells, carry: lineCarryStart(rules, line) });
+      const out: number[] = [];
+      for (let day = 1; day <= n; day++) {
+        const bag: Record<string, number> = {};
+        collectLine(rules, b, bag, b.line_at + DAY_MS);
+        out.push(Object.values(bag)[0]);
+      }
+      return out;
+    };
+    expect(days('crab_pots', 1, 200, 3)).toEqual([20, 20, 20]);
+    expect(days('crab_pots', 2, 180, 4)).toEqual([23, 22, 23, 22]);
+    expect(days('grape_trellis', 1, 200, 6)).toEqual([3, 2, 3, 3, 3, 2]);
+    expect(days('grape_trellis', 1, 160, 5)).toEqual([2, 2, 3, 2, 2]);
+    expect(days('grape_trellis', 2, 390, 4)).toEqual([7, 6, 7, 7]);
   });
 
   it('resource points are only an interface for now: no terrain data, so nobody has one (R35)', () => {
@@ -116,19 +137,20 @@ describe('on a bought parcel', () => {
     expect(later.wild).toBeUndefined();
   });
 
-  it('the line: one batch a day, offline too; not kept past one batch; collecting takes no Energy', () => {
+  it('the line: one batch a day, offline too; kept up to two batches; collecting takes no Energy and gives no experience', () => {
     const s = newPlot();
     expect(applyFarmCommands(rules, s, [{ type: 'collect_line' }], T0 + DAY_MS - 1, ME))
       .toMatchObject({ ok: false, code: 'LINE_NOT_READY', detail: { ready_at: T0 + DAY_MS } });
     const one = run(s, [{ type: 'collect_line' }], T0 + DAY_MS + 5);
-    expect(one.bag.fish_seabass).toBe(29);
-    // Full (one batch) since a day in: the next counts from the collection.
-    expect(one.bought!.line_at).toBe(T0 + DAY_MS + 5);
+    expect(one.bag.crab).toBe(20);
+    // One of two batches: the next counts on from the day, not from the collection.
+    expect(one.bought!.line_at).toBe(T0 + DAY_MS);
     expect(one.energy!.value).toBe(withEconomy(s).energy?.value ?? one.energy!.value);
-    // Three days away: still one batch (line_batches 1), counted again from the collection.
-    const three = run(one, [{ type: 'collect_line' }], T0 + 4 * DAY_MS);
-    expect(three.bag.fish_seabass).toBe(58);
-    expect(three.bought!.line_at).toBe(T0 + 4 * DAY_MS);
+    expect(one.skills).toEqual(withEconomy(s).skills);
+    // Four days away: two batches (line_batches 2), counted again from the collection.
+    const four = run(one, [{ type: 'collect_line' }], T0 + 5 * DAY_MS);
+    expect(four.bag.crab).toBe(60);
+    expect(four.bought!.line_at).toBe(T0 + 5 * DAY_MS);
     // The first parcel has no line.
     expect(applyFarmCommands(rules, welcome(rules, emptyFarm(), T0)!, [{ type: 'collect_line' }], T0, ME)).toMatchObject({ ok: false, code: 'NO_LINE' });
     // collectLine by itself: nothing before the day is out.
@@ -149,6 +171,24 @@ describe('on a bought parcel', () => {
     expect(state.bag.egg).toBe(1);
     expect(state.bag.crop_carrot).toBeUndefined();
     expect(plotRefund(rules, bought())).toEqual({ coins: 1000, items: { wood: 8, stone: 8 } });
+  });
+
+  it('a building grant on entering looks at every parcel: entering the second parcel first, a barn only on the first still counts (V-2853)', () => {
+    const rule = Object.entries(rules.building_grants ?? {}).find(([, r]) => r.building === 'barn');
+    expect(rule).toBeDefined();
+    const [id, { items }] = rule!;
+    const fresh = (other?: string[]) => {
+      const s = welcome(rules, emptyFarm(), T0)!;
+      s.grants = { ...s.grants, watering: T0 };
+      delete s.grants[id];
+      return other ? { ...s, other_buildings: other } : s;
+    };
+    const got = grant(rules, fresh(['barn']), T0)!;
+    expect(got.gift).toEqual(items);
+    expect(got.state.grants[id]).toBe(T0);
+    const none = grant(rules, fresh(), T0)!;
+    expect(none.gift).toEqual({});
+    expect(none.state.grants[id]).toBe(T0);
   });
 
   it('the request board looks at every parcel: a coop on another parcel lets egg requests come', () => {
@@ -245,7 +285,8 @@ for (const [name, enabled, make] of makers) {
       expect(second.json().parcel).toMatchObject({ parcel_id: SECOND.parcel_id, farm: { coins: 95_000, level: 6,
         bought: { nth: 1, cells: 200, line: 'crab_pots', paid: { coins: 5000, items: { wood: 40, stone: 40 } } }, buildings: [], tilled: [] } });
       expect(second.json().plots.map((p: { parcel_id: string; nth: number }) => [p.parcel_id, p.nth])).toEqual([[HOME.parcel_id, 0], [SECOND.parcel_id, 1]]);
-      expect(second.json().plots[1].line).toEqual({ id: 'crab_pots', item: 'fish_seabass', per_day: 29, ready_at: T0 + DAY_MS });
+      expect(second.json().plots[1].line).toEqual({ id: 'crab_pots', item: 'crab', per_day: 20, ready_at: T0 + DAY_MS, batches: 0 });
+      expect(second.json().parcel.farm.bought.carry).toBe(10);
       // Buying the same one again (a retry) is not paid twice.
       const again = await buy(ann, SECOND);
       expect(again.statusCode).toBe(200);
@@ -336,9 +377,9 @@ for (const [name, enabled, make] of makers) {
       clock = T0 + DAY_MS;
       const collected = await call(ann, 'POST', '/v1/parcels/mine/commands', { base_version: v, parcel_id: SECOND.parcel_id, commands: [{ type: 'collect_line' }] });
       expect(collected.statusCode).toBe(200);
-      expect(collected.json().parcel.farm.bag.fish_seabass).toBe(29);
+      expect(collected.json().parcel.farm.bag.crab).toBe(20);
       expect((await call(ann, 'GET', '/v1/parcels/mine')).json().plots[1]).toMatchObject({ parcel_id: SECOND.parcel_id, nth: 1, cells: 200,
-        line: { id: 'crab_pots', item: 'fish_seabass', per_day: 29, ready_at: T0 + 2 * DAY_MS } });
+        line: { id: 'crab_pots', item: 'crab', per_day: 20, ready_at: T0 + 2 * DAY_MS } });
       // No weeds and the tilled ground stays, three days on.
       clock = T0 + 4 * DAY_MS;
       const later = (await call(ann, 'POST', '/v1/parcels/mine/enter', { parcel_id: SECOND.parcel_id })).json().parcel.farm;
@@ -398,7 +439,7 @@ for (const [name, enabled, make] of makers) {
         center: { lng: parcel.center[0], lat: parcel.center[1] } });
       expect((await stores.parcels.claim(playerId, claim(HOME), emptyFarm(), clock)).kind).toBe('claimed');
       const bought = await stores.parcels.buyPlot(playerId, claim(SECOND), owner => ({ farm: owner.farm, land: { bought: { nth: 1, at: clock, cells: 200,
-        paid: { coins: 0, items: {} }, line: 'crab_pots', line_at: clock } } }), clock);
+        paid: { coins: 0, items: {} }, line: 'crab_pots', line_at: clock, carry: 10 } } }), clock);
       expect(bought.kind).toBe('bought');
       expect((await stores.parcels.plots(playerId)).map(p => p.parcel_id)).toEqual([HOME.parcel_id, SECOND.parcel_id]);
       clock = T0 + 31 * DAY_MS;

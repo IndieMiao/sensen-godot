@@ -3,9 +3,11 @@ extends RefCounted
 ## server/src/parcels/new_plots.ts. The second parcel sells from farm `levels[0]` (6), the third from `levels[1]` (14); three
 ## held at most. Bought whole (owner SEN-Q-1249 C): the land is the core cells × `core_ratio` (0.28) to `round_to` (10),
 ## within `min`–`max` (160–400), and it cannot be expanded. The price is `prices[nth]` at `ref_cells` (200), with the cells.
-## The parcel's line (R33; owner SEN-Q-1233 ④: the player picks one of three) makes `line_value[nth]` coins of its item a day
-## at `ref_cells`, with the cells, kept for `line_batches` days at most (1). The save's `bought` (absent on the first parcel)
-## says which parcel it is, its cells, what was paid and its line. No weeds and no tilled ground taken back there (R34).
+## The parcel's line (R33; owner SEN-Q-1233 ④: the player picks one of three; items and sums per the planner's SEN-C-815 list,
+## §3, §5) makes `line_value[nth]` coins of its item a day at `ref_cells`, with the cells: a batch is (the day's value + the
+## parcel's carry) ÷ the price, the rest carried (`bought.carry`, half a price when bought), all whole numbers; kept for
+## `line_batches` days at most (2). The save's `bought` (absent on the first parcel) says which parcel it is, its cells, what was
+## paid, its line and the carry. No weeds and no tilled ground taken back there (R34).
 
 const DAY_MS := 86400000
 ## The lines' names (SEN-Q-1233 ④; English first drafts, PM finalises them per SEN-C-45).
@@ -56,13 +58,22 @@ static func cells(plots: Dictionary, core: int) -> int:
 	var raw := int(floor(float(core) * float(plots.core_ratio) / float(plots.round_to) + 0.5)) * int(plots.round_to)
 	return clampi(raw, int(plots.min), int(plots.max))
 
-## How many of its line's item a bought parcel makes a day: the coins' worth with the cells, over the item's price, .5 up, 1 at least.
-static func per_day(rule_set: Dictionary, nth: int, cells_: int, line: String) -> int:
+## A bought parcel's line value a day (whole coins); 0 when the rules no longer have its tier or line.
+static func value(rule_set: Dictionary, nth: int, cells_: int, line: String) -> int:
 	var plots: Dictionary = rule_set.get("new_plots", {})
 	if plots.is_empty() or not plots.lines.has(line) or nth < 1 or nth > (plots.line_value as Array).size(): return 0
-	var value := float(plots.line_value[nth - 1]) * cells_ / float(plots.ref_cells)
-	var price := float(rule_set.economy.sell_prices.get(plots.lines[line].item, 1))
-	return maxi(1, int(floor(value / price + 0.5)))
+	return int(plots.line_value[nth - 1]) * cells_ / int(plots.ref_cells)
+
+## The line's item's price (1 at least).
+static func price(rule_set: Dictionary, line: String) -> int:
+	return maxi(1, int(rule_set.economy.sell_prices.get(rule_set.new_plots.lines[line].item, 1)))
+
+## "About N a day": (2 × value + price) ÷ (2 × price), whole (SEN-C-815 §3).
+static func per_day(rule_set: Dictionary, nth: int, cells_: int, line: String) -> int:
+	var v := value(rule_set, nth, cells_, line)
+	if v <= 0: return 0
+	var p := price(rule_set, line)
+	return (2 * v + p) / (2 * p)
 
 ## The save's `bought` read as the server reads it (boughtOf): {} when absent or malformed (the first parcel).
 static func bought_of(raw: Variant) -> Dictionary:
@@ -74,7 +85,7 @@ static func bought_of(raw: Variant) -> Dictionary:
 	for item in raw.paid.items:
 		if item is String and _whole(raw.paid.items[item], 1, 1000000): items[item] = int(raw.paid.items[item])
 	return {"nth": int(raw.nth), "at": int(raw.at), "cells": int(raw.cells), "paid": {"coins": int(raw.paid.coins), "items": items},
-		"line": str(raw.line), "line_at": int(raw.line_at)}
+		"line": str(raw.line), "line_at": int(raw.line_at), "carry": int(raw.carry) if _whole(raw.get("carry"), 0, 1000000000) else 0}
 
 ## Batches the line has made by `now` (line_batches at most) and when the next one is done: {batches, next_at}.
 static func ready(rule_set: Dictionary, b: Dictionary, now: int) -> Dictionary:
@@ -87,12 +98,18 @@ static func ready(rule_set: Dictionary, b: Dictionary, now: int) -> Dictionary:
 ## again from now; else on by whole days.
 static func collect(rule_set: Dictionary, b: Dictionary, bag: Dictionary, now: int) -> Dictionary:
 	var batches := int(ready(rule_set, b, now).batches)
-	var each := per_day(rule_set, int(b.nth), int(b.cells), str(b.line)) if batches > 0 else 0
-	if each <= 0: return {}
+	var v := value(rule_set, int(b.nth), int(b.cells), str(b.line)) if batches > 0 else 0
+	if v <= 0: return {}
 	var plots: Dictionary = rule_set.new_plots
 	var item: String = plots.lines[b.line].item
-	var n := batches * each
+	var p := price(rule_set, str(b.line))
+	var n := 0
+	var carry := int(b.get("carry", 0)) % p
+	for i in batches:
+		n += (v + carry) / p
+		carry = (v + carry) % p
 	bag[item] = int(bag.get(item, 0)) + n
+	b.carry = carry
 	b.line_at = now if batches >= int(plots.line_batches) else int(b.line_at) + batches * DAY_MS
 	return {item: n}
 

@@ -24,7 +24,7 @@ import { settleBoard } from './requests.js';
 import { communityOf, isNewerDataset, publishRules, type ParcelRules, type PublishedRules } from './rules.js';
 import { activeZone, zoneView, type StarterZones } from './starter_zone.js';
 import { DEFAULT_LAYER, sameParcel, type OwnedParcel, type ParcelClaim, type ParcelStore } from './store.js';
-import { boughtOf, lineReady, linePerDay, plotOffer, type PlotOffer } from './new_plots.js';
+import { boughtOf, lineCarryStart, lineReady, linePerDay, plotOffer, type PlotOffer } from './new_plots.js';
 import { partPrice, partsBoughtOf, wardrobeView, type WardrobeCatalog } from './wardrobe.js';
 
 export interface ParcelRouteDeps {
@@ -159,7 +159,7 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
     const line = bought && deps.rules.new_plots && Object.hasOwn(deps.rules.new_plots.lines, bought.line) ? (() => {
       const ready = lineReady(deps.rules, bought, at);
       return { id: bought.line, item: deps.rules.new_plots!.lines[bought.line].item, per_day: linePerDay(deps.rules, bought.nth, bought.cells, bought.line),
-        ready_at: ready.batches > 0 ? at : ready.next_at };
+        ready_at: ready.batches > 0 ? at : ready.next_at, batches: ready.batches };
     })() : null;
     return { parcel_id: p.parcel_id, dataset_version: p.dataset_version, center: [p.center.lng, p.center.lat], claimed_at: p.claimed_at,
       nth: bought?.nth ?? 0, ...(bought ? { cells: bought.cells } : {}), ...(line ? { line } : {}) };
@@ -581,7 +581,7 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
         if (f.bag[item] <= 0) delete f.bag[item];
       }
       f.coins -= offer.price.coins;
-      return { farm: f, land: { bought: { nth: offer.nth, at, cells: offer.cells, paid: offer.price, line, line_at: at } } };
+      return { farm: f, land: { bought: { nth: offer.nth, at, cells: offer.cells, paid: offer.price, line, line_at: at, carry: lineCarryStart(deps.rules, line) } } };
     }, at);
     switch (out.kind) {
       case 'bought': case 'already_mine':

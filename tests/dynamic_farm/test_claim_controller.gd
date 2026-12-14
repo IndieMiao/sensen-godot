@@ -550,15 +550,17 @@ func _second_parcel_card() -> void:
 	page._buy_key.pressed.emit(); await process_frame
 	var dialog: Control = page._buy_dialog
 	var keys: Array = dialog.find_children("*", "Button", true, false).map(func(b): return b.text)
-	check(dialog.visible and keys == ["Crab Pots · 29 Sea Bass a day", "Grape Trellis · 50 Strawberry a day", "Greenhouse · 15 Melon a day", "Not now"],
+	check(dialog.visible and keys == ["Crab Pots · 20 Crab a day", "Grape Trellis · 50 Strawberry a day", "Greenhouse · 15 Melon a day", "Not now"],
 		"the dialog offers the three lines and Not now (%s)" % [keys])
 	await page._buy("crab_pots"); await process_frame
 	await _until(func(): return not page._claims._reading_mine)
 	page._render(); await process_frame
 	check(page._claims.status(ids[1]) == "mine" and page._claims.bought(ids[1]) and not dialog.visible, "bought: the parcel is the player's second")
 	check(page._details.text == "Your 2nd farm · Crab Pots" and page._card_tag.text == "Parcel" and page._enter.visible, "its card: 'Your 2nd farm · Crab Pots' and Enter my farm (%s)" % page._details.text)
-	check(page._collect_key.visible and page._collect_key.text == "Collect 29 Sea Bass" and page._plot_give_up.visible and not page._reselect.visible,
+	check(page._collect_key.visible and page._collect_key.text == "Collect 20 Crab" and page._plot_give_up.visible and not page._reselect.visible,
 		"its line's collect key and 'Give up this farm' (%s)" % page._collect_key.text)
+	check(page.collected_line({"bag": {"crab": 3}}, {"bag": {"crab": 43}}, "crab") == "+40 Crab" and page.collected_line({}, {}, "crab") == "",
+		"the collect toast says what the server gave (two batches: +40), not the day's estimate (C-779#133)")
 	var opened: int = selector.opened
 	page._enter.pressed.emit()
 	check(selector.opened == opened + 1 and page._entering == ids[1], "'Enter my farm' opens the second parcel as the player's own")

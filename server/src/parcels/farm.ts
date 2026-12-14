@@ -610,7 +610,8 @@ export function grant(rules: ParcelRules, state: ParcelFarmState, now: number): 
  * SEN-C-776：蓝图按类型记在 blueprints_claimed；开局就有的蓝图不算“有”（不记存档）。
  */
 export function ownsBuilding(rules: ParcelRules, s: ParcelFarmState, type: string): boolean {
-  if (s.buildings.some(b => b.type === type)) return true;
+  // SEN-C-779：玩家别的地块上盖着的也算（存储层读出时记在 other_buildings）。
+  if (s.buildings.some(b => b.type === type) || s.other_buildings?.includes(type)) return true;
   return Object.hasOwn(s.blueprints_claimed, type);
 }
 

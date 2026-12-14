@@ -918,7 +918,8 @@ func _render_plot_keys(id: String, state: String, idle: bool) -> void:
 	_collect_key.visible = bought and not line.is_empty()
 	if _collect_key.visible:
 		var wait := int(line.get("ready_at", 0)) - farm_now()
-		_collect_key.text = BUSY_DOTS if _collecting == id else (COLLECT_KEY % [int(line.get("per_day", 0)), load(ITEMS_PATH).name_of(str(line.get("item", "")))]
+		_collect_key.text = BUSY_DOTS if _collecting == id else (COLLECT_KEY % [int(line.get("per_day", 0)) * maxi(1, int(line.get("batches", 1))),
+			load(ITEMS_PATH).name_of(str(line.get("item", "")))]
 			if wait <= 0 else COLLECT_WAIT % wait_text(wait))
 		_collect_key.disabled = wait > 0 or not idle or not _collecting.is_empty()
 	_plot_give_up.visible = bought; _plot_give_up.disabled = not idle
@@ -945,6 +946,13 @@ static func grouped(n: int) -> String:
 		if i > 0 and (digits.length() - i) % 3 == 0: out += ","
 		out += digits[i]
 	return out
+
+## What a collection brought, from the bag before and after it (C-779#133: what the server gave, not the day's estimate):
+## "+20 Crab".
+static func collected_line(before: Variant, after: Variant, item: String) -> String:
+	var had := int((before as Dictionary).get("bag", {}).get(item, 0)) if before is Dictionary else 0
+	var has := int((after as Dictionary).get("bag", {}).get(item, 0)) if after is Dictionary else 0
+	return COLLECTED % [has - had, load(ITEMS_PATH).name_of(item)] if has > had else ""
 
 ## A give-up's refund: "+1,000 Coins · 8 Timber · 8 Stone" ("" when nothing came back).
 static func refund_line(refund: Dictionary) -> String:
@@ -1013,7 +1021,7 @@ func _collect_line() -> void:
 	_collecting = ""
 	if not is_inside_tree() or _claims == null: return
 	var line: Dictionary = row.get("line", {})
-	if r.get("ok") == true: show_toast(COLLECTED % [int(line.get("per_day", 0)), load(ITEMS_PATH).name_of(str(line.get("item", "")))])
+	if r.get("ok") == true: show_toast(collected_line(read.get("farm"), r.get("farm"), str(line.get("item", ""))))
 	_claims.start()
 	_render()
 

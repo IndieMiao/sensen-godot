@@ -115,7 +115,7 @@ func _plots(player: String) -> Array:
 	for id in claims:
 		if claims[id].player != player: continue
 		var row := {"parcel_id": id, "center": claims[id].center, "nth": int(claims[id].get("nth", 0))}
-		if row.nth > 0: row.merge({"cells": 200, "line": {"id": claims[id].get("line", ""), "item": "fish_seabass", "per_day": 29, "ready_at": 0}})
+		if row.nth > 0: row.merge({"cells": 200, "line": {"id": claims[id].get("line", ""), "item": "crab", "per_day": 20, "ready_at": 0, "batches": 1}})
 		rows.append(row)
 	rows.sort_custom(func(a, b): return a.nth < b.nth)
 	return rows
@@ -130,7 +130,7 @@ func _offer(player: String, id: String) -> ApiClient.Response:
 	var nth := _plots(player).size()
 	if nth >= 3: return _reply(409, {"code": "PLOT_LIMIT"})
 	return _reply(200, {"level": level, "offer": {"nth": nth, "min_level": [6, 14][nth - 1], "cells": 200, "coins": [5000, 30000][nth - 1],
-		"items": {"wood": 40 * nth, "stone": 40 * nth}, "lines": {"crab_pots": {"item": "fish_seabass", "per_day": 29},
+		"items": {"wood": 40 * nth, "stone": 40 * nth}, "lines": {"crab_pots": {"item": "crab", "per_day": 20},
 		"grape_trellis": {"item": "crop_strawberry", "per_day": 50}, "greenhouse": {"item": "crop_melon", "per_day": 15}}}})
 
 func _parcel(id: String) -> Variant:

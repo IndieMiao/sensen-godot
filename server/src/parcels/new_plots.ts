@@ -6,9 +6,10 @@
  * - 买下就整块开好（所有者 SEN-Q-1249 选 C）：开垦区 = 这块地的核心格 × core_ratio（0.28），取整到 round_to（10），限在 min–max
  *   （160–400，R31），买下就是这么多格，不能扩地（Scott 的扩地只扩第一块地，LOCK-16）。
  * - 价钱（R31、R32）：prices[第几块] 写的是 ref_cells（200）格那块地的金币和木石，别的大小按格数同比例，四舍五入。
- * - 特色产线（R33；所有者 SEN-Q-1233 ④：买地时玩家从三种里自选一种）：每天出一批，lines.<产线>.item 那种东西，数量按
- *   line_value[第几块]（ref_cells 格那块地每天的货值，第二块 400 金、第三块 500 金）× 格数 ÷ ref_cells ÷ 这种东西的售价，四舍五入、
- *   至少 1 个。离线也产；攒不过 line_batches 批（初值 1：每天收一次）。产什么是占位（SEN-C-779#111 第 3 条），定了只改 item。
+ * - 特色产线（R33；所有者 SEN-Q-1233 ④：买地时玩家从三种里自选一种；产物和算法按策划清单 SEN-C-815 attachment-9378 第 3、5 节）：
+ *   每天出一批 lines.<产线>.item（蟹笼螃蟹、葡萄架葡萄干、大棚番茄），这块地每天的货值 = line_value[第几块]（ref_cells 格时第二块 400 金、
+ *   第三块 500 金）× 格数 ÷ ref_cells；一批 =（货值 + 这块地记着的零头）÷ 售价取整，余下不到一个的金币记作零头（bought.carry），
+ *   买地时零头从半个售价起算。全部整数运算。离线也产；收货不花体力、不给经验；攒不过 line_batches 批（初值 2，SEN-Q-1299 待批）。
  * - 新地只在起步区以外、和第一块地同一座城（R34）；核心格不到 min_core（与地图 min_core_cells 同一口径）的不卖。
  * - 新地不刷杂草、耕地不退回（R34，farm.ts settleFarm）；不能盖小屋（家只在第一块地）。
  * - 放弃新地（所有者 SEN-Q-1254 选 A，细则 8、9）：每座建筑按拆掉算，退再盖回来的价的 demolish.refund（1/5），已下的产物进背包，
@@ -63,6 +64,8 @@ export interface BoughtPlot {
   /** 特色产线编号和上次收（或买下）的服务端时间。 */
   line: string;
   line_at: number;
+  /** 产线的零头：不到一个产物的金币，下一批补上（SEN-C-815 第 3 节）；买地时是半个售价。 */
+  carry: number;
 }
 
 /** 买一块新地的报价。 */
@@ -106,14 +109,26 @@ export function plotCells(p: NewPlotRules, coreCount: number): number {
 /** 按格数同比例（四舍五入）。 */
 const scaled = (p: NewPlotRules, n: number, cells: number): number => Math.round(n * cells / p.ref_cells);
 
-/** 这块地每天出多少（R33）：货值按格数同比例，除以这种东西的售价，四舍五入、至少 1 个；规则里没有这一档或这条产线为 0。 */
-export function linePerDay(rules: ParcelRules, nth: number, cells: number, line: string): number {
+/** 这块地产线每天的货值（金币，取整）；规则里没有这一档或这条产线（改过规则）为 0。 */
+export function lineValue(rules: ParcelRules, nth: number, cells: number, line: string): number {
   const p = rules.new_plots!;
-  // 规则里已经没有这一档或这条产线（改过规则）：不产。
   if (!(nth >= 1 && nth <= p.line_value.length) || !Object.hasOwn(p.lines, line)) return 0;
-  const value = p.line_value[nth - 1] * cells / p.ref_cells;
-  return Math.max(1, Math.round(value / rules.economy.sell_prices[p.lines[line].item]));
+  return Math.floor(p.line_value[nth - 1] * cells / p.ref_cells);
 }
+
+/** 产线产物的售价（至少 1）。 */
+const linePrice = (rules: ParcelRules, line: string): number => Math.max(1, rules.economy.sell_prices[rules.new_plots!.lines[line].item] ?? 1);
+
+/** 界面上的“每天约几个”：货值 ÷ 售价四舍五入，整数算式 (2 × 货值 + 售价) ÷ (2 × 售价) 取整（SEN-C-815 第 3 节）。 */
+export function linePerDay(rules: ParcelRules, nth: number, cells: number, line: string): number {
+  const value = lineValue(rules, nth, cells, line);
+  if (value <= 0) return 0;
+  const price = linePrice(rules, line);
+  return Math.floor((2 * value + price) / (2 * price));
+}
+
+/** 买地时这条产线的零头初值：半个售价（取整）。 */
+export const lineCarryStart = (rules: ParcelRules, line: string): number => Math.floor(linePrice(rules, line) / 2);
 
 /**
  * 已持有 held 块地（含第一块）时再买一块核心格 coreCount 的地的报价；已经到 3 块（规则里没有下一块）为 null。
@@ -134,7 +149,8 @@ export function boughtOf(v: unknown): BoughtPlot | undefined {
   if (!isMap(v) || !int(v.nth, 1, 8) || !Number.isFinite(v.at) || !int(v.cells, 1, 8192) || !isMap(v.paid) || !int(v.paid.coins, 0, 1e9)
     || !isMap(v.paid.items) || typeof v.line !== 'string' || !ID_RE.test(v.line) || !Number.isFinite(v.line_at)) return undefined;
   const items = Object.fromEntries(Object.entries(v.paid.items).filter(([item, n]) => ID_RE.test(item) && int(n, 1, 1e6))) as Record<string, number>;
-  return { nth: v.nth, at: v.at as number, cells: v.cells, paid: { coins: v.paid.coins, items }, line: v.line, line_at: v.line_at as number };
+  return { nth: v.nth, at: v.at as number, cells: v.cells, paid: { coins: v.paid.coins, items }, line: v.line, line_at: v.line_at as number,
+    carry: int(v.carry, 0, 1e9) ? v.carry : 0 };
 }
 
 /** 产线到 now 攒了几批（最多 line_batches）和下一批什么时候好。规则里没有这条产线时为 0 批。 */
@@ -146,16 +162,22 @@ export function lineReady(rules: ParcelRules, b: BoughtPlot, now: number): { bat
 }
 
 /**
- * 收产线：攒了几批给几批的货，进背包。攒满了（line_batches 批）收完从现在重新算，没满的按批往后挪（不丢不到一天的零头）。
- * 就地修改 bag 和 b；返回收到的东西，没好的返回 null。
+ * 收产线：攒了几批给几批的货，进背包；每批 =（货值 + 零头）÷ 售价取整，余数记回零头。攒满了（line_batches 批）收完从现在重新算，
+ * 没满的按批往后挪（不丢不到一天的零头）。就地修改 bag 和 b；返回收到的东西，没好的（或这条产线规则里没了）返回 null。
  */
 export function collectLine(rules: ParcelRules, b: BoughtPlot, bag: Record<string, number>, now: number): Record<string, number> | null {
   const { batches } = lineReady(rules, b, now);
-  const perDay = batches > 0 ? linePerDay(rules, b.nth, b.cells, b.line) : 0;
-  if (perDay <= 0) return null;
+  const value = batches > 0 ? lineValue(rules, b.nth, b.cells, b.line) : 0;
+  if (value <= 0) return null;
   const item = rules.new_plots!.lines[b.line].item;
-  const n = batches * perDay;
+  const price = linePrice(rules, b.line);
+  let n = 0, carry = b.carry % price;
+  for (let i = 0; i < batches; i++) {
+    n += Math.floor((value + carry) / price);
+    carry = (value + carry) % price;
+  }
   bag[item] = (bag[item] ?? 0) + n;
+  b.carry = carry;
   b.line_at = batches >= rules.new_plots!.line_batches ? now : b.line_at + batches * DAY_MS;
   return { [item]: n };
 }

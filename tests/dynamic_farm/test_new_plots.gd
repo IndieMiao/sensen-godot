@@ -33,17 +33,29 @@ func _run() -> void:
 func _numbers() -> void:
 	var rules := ParcelFarm.rules()
 	var plots: Dictionary = rules.new_plots
-	_check(plots.levels == [6, 14] and plots.prices[0].coins == 5000 and plots.prices[1].coins == 30000 and plots.line_batches == 1,
-		"the rules: Lv6 and Lv14, 5,000 and 30,000 at 200 cells, one batch kept")
+	_check(plots.levels == [6, 14] and plots.prices[0].coins == 5000 and plots.prices[1].coins == 30000 and plots.line_batches == 2,
+		"the rules: Lv6 and Lv14, 5,000 and 30,000 at 200 cells, two batches kept")
 	_check([455, 538, 717, 1141, 2137].map(func(c): return Plots.cells(plots, c)) == [160, 160, 200, 320, 400], "the land by core cells (R31)")
-	_check(Plots.per_day(rules, 1, 200, "crab_pots") == 29 and Plots.per_day(rules, 1, 320, "crab_pots") == 46
-		and Plots.per_day(rules, 2, 200, "crab_pots") == 36 and Plots.per_day(rules, 1, 200, "greenhouse") == 15,
-		"the line's goods a day (the server's numbers)")
+	_check(Plots.per_day(rules, 1, 200, "crab_pots") == 20 and Plots.per_day(rules, 1, 200, "grape_trellis") == 3
+		and Plots.per_day(rules, 2, 200, "crab_pots") == 25 and Plots.per_day(rules, 1, 160, "crab_pots") == 16
+		and Plots.per_day(rules, 2, 400, "grape_trellis") == 7, "about N a day (SEN-C-815 §3, the server's numbers)")
+	var days := func(line: String, nth: int, cells: int, n: int) -> Array:
+		var b := {"nth": nth, "at": T0, "cells": cells, "paid": {"coins": 0, "items": {}}, "line": line, "line_at": T0,
+			"carry": Plots.price(rules, line) / 2}
+		var out := []
+		for day in n:
+			var bag := {}
+			Plots.collect(rules, b, bag, int(b.line_at) + DAY)
+			out.append(bag.values()[0])
+		return out
+	_check(days.call("crab_pots", 2, 180, 4) == [23, 22, 23, 22] and days.call("grape_trellis", 1, 200, 6) == [3, 2, 3, 3, 3, 2]
+		and days.call("grape_trellis", 2, 390, 4) == [7, 6, 7, 7], "each batch: value plus carry over the price (SEN-C-815 §3 cases)")
 	_check(Plots.parse({"levels": [14, 6]}, {}) == null and Plots.parse(null, {}) == {}, "malformed new_plots are refused; none sells none")
 	_check(Plots.bought_of({"nth": 1}) == {} and Plots.bought_of(_bought()).cells == 200, "the save's bought: whole or nothing")
 
 func _bought(line_at := T0) -> Dictionary:
-	return {"nth": 1, "at": T0, "cells": 200, "paid": {"coins": 5000, "items": {"wood": 40, "stone": 40}}, "line": "crab_pots", "line_at": line_at}
+	return {"nth": 1, "at": T0, "cells": 200, "paid": {"coins": 5000, "items": {"wood": 40, "stone": 40}}, "line": "crab_pots", "line_at": line_at,
+		"carry": 10}
 
 func _plot() -> Dictionary:
 	var rules := ParcelFarm.rules()
@@ -71,9 +83,9 @@ func _line() -> void:
 	var early := ParcelFarm.apply(rules, s, [{"type": "collect_line"}], T0 + DAY - 1)
 	_check(not early.ok and early.code == "LINE_NOT_READY" and early.detail == {"ready_at": T0 + DAY}, "not before a day")
 	var one := ParcelFarm.apply(rules, s, [{"type": "collect_line"}], T0 + DAY + 5)
-	_check(one.ok and one.state.bag.get("fish_seabass") == 29 and one.state.bought.line_at == T0 + DAY + 5, "a day on: 29 Sea Bass")
+	_check(one.ok and one.state.bag.get("crab") == 20 and one.state.bought.line_at == T0 + DAY, "a day on: 20 Crab")
 	var three := ParcelFarm.apply(rules, one.state, [{"type": "collect_line"}], T0 + 4 * DAY)
-	_check(three.ok and three.state.bag.fish_seabass == 58, "three days away: still one batch")
+	_check(three.ok and three.state.bag.crab == 60, "days away: two batches at most")
 	var home: Dictionary = ParcelFarm.welcome(rules, ParcelFarm.empty_state(), T0)
 	var none := ParcelFarm.apply(rules, home, [{"type": "collect_line"}], T0)
 	_check(not none.ok and none.code == "NO_LINE", "the first parcel has no line")
