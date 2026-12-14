@@ -109,6 +109,7 @@ const KINDS := {
 	"art_two_sided_clamped": {"vertex_color_use_as_albedo": true, "cull_mode": BaseMaterial3D.CULL_DISABLED,
 		"texture_repeat": false},
 	"model_glow": {"emission_enabled": true},
+	# SEN-C-793: the land's outline and its wash on the owner's farm (ParcelFarming._land_material) share it.
 	"contact_shadow": {"shading_mode": BaseMaterial3D.SHADING_MODE_UNSHADED,
 		"transparency": BaseMaterial3D.TRANSPARENCY_ALPHA, "cull_mode": BaseMaterial3D.CULL_DISABLED},
 }

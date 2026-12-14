@@ -1,13 +1,18 @@
 /**
  * SEN-C-776（动态农场第 3 批，方案最终版 SEN-C-748 attachment-8902 第 9、10 节 R23–R31）：蓝图领过一直能建、同一块地上
  * 每多一座 ×1.25、拆掉退 1/5、开垦区和扩地、养殖开放前的空棚。
+ * SEN-C-793（R29、R31）：开垦区在地块上的范围（一块长方形的底，每块扩地贴一块 6 格深的长方形）、范围外拒绝、扩地后的范围。
  */
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONTENT_DIR } from '../../src/domain/content.js';
-import { applyFarmCommands, emptyFarm, landAreaOf, landUsed, parseFarmCommands, retireDraftBuildings, welcome, withEconomy,
+import { applyFarmCommands, emptyFarm, landAreaOf, landUsed, landZoneOf, parseFarmCommands, retireDraftBuildings, welcome, withEconomy,
   type FarmCommand, type ParcelFarmState } from '../../src/parcels/farm.js';
 import { blueprintOwned, buildingPrice, buildingsCost, demolishRefund } from '../../src/parcels/blueprints.js';
-import { landArea, landCap, landOffers, nextLandOffer } from '../../src/parcels/land.js';
+import { inLandZone, landArea, landCap, landOffers, landZone, nextLandOffer, type LandRect } from '../../src/parcels/land.js';
+import { CORE, decodeFarmGeometry, flagsAt, PATH, type ParcelGeometry } from '../../src/parcels/geometry.js';
+import { loadYardRecipe, planYard } from '../../src/parcels/yard.js';
 import { addPlot, farmFor, saveFor, type FarmSave } from '../../src/parcels/plots.js';
 import { loadParcelRules, parseParcelRules } from '../../src/parcels/rules.js';
 
@@ -174,7 +179,7 @@ describe('demolishing gives back a fifth (owner SEN-Q-1245 rule 8)', () => {
 
 describe('the land you can use (R29–R31)', () => {
   it('ships the final plan\'s numbers: 120 to start, a step a level from Lv2 to Lv8, a cap of 42% of the core cells in 240–600', () => {
-    expect(land).toMatchObject({ start: 120, core_ratio: 0.42, round_to: 10, min: 240, max: 600, default_core: 717 });
+    expect(land).toMatchObject({ start: 120, core_ratio: 0.42, round_to: 10, min: 240, max: 600, default_core: 717, depth: 6 });
     expect(land.steps.map(st => [st.level, st.cells, st.coins, st.items.wood, st.items.stone])).toEqual([
       [2, 30, 100, 6, 4], [3, 40, 300, 10, 6], [4, 15, 450, 12, 8], [5, 40, 800, 16, 12], [6, 15, 1100, 18, 14], [7, 20, 1500, 20, 16],
       [8, 20, 2200, 24, 20]]);
@@ -280,5 +285,122 @@ describe('a coop built before Ranching opens stays empty (R25)', () => {
     expect(up.buildings[0].animals).toEqual(['hen_white']);
     // From Lv2 a new coop comes with its hen at once.
     expect(run({ ...up, bag: { ...up.bag, wood: 10, stone: 5 } }, [place('coop', 20, 5)]).buildings[1].animals).toEqual(['hen_white']);
+  });
+});
+
+const FIXTURES = path.resolve(DEFAULT_CONTENT_DIR, '..', '..', '..', 'tests', 'dynamic_farm', 'fixtures');
+const geometryOf = (file: string): ParcelGeometry => {
+  const raw = JSON.parse(readFileSync(path.join(FIXTURES, file), 'utf8'));
+  return decodeFarmGeometry(raw, raw.dataset_version, raw.block_id)!;
+};
+/** 能开垦格：核心区、不在保护通道上。 */
+const usable = (g: ParcelGeometry, x: number, y: number) => { const f = flagsAt(g, x, y); return (f & CORE) !== 0 && (f & PATH) === 0; };
+const usableIn = (g: ParcelGeometry, zone: LandRect[]) =>
+  zone.reduce((n, r) => { for (let y = r.y0; y < r.y1; y++) for (let x = r.x0; x < r.x1; x++) n += usable(g, x, y) ? 1 : 0; return n; }, 0);
+const overlap = (a: LandRect, b: LandRect) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+const touching = (a: LandRect, b: LandRect) =>
+  ((a.x1 === b.x0 || b.x1 === a.x0) && a.y0 < b.y1 && b.y0 < a.y1) || ((a.y1 === b.y0 || b.y1 === a.y0) && a.x0 < b.x1 && b.x0 < a.x1);
+
+describe('where the land lies on the parcel (SEN-C-793, R29)', () => {
+  const FARMS = ['r8/p-0078042.json', 'r8/p-0147008.json', 'yard/p-0178001.json', 'r4/p-3139010.json', 'r4/p-4591A011-star.json'];
+
+  it('a rectangle holding the start, then per step a 6-deep rectangle against it; each holds the land with a few to spare', () => {
+    for (const file of FARMS) {
+      const g = geometryOf(file);
+      const cap = landCap(land, g.core_count);
+      let before: LandRect[] = [];
+      for (let steps = 0; steps <= land.steps.length; steps++) {
+        const zone = landZoneOf(rules, { land_steps: steps } as ParcelFarmState, g)!;
+        const short = file === 'r8/p-0078042.json' && steps === land.steps.length;
+        expect(zone, `${file} ${steps}`).toHaveLength(steps + 1);
+        // The zone only grows: the rectangles before stay as they were.
+        expect(zone.slice(0, before.length)).toEqual(before);
+        if (steps === 0) {
+          expect(usableIn(g, zone)).toBeGreaterThanOrEqual(land.start);
+        } else {
+          const piece = zone[steps];
+          const deep = Math.min(piece.x1 - piece.x0, piece.y1 - piece.y0) === land.depth
+            || [piece.x1 - piece.x0, piece.y1 - piece.y0].includes(land.depth);
+          expect(deep, `${file} step ${steps} ${JSON.stringify(piece)}`).toBe(true);
+          expect(before.some(r => overlap(r, piece))).toBe(false);
+          expect(before.some(r => touching(r, piece)), `${file} step ${steps} touches`).toBe(true);
+          // It holds this step's cells less what the rectangles before had to spare (p-0078042: see below).
+          if (!short) expect(usableIn(g, [piece]), `${file} step ${steps}`).toBeGreaterThanOrEqual(landArea(land, cap, steps) - usableIn(g, before));
+        }
+        // The land count (C-776's table) fits in the rectangles, with a few cells to spare. p-0078042's core is two lobes
+        // apart (walk-only ground between): its last rectangles fill the lobe the spawn is in, a few cells short of its cap.
+        if (short) {
+          expect(landArea(land, cap, steps) - usableIn(g, zone)).toBeLessThan(15);
+          continue;
+        }
+        expect(usableIn(g, zone), `${file} ${steps}`).toBeGreaterThanOrEqual(landArea(land, cap, steps));
+        expect(usableIn(g, zone) - landArea(land, cap, steps), `${file} ${steps}`).toBeLessThan(20);
+        before = zone;
+      }
+    }
+  });
+
+  it('starts from the farmable cell nearest the spawn and grows square; a narrow strip grows along it', () => {
+    // A 30×30 all-farmable grid, spawn at (10, 10): 11×11 round (10, 10), then steps against it, the box kept square.
+    const open = { width: 30, height: 30, spawn: [10, 10] as [number, number], usable: () => true };
+    const zone = landZone(open, [120, 30, 40], 6);
+    expect(zone[0]).toEqual({ x0: 5, y0: 5, x1: 16, y1: 16 });
+    expect(zone[1]).toEqual({ x0: 16, y0: 8, x1: 22, y1: 13 });
+    expect(zone[2].y1 - zone[2].y0 === 6 || zone[2].x1 - zone[2].x0 === 6).toBe(true);
+    // A strip 3 tall: the base runs along it; steps go on along it, 6 deep across.
+    const strip = { width: 80, height: 3, spawn: [2, 1] as [number, number], usable: () => true };
+    const along = landZone(strip, [120, 15], 6);
+    expect(along[0]).toEqual({ x0: 0, y0: 0, x1: 40, y1: 3 });
+    expect(along[1]).toEqual({ x0: 40, y0: 0, x1: 46, y1: 3 });
+    // Nothing farmable: no zone.
+    expect(landZone({ ...open, usable: () => false }, [120], 6)).toEqual([]);
+  });
+
+  it('tilling and building outside it are refused (OUTSIDE_LAND); after expand_land the new rectangle tills', () => {
+    const g = geometryOf('yard/p-0178001.json');
+    const yard = planYard(g, loadYardRecipe(DEFAULT_CONTENT_DIR));
+    const ctx = { parcel_id: g.parcel_id, claimed_at: T0, geometry: g, yard };
+    const props = new Set(yard.props.flatMap(([x, y, n]) => Array.from({ length: n * n }, (_, i) => `${x + (i % n)},${y + Math.floor(i / n)}`)));
+    const free = (x: number, y: number) => usable(g, x, y) && !props.has(`${x},${y}`);
+    const s = { ...rich(2, { land_steps: undefined, coins: 1000 }), energy: { value: 200, at: T0, rested_on: null } };
+    delete s.land_steps;
+    const zone = landZoneOf(rules, s, g)!;
+    const cellOf = (ok: (x: number, y: number) => boolean) => {
+      for (let y = 0; y < g.height; y++) for (let x = 0; x < g.width; x++) if (ok(x, y)) return `${x},${y}`;
+      throw new Error('no cell');
+    };
+    const inside = cellOf((x, y) => free(x, y) && inLandZone(zone, x, y));
+    const outside = cellOf((x, y) => free(x, y) && !inLandZone(zone, x, y));
+    const apply = (st: ParcelFarmState, c: FarmCommand[]) => applyFarmCommands(rules, st, c, T0, ctx);
+    expect(apply(s, [{ type: 'till', cell: inside }]).ok).toBe(true);
+    expect(apply(s, [{ type: 'till', cell: outside }])).toEqual({ ok: false, index: 0, code: 'OUTSIDE_LAND', detail: { cells: [outside] } });
+    const [ox, oy] = outside.split(',').map(Number);
+    expect(apply(s, [place('well', ox, oy)])).toMatchObject({ ok: false, code: 'OUTSIDE_LAND', detail: { cells: [outside] } });
+    // A building inside may not move out of it.
+    const [ix, iy] = inside.split(',').map(Number);
+    const built = apply(s, [place('well', ix, iy)]);
+    if (!built.ok) throw new Error(built.code);
+    expect(apply(built.state, [{ type: 'move_building', building: built.state.buildings[0].id, x: ox, y: oy, rotation: 0 }]))
+      .toMatchObject({ ok: false, code: 'OUTSIDE_LAND' });
+    // Clearing the yard is not land: a prop outside it clears.
+    const away = yard.props.find(([x, y]) => !inLandZone(zone, x, y))!;
+    expect(apply(s, [{ type: 'clear_obstacle', cell: `${away[0]},${away[1]}`, role: away[4] }]).ok).toBe(true);
+    // Lv2's step: a cell of its new rectangle tills.
+    const expanded = apply(s, [{ type: 'expand_land' }]);
+    if (!expanded.ok) throw new Error(expanded.code);
+    const grown = landZoneOf(rules, expanded.state, g)!;
+    expect(grown.slice(0, 1)).toEqual(zone);
+    const fresh = cellOf((x, y) => free(x, y) && inLandZone([grown[1]], x, y));
+    expect(apply(s, [{ type: 'till', cell: fresh }])).toMatchObject({ ok: false, code: 'OUTSIDE_LAND' });
+    expect(apply(expanded.state, [{ type: 'till', cell: fresh }]).ok).toBe(true);
+  });
+
+  it('the claim card\'s "up to N" is the cap the server keeps for the parcel (R31)', () => {
+    for (const file of FARMS) {
+      const g = geometryOf(file);
+      expect(landArea(land, landCap(land, g.core_count), land.steps.length)).toBe(landCap(land, g.core_count));
+    }
+    // The typical parcel (the plan's median, 717 core cells): 300.
+    expect(landCap(land, land.default_core)).toBe(300);
   });
 });

@@ -115,6 +115,8 @@ func _seed(store: RefCounted, bag: Dictionary) -> Dictionary:
 	var now := int(Time.get_unix_time_from_system() * 1000.0)
 	var seeded := ParcelFarm.empty_state()
 	seeded.level = 2   # SEN-C-776 (R25): the coop gets its hen from Lv2
+	# SEN-C-793: every land step bought, so the buildings have the room to move about that these cases need.
+	seeded.land_steps = 7
 	seeded.welcomed_at = now - 86400000
 	seeded.grants = {"watering": now}
 	seeded.bag = bag
