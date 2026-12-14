@@ -17,6 +17,7 @@ tonemap_mode = 2
 tonemap_exposure = 1.0
 
 [node name="DressingRoom" type="Node3D"]
+metadata/avatar_finish = &"close"
 script = ExtResource("1_dress")
 
 [node name="OpaqueSceneLayer" parent="." instance=ExtResource("8_opaque")]

@@ -45,6 +45,11 @@ static func _key(material: BaseMaterial3D) -> String:
 		if value is bool or value is int: parts.append("%s=%s" % [property.name, value])
 	return " ".join(parts)
 
+## SEN-C-833: the .gdshader a material draws with ("" for none): the earth edge and the meadow paint with parcel_paint.
+static func _shader_path(material: Material) -> String:
+	return (material as ShaderMaterial).shader.resource_path \
+		if material is ShaderMaterial and (material as ShaderMaterial).shader != null else ""
+
 ## Every BaseMaterial3D under `node` (overrides and mesh surfaces, with their next passes; the scripts' preloads too when
 ## `seen` is given), into {key: where it is used}.
 static func _drawn(node: Node, into: Dictionary, where := "", seen = null) -> void:
@@ -235,7 +240,7 @@ func _run() -> void:
 			and ground.material_override.shader.resource_path == warmup.PIPELINES[0][0] and warmup.PIPELINES[0][1] == "ground",
 		"the ground's look is the first one's")
 	_check(edge != null and edge.mesh.surface_get_format(0) == ground_format
-			and _key(edge.material_override) == _key(warmup.material(warmup.PIPELINES[1][0])) and warmup.PIPELINES[1][1] == "ground",
+			and _shader_path(edge.material_override) == warmup.PIPELINES[1][0] and warmup.PIPELINES[1][1] == "ground",
 		"the earth edge's look is the second one's")
 	var formats := {}
 	var botanicals: SceneState = (load("res://assets/dynamic_farm/fieldkit/parcel_botanicals.glb") as PackedScene).get_state()
@@ -248,7 +253,7 @@ func _run() -> void:
 	var meadow: Array = view.find_child("MeadowDrifts", true, false).find_children("*", "MultiMeshInstance3D", false, false)
 	_check(not meadow.is_empty() and warmup.PIPELINES[2][1] == "model" and meadow.all(func(batch: MultiMeshInstance3D) -> bool:
 			return batch.multimesh.mesh.surface_get_format(0) == model_format \
-				and _key(batch.material_override) == _key(warmup.material(warmup.PIPELINES[2][0]))),
+				and _shader_path(batch.material_override) == warmup.PIPELINES[2][0]),
 		"the meadow's looks are the third one's (%d batches)" % meadow.size())
 	# Each .gdshader made its RenderingServer shader as it was made (a Shader read only makes none, V-1318), the very one
 	# the parcel's .gdshader materials draw with.
