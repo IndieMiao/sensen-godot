@@ -101,6 +101,19 @@ func _decay() -> void:
 	# SEN-C-777 (R3): processing recipes count once their building stands or its blueprint's level is reached (server skills.test.ts).
 	_check(Skills.decay_gap(rules, _farm(15), "cooking", 12, 3) == 9 and Skills.decay_gap(rules, _farm(3), "cooking", 6, 1) == 5
 		and Skills.decay_gap(rules, _farm(4), "crafting", 5, 1) == 1, "decay: the mill's, oven's and workbench's recipes are content")
+	# SEN-C-853 (R3): a recipe needing a rare material with no source now (amber, the lucky bell: no Lv8 Foraging or Ranching content;
+	# pearls below Fishing 5's Carbon Rod) does not count; it counts again once the material has a source (server skills.test.ts).
+	var lv4 := _farm(4, {"crafting": 13})
+	_check(Skills.decay_gap(rules, lv4, "crafting", 9, 1) == 1 and Skills.decay_gap(rules, lv4, "crafting", 13, 1) == 9
+		and Skills.decay_gap(rules, _farm(4, {"crafting": 13, "fishing": 9}), "crafting", 13, 1) == 10,
+		"decay: the amber lamp, bell chime and pearl hairpin count only once their rare material has a source")
+	var amber: Dictionary = rules.duplicate(true)
+	amber.skills.gather.flower = ["foraging", 8]
+	var plain: Dictionary = rules.duplicate(true)
+	plain.erase("rare")
+	_check(Skills.decay_gap(amber, lv4, "crafting", 9, 1) == 8 and Skills.decay_gap(plain, lv4, "crafting", 13, 1) == 10
+		and _near(Skills.xp_for(rules, lv4, "crafting", 10, 1), 10.0 / (1.0 + 4.5 * 4.5)),
+		"decay: amber with a Lv8 source counts again; without rare rules nothing is held back")
 	_check(_near(Skills.xp_for(rules, _farm(2, {"farming": 1}), "farming", 3, 1), 9.0) and _near(Skills.xp_for(rules, _farm(4, {"farming": 4}), "farming", 3, 1), 3.0 / 3.25),
 		"decay: stuck below the next level's need ×3, at the need decayed again")
 
