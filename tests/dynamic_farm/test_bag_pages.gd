@@ -190,26 +190,22 @@ func _farm() -> void:
 	var fade_r: Control = row.get_node("FadeRight")
 	_check(fade_r.visible and not fade_l.visible and row.tab(5).position.x + row.tab(5).size.x > row.size.x,
 		"at the start: the right edge fades, Animals past it (%s)" % [row.tab(5).get_rect()])
-	# A drag past the slop moves the row with the finger; the part it began on does not fire.
-	var press := InputEventMouseButton.new()
-	press.button_index = MOUSE_BUTTON_LEFT
-	press.pressed = true
-	press.position = Vector2(120, 20)
-	row._gui_input(press)
-	for dx in [-8.0, -8.0, -8.0, -8.0]:
+	# A drag past the slop, begun on Materials (through the viewport: the part passes it on to the row), moves the row
+	# with the finger; Materials does not fire on release.
+	var at := row.get_global_transform_with_canvas() * row.tab(2).get_rect().get_center()
+	_mouse(at, true)
+	await _frames(1)
+	for k in 4:
 		var move := InputEventMouseMotion.new()
-		move.position = press.position + Vector2(dx, 0.0)
-		press.position = move.position
-		move.relative = Vector2(dx, 0.0)
-		row._gui_input(move)
-	await _frames(2)
+		move.position = at + Vector2(-8.0 * (k + 1), 0.0)
+		move.global_position = move.position
+		move.relative = Vector2(-8.0, 0.0)
+		move.button_mask = MOUSE_BUTTON_MASK_LEFT
+		root.push_input(move, true)
+		await _frames(1)
 	_check(is_equal_approx(row.scroll_x, 24.0) and row.tab(0).position.x < 0.0 and fade_l.visible and fade_r.visible,
 		"four 8 steps, past the 12 slop from the second: the row moved 24 with the finger, both edges fading (%s)" % row.scroll_x)
-	row.tab(2).pressed.emit()   # the release on the part it began on
-	var release := InputEventMouseButton.new()
-	release.button_index = MOUSE_BUTTON_LEFT
-	release.position = press.position
-	row._gui_input(release)
+	_mouse(at + Vector2(-32.0, 0.0), false)
 	await _frames(2)
 	_check(farming.bag_page == "All" and row.selected == 0, "the drag's release opens no page (%s)" % farming.bag_page)
 	row.scroll_x = 0.0
@@ -472,6 +468,16 @@ func _ringed(farming: Node) -> Array:
 	for slot: UiBagSlot in farming._slots.get_children():
 		if slot.state == UiBagSlot.State.SELECTED: out.append(str(slot.item.get("id", "")))
 	return out
+
+## A left press (down) or release at `at` in the viewport, through the viewport's input.
+func _mouse(at: Vector2, down: bool) -> void:
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.pressed = down
+	e.position = at
+	e.global_position = at
+	e.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+	root.push_input(e, true)
 
 ## Until the panel's opening motion (M-04) is over.
 func _wait_still(bag: UiModalPanel) -> void:

@@ -6,9 +6,10 @@ extends SceneTree
 ##   godot --path . --resolution 720x1280 --script res://tools/dev/dynamic_farm/c816_animal_bag_shots.gd -- <empty dir> narrow
 ##   godot --path . --resolution 360x800 --script res://tools/dev/dynamic_farm/c816_animal_bag_shots.gd -- <empty dir> town
 ##   godot --path . --resolution 540x1170 --script res://tools/dev/dynamic_farm/c816_animal_bag_shots.gd -- <empty dir> gift
+##   godot --path . --resolution 540x1170 --script res://tools/dev/dynamic_farm/c816_animal_bag_shots.gd -- <empty dir> row
 ## 540x1170 is 360 × 780 in UI units, 720x1280 with `narrow` 360 × 640; `town` is Scott's Animals sheet at 360 × 800 (T1, T2);
 ## `gift` is farm Lv2's hen (G1): Scott's level-up card, then `Gift: Chicken added to Bag` once it has gone, then the farm
-## with the hen new in the bag (the Bag end's disc).
+## with the hen new in the bag (the Bag end's disc). `row` is the second row's six parts scrolling (SEN-Q-1350, R1–R4).
 ## Writes C-816-*.png and C-816-report.json. The commands go to a local store (the rules in parcel_farm.gd) that can hold
 ## an answer (the waiting frames B4, E3) or fail it (B6).
 ## The drags are driven through the page's own down / move / up (the finger's path), the finger itself not drawn.
@@ -28,6 +29,7 @@ var farming: Node
 var store
 var out := ""
 var narrow := false
+var row_only := false
 var report := {}
 
 class Router extends Node:
@@ -64,6 +66,7 @@ func _run() -> void:
 		return
 	var gift := args.size() > 1 and args[1] == "gift"
 	if gift: await _gift_town()
+	row_only = args.size() > 1 and args[1] == "row"
 	create_timer(300).timeout.connect(func():
 		push_error("c816 shots timed out")
 		quit(1))
@@ -99,13 +102,15 @@ func _run() -> void:
 	if narrow:
 		await _open()
 		await _shot("N1_animals_640")
+	elif row_only:
+		await _row_frames()
 	elif gift:
 		await _shot("G1c_farm_bag_end")
 		await _open()
 		await _shot("G1d_bag_animals")
 	else:
 		await _frames_v5()
-	FileAccess.open(out.path_join("C-816-report%s.json" % ("-narrow" if narrow else "-gift" if gift else "")), FileAccess.WRITE).store_string(JSON.stringify(report, "\t"))
+	FileAccess.open(out.path_join("C-816-report%s.json" % ("-narrow" if narrow else "-row" if row_only else "-gift" if gift else "")), FileAccess.WRITE).store_string(JSON.stringify(report, "\t"))
 	print("C816_SHOTS ", JSON.stringify(report))
 	scene.queue_free()
 	await _frames(2)
@@ -341,6 +346,50 @@ func _many(m: Dictionary) -> Dictionary:
 	for i in 6: n.houses.append({"id": 40 + i, "type": ["coop", "barn", "coop"][i % 3], "name": ["Coop", "Barn", "Coop"][i % 3],
 		"level": 1, "have": 1 + i % 3, "cap": [6, 4, 6][i % 3], "rows": []})
 	return n
+
+## SEN-Q-1350 A, the second row's six parts scrolling: opened on Animals (R1, at the end, the left edge fading); All (R2, at
+## the start, the right edge fading, Animals past it); a drag of 40 to the left from Seeds, through the viewport (R3,
+## both edges fading, still All); Goods tapped (R4, in sight).
+func _row_frames() -> void:
+	await _open()
+	var row: UiSubTabs = farming._sub_tabs   # built with the bag
+	var note := func(name: String): report[name] = {"page": farming.bag_page, "scroll_x": row.scroll_x, "max": row.max_scroll(),
+		"fades": [row.get_node("FadeLeft").visible, row.get_node("FadeRight").visible],
+		"parts": range(row.count()).map(func(i): return _r(row.tab(i).get_global_rect()))}
+	await _shot("R1_row_animals")
+	note.call("R1")
+	row.tab(0).pressed.emit()
+	await _frames(6)
+	await _shot("R2_row_all")
+	note.call("R2")
+	var at := row.get_global_transform_with_canvas() * row.tab(1).get_rect().get_center()
+	_mouse(at, true)
+	await _frames(1)
+	for k in 5:
+		var move := InputEventMouseMotion.new()
+		move.position = at + Vector2(-8.0 * (k + 1), 0.0)
+		move.global_position = move.position
+		move.relative = Vector2(-8.0, 0.0)
+		move.button_mask = MOUSE_BUTTON_MASK_LEFT
+		root.push_input(move, true)
+		await _frames(1)
+	_mouse(at + Vector2(-40.0, 0.0), false)
+	await _frames(4)
+	await _shot("R3_row_dragged")
+	note.call("R3")
+	row.tab(4).pressed.emit()
+	await _frames(6)
+	await _shot("R4_row_goods")
+	note.call("R4")
+
+func _mouse(at: Vector2, down: bool) -> void:
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.pressed = down
+	e.position = at
+	e.global_position = at
+	e.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+	root.push_input(e, true)
 
 func _open() -> void:
 	farming._bar.bag_requested.emit()
