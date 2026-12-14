@@ -1,0 +1,19 @@
+{
+	"looks": [
+		{
+			"name": "dark",
+			"note": "dark and long: long dark wavy hair, the navy uniform top with long trousers, black boots",
+			"parts": {"hairHat": "hairhat41", "cloth": "cloth28", "shoes": "shoes3"}
+		},
+		{
+			"name": "pattern",
+			"note": "patterns: a blond bob, the striped top under patched denim overalls, checked sneakers",
+			"parts": {"hairHat": "hairhat43", "cloth": "cloth42", "shoes": "shoes4"}
+		},
+		{
+			"name": "bright",
+			"note": "bright, short: short brown hair under a bucket hat, the yellow shirt with black shorts, red sneakers",
+			"parts": {"hairHat": "hairhat51", "cloth": "cloth1", "shoes": "shoes2"}
+		}
+	]
+}
