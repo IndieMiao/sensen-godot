@@ -141,8 +141,8 @@ const CLAIMED_LINE := "This house is yours. Your farm is ready."
 const CLAIMED_LATER := "Later"
 const CELLS_LINE := "%d farm & build tiles · %d walk-only tiles"
 ## SEN-C-793 (final plan SEN-C-748 §10 R31; LOCK-24 card lines, SEN-Q-1231): the most land this parcel can open (its
-## cap: ParcelLand.cap, the server's landCap) and a typical parcel's (the rules' default core); copy for PM (C-45).
-const LAND_LINE := "Up to %d tiles of farmland (typical: %d)"
+## cap: ParcelLand.cap, the server's landCap), with no comparison (PM, SEN-C-793#6); copy for PM (C-45).
+const LAND_LINE := "Up to %d tiles of farmland"
 ## The first framing for a player without a home: on the lit house at this zoom, where single houses read clearly;
 ## config.json first_home.zoom overrides (clamped to the camera's 13–21). Parcels can be picked from minzoom (16).
 const FIRST_HOME_ZOOM := 18.0
@@ -906,7 +906,7 @@ func _render_card(id: String, state: String) -> void:
 static func land_line(core: int) -> String:
 	var land: Dictionary = ParcelFarm.rules().get("land", {})
 	if land.is_empty() or core < 1: return ""
-	return LAND_LINE % [ParcelLand.cap(land, core), ParcelLand.cap(land, int(land.default_core))]
+	return LAND_LINE % ParcelLand.cap(land, core)
 
 ## The hint line, the load-failure card and the claim toast.
 func _render_feedback(id: String) -> void:

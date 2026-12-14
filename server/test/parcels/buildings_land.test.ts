@@ -400,7 +400,7 @@ describe('where the land lies on the parcel (SEN-C-793, R29)', () => {
       const g = geometryOf(file);
       expect(landArea(land, landCap(land, g.core_count), land.steps.length)).toBe(landCap(land, g.core_count));
     }
-    // The typical parcel (the plan's median, 717 core cells): 300.
+    // The plan's median parcel (717 core cells): 300.
     expect(landCap(land, land.default_core)).toBe(300);
   });
 });

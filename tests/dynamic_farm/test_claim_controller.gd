@@ -250,10 +250,10 @@ func _map_card() -> void:
 	check(page._claim.visible and not page._claim.disabled and not page._enter.visible and page._open.visible, "free parcel shows 'Make this my first home'")
 	check(page._card.visible and not page._hint.visible and page._card_tag.text == "Parcel" and page._details.text == "Not claimed"
 		and page._card_name.text == str(selector.selection.name), "the parcel card names the parcel, says it is not claimed, and the hint steps aside")
-	# SEN-C-793 (R31): the card says the most land the parcel can open (the server's cap) and a typical parcel's.
+	# SEN-C-793 (R31): the card says the most land the parcel can open (the server's cap).
 	var core := int(selector.selection.core_cell_count)
 	check(page._card_land.visible and page._card_land.text == page.land_line(core)
-		and page._card_land.text == "Up to %d tiles of farmland (typical: 300)" % clampi(roundi(core * 0.42 / 10.0) * 10, 240, 600),
+		and page._card_land.text == "Up to %d tiles of farmland" % clampi(roundi(core * 0.42 / 10.0) * 10, 240, 600),
 		"the parcel card: '%s'" % page._card_land.text)
 	page._claim.pressed.emit()
 	check(page._confirm.visible and not page._claim.visible, "claim asks for confirmation first")

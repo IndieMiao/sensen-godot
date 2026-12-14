@@ -151,6 +151,6 @@ func _outside_land() -> void:
 
 func _card_line() -> void:
 	var Map: GDScript = load("res://scenes/dynamic_farm/dynamic_farm_map.gd")
-	_check(Map.land_line(717) == "Up to 300 tiles of farmland (typical: 300)" and Map.land_line(2137) == "Up to 600 tiles of farmland (typical: 300)"
-		and Map.land_line(455) == "Up to 240 tiles of farmland (typical: 300)" and Map.land_line(0) == "",
-		"the parcel card: the server's cap and a typical parcel's (%s)" % Map.land_line(1141))
+	_check(Map.land_line(717) == "Up to 300 tiles of farmland" and Map.land_line(2137) == "Up to 600 tiles of farmland"
+		and Map.land_line(455) == "Up to 240 tiles of farmland" and Map.land_line(0) == "",
+		"the parcel card: the server's cap, no comparison (%s)" % Map.land_line(1141))
