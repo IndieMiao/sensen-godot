@@ -25,7 +25,7 @@ extends Control
 ## - SEN-C-601 (design SEN-C-599 D-1624, owner SEN-Q-959; LOCK-16 reconsidered there): one more secondary key, `Animals`,
 ##   last (after Kitchen, also when the rules have no kitchen upgrades), opens the Animals sheet (animals_sheet.gd): the
 ##   chicken, cow and sheep rows, each Buy sending `buy_animal` for its house (the server's SEN-C-600, at the rules'
-##   price, SEN-Q-957). While it is out no Buy can be pressed; the answer redraws the sheet. Bought: `Chicken added`
+##   price, SEN-Q-957). While it is out no Buy can be pressed; the answer redraws the sheet. Bought: `Chicken added to Bag`
 ##   with the animal's picture, and the farm shows it in its house when next drawn. Refused because the save changed
 ##   (no house, full, short of feed or coins): no toast, the row's grey key says it (SEN-C-599#45). Any other failure:
 ##   `Couldn't buy. Try again.`, nothing taken.
@@ -595,9 +595,12 @@ func buy_animal(building: int) -> Dictionary:
 		if not is_inside_tree(): return result
 	if not adopted and sheet != null and is_instance_valid(sheet): sheet.refresh(farm)
 	if ok:
+		# SEN-C-816: the bought one is the kind's last in the bag.
 		var kind := ""
 		for b: Dictionary in ParcelFarm.buildings_of(farm):
-			if int(b.id) == building and not (b.get("animals", []) as Array).is_empty(): kind = str(b.animals[-1])
+			if int(b.id) == building:
+				var waiting: Array = farm.get("bag_animals", {}).get(str(b.type), [])
+				if not waiting.is_empty(): kind = str(waiting[-1])
 		toast.show_toast(AnimalsSheet.added(str(entry.get("en", "")), can_auto_translate()), ToastLayer.Severity.SUCCESS, "", 0.0,
 			animal_picture(kind) if kind != "" else null)
 	elif not str(result.get("code", "")) in AnimalsSheet.CONDITION_CODES and _animal_refusal(building) == "":

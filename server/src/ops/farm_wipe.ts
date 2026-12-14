@@ -163,7 +163,8 @@ export function addCensus(into: Census, raw: unknown): Census {
   const bag = s.bag && typeof s.bag === 'object' ? s.bag : {};
   into.bag_stacks += Object.values(bag).filter(n => Number.isInteger(n) && n > 0).length;
   into.bag_items += sum(bag);
-  into.animals += Object.values(s.stored_animals ?? {}).reduce((n, herds) => n + list(herds).reduce((m, h) => m + list(h).length, 0), 0);
+  // SEN-C-816：拆掉的棚里记下的动物（stored_animals）读档时并进背包里的动物（bag_animals）。
+  into.animals += Object.values(s.bag_animals ?? {}).reduce((n, looks) => n + list(looks).length, 0);
   into.blueprints += Object.keys(s.blueprints_claimed).length;
   into.kitchen_upgrades += Object.keys(s.kitchen.upgrades ?? {}).length;
   into.kitchen_pots += list(s.kitchen.pots).length;

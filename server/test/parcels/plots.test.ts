@@ -48,7 +48,7 @@ function richFarm(): ParcelFarmState {
   f.energy = { value: 80, at: T0, rested_on: null };
   f.requests_done = 5;
   f.welcomed_at = T0;
-  f.stored_animals = { barn: [['cow', 'cow']] };
+  f.bag_animals = { barn: ['cow', 'cow'] };
   f.parts_bought = { hat_straw: T0 };
   return f;
 }
@@ -68,7 +68,7 @@ describe('plots.ts: the save by parcel (SEN-C-752)', () => {
     for (const key of PLOT_FIELDS) expect(save).not.toHaveProperty(key);
     expect(save).not.toHaveProperty('house');
     expect(save).toMatchObject({ v: 1, bag: flat.bag, coins: 120, sales: 4, level: 3, pail_water: 2, energy: flat.energy, board: flat.board,
-      kitchen: flat.kitchen, requests_done: 5, welcomed_at: T0, stored_animals: flat.stored_animals, parts_bought: flat.parts_bought });
+      kitchen: flat.kitchen, requests_done: 5, welcomed_at: T0, bag_animals: flat.bag_animals, parts_bought: flat.parts_bought });
     for (const key of Object.keys(plot)) expect(['parcel_id', ...PLOT_FIELDS]).toContain(key);
   });
 

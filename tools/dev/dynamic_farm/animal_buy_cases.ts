@@ -6,6 +6,8 @@
  * the rules change and review the diff.
  * SEN-C-775 (R15): the first animal of an empty barn or pen (buy.first) from the farm level and Ranching level it opens at, every
  * next one at its own Ranching level (buy.prices[].ranching); the gates come after the limit and before the feed and coins.
+ * SEN-C-816 (design SEN-C-784 v5 §3): a bought animal goes into the bag (bag_animals), the house as it was; the limit (the
+ * quota) and the price count every one of the kind, in its houses and in the bag.
  *
  *   cd server && npx tsx ../tools/dev/dynamic_farm/animal_buy_cases.ts
  */
@@ -40,7 +42,7 @@ function farm(buildings: unknown[], bag: Record<string, number>, coins: number, 
 const buy = (building: number): FarmCommand => ({ type: 'buy_animal', building });
 
 const cases: { name: string; farm: ParcelFarmState; commands: FarmCommand[] }[] = [
-  { name: 'the 2nd hen: 60 coins and 5 carrots, a brown hen joins the coop',
+  { name: 'the 2nd hen: 60 coins and 5 carrots, a brown hen into the bag (SEN-C-816)',
     farm: farm([coop(hens(1))], { crop_carrot: 7 }, 100), commands: [buy(1)] },
   { name: 'the 3rd hen costs 80 coins and is white',
     farm: farm([coop(hens(2))], { crop_carrot: 5 }, 80), commands: [buy(1)] },
@@ -58,7 +60,7 @@ const cases: { name: string; farm: ParcelFarmState; commands: FarmCommand[] }[] 
     farm: farm([coop(hens(1))], { crop_carrot: 10 }, 140), commands: [buy(1), buy(1)] },
   { name: 'the second of a batch short of coins: the batch is refused, nothing taken',
     farm: farm([coop(hens(1))], { crop_carrot: 10 }, 139), commands: [buy(1), buy(1)] },
-  { name: 'a full coop: ANIMAL_LIMIT with its 6',
+  { name: 'six hens in the coop: the quota, ANIMAL_LIMIT with its 6',
     farm: farm([coop(hens(6))], { crop_carrot: 50 }, 5000), commands: [buy(1)] },
   { name: 'full and short of feed and coins: full comes first',
     farm: farm([barn(many('cow', 4))], {}, 0), commands: [buy(2)] },
@@ -70,9 +72,10 @@ const cases: { name: string; farm: ParcelFarmState; commands: FarmCommand[] }[] 
     farm: farm([barn(['cow'])], { crop_corn: 10 }, 150), commands: [buy(2)] },
   { name: 'no such building: NO_BUILDING',
     farm: farm([coop(hens(1))], { crop_carrot: 10 }, 500), commands: [buy(9)] },
-  { name: 'a bought hen is fed and lays as the others',
-    farm: farm([coop(hens(1))], { crop_carrot: 7 }, 60), commands: [buy(1), { type: 'feed', building: 1 }, { type: 'feed', building: 1 }] },
-  { name: 'each house buys its own animals',
+  { name: 'a bought hen, placed in the coop (SEN-C-816), is fed and lays as the others',
+    farm: farm([coop(hens(1))], { crop_carrot: 7 }, 60),
+    commands: [buy(1), { type: 'place_animal', building: 1 }, { type: 'feed', building: 1 }, { type: 'feed', building: 1 }] },
+  { name: 'each kind buys its own animals',
     farm: farm([coop(hens(1)), barn(['cow']), pen(['sheep'])], { crop_carrot: 5, crop_corn: 10, wild_herb: 6 }, 360),
     commands: [buy(1), buy(2), buy(3)] },
   { name: 'SEN-C-775: the 3rd hen at Ranching 1', farm: farm([coop(hens(2))], { crop_carrot: 5 }, 80, 2, 1), commands: [buy(1)] },
@@ -84,14 +87,15 @@ const cases: { name: string; farm: ParcelFarmState; commands: FarmCommand[] }[] 
   { name: 'SEN-C-775: an empty pen\'s first sheep at farm Lv6 and Ranching 6: 100 coins', farm: farm([pen([])], {}, 100, 6, 6), commands: [buy(3)] },
   { name: 'SEN-C-775: the 2nd sheep needs Ranching 8', farm: farm([pen(['sheep'])], { wild_herb: 6 }, 100, 9, 7), commands: [buy(3)] },
   { name: 'SEN-C-775: the gate comes before the feed and coins', farm: farm([coop(hens(3))], {}, 0, 4, 2), commands: [buy(1)] },
-  { name: 'SEN-C-775: an empty barn\'s first cow is fed and gives milk 2 hours later', farm: farm([barn([])], { crop_corn: 5 }, 200, 4, 3),
-    commands: [buy(2), { type: 'feed', building: 2 }] },
+  { name: 'SEN-C-775: an empty barn\'s first cow, placed (SEN-C-816), is fed and gives milk 2 hours later', farm: farm([barn([])], { crop_corn: 5 }, 200, 4, 3),
+    commands: [buy(2), { type: 'place_animal', building: 2 }, { type: 'feed', building: 2 }] },
 ];
 
 const out = cases.map(c => {
   const r = applyFarmCommands(rules, structuredClone(c.farm), c.commands, T0);
   const expect = r.ok
-    ? { ok: true, buildings: r.state.buildings, drops: r.state.drops, drop_seq: r.state.drop_seq, bag: r.state.bag, energy: r.state.energy, coins: r.state.coins }
+    ? { ok: true, buildings: r.state.buildings, drops: r.state.drops, drop_seq: r.state.drop_seq, bag: r.state.bag, energy: r.state.energy, coins: r.state.coins,
+      bag_animals: r.state.bag_animals ?? {} }
     : { ok: false, index: r.index, code: r.code, detail: r.detail ?? {} };
   return { name: c.name, farm: c.farm, commands: c.commands, now: T0, expect };
 });
@@ -99,7 +103,8 @@ const out = cases.map(c => {
 const note = 'SEN-C-601 buy_animal at Scott\'s (SEN-C-600 server, owner SEN-Q-957 prices and limits): one more animal for a built '
   + 'coop, barn or sheep pen for coins and its feed, refused in the order no building, full, feed, coins (SEN-C-599#19). SEN-C-775 (R15): '
   + 'an empty barn or pen buys its first animal (buy.first) once the farm and Ranching levels open it, each next one at its Ranching level; '
-  + 'refused in the order no building, full, farm level (first only), Ranching, feed, coins. Each case '
+  + 'refused in the order no building, full, farm level (first only), Ranching, feed, coins. SEN-C-816: the bought one goes into the bag '
+  + '(bag_animals); full is the quota, every one of the kind in its houses and the bag, which the price counts too. Each case '
   + 'runs through server/src/parcels/farm.ts (server/test/parcels/livestock_buy.test.ts) and modules/dynamic_farm/parcel_farm.gd '
   + '(tests/dynamic_farm/test_animals_sheet.gd); both must give `expect`. Generated by tools/dev/dynamic_farm/animal_buy_cases.ts.';
 writeFileSync(FILE, JSON.stringify({ _note: note, cases: out }, null, 1) + '\n');

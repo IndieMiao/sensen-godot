@@ -713,6 +713,9 @@ func _animal_command(command: Dictionary, done: String, failed: String, stowed :
 		for id: String in farm.get("bag", {}):
 			if int(farm.bag[id]) > int(before.get(id, 0)): gains[id] = int(farm.bag[id]) - int(before.get(id, 0))
 		toast(done if stowed == "" else AnimalsPage.moved_line(stowed, gains, item_name))
+		# C-784 B5: the new-animal dots have been seen once one is placed or taken back.
+		for id: String in bag_fresh.keys():
+			if id.begins_with(AnimalsPage.SEEN_PREFIX): bag_fresh.erase(id)
 	elif not stale:
 		toast(failed)
 	if page != null and is_instance_valid(page):

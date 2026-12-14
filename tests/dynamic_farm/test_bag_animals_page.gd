@@ -9,8 +9,21 @@ extends SceneTree
 ## - holding 450 ms lifts too; tapping the animal then a house places it; a tap on a house opens it, `‹` goes back;
 ## - taking back: a resident dragged (or tapped, then the upper block) into In Bag: stow_requested;
 ## - a sideways swipe or a dot turns the houses' page, the bag's staying; held at the edge while dragging turns it too;
-## - away: `Only on your farm`, the animals do not lift; nothing at all: `No animals`.
+## - away: `Only on your farm`, the animals do not lift; nothing at all: `No animals`;
+## - the rules on the client (parcel_farm.gd) against the server on the shared cases (fixtures/animal_bag_cases.json, also run
+##   by server/test/parcels/livestock_bag.test.ts): buying into the bag, place_animal, stow_animal, a demolished house's
+##   animals into the bag, SEN-C-600's stored_animals read into the bag;
+## - on the farm (the scene, a local save): new animals light the Bag end's disc and the bag opens on Animals; a hen dragged
+##   onto the coop is saved there (`Chicken placed in Coop`), one dragged back from the open coop is in the bag again
+##   (`Chicken moved to Bag`); a failed send says `Couldn't place. Try again.` and the hen is back in the bag.
 ##   godot --headless --path "$QA" --script res://tests/dynamic_farm/test_bag_animals_page.gd
+const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
+const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
+const Fixture = preload("res://tests/dynamic_farm/selection_fixtures.gd")
+const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
+const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
+## The saves' folder, one per process (as the other scene tests: user:// is shared by every checkout on a machine).
+var DIR := "user://test_bag_animals_page_%d" % OS.get_process_id()
 var Page: GDScript
 var checks := 0
 var failures := 0
@@ -28,6 +41,7 @@ func _check(ok: bool, label: String) -> void:
 
 func _run() -> void:
 	Page = load("res://scenes/dynamic_farm/bag_animals_page.gd")
+	_shared_cases()
 	_model()
 	_reasons()
 	await _layout()
@@ -36,6 +50,7 @@ func _run() -> void:
 	await _take_back()
 	await _pages()
 	await _away_and_empty()
+	await _on_the_farm()
 	print("BAG_ANIMALS_PAGE checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -49,6 +64,32 @@ func _rules() -> Dictionary:
 
 func _building(id: int, type: String, animals: Array) -> Dictionary:
 	return {"id": id, "type": type, "animals": animals}
+
+# ---------------------------------------------------------------- the rules (shared with the server)
+
+func _shared_cases() -> void:
+	var rules := ParcelFarm.rules()
+	var shared = JSON.parse_string(FileAccess.get_file_as_string("res://tests/dynamic_farm/fixtures/animal_bag_cases.json"))
+	_check(shared is Dictionary and shared.cases.size() >= 15, "bag cases: the shared fixture reads")
+	for c: Dictionary in shared.cases:
+		var farm := ParcelFarm.normalize(c.farm)
+		var frozen := JSON.stringify(farm, "", true)
+		var r := ParcelFarm.apply(rules, farm, c.commands, int(c.now))
+		var got := {"ok": true, "buildings": r.state.buildings, "drops": r.state.drops, "drop_seq": r.state.drop_seq, "bag": r.state.bag,
+			"bag_animals": r.state.get("bag_animals", {}), "coins": r.state.coins, "skills": r.state.get("skills", {})} if r.ok \
+			else {"ok": false, "index": r.index, "code": r.code, "detail": r.get("detail", {})}
+		var want := JSON.stringify(_ints(c.expect), "", true)
+		_check(JSON.stringify(_ints(got), "", true) == want, "bag case '%s': %s, server %s" % [c.name, JSON.stringify(_ints(got)), want])
+		_check(JSON.stringify(farm, "", true) == frozen, "bag case '%s': the input save is untouched" % c.name)
+
+static func _ints(v: Variant) -> Variant:
+	if v is float and v == floorf(v): return int(v)
+	if v is Array: return v.map(func(x): return _ints(x))
+	if v is Dictionary:
+		var out := {}
+		for k in v: out[k] = _ints(v[k])
+		return out
+	return v
 
 # ---------------------------------------------------------------- the model
 
@@ -274,3 +315,119 @@ func _away_and_empty() -> void:
 	await _frames(1)
 	_check((page.lower.find_child("Note", true, false) as Label).text == "No animal houses", "no houses: `No animal houses`")
 	await _close(page)
+
+# ---------------------------------------------------------------- on the farm
+
+class Router extends Node:
+	var stack: Array = []
+	func top_instance() -> Node: return stack.back() if not stack.is_empty() else null
+	func pop_instance() -> void: pass
+
+## Fails every send while `refuse` is up (a lost connection: no save in the answer), else the local store's.
+class FlakyStore extends RefCounted:
+	var store: RefCounted
+	var refuse := false
+	func _init(s: RefCounted) -> void: store = s
+	func enter() -> Dictionary: return store.enter()
+	func read() -> Dictionary: return store.read()
+	func send(version: int, commands: Array) -> Dictionary:
+		if refuse: return {"ok": false, "code": "NETWORK"}
+		return store.send(version, commands)
+
+func _on_the_farm() -> void:
+	DirAccess.make_dir_recursive_absolute(DIR)
+	for f in DirAccess.get_files_at(DIR): DirAccess.remove_absolute(DIR.path_join(f))
+	RouterFixture.install(root, Router.new())
+	var raw := Fixture.farm()
+	var local := LocalStore.new(raw.block_id, DIR)
+	var now := int(Time.get_unix_time_from_system() * 1000.0)
+	var seeded := ParcelFarm.empty_state()
+	seeded.welcomed_at = now - 86400000
+	seeded.level = 2
+	seeded.bag = {"wood": 10, "stone": 5}
+	var built := ParcelFarm.apply(ParcelFarm.rules(), seeded, [{"type": "place_house", "x": 9, "y": 9},
+		{"type": "place_building", "building": "coop", "x": 20, "y": 9, "rotation": 0}], now)
+	_check(built.ok, "farm: a cottage and a coop with its hen (%s)" % built.get("code", ""))
+	seeded = built.state
+	seeded.bag = {"crop_carrot": 3}
+	seeded.bag_animals = {"coop": ["hen_brown", "hen_white"]}
+	seeded.energy = {"value": 60, "at": now, "rested_on": null}
+	local._save(seeded, 3)
+	var store := FlakyStore.new(local)
+	var scene: Node = (load(SCENE_PATH) as PackedScene).instantiate()
+	scene.setup({"farm": raw, "dataset": raw.dataset_version, "block_id": raw.block_id, "own_parcel": true, "farm_store": store})
+	var state := {"ready": false}
+	scene.preview_ready.connect(func(_summary): state.ready = true)
+	root.add_child(scene)
+	var deadline := Time.get_ticks_msec() + 60000
+	while not state.ready and Time.get_ticks_msec() < deadline: await process_frame
+	var farming: Node = scene.get_node("ParcelFarming")
+	deadline = Time.get_ticks_msec() + 20000
+	while not farming.loaded() and Time.get_ticks_msec() < deadline: await process_frame
+	await _frames(10)
+	farming.bag_seen_path = DIR.path_join("bag_seen.json")
+	farming.blueprints_seen_path = DIR.path_join("blueprints_seen.json")
+	_write(farming.bag_seen_path, {str(raw.block_id): farming.farm.get("bag", {})})
+	_write(farming.blueprints_seen_path, {str(raw.block_id): farming.kept_blueprints()})
+	farming.set_blueprints_ready(0)
+	_check(farming.animals_new == 1 and farming._bar.blueprints == 1, "the hens are new: the Bag end's disc counts 1 (%d)" % farming._bar.blueprints)
+	farming._bar.bag_requested.emit()
+	await create_timer(0.5).timeout
+	var page = farming.animals_page
+	_check(farming.bag_page == "Animals" and page != null, "the Bag end opens on Animals (new animals)")
+	_check(farming._bar.blueprints == 0, "open: the disc goes")
+	var coop: int = int(page.model.houses[0].id)
+	_check(page.bag_slots.coop.item.qty == 2 and page.bag_slots.coop.is_new and page.house_slots.has(coop), "x2 with the new dot, the coop below")
+	# Drag a hen onto the coop.
+	var from: Vector2 = _at(page.bag_slots.coop)
+	page.down(from)
+	page.move(from + Vector2(0, 30))
+	await _frames(2)
+	page.move(_at(page.house_slots[coop]))
+	page.up(_at(page.house_slots[coop]))
+	await create_timer(0.3).timeout
+	var saved: Dictionary = local.read().farm
+	_check(saved.buildings[1].animals == ["hen_white", "hen_brown"] and saved.get("bag_animals", {}) == {"coop": ["hen_white"]},
+		"placed: the brown hen (first in) is in the coop, saved (%s / %s)" % [saved.buildings[1].animals, saved.get("bag_animals")])
+	_check(farming._toast.current_text() == "Chicken placed in Coop", "`Chicken placed in Coop` (%s)" % farming._toast.current_text())
+	_check(page.pending.is_empty() and page.bag_slots.coop.item.qty == 1 and page.house_slots[coop].get_parent().get_node("Line").text == "2/6",
+		"the page follows the save: x1, 2/6")
+	# A failed send: the hen back in the bag, a line to try again.
+	store.refuse = true
+	from = _at(page.bag_slots.coop)
+	page.down(from)
+	page.move(from + Vector2(0, 30))
+	await _frames(2)
+	page.move(_at(page.house_slots[coop]))
+	page.up(_at(page.house_slots[coop]))
+	await create_timer(0.3).timeout
+	_check(farming._toast.current_text() == "Couldn't place. Try again." and page.pending.is_empty() and page.bag_slots.coop.item.qty == 1,
+		"failed: `Couldn't place. Try again.`, the hen still in the bag")
+	store.refuse = false
+	# Open the coop, drag its last hen up into In Bag.
+	page.down(_at(page.house_slots[coop]))
+	page.up(_at(page.house_slots[coop]))
+	await _frames(4)
+	from = _at(page.resident_slots.coop)
+	page.down(from)
+	page.move(from + Vector2(0, -30))
+	await _frames(2)
+	page.move(_at(page.upper))
+	page.up(_at(page.upper))
+	await create_timer(0.3).timeout
+	saved = local.read().farm
+	_check(saved.buildings[1].animals == ["hen_white"] and saved.get("bag_animals", {}) == {"coop": ["hen_white", "hen_brown"]},
+		"taken back: the coop's last hen into the bag (%s)" % [saved.get("bag_animals")])
+	_check(farming._toast.current_text() == "Chicken moved to Bag", "`Chicken moved to Bag` (%s)" % farming._toast.current_text())
+	farming.close_bag()
+	await _frames(10)
+	_check(farming._bar.blueprints == 0, "seen: no disc after the bag closed")
+	scene.queue_free()
+	await _frames(4)
+	for f in DirAccess.get_files_at(DIR): DirAccess.remove_absolute(DIR.path_join(f))
+	DirAccess.remove_absolute(DIR)
+
+func _write(path: String, data: Variant) -> void:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(JSON.stringify(data))
+	f.close()

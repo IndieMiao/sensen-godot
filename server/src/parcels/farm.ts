@@ -129,6 +129,16 @@
  *   掉落物在喂的那一刻就写好（和以前一样），所以不用结算，你不在也照下。这栋地上的产物（喂了没下的加下了没捡的）不超过
  *   只数 × 每只份数（TROUGH_FULL，rules.ts troughCap）。落点不够时叠在已有落点上。
  * - 收回（store_building）、换数据集拆掉养殖建筑时，比规则带的只数多的动物记进 stored_animals（牛棚、羊圈有 1 只就记）。
+ * 动物进出背包（SEN-C-816，设计 SEN-C-784 v5，所有者 SEN-Q-1283 选 A、SEN-Q-1254 选 A）：背包里的动物记在 bag_animals（跟人走，
+ * 按棚的类型，每只记样子，先进先出；没有动物的存档没有这一项，版本号不变）。
+ * - buy_animal 买到的进背包，不再住进棚：这一种一共几只（这块地上同种棚里的 + 背包里的）到 buy.max（名额）就拒（ANIMAL_LIMIT），
+ *   价钱按一共几只取（没有就是第一只 buy.first，开放等级照旧只管第一只），棚满了也能买；命令里的 building 只用来认这一种，要是这块地上的这种棚。
+ * - place_animal：把背包里这一种最早进来的一只放进这座棚，棚满了（buy.max）拒 HOUSE_FULL；背包里没有这一种拒 NO_ANIMAL。
+ * - stow_animal：这座棚里最后住进来的一只收回背包；它已经下了的产物进背包、照常给经验，正在产的那一份没了，饲料槽里排在它后面的
+ *   几份留给棚里其它动物（一只都不剩时退回饲料）。
+ * - 拆棚（store_building，哪怕只有 1 只）、换数据集、C-209 拆旧棚时，棚里的动物全部进背包（取代 SEN-C-600 的 stored_animals）；
+ *   旧存档里的 stored_animals 读档时并进 bag_animals。
+ * - 背包里的动物不吃、不产、不饿、不占背包格（不在 bag 里），算名额。
  * 多块地（SEN-C-752，见 plots.ts）：这里的 ParcelFarmState 是一块地的扁平农场（人身上的东西加这块地上的东西），命令都在它上面做，
  * 客户端拿到的也是它，和以前逐字段相同。库里按块存：地上的东西（plots.ts PLOT_FIELDS）在 plots 里每块一项，每座建筑记所在地块，
  * 其余跟人走；存储层读出时拼、写回时拆。旧格式的存档就是第一块地的扁平农场，下次写入时存成按块存。
@@ -140,7 +150,7 @@ import { claimCoffee, drinkCoffee, isCoffeeAt } from './coffee.js';
 import { emptyKitchen, kitchenCommand, kitchenOf, parseKitchenCommand, sellPrice, type KitchenCommand, type KitchenState } from './kitchen.js';
 import { fishingCommand, fishingOf, goodsRefusal, parseFishingCommand, type FishingCommand, type FishingState } from './fishing.js';
 import { parsePizzaCommand, pizzaCommand, pizzaOf, settlePizza, type PizzaCommand, type PizzaState } from './pizza.js';
-import { buildingMax, clearDropOf, FISH_ANY, gatherSourceOf, HOME_BUILDING, MAX_BUILDINGS, nextAnimal, nextFarmLevel, ownCells, saplingTree, seedLevel,
+import { buildingMax, clearDropOf, FISH_ANY, gatherSourceOf, HOME_BUILDING, houseCap, MAX_BUILDINGS, nextAnimal, nextFarmLevel, ownCells, saplingTree, seedLevel,
   seedSkill, troughCap, type Cutout, type LivestockRule, type ParcelRules } from './rules.js';
 import { onClear, onFruit, onGather, onHarvest, onPickUp, openRefusal, skillLevel, skillsOf, skillShort, type SkillState } from './skills.js';
 import { markIdle, obstacleCells, parseYard, regrowFieldsOf, settleRegrow, wildClearOf, type RegrowState, type WildState, type YardMap } from './regrow.js';
@@ -272,9 +282,14 @@ export interface ParcelFarmState {
   outfit?: Appearance;
   /**
    * SEN-C-600：收回（store_building）或换数据集时拆掉的养殖建筑里不止 1 只的动物，按建筑类型、按拆的先后；再摆这一类时
-   * 取第一份带上（买过的动物不丢）。没有这样拆过的存档没有这一项。
+   * 取第一份带上（买过的动物不丢）。没有这样拆过的存档没有这一项。SEN-C-816 起不再写：读档时并进 bag_animals（withEconomy）。
    */
   stored_animals?: Record<string, string[][]>;
+  /**
+   * SEN-C-816：背包里的动物，按棚的类型（coop / barn / sheep_pen），每只记样子，先进来的在前（放进棚取第一只）。跟人走，
+   * 不吃不产、不占背包格、算名额。没有动物的存档没有这一项。
+   */
+  bag_animals?: Record<string, string[]>;
   /** SEN-C-754：9 个技能的累计经验、拿过的第一次奖励、当天出锅几道（skills.ts）；没攒过经验的存档没有这一项。 */
   skills?: SkillState;
   /**
@@ -320,6 +335,10 @@ export type FarmCommand =
   | { type: 'pick_fruit'; building: number }
   /** SEN-C-600：在 Scott 处给编号为 building 的养殖建筑买 1 只动物。 */
   | { type: 'buy_animal'; building: number }
+  /** SEN-C-816：把背包里这一种（编号为 building 的棚的类型）最早进来的一只放进这座棚。 */
+  | { type: 'place_animal'; building: number }
+  /** SEN-C-816：编号为 building 的棚里最后住进来的一只收回背包。 */
+  | { type: 'stow_animal'; building: number }
   /** C-154：捡起地上的掉落物 drop（掉落物 id）。 */
   | { type: 'pick_up'; drop: number }
   /** C-151：在编号为 building 的井旁把水桶打满。 */
@@ -465,15 +484,19 @@ export function withEconomy(state: ParcelFarmState): ParcelFarmState {
   // SEN-C-776：有就要是 1–32 的整数，不成形的丢掉（按没买过读）；没有就不补。
   if (s.land_steps !== undefined && (landStepsOf(s) === 0 || landStepsOf(s) !== s.land_steps)) delete s.land_steps;
   if (s.land_cap !== undefined && !(Number.isInteger(s.land_cap) && s.land_cap >= 1 && s.land_cap <= MAX_CELLS)) delete s.land_cap;
-  // SEN-C-600：有就按类型、每份是非空的编号列表读，不成形的丢掉；读完是空的就去掉。
-  if (s.stored_animals !== undefined) {
-    const raw: unknown = s.stored_animals;
-    const kept = (raw && typeof raw === 'object' && !Array.isArray(raw) ? Object.entries(raw as Record<string, unknown>) : [])
-      .map(([type, herds]) => [type, Array.isArray(herds) ? herds.filter(h => Array.isArray(h) && h.length > 0 && h.every(a => typeof a === 'string')) : []] as const)
-      .filter(([, herds]) => herds.length > 0);
-    if (kept.length) s.stored_animals = Object.fromEntries(kept) as Record<string, string[][]>;
-    else delete s.stored_animals;
+  // SEN-C-816：背包里的动物，有就按类型、每类非空的样子列表读，不成形的丢掉；读完是空的就去掉。
+  const inBag = bagAnimalsOf(s.bag_animals);
+  // SEN-C-600 的 stored_animals（拆掉的棚里记下、再盖同类带回的）并进背包，按记下的先后接在后面，然后去掉。
+  const raw: unknown = s.stored_animals;
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    for (const [type, herds] of Object.entries(raw as Record<string, unknown>)) {
+      if (!Array.isArray(herds)) continue;
+      for (const h of herds) if (Array.isArray(h) && h.every(a => typeof a === 'string')) inBag[type] = [...(inBag[type] ?? []), ...h];
+    }
   }
+  delete s.stored_animals;
+  if (Object.values(inBag).some(l => l.length)) s.bag_animals = Object.fromEntries(Object.entries(inBag).filter(([, l]) => l.length));
+  else delete s.bag_animals;
   return s;
 }
 
@@ -525,35 +548,41 @@ function landRefusal(rules: ParcelRules, s: ParcelFarmState, need: number, ctx?:
 }
 
 /**
- * SEN-C-776（R25）：空着的养殖建筑住进开局的动物（这一类记着买过的先带回）。SEN-C-775（R15）：只给这一类已经开放的（animalsOpen）；
- * 牛棚、羊圈规则里不带动物，只带回记着的。就地修改 s。
+ * SEN-C-776（R25）：空着的养殖建筑住进开局的动物。SEN-C-775（R15）：只给这一类已经开放的（animalsOpen）；牛棚、羊圈规则里
+ * 不带动物。SEN-C-816：拆掉过的棚里的动物在背包里，不再带回。就地修改 s。
  */
 function settleEmptyHouses(rules: ParcelRules, s: ParcelFarmState): void {
   for (const b of s.buildings) {
     const rule = Object.hasOwn(rules.buildings, b.type) ? rules.buildings[b.type].livestock : undefined;
-    if (rule && Array.isArray(b.animals) && !b.animals.length && animalsOpen(rules, s, rule))
-      b.animals = unstashAnimals(s, b.type) ?? [...rule.animals];
+    if (rule && Array.isArray(b.animals) && !b.animals.length && animalsOpen(rules, s, rule)) b.animals = [...rule.animals];
   }
 }
 
-/**
- * SEN-C-600：拆掉一栋养殖建筑时，比规则带的只数（starter，SEN-C-775 起牛棚、羊圈是 0）多的动物记进 stored_animals（再摆这一类时带回）。
- * 就地修改 s。
- */
-function stashAnimals(s: ParcelFarmState, b: BuildingState, starter: number): void {
-  if (!Array.isArray(b.animals) || b.animals.length <= starter) return;
-  s.stored_animals = { ...s.stored_animals, [b.type]: [...(s.stored_animals?.[b.type] ?? []), [...b.animals]] };
+/** SEN-C-816：存档里 bag_animals 的读法：类型 → 样子列表（都是字符串），不成形的类丢掉；不改入参。 */
+export function bagAnimalsOf(raw: unknown): Record<string, string[]> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  return Object.fromEntries(Object.entries(raw as Record<string, unknown>)
+    .filter(([, l]) => Array.isArray(l) && l.length > 0 && l.every(a => typeof a === 'string'))
+    .map(([type, l]) => [type, [...(l as string[])]]));
 }
 
-/** SEN-C-600：摆一栋 type 时带回的动物（stored_animals 里这一类的第一份，取出后删掉）；没有返回 undefined。就地修改 s。 */
-function unstashAnimals(s: ParcelFarmState, type: string): string[] | undefined {
-  const herds = s.stored_animals?.[type];
-  if (!herds?.length) return undefined;
-  const [first, ...rest] = herds;
-  if (rest.length) s.stored_animals![type] = rest;
-  else delete s.stored_animals![type];
-  if (!Object.keys(s.stored_animals!).length) delete s.stored_animals;
-  return first;
+/** SEN-C-816：几只 type 动物进背包（接在这一类后面）。就地修改 s。 */
+function toBag(s: ParcelFarmState, type: string, looks: string[]): void {
+  if (!looks.length) return;
+  s.bag_animals = { ...s.bag_animals, [type]: [...(s.bag_animals?.[type] ?? []), ...looks] };
+}
+
+/**
+ * SEN-C-816（SEN-Q-1254 A，设计 SEN-C-784 §6）：拆掉一座养殖棚（拆除、换数据集、C-209 拆旧棚，以后第二、三块地被收回或放弃也走这里）
+ * 时，里面的动物全部进背包，哪怕只有 1 只。就地修改 s。
+ */
+export function houseAnimalsToBag(s: ParcelFarmState, b: BuildingState): void {
+  if (Array.isArray(b.animals)) toBag(s, b.type, b.animals);
+}
+
+/** SEN-C-816：这一种动物你一共有几只（这块地上同种棚里的加背包里的；名额按它算）。 */
+export function ownedAnimals(s: ParcelFarmState, type: string): number {
+  return s.buildings.filter(b => b.type === type).reduce((n, b) => n + (b.animals?.length ?? 0), 0) + (s.bag_animals?.[type]?.length ?? 0);
 }
 
 const isDrop = (d: unknown): d is DropState => {
@@ -647,8 +676,8 @@ export function rebaseFarm(rules: ParcelRules, state: ParcelFarmState, now: numb
   for (const b of s.buildings) {
     if (!Object.hasOwn(rules.buildings, b.type)) continue;
     counts.set(b.type, (counts.get(b.type) ?? 0) + 1);
-    // SEN-C-600：买过的动物留着，重新盖时带回。
-    stashAnimals(s, b, rules.buildings[b.type].livestock?.animals.length ?? 0);
+    // SEN-C-816：棚里的动物进背包（SEN-C-600 起买过的不丢）。
+    houseAnimalsToBag(s, b);
     // SEN-C-775：果树换数据集时树苗退回背包（果树不收 ×1.25 的价钱，buildingsCost 是 0）。
     if (rules.buildings[b.type].sapling) s.bag[rules.buildings[b.type].blueprint] = (s.bag[rules.buildings[b.type].blueprint] ?? 0) + 1;
   }
@@ -678,7 +707,7 @@ export function rebaseFarm(rules: ParcelRules, state: ParcelFarmState, now: numb
  * C-209：C-202 之前盖下的建筑，规则里这一类现在写了缺口、它自己没有（SEN-C-192 时期 8×6 的牛棚），按现在的规则会画成新模型、
  * 伸到旁边的地和建筑上。读档时拆掉它，东西退给玩家，玩家按新占地重新摆：退一张它的蓝图和盖它要的材料（按现在的规则，重新盖正好够；
  * SEN-C-776 起蓝图领过一直能建，退第一座的金币和材料）；
- * 它的动物跟着拆掉，比规则带的多的记进 stored_animals、重新盖时带回（SEN-C-775）；它地上的掉落物不论下没下都按产物进背包，喂过的不白喂。掉落物编号不回退。
+ * 它的动物进背包（SEN-C-816）；它地上的掉落物不论下没下都按产物进背包，喂过的不白喂。掉落物编号不回退。
  * 读档、命令、进入都先过一遍（结果不随时间变，读出来的就是写回去的）；就地修改 s（withEconomy 之后的副本），拆了返回 true。
  * SEN-C-776：同一处把旧存档背包里的蓝图记成领过（bagBlueprintsToClaimed），改了也返回 true。
  */
@@ -692,8 +721,8 @@ export function retireDraftBuildings(rules: ParcelRules, s: ParcelFarmState): bo
     refundPrice(s, buildingPrice(rules, b.type, 0));
     if (Object.hasOwn(rules.economy.blueprints, b.type) && !rules.economy.blueprints[b.type].start) s.blueprints_claimed[b.type] ??= 0;
     for (const d of s.drops.filter(x => x.building === b.id)) s.bag[d.item] = (s.bag[d.item] ?? 0) + d.amount;
-    // SEN-C-775：牛棚的规则不再带牛，拆掉的牛记下，重新盖时带回（和收回一样）。
-    stashAnimals(s, b, rules.buildings[b.type].livestock?.animals.length ?? 0);
+    // SEN-C-816：它的动物进背包（和拆掉一样）。
+    houseAnimalsToBag(s, b);
   }
   const ids = new Set(gone.map(b => b.id));
   s.drops = s.drops.filter(d => !ids.has(d.building));
@@ -780,7 +809,7 @@ export function parseFarmCommands(raw: unknown): FarmCommand[] | null {
           || (c.count !== undefined && !(Number.isInteger(c.count) && (c.count as number) >= 1 && (c.count as number) <= MAX_FEED_COUNT))) return null;
         out.push(c.count === undefined ? { type: 'feed', building: c.building as number } : { type: 'feed', building: c.building as number, count: c.count as number });
         break;
-      case 'buy_animal': case 'pick_fruit':
+      case 'buy_animal': case 'pick_fruit': case 'place_animal': case 'stow_animal':
         if (!Number.isInteger(c.building) || (c.building as number) < 1 || (c.building as number) > MAX_ID) return null;
         out.push({ type: c.type, building: c.building as number });
         break;
@@ -997,8 +1026,6 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         if (rule.fruit) building.fruit_day = dayIndex(rules, now);
         const spot = spotRefusal(s, building, undefined, ctx);
         if (spot) return fail(spot.code, spot.detail);
-        // SEN-C-600：这一类收回过、记着买过的动物的，带回来（不论规则现在带几只；SEN-C-775：开没开放都带回，买过的不等开放）。
-        if (rule.livestock) building.animals = unstashAnimals(s, type) ?? building.animals;
         for (const [item, need] of Object.entries(price.materials)) take(s.bag, item, need);
         s.coins -= price.coins;
         if (rule.sapling) take(s.bag, rule.blueprint, 1);
@@ -1021,7 +1048,7 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
       }
       case 'store_building': {
         // C-229（SEN-Q-344 D2、D3）：小屋不收；喂过还没下的不收。SEN-C-776（SEN-Q-1245 细则 8）：拆掉，退再盖回来的价的 1/5
-        // （blueprints.ts demolishRefund），已下的产物进背包，动物记下（再盖时带回）；这块地上的座数少一。
+        // （blueprints.ts demolishRefund），已下的产物进背包；这块地上的座数少一。SEN-C-816：动物进背包，哪怕只有 1 只。
         const b = s.buildings.find(x => x.id === c.building);
         if (!b) return fail('NO_BUILDING', { building: c.building });
         if (b.type === HOME_BUILDING) return fail('CANNOT_STORE', { building: c.building });
@@ -1032,8 +1059,7 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         if (waiting.length) return fail('PRODUCING', { ready_at: Math.max(...waiting.map(d => d.ready_at)) });
         refundPrice(s, demolishRefund(rules, b.type, s.buildings.filter(x => x.type === b.type).length));
         for (const d of mine) s.bag[d.item] = (s.bag[d.item] ?? 0) + d.amount;
-        // SEN-C-600：买过的动物不丢，再摆这一类时带回。
-        stashAnimals(s, b, rule.livestock?.animals.length ?? 0);
+        houseAnimalsToBag(s, b);
         s.drops = s.drops.filter(d => d.building !== b.id);
         s.buildings = s.buildings.filter(x => x.id !== b.id);
         s.house = homeOf(s.buildings);
@@ -1341,20 +1367,20 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         break;
       }
       case 'buy_animal': {
-        // SEN-C-600：在 Scott 处（客户端限定，同升级不查站位）给已建的养殖建筑加 1 只。价格和上限只看服务端规则（livestock.buy）；
-        // 先核上限，再核饲料、金币（同 upgrade_farm 先材料后金币），不够整批拒绝、什么都不扣。不花体力，不动喂养和掉落。
-        // SEN-C-775（R15）：空棚买第一只（buy.first），要农场到 open.level（CONDITION_NOT_MET）；每一只要的养殖等级（SKILL_LOW）在上限之后、
-        // 饲料和金币之前核。
+        // SEN-C-600：在 Scott 处（客户端限定，同升级不查站位）买动物。价格和上限只看服务端规则（livestock.buy）；先核上限，再核
+        // 饲料、金币（同 upgrade_farm 先材料后金币），不够整批拒绝、什么都不扣。不花体力，不动喂养和掉落。
+        // SEN-C-775（R15）：第一只（buy.first）要农场到 open.level（CONDITION_NOT_MET）；每一只要的养殖等级（SKILL_LOW）在上限之后、
+        // 饲料和金币之前核。SEN-C-816：买到的进背包；上限是这一种一共几只（棚里 + 背包里，名额），价钱也按它取，棚满了也能买。
         const b = s.buildings.find(x => x.id === c.building);
         if (!b) return fail('NO_BUILDING', { building: c.building });
         const rule = Object.hasOwn(rules.buildings, b.type) ? rules.buildings[b.type].livestock : undefined;
         if (!rule || !Array.isArray(b.animals)) return fail('NOT_LIVESTOCK', { building: c.building });
         if (!rule.buy) return fail('NOT_FOR_SALE', { building: c.building });
-        const herd = b.animals ?? [];
-        if (herd.length >= rule.buy.max) return fail('ANIMAL_LIMIT', { building: c.building, max: rule.buy.max });
-        const next = nextAnimal(rule, herd.length);
+        const owned = ownedAnimals(s, b.type);
+        if (owned >= rule.buy.max) return fail('ANIMAL_LIMIT', { building: c.building, max: rule.buy.max });
+        const next = nextAnimal(rule, owned);
         if (!next) return fail('NOT_FOR_SALE', { building: c.building });
-        if (!herd.length && rule.open && s.level < rule.open.level)
+        if (!owned && rule.open && s.level < rule.open.level)
           return fail('CONDITION_NOT_MET', { level: s.level, min_level: rule.open.level, skill: 'ranching' });
         if (next.ranching > 1) {
           const ranching = skillLevel(rules, s, 'ranching');
@@ -1365,7 +1391,47 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         if (s.coins < next.coins) return fail('NOT_ENOUGH_COINS', { coins: s.coins, need: next.coins });
         if (next.feed > 0) take(s.bag, rule.feed, next.feed);
         s.coins -= next.coins;
-        b.animals = [...herd, next.animal];
+        toBag(s, b.type, [next.animal]);
+        break;
+      }
+      case 'place_animal': {
+        // SEN-C-816（设计 SEN-C-784 §4）：人在不在这块地上由客户端限定（命令只改这块地上的棚）；这里核实棚在、是养殖棚、背包里有这一种、
+        // 棚没满。放的是这一种最早进背包的一只，接在棚里动物的末尾。不花体力。
+        const b = s.buildings.find(x => x.id === c.building);
+        if (!b) return fail('NO_BUILDING', { building: c.building });
+        const rule = Object.hasOwn(rules.buildings, b.type) ? rules.buildings[b.type].livestock : undefined;
+        if (!rule || !Array.isArray(b.animals)) return fail('NOT_LIVESTOCK', { building: c.building });
+        const waiting = s.bag_animals?.[b.type] ?? [];
+        if (!waiting.length) return fail('NO_ANIMAL', { building: c.building, animal: b.type });
+        const cap = houseCap(rule);
+        if (b.animals.length >= cap) return fail('HOUSE_FULL', { building: c.building, max: cap });
+        const [look, ...rest] = waiting;
+        if (rest.length) s.bag_animals![b.type] = rest;
+        else delete s.bag_animals![b.type];
+        if (!Object.keys(s.bag_animals!).length) delete s.bag_animals;
+        b.animals = [...b.animals, look];
+        break;
+      }
+      case 'stow_animal': {
+        // SEN-C-816（设计 SEN-C-784 §5，SEN-C-771 细则 5）：收这座棚里最后住进来的一只（按种收，不挑哪一只）。它已经下了的产物进背包、
+        // 照常给经验；正在产的那一份没了；饲料槽里排在它后面的几份重新排给棚里其它动物，一只都不剩时退回饲料。不花体力。
+        const b = s.buildings.find(x => x.id === c.building);
+        if (!b) return fail('NO_BUILDING', { building: c.building });
+        const rule = Object.hasOwn(rules.buildings, b.type) ? rules.buildings[b.type].livestock : undefined;
+        if (!rule || !Array.isArray(b.animals)) return fail('NOT_LIVESTOCK', { building: c.building });
+        if (!b.animals.length) return fail('NO_ANIMALS', { building: c.building });
+        const last = b.animals.length - 1;
+        const its = s.drops.filter(d => d.building === b.id && d.animal === last);
+        for (const d of its.filter(x => x.ready_at <= now)) {
+          s.bag[d.item] = (s.bag[d.item] ?? 0) + d.amount;
+          onPickUp(rules, s, d.item);
+        }
+        const queued = Math.max(0, its.filter(x => x.ready_at > now).length - 1);
+        s.drops = s.drops.filter(d => !(d.building === b.id && d.animal === last));
+        toBag(s, b.type, [b.animals[last]]);
+        b.animals = b.animals.slice(0, last);
+        if (queued && b.animals.length) queueMeals(rules, s, b, rule, s.drops.filter(d => d.building === b.id), queued, now);
+        else if (queued) s.bag[rule.feed] = (s.bag[rule.feed] ?? 0) + queued * (rule.feed_amount ?? 1);
         break;
       }
       case 'pick_up': {

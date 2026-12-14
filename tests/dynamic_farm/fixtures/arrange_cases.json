@@ -4359,7 +4359,7 @@
    }
   },
   {
-   "name": "demolished and built again: the bought sheep back, the full price taken (1,200 coins, 15 Timber, 15 Stone)",
+   "name": "demolished and built again: the sheep into the bag and placed back (SEN-C-816), the full price taken (1,200 coins, 15 Timber, 15 Stone)",
    "farm": {
     "v": 1,
     "buildings": [
@@ -4501,6 +4501,22 @@
      "x": 70,
      "y": 20,
      "rotation": 1
+    },
+    {
+     "type": "place_animal",
+     "building": 6
+    },
+    {
+     "type": "place_animal",
+     "building": 6
+    },
+    {
+     "type": "place_animal",
+     "building": 6
+    },
+    {
+     "type": "place_animal",
+     "building": 6
     }
    ],
    "now": 1795406400000,

@@ -27,6 +27,10 @@ extends "res://scenes/dynamic_farm/shop_panel.gd"
 ## SEN-C-775 (R15; LOCK-16 reused as it stands): the barn and the pen go down empty, their first animal bought here (`0/4`,
 ## buy.first's price on the tiles); an animal not open yet keeps the row's grey key with the gate in the server's order,
 ## after `full`: `Farm Lv4 needed` (the first one's farm level), then `Ranching Lv3 needed`.
+## SEN-C-816 (design SEN-C-784 v5 §3, owner SEN-Q-1283; LOCK-16 reconsidered, dynamic farm only): a bought animal goes into
+## the bag (`Chicken added to Bag`); the count is every one of the kind the player has (in its houses and in the bag) over
+## the quota (livestock.buy.max), the price by that count; a full house no longer stops a purchase, the quota does
+## (`Max reached`). `Coop needed` stays: some house of the kind must stand.
 
 signal buy_requested(building: int)
 
@@ -36,9 +40,9 @@ const Building = preload("res://modules/dynamic_farm/farm_building.gd")
 ## The rows, in the sheet's order: the livestock building type and its animal's name.
 const ROWS := [{"type": "coop", "name": "Chicken"}, {"type": "barn", "name": "Cow"}, {"type": "sheep_pen", "name": "Sheep"}]
 ## Player-visible words, as PM finalised them on SEN-C-599#19 (C-45), in English; say() gives the game's language.
-const COPY := {"title": "Animals", "key": "Animals", "buy": "Buy", "count": "%d/%d", "needed": "%s needed", "full": "%s full",
+const COPY := {"title": "Animals", "key": "Animals", "buy": "Buy", "count": "%d/%d", "needed": "%s needed", "full": "Max reached",
 	"farm_level": "Farm Lv%d needed", "ranching": "Ranching Lv%d needed",
-	"coins_tile": "Coins", "added": "%s added",
+	"coins_tile": "Coins", "added": "%s added to Bag",
 	"failed": "Couldn't buy. Try again."}
 ## SEN-C-655: the Journey table's (assets/localization/zh_CN.json) entries for this sheet carry `@animals`, so `Buy`,
 ## `Coins`, `Cow` … read in Chinese here and nowhere else. A whole line is one entry (`Coop needed`, `Chicken added`):
@@ -124,9 +128,9 @@ static func model(rules: Dictionary, farm_: Dictionary, translate := false) -> A
 		var refusal := ParcelFarm.buy_animal_refusal(rules, farm_, b)
 		if not b.is_empty():
 			var herd: Array = b.get("animals", [])
-			entry.count = herd.size()
+			entry.count = ParcelFarm.owned_animals(farm_, type)
 			if not herd.is_empty(): entry.animal = str(herd[0])
-			var next := ParcelFarm.next_animal(rule, herd.size())
+			var next := ParcelFarm.next_animal(rule, entry.count)
 			if not next.is_empty():
 				var feed := str(rule.feed)
 				# SEN-C-775 (R15): the first cow or sheep asks no feed, so no `Corn 0/0` tile.
@@ -137,13 +141,13 @@ static func model(rules: Dictionary, farm_: Dictionary, translate := false) -> A
 		out.append(entry)
 	return out
 
-## A refusal in the key's words (LOCK-10; SEN-C-599#19): `Coop needed`, `Coop full`; short of feed or coins the key keeps
+## A refusal in the key's words (LOCK-10; SEN-C-599#19): `Coop needed`, `Max reached` (SEN-C-816: the quota); short of feed or coins the key keeps
 ## its verb, a grey `Buy` (C-704, SEN-Q-1125: the amber tile shows the gap); "" when there is none. `house` is the
 ## building's English name (the table's lines hold it).
 static func reason_of(refusal: Dictionary, house: String, translate := false) -> String:
 	match str(refusal.get("code", "")):
 		"": return ""
-		"ANIMAL_LIMIT": return say(COPY.full % house, translate)
+		"ANIMAL_LIMIT": return say(COPY.full, translate)
 		"CONDITION_NOT_MET": return say(COPY.farm_level, translate) % int(refusal.detail.min_level)
 		"SKILL_LOW": return say(COPY.ranching, translate) % int(refusal.detail.need)
 		"NOT_ENOUGH", "NOT_ENOUGH_COINS": return say(COPY.buy, translate)

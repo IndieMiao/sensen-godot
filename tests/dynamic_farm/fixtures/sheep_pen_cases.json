@@ -3150,7 +3150,7 @@
    }
   },
   {
-   "name": "SEN-C-775: an empty pen's first sheep at farm Lv6 and Ranching 6, fed at once",
+   "name": "SEN-C-775: an empty pen's first sheep at farm Lv6 and Ranching 6, placed from the bag (SEN-C-816) and fed at once",
    "farm": {
     "v": 1,
     "buildings": [
@@ -3206,6 +3206,10 @@
    "commands": [
     {
      "type": "buy_animal",
+     "building": 1
+    },
+    {
+     "type": "place_animal",
      "building": 1
     },
     {

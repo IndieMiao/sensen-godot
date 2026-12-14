@@ -923,7 +923,7 @@ for (const [name, enabled, makeStores] of makers) {
       expect(sold.json().parcel.farm).toMatchObject({ coins: 32, sales: 2 });
     });
 
-    it('SEN-C-600 buy_animal over HTTP: a hen for the config\'s price joins the coop; refusals change nothing; one buy even sent many times at once', async () => {
+    it('SEN-C-600 buy_animal over HTTP: a hen for the config\'s price goes into the bag (SEN-C-816); refusals change nothing; one buy even sent many times at once', async () => {
       // The shipped prices are farm.test.ts's / livestock_buy.test.ts's; here the first hen costs what a fresh farm has over HTTP (one carrot).
       const cheap = structuredClone(rules);
       cheap.buildings.coop.livestock!.buy!.prices[0] = { coins: 0, feed: 1 };
@@ -941,7 +941,8 @@ for (const [name, enabled, makeStores] of makers) {
         const results = await Promise.all(Array.from({ length: 5 }, () => command(coopApp, ada, v, [{ type: 'buy_animal', building: 2 }])));
         expect(results.filter(r => r.statusCode === 200)).toHaveLength(1);
         const after = await mine(coopApp, ada);
-        expect(after.farm.buildings[1].animals).toEqual(['hen_white', 'hen_brown']);
+        expect(after.farm.buildings[1].animals).toEqual(['hen_white']);
+        expect(after.farm.bag_animals).toEqual({ coop: ['hen_brown'] });
         expect(after.farm.bag.crop_carrot).toBeUndefined();
         // The second hen is the shipped price: short of carrots, refused, nothing changes.
         const [, second] = rules.buildings.coop.livestock!.buy!.prices;

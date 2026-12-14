@@ -562,6 +562,11 @@ export function nextAnimal(l: LivestockRule, have: number): { coins: number; fee
   return { coins: p.coins, feed: p.feed, animal: looks[(have - 1) % looks.length], ranching: p.ranching ?? 0 };
 }
 
+/** SEN-C-816：一座养殖棚最多住几只（buy.max；不卖动物的按开局带的只数）。也是这一种动物的名额（按人算，背包里的也算）。 */
+export function houseCap(l: LivestockRule): number {
+  return l.buy?.max ?? l.animals.length;
+}
+
 /** 从 level 级升到下一级的规则；已经是配置里最高一级时为 null。 */
 export function nextFarmLevel(rules: ParcelRules, level: number): FarmLevelRule | null {
   return rules.farm_levels.find(l => l.level === level + 1) ?? null;

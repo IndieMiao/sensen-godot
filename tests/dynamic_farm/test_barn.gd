@@ -171,14 +171,16 @@ func _draft_barn() -> void:
 	# C-231: the new barn's cows eat corn (5 a feeding); the carrots stay.
 	var with_corn := read.duplicate(true)
 	with_corn.bag.crop_corn = 5
+	# SEN-C-816: its two cows wait in the bag and are placed in the new barn.
+	_check(seen.get("bag_animals", {}) == {"barn": ["cow", "cow"]}, "draft barn: its two cows into the bag (SEN-C-816)")
 	var placed := ParcelFarm.apply(rules, with_corn, [{"type": "place_building", "building": "barn", "x": 20, "y": 20, "rotation": 0},
-		{"type": "feed", "building": 4}], T0)
+		{"type": "place_animal", "building": 4}, {"type": "place_animal", "building": 4}, {"type": "feed", "building": 4}], T0)
 	_check(placed.ok and placed.state.buildings[2].width == 11 and placed.state.buildings[2].cutouts == CUT
 		and placed.state.buildings[2].animals == ["cow", "cow"] and placed.state.bag.get("wood") == 4 and placed.state.bag.get("stone") == 2
 		and placed.state.coins == 40
 		and placed.state.bag.get("milk") == 2 and placed.state.bag.get("crop_carrot") == 2 and not placed.state.bag.has("crop_corn")
 		and placed.state.drops.size() == 2 and placed.state.drops[1].building == 4,
-		"draft barn: the 11×6 goes down where it stood with the coins, Timber and Stone given back and its two cows (kept, SEN-C-775); one eats")
+		"draft barn: the 11×6 goes down where it stood with the coins, Timber and Stone given back and its two cows placed from the bag (SEN-C-816); one eats")
 	var gone := ParcelFarm.apply(rules, read, [{"type": "pick_up", "drop": 4}], T0)
 	_check(not gone.ok and gone.code == "NO_DROP", "draft barn: its milk is in the bag, not on the ground")
 	var cut := read.duplicate(true)

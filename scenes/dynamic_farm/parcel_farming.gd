@@ -3137,6 +3137,11 @@ func animal_picture(look: String) -> Texture2D:
 func house_picture(type: String) -> Texture2D:
 	return _body.house_picture(type) if _body != null and _body.has_method("house_picture") else null
 
+## C-784 B5: once an animal has been placed or taken back, the new-animal dots have been seen (the items' stay).
+func _animals_seen() -> void:
+	for id: String in bag_fresh.keys():
+		if id.begins_with(AnimalsPage.SEEN_PREFIX): bag_fresh.erase(id)
+
 ## The page let an animal of `kind` go on house `building` (C-784 §4): one place_animal; `Chicken placed in Coop`, or
 ## (a failed send) `Couldn't place. Try again.` with the animal back; a refusal from a changed save says nothing.
 func _place_animal(kind: String, building: int) -> void:
@@ -3165,6 +3170,7 @@ func _animal_command(command: Dictionary, done: String, failed: String, icon: Te
 	if result.get("ok", false):
 		var line := done if stowed == "" else AnimalsPage.moved_line(stowed, result.get("gains", {}), item_name)
 		_toast.show_toast(line, ToastLayer.Severity.SUCCESS, "", 0.0, icon)
+		_animals_seen()
 	elif not stale:
 		_toast.show_toast(failed, ToastLayer.Severity.REFUSED)
 	if page != null and is_instance_valid(page):

@@ -4,7 +4,10 @@ extends SceneTree
 ## by side. Desktop frames by script (no touch, device or server evidence).
 ##   godot --path . --resolution 540x1170 --script res://tools/dev/dynamic_farm/c816_animal_bag_shots.gd -- <empty dir>
 ##   godot --path . --resolution 720x1280 --script res://tools/dev/dynamic_farm/c816_animal_bag_shots.gd -- <empty dir> narrow
-## 540x1170 is 360 × 780 in UI units, 720x1280 with `narrow` 360 × 640. Writes C-816-*.png and C-816-report.json.
+##   godot --path . --resolution 360x800 --script res://tools/dev/dynamic_farm/c816_animal_bag_shots.gd -- <empty dir> town
+## 540x1170 is 360 × 780 in UI units, 720x1280 with `narrow` 360 × 640; `town` is Scott's Animals sheet at 360 × 800 (T1, T2).
+## Writes C-816-*.png and C-816-report.json. The commands go to a local store (the rules in parcel_farm.gd) that can hold
+## an answer (the waiting frames B4, E3) or fail it (B6).
 ## The drags are driven through the page's own down / move / up (the finger's path), the finger itself not drawn.
 const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
@@ -27,6 +30,19 @@ class Router extends Node:
 	func top_instance() -> Node: return stack.back() if not stack.is_empty() else null
 	func pop_instance() -> void: pass
 
+## The local store's answers, held while `hold` is up, failed while `refuse` is.
+class HoldStore extends RefCounted:
+	var store: RefCounted
+	var hold := false
+	var refuse := false
+	func _init(s: RefCounted) -> void: store = s
+	func enter() -> Dictionary: return store.enter()
+	func read() -> Dictionary: return store.read()
+	func send(version: int, commands: Array) -> Dictionary:
+		while hold: await Engine.get_main_loop().process_frame
+		if refuse: return {"ok": false, "code": "NETWORK"}
+		return store.send(version, commands)
+
 func _initialize() -> void:
 	_run.call_deferred()
 
@@ -37,6 +53,10 @@ func _run() -> void:
 		return
 	out = args[0]
 	narrow = args.size() > 1 and args[1] == "narrow"
+	if args.size() > 1 and args[1] == "town":
+		await _town()
+		quit(0)
+		return
 	create_timer(300).timeout.connect(func():
 		push_error("c816 shots timed out")
 		quit(1))
@@ -45,8 +65,9 @@ func _run() -> void:
 	var save_dir := out.path_join("save" + ("_narrow" if narrow else ""))
 	DirAccess.make_dir_recursive_absolute(save_dir)
 	for f in DirAccess.get_files_at(save_dir): DirAccess.remove_absolute(save_dir.path_join(f))
-	store = LocalStore.new(raw.block_id, save_dir)
-	store._save(_save(), 3)
+	var local := LocalStore.new(raw.block_id, save_dir)
+	local._save(_save(), 3)
+	store = HoldStore.new(local)
 	scene = (load(SCENE_PATH) as PackedScene).instantiate()
 	scene.setup({"farm": raw, "dataset": raw.dataset_version, "block_id": raw.block_id, "own_parcel": true, "farm_store": store})
 	var state := {"ready": false}
@@ -124,8 +145,29 @@ func _frames_v5() -> void:
 	page.move(_at(page.house_slots[2]))
 	await _frames(6)
 	await _shot("B3_over_coop")
-	page.up(Vector2(4, 4))
-	await _frames(20)
+	# B4: let go on it: three dots on the coop, x1 in the bag, the answer held.
+	store.hold = true
+	page.up(_at(page.house_slots[2]))
+	await create_timer(0.4).timeout
+	await _shot("B4_placing")
+	# B5: the answer: x1, 5/6, `Chicken placed in Coop`.
+	store.hold = false
+	await _frames(12)
+	await _shot("B5_placed")
+	report.after_place = farming.animals_model()
+	await create_timer(3.0).timeout
+	# B6: a failed send: back in the bag, `Couldn't place. Try again.`.
+	store.refuse = true
+	from = _at(page.bag_slots.coop)
+	page.down(from)
+	page.move(from + Vector2(0, 30))
+	await _frames(4)
+	page.move(_at(page.house_slots[2]))
+	page.up(_at(page.house_slots[2]))
+	await _frames(12)
+	await _shot("B6_place_failed")
+	store.refuse = false
+	await create_timer(3.0).timeout
 	# B7: a tap picks it; the houses ring and fade as for a drag.
 	page.down(_at(page.bag_slots.coop))
 	page.up(_at(page.bag_slots.coop))
@@ -162,8 +204,16 @@ func _frames_v5() -> void:
 	page.move(page.upper.get_global_rect().get_center() + Vector2(10, 20))
 	await _frames(6)
 	await _shot("E2_drag_up")
-	page.up(Vector2(4, 4))
-	await _frames(20)
+	# E3: let go in In Bag, the answer held: three dots on the hens; E4: the answer, `Chicken moved to Bag`.
+	store.hold = true
+	page.up(page.upper.get_global_rect().get_center() + Vector2(10, 20))
+	await create_timer(0.4).timeout
+	await _shot("E3_to_bag_pending")
+	store.hold = false
+	await _frames(12)
+	await _shot("E4_to_bag_done")
+	report.after_stow = farming.animals_model()
+	await create_timer(3.0).timeout
 	page.down(_at(page._back))
 	page.up(_at(page._back))
 	await _frames(10)
@@ -225,3 +275,37 @@ func _shot(name: String) -> void:
 	var image := root.get_texture().get_image()
 	if image != null: image.save_png(out.path_join("C-816-%s.png" % name))
 	print("SHOT ", name)
+
+
+## Scott's Animals sheet (T1) and a purchase into the bag (T2), a coop with a hen and one in the bag: 2/6 → 3/6.
+func _town() -> void:
+	const PARCEL := "p-c816"
+	const T0 := 1795406400000
+	var dir := out.path_join("save_town")
+	DirAccess.make_dir_recursive_absolute(dir)
+	for f in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(f))
+	var Town: GDScript = load("res://scenes/dynamic_farm/parcel_town.gd")
+	root.size = Vector2i(360, 800)
+	var backdrop := ColorRect.new()
+	backdrop.color = Color("C6CDC7")
+	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.add_child(backdrop)
+	var local := LocalStore.new(PARCEL, dir)
+	local.now_ms = func() -> int: return T0
+	var coop := {"id": 1, "type": "coop", "model": "chicken_yard", "x": 20, "y": 20, "width": 7, "depth": 5, "rotation": 1, "built_at": T0,
+		"animals": ["hen_white"]}
+	local._save(ParcelFarm.normalize({"v": 1, "buildings": [coop], "house": null, "cleared": [], "tilled": [], "crops": {},
+		"bag": {"crop_carrot": 12}, "welcomed_at": T0 - 86400000, "coins": 640, "sales": 3, "gathered": {}, "blueprints_claimed": {},
+		"energy": {"value": 200, "at": T0, "rested_on": null}, "drops": [], "drop_seq": 0, "level": 2, "requests_done": 0,
+		"bag_animals": {"coop": ["hen_brown"]}}), 1)
+	var town: Control = Town.open(root, Town.CARPENTER, local, PARCEL, dir.path_join("met.json"))
+	town.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED   # English, as the dynamic farm's root has it
+	await _frames(40)
+	town.open_animals()
+	await create_timer(1.5).timeout
+	await _shot("T1_scott_animals")
+	town.animals_sheet.keys.coop.activated.emit()
+	await create_timer(0.6).timeout
+	await _shot("T2_bought_to_bag")
+	report.town = local.read().farm.get("bag_animals", {})
+	FileAccess.open(out.path_join("C-816-report-town.json"), FileAccess.WRITE).store_string(JSON.stringify(report, "\t"))

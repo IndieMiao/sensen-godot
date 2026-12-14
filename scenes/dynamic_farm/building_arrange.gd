@@ -18,7 +18,7 @@ extends Control
 ## SEN-C-776 (owner SEN-Q-1245 rules 7–8: no storing, demolishing gives back a fifth): Store is gone from the card (Move
 ## only). The server's `store_building` now demolishes; its entry belongs to the edit mode (SEN-C-783, which puts
 ## demolishing in its Save), so the Demolish key and its question (`Demolish <name>?`, what comes back: a fifth of building
-## it again, the laid drops, the animals kept for the next one) stay behind `demolish_entry`, off. Copy for PM (C-45).
+## it again, the laid drops, the animals that go into the bag, SEN-C-816) stay behind `demolish_entry`, off. Copy for PM (C-45).
 ## C-288 (G05): two fingers pinch and pan (host.camera_gesture), as in the placement preview; once a second finger is down the
 ## touch never ends in a tap, so a pinch never picks a building.
 
@@ -342,7 +342,7 @@ func _ask_store() -> void:
 		if icon != null: row.add_child(UiKit.icon(icon, 28))
 		row.add_child(UiKit.label(line, UiTokens.STYLE_BODY_B14))
 		col.add_child(row)
-	# Its animals are kept for the next one of its kind (SEN-C-600; into the bag once SEN-C-784 is built).
+	# Its animals go into the bag (SEN-C-816).
 	var animals: Array = b.get("animals", [])
 	if not animals.is_empty():
 		var with_ := UiKit.label(animal_line(animals), UiTokens.STYLE_CAPTION_B12, UiTokens.COLOR_TEXT_SECONDARY)
