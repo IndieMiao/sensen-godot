@@ -9,6 +9,7 @@ import { DEFAULT_CONTENT_DIR } from '../../src/domain/content.js';
 import { applyFarmCommands, emptyFarm, welcome, withEconomy, type BuildingState, type FarmCommand, type FarmContext,
   type ParcelFarmState } from '../../src/parcels/farm.js';
 import { farmFor, saveFor } from '../../src/parcels/plots.js';
+import { makeableGoods } from '../../src/parcels/processing.js';
 import { basisPoints, isRare, rareItem, rareOf, rareView, rollRare, untilSure, withRareSalt } from '../../src/parcels/rare.js';
 import { loadParcelRules, parseParcelRules, type ParcelRules } from '../../src/parcels/rules.js';
 import { SKILLS, type SkillId } from '../../src/parcels/skills.js';
@@ -278,6 +279,15 @@ describe('the actions roll on the live server (FarmContext.rare_salted)', () => 
     expect(sown.crops['1,1']).toMatchObject({ crop: 'crop_golden_pumpkin', ripe_at: T0 + 4 * HOUR });
     expect(sown.bag.gold_seed).toBeUndefined();
     expect(run(at({ farming: 1 }, { seed_artichoke: 1 }), [{ type: 'sow', cell: '1,1', crop: 'crop_artichoke' }]).crops['1,1']).toMatchObject({ crop: 'crop_artichoke' });
+  });
+
+  it('SEN-C-831 goods requests never ask for the golden pumpkin pie: its gold seed only drops now and then', () => {
+    const oven = (id: number, type: string): BuildingState => ({ id, type, model: rules.buildings[type].model, x: id * 4, y: 0,
+      width: rules.buildings[type].width, depth: rules.buildings[type].depth, rotation: 0, built_at: T0 - HOUR });
+    const top = at({ cooking: 20, farming: 20 }, { gold_seed: 9 }, { level: 15, buildings: [oven(2, 'oven'), oven(3, 'mill'), oven(4, 'coop')] });
+    const made = makeableGoods(rules, top);
+    expect(made).toContain('pumpkin_pie');
+    expect(made).not.toContain('golden_pumpkin_pie');
   });
 
   it('the workbench: pearl hairpins again and again from Crafting 11, a pearl each; Crafting 10 refused', () => {
