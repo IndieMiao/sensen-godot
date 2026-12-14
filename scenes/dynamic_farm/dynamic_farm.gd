@@ -2766,6 +2766,7 @@ func suspend() -> void:
 	if _suspended: return
 	_release_parcel_aa()
 	_suspended = true
+	if _farming != null: _farming.mark_away()   # SEN-C-829: off the farm from now
 	end_placement()
 	end_arrange()   # SEN-C-800 (README §4): leaving for another page lets an unsaved draft go
 	close_book()
