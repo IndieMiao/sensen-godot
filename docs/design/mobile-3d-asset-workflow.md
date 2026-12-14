@@ -1,5 +1,12 @@
 # Reference-led mobile 3D asset workflow
 
+> **第 4 节部分作废（2026-12-14，SEN-C-840）**
+>
+> - **作废**：第 4 节里烘焙木纹、灰泥等程序化表面细节，烘焙整片接触 AO（含「Know what the AO is tied to」一小节的 AO 做法），以及暖色环境光的设置。
+> - **改按**：项目记忆 `art/flat-toon-style` 第 2、4 条——每个表面 2～3 个色阶、色阶内平涂、完全哑光；只用一盏主方向光，主光暖白、环境光偏冷；物件贴地处压一条窄暗边，不用大面积灰色 AO。
+> - **照旧**：建模、模块命名、局部轴心、图集与 UV 管理、导出和性能记录的流程，以及本文其它各节。
+> - 依据：所有者 SEN-C-764#40（3D 美术统一改为 flat toon 卡通平涂，和现有 3D 美术约束冲突时以这次测试为准）和项目记忆 `art/flat-toon-style`。新风格细则见风格文档 v2（SEN-C-786 attachment-9091）；SEN-C-833 把着色器接进游戏后，以仓库里的正式实现为准。
+
 Use this guide when creating or refining rooms, props and small environments in Blender for this Godot project. It captures the practices and failures from the **Basic Room**, whose asset quality the user accepted on 2026-10-06. Follow the current user brief and gameplay baseline first; this guide describes production methods, not new gameplay rules or permission to release a build.
 
 On a fresh or unverified host, complete the [art environment setup](art-environment-setup.md) first. It covers installation, Figma access, remote-browser OAuth, Lark CLI provisioning/authorization and the readiness checks assumed here. Reuse working setup rather than reauthorizing every task.
@@ -64,6 +71,8 @@ The full Basic Room generator recreates and overwrites its source model. If maki
 - Disable shadow casting on a background card behind a window. Otherwise the card can block the very sunlight the real opening was built to admit.
 
 ## 4. Bake expensive surface detail, retain useful runtime lighting
+
+> **部分作废（SEN-C-840）**：本节的木纹／灰泥细节烘焙、整片接触 AO 和暖色环境光不再适用，改按项目记忆 `art/flat-toon-style` 第 2、4 条，见文首说明。图集打包、UV 层选择和共享材质的做法照旧。
 
 Basic Room uses one shared 2048 × 2048 atlas for base color, procedural wood/plaster detail and static contact AO. The pipeline bakes an emission output containing `base color × softened AO`; it does **not** bake the final sun-lit beauty render into the albedo.
 
