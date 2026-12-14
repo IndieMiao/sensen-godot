@@ -15,7 +15,7 @@ import { buildApp, plotFor } from '../../src/http/app.js';
 import { MemoryStore } from '../../src/http/memory_store.js';
 import { newInstallKey } from '../../src/http/auth.js';
 import { contentVersion, DEFAULT_CONTENT_DIR, loadContent } from '../../src/domain/content.js';
-import { applyFarmCommands, emptyFarm, parseFarmCommands, type FarmCommand, type ParcelFarmState } from '../../src/parcels/farm.js';
+import { applyFarmCommands, emptyFarm, landZoneOf, parseFarmCommands, type FarmCommand, type ParcelFarmState } from '../../src/parcels/farm.js';
 import {
   CORE, decodeFarmGeometry, EXTENSION, flagsAt, fromUtm, GeometryUnavailable, gridToLngLat, loadParcelDatasets, outerPool, ParcelGeometrySource,
   parseParcelDatasets, PATH, RESERVE, type ParcelDatasets, type ParcelGeometry,
@@ -24,9 +24,10 @@ import { loadParcelRules, parseParcelRules } from '../../src/parcels/rules.js';
 import { MemoryParcelStore } from '../../src/parcels/store.js';
 import { buildCases } from '../../tools/gen_geometry_cases.js';
 import { loadYardRecipe, planYard } from '../../src/parcels/yard.js';
-import { landCap } from '../../src/parcels/land.js';
+import { inLandZone, landCap } from '../../src/parcels/land.js';
 
 const rules = loadParcelRules(DEFAULT_CONTENT_DIR);
+const shippedRules = rules;
 const yardRecipe = loadYardRecipe(DEFAULT_CONTENT_DIR);
 const ROOT = path.resolve(DEFAULT_CONTENT_DIR, '..', '..', '..');
 const FIXTURES = path.join(ROOT, 'tests', 'dynamic_farm', 'fixtures');
@@ -84,10 +85,11 @@ const propCells = (g: ParcelGeometry): Set<string> => {
     for (let dy = 0; dy < size; dy++) for (let dx = 0; dx < size; dx++) out.add(`${x + dx},${y + dy}`);
   return out;
 };
-/** 核心区、不在保护通道、没有院子杂物的格。 */
+/** 核心区、不在保护通道、没有院子杂物的格；SEN-C-793：还在开局的开垦区里（没买扩地，landZoneOf）。 */
 const freeCore = (g: ParcelGeometry) => {
   const props = propCells(g);
-  return (f: number, x: number, y: number) => legalCore(f) && !props.has(`${x},${y}`);
+  const zone = landZoneOf(rules, {} as ParcelFarmState, g)!;
+  return (f: number, x: number, y: number) => legalCore(f) && !props.has(`${x},${y}`) && inLandZone(zone, x, y);
 };
 
 describe('dynamic_farm_datasets.json (C-37)', () => {
@@ -254,8 +256,14 @@ describe('ParcelGeometrySource (C-37)', () => {
 });
 
 describe('farm commands with the parcel geometry (C-37, Q-39, Q-40)', () => {
+  // SEN-C-793：这里只看核心区、通道和院子杂物；开垦区的范围在 buildings_land.test.ts 里看，这里的规则不带 land（不限范围）。
+  const rules = { ...shippedRules, land: undefined };
   const g = geometryOf(BIG);
   const yard = planYard(g, yardRecipe);
+  const freeCore = (g: ParcelGeometry) => {
+    const props = propCells(g);
+    return (f: number, x: number, y: number) => legalCore(f) && !props.has(`${x},${y}`);
+  };
   const ctx = { parcel_id: g.parcel_id, claimed_at: T0, geometry: g, yard };
   const farm = (extra: Partial<ParcelFarmState> = {}): ParcelFarmState => ({
     ...emptyFarm(), welcomed_at: T0, energy: { value: 200, at: T0, rested_on: null },
@@ -519,7 +527,9 @@ describe('routes with the parcel geometry (C-37)', () => {
     await claim(app, t2, { dataset_version: R8, parcel_id: BIG_ID });
     const plain = await app.inject({ method: 'POST', url: '/v1/parcels/mine/enter', headers: bearer(t2), payload: { dataset_version: R8 } });
     expect(plain.json().parcel.farm.yard).toBeUndefined();
-    const [bx, by] = planYard(bigGeo, yardRecipe).props.find(p => p[4] === 'stone')!;
+    // SEN-C-793：开局开垦区里的一块碎石（在范围外的先按 OUTSIDE_LAND 拒绝）。
+    const bigZone = landZoneOf(rules, {} as ParcelFarmState, bigGeo)!;
+    const [bx, by] = planYard(bigGeo, yardRecipe).props.find(p => p[4] === 'stone' && inLandZone(bigZone, p[0], p[1]))!;
     const old = (commands: unknown[], v: number) => app.inject({ method: 'POST', url: '/v1/parcels/mine/commands', headers: bearer(t2), payload: { base_version: v, commands } });
     const onStone = await old([{ type: 'till', cell: `${bx},${by}` }], plain.json().parcel.farm_version);
     expect([onStone.statusCode, onStone.json().code]).toEqual([422, 'OBSTACLE']);

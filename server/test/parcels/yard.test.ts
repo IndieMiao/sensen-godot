@@ -15,6 +15,7 @@ import { loadParcelRules } from '../../src/parcels/rules.js';
 import { FixedRandom, layOutYard, loadYardRecipe, parseYardRecipe, planYard, ROLES } from '../../src/parcels/yard.js';
 
 const rules = loadParcelRules(DEFAULT_CONTENT_DIR);
+const shippedRules = rules;
 const recipe = loadYardRecipe(DEFAULT_CONTENT_DIR);
 const ROOT = path.resolve(DEFAULT_CONTENT_DIR, '..', '..', '..');
 const FIXTURES = path.join(ROOT, 'tests', 'dynamic_farm', 'fixtures');
@@ -164,6 +165,8 @@ describe('planYard (C-354)', () => {
 });
 
 describe('farm commands with the server yard (C-354)', () => {
+  // SEN-C-793：这里只看院子杂物；开垦区的范围在 buildings_land.test.ts 里看，这里的规则不带 land（不限范围）。
+  const rules = { ...shippedRules, land: undefined };
   const g = BIG;
   const yard = planYard(g, recipe);
   const ctx = { parcel_id: g.parcel_id, claimed_at: T0, geometry: g, yard };

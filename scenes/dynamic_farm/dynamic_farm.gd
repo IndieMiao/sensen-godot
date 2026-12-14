@@ -85,6 +85,10 @@ const Space = preload("res://modules/dynamic_farm/parcel_space.gd")
 const TownEntry = preload("res://scenes/dynamic_farm/town_entry.gd")
 const Visit = preload("res://modules/dynamic_farm/parcel_visit.gd")
 const COTTAGE := "res://scenes/dynamic_farm/parcel_cottage.tscn"
+## SEN-C-778 (R47; LOCK-17 reconsidered, SEN-Q-1231): the home stall by the cottage and the panel it opens (ParcelTown's
+## HOME_STALL: no keeper, no greeting).
+const HomeStall = preload("res://scenes/dynamic_farm/home_stall.gd")
+const Town = preload("res://scenes/dynamic_farm/parcel_town.gd")
 ## Over the parcel's own HUD (20) and under the host's loading panel (30, hidden once the parcel is up).
 const PROFILE_LAYER := 25
 ## Development only: keep the own-parcel farm on the device instead of the C-31 server.
@@ -272,6 +276,9 @@ const DEBUG_COINS_SETTING := "sensen/dynamic_farm/debug_coins"
 const DEBUG_COINS := 1000
 var _debug_coins: Button
 var _door: Control          # C-224: the cottage's door button
+var _stall_key: Control     # SEN-C-778: the home stall's button by the cottage
+var _stall: Control         # SEN-C-778: the home stall's panel while it is open (ParcelTown), else null
+var _stall_opening := false
 var _in_cottage := false    # the cottage is pushed over the farm; reread the save on the way back
 var _cottage_opening := false
 var _facing := Vector3.BACK
@@ -491,6 +498,11 @@ func _ready() -> void:
 		_door.enter_requested.connect(open_cottage)
 		_canvas.add_child(_door)
 		_canvas.move_child(_door, 0)
+		# SEN-C-778: the home stall at the cottage's door, its button beside the door's (both under the farm's controls).
+		_stall_key = HomeStall.new(self)
+		_stall_key.open_requested.connect(open_home_stall)
+		_canvas.add_child(_stall_key)
+		_canvas.move_child(_stall_key, 1)
 		# C-148: the parcel's Energy in the top bar, P0's chip just before the coins.
 		# C-186 (C-185 §3.1 A, attachment-1820): the clay Energy capsule hangs on the avatar's right.
 		_header.add_child(_farming.energy_chip)
@@ -1245,6 +1257,7 @@ static func _refusal_words(code: String) -> String:
 	match code:
 		"BUILDING_OVERLAP", "CELL_OCCUPIED": return Building.TAKEN
 		"NOT_CORE", "OUT_OF_BOUNDS": return Building.OUTSIDE
+		"OUTSIDE_LAND": return Building.OUTSIDE_LAND   # SEN-C-793
 		"ON_PATH": return Building.PATH
 		"OBSTACLE": return Building.CLEAR
 	return Arrange.FARM_CHANGED
@@ -1606,9 +1619,11 @@ func _process(delta: float) -> void:
 			_actor.position, _facing)
 	_ease_turn(dt)
 	if _door != null:
-		_door.refresh(_actor.position, _farming.loaded() and not _farming.held and _placement == null and _arrange == null
-			and not book_open() and not profile_open() and not _farming.bag_open() and not _farming.phone_open()
-			and _farming.energy_modal == "")
+		var facilities: bool = _farming.loaded() and not _farming.held and _placement == null and _arrange == null \
+			and not book_open() and not profile_open() and not _farming.bag_open() and not _farming.phone_open() \
+			and _farming.energy_modal == "" and not stall_open()
+		_door.refresh(_actor.position, facilities)
+		if _stall_key != null: _stall_key.refresh(_actor.position, facilities)
 	if steering: _showing_house = false
 	if _shake_left > 0.0: _shake_left = maxf(0.0, _shake_left - dt)
 	if not _overview and not _showing_house and _arrange == null:
@@ -1625,6 +1640,34 @@ func loading_timed_out(delta: float) -> bool:
 
 ## The Energy card's Rest tile (`Show home`, C-148): the camera turns to the cottage and stays there until the
 ## player moves; it never walks the player there or rests for them (LOCK-09: tiles only guide).
+## SEN-C-778: a cell's middle on the ground, in scene space (the home stall finds the door's cell nearest it).
+func cell_point(cell: Vector2i) -> Vector3:
+	return _walk.point(cell)
+
+## SEN-C-778 (R47): the home stall: the player walks up to it (the cottage's front cell nearest it) and its panel opens
+## over the farm, the save the farm holds drawn at once; closing it reads the save again (coins, the bag).
+func open_home_stall() -> void:
+	if _stall_opening or stall_open() or _in_cottage or _cottage_opening or _farming == null or not _farming.loaded() \
+			or _farming.busy or _back_sent:
+		return
+	var cell = _stall_key.stand_cell() if _stall_key != null else null
+	if cell == null: return
+	_stall_opening = true
+	var reached := await approach([cell])
+	_stall_opening = false
+	if reached != "ok" or _suspended or _back_sent or stall_open(): return
+	_movement = Vector2.ZERO
+	_controls.reset()
+	_stall = Town.open(_canvas, Town.HOME_STALL, _farming.store, _data.block_id, Town.MET_PATH, _farming.farm, _farming.farm_version)
+	_stall.closed.connect(_stall_closed.bind(_stall))
+
+func _stall_closed(stall: Control) -> void:
+	if _stall == stall: _stall = null
+	if _farming != null and is_inside_tree(): _farming.reload()
+
+## SEN-C-778: whether the home stall's panel is open over the farm.
+func stall_open() -> bool: return is_instance_valid(_stall) and not _stall.is_queued_for_deletion()
+
 ## C-224: the save the farming node holds (the cottage door reads its cottage).
 func farm_state() -> Dictionary:
 	return _farming.farm if _farming != null else {}
@@ -2393,7 +2436,7 @@ func can_emote() -> bool:
 ## C-604: whether the keyboard reaches the farm's own controls (B, Tab): the farm up, in front, nothing of the scene's
 ## over it (a placement, the arrange mode, the book, the profile, a name card or its drawers), not leaving or in the cottage.
 func keys_reach_farm() -> bool:
-	if _failed or _suspended or _back_sent or not _ready_sent or not _focused: return false
+	if _failed or _suspended or _back_sent or not _ready_sent or not _focused or stall_open(): return false
 	if _in_cottage or _cottage_opening or _placement != null or _arrange != null or book_open() or profile_open(): return false
 	return visits == null or not visits.is_open()
 
@@ -2499,6 +2542,7 @@ func _on_tapped(at: Vector2) -> void:
 			_camera.global_position.distance_to(_actor.global_position)): return
 	if visits != null and visits.pick(at): return   # C-392 / C-391: another player's name card took the tap (R5)
 	if _door != null and _door.tap(at, from, dir): return
+	if _stall_key != null and _stall_key.tap(at, from, dir): return   # SEN-C-778
 	var cell: Vector2i = _walk.cell_at(hit) if hit is Vector3 else Vector2i(-1, -1)
 	_last_tap = {"at": at, "ms": now, "cell": cell, "from": from, "dir": dir}
 	_farming.tap(cell, from, dir)
@@ -2521,6 +2565,10 @@ func is_back_navigation_locked() -> bool:
 ## Closes the page on top of the profile (the profile last), else the farming UI's open drawer (the bag), Energy
 ## card / panel or phone (C-107); false when none was open.
 func close_modal() -> bool:
+	# SEN-C-778: the home stall's panel first (it is over everything of the farm's).
+	if stall_open():
+		if not _stall.step_back(): _stall.close()
+		return true
 	if is_instance_valid(_profile):
 		_profile.back()
 		return true
@@ -2627,6 +2675,7 @@ func suspend() -> void:
 	end_placement()
 	end_arrange()   # SEN-C-800 (README §4): leaving for another page lets an unsaved draft go
 	close_book()
+	if stall_open(): _stall.close()   # SEN-C-778: the home stall's panel does not wait under another page
 	if not _route.is_empty(): _end_route("cancelled")
 	_labour_left = 0.0
 	_dig_step_left = 0.0

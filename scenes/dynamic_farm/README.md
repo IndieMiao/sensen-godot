@@ -325,8 +325,8 @@ spot; players may stand together, SEN-Q-465; `fishing.pier` in `dynamic_farm.jso
 `docs/plans/C-297.md`, pictures `tools/dev/dynamic_farm/nearest_spot_shots.gd`); P0's FishingPresentation and fishing panel take over
 (`parcel_fishing_panel.gd`, on the parcel save: `cast_line`, the reel on the cast's seed, `reel_line` replayed by the
 server, `cancel_line`). The first visit sends `visit_pier` (the Starter Rod). The bait chip (bottom left, only with bait
-in the bag) picks the next cast's bait. Jasmine sells the fish; after the first visit her shelf has the rods and baits
-(`parcel_counter.gd`). Rules and numbers: `docs/plans/C-232.md`; tests: `tests/dynamic_farm/test_parcel_fishing.gd`
+in the bag) picks the next cast's bait. Jasmine buys the fish; since SEN-C-778 the rods and baits are sold at the pier's
+own tackle stall (below). Rules and numbers: `docs/plans/C-232.md`; tests: `tests/dynamic_farm/test_parcel_fishing.gd`
 (shared `fixtures/fishing_cases.json`), `test_parcel_pier.gd`, the pin in `test_claim_controller.gd` and
 `test_map_travel.gd`, the shelf in `test_parcel_town.gd`; review pictures: `tools/dev/dynamic_farm/pier_shots.gd`.
 
@@ -466,3 +466,20 @@ and cards, the bag; the cabinet's sheet takes it away), but the open phone goes 
 key (the kitchen's drawer and dish card) until it has closed (V-2206). Back closes the phone first, and the full-screen pages (the dressing room, the profile,
 sign-in, the loading layer) leave it out with the host's HUD. Tests: `tests/dynamic_farm/test_phone_key.gd`, the map's in
 `test_map_travel.gd`, the visit's in `test_farm_visit.gd`, the farm's place and record in `test_parcel_phone.gd`.
+
+## The stalls off Jasmine's counter (SEN-C-778)
+
+Final plan §14 (R47, R48; owner SEN-Q-1201) with LOCK-17 and LOCK-19 reconsidered on SEN-Q-1231: who sells what is the
+rules' `economy.shops` in `dynamic_farm.json` (server `rules.ts` ShopRule). The home stall (`home_stall`) sells the three
+starter seeds and Timber and Stone (20 each a player day, the save's `shop_bought`); the tackle stall (`tackle_stall`) the
+rods and baits (their limits still `fishing.goods`); what no stall sells is Jasmine's (`market`: the seeds from planting
+level 2 on). A `buy` names its stall (`shop`) and the server refuses one it does not sell there (`NOT_FOR_SALE`). Both
+stalls are unmanned (LOCK-17: no keeper, no greeting): `stall_key.gd` is their world key (LOCK-07 v2: the icon button
+within 8 m, the name strip in reach, a tap on either or on the stall walks the player up), and their panel is
+`parcel_counter.gd` without the keeper bar or the Bag half (`Counter.stall()`), opened by `parcel_town.gd` as the board
+is (`HOME_STALL`, `TACKLE_STALL`; closing it leaves). `home_stall.gd` stands a produce crate and basket in the cottage's
+own footprint at its front right (one's own farm only); `tackle_stall.gd` the market's fish stall on the pier's deck by
+the way in, its footprint taken out of the walk grid. Jasmine's counter keeps its shell, keeper bar, Bag half and buying
+(LOCK-15 unchanged). Tests: `tests/dynamic_farm/test_parcel_town.gd` (the shelves, the limits),
+`test_stalls.gd` (the stalls in the farm and the pier), `test_crops.gd`; the server's in `server/test/parcels/farm.test.ts`
+and `parcels.test.ts`.
