@@ -103,7 +103,14 @@ func _prices() -> void:
 		{"type": "place_building", "building": "barn", "x": 15, "y": 20, "rotation": 0}], T0)
 	_check(two.ok and two.state.coins == 5000 - 600 - 750 and two.state.bag.wood == 300 - 45 and two.state.bag.stone == 300 - 23,
 		"two barns on one parcel: 600 + 750 coins, 20 + 25 Timber, 10 + 13 Stone")
-	var gone := ParcelFarm.apply(rules, two.state, [{"type": "store_building", "building": 1}], T0)
+	# SEN-C-800: demolished by the edit mode's Save; a shed with animals is not demolished yet (SEN-C-784). SEN-C-775: a barn
+	# comes empty; one with a cow bought is refused.
+	var emptied: Dictionary = two.state
+	var cowed: Dictionary = two.state.duplicate(true)
+	for b: Dictionary in cowed.buildings: b.animals = ["cow"]
+	var with_cows := ParcelFarm.apply(rules, cowed, [{"type": "save_layout", "moves": [], "demolish": [1]}], T0)
+	_check(not with_cows.ok and with_cows.code == "HAS_ANIMALS", "a barn with its cow is not demolished yet: %s" % [with_cows])
+	var gone := ParcelFarm.apply(rules, emptied, [{"type": "save_layout", "moves": [], "demolish": [1]}], T0)
 	_check(gone.ok and gone.state.coins == two.state.coins + 150 and gone.state.bag.wood == two.state.bag.wood + 5,
 		"demolishing one of two: a fifth of the 2nd's price back (150 coins, 5 Timber)")
 

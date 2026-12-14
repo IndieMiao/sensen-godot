@@ -327,6 +327,11 @@ describe('farm commands with the parcel geometry (C-37, Q-39, Q-40)', () => {
     expect(apply(built.state, [{ type: 'move_building', building: id, x: ox, y: oy, rotation: 0 }])).toMatchObject({ ok: false, code: 'NOT_CORE' });
     const [mx, my] = block(g, 3, 3, (f, x, y) => freeCore(g)(f, x, y) && (x > hx + 2 || y > hy + 2));
     expect(apply(built.state, [{ type: 'move_building', building: id, x: mx, y: my, rotation: 1 }]).ok).toBe(true);
+    // SEN-C-800: the edit mode's Save, the same rules, naming the building it refuses.
+    const save = (x: number, y: number, rotation = 0): FarmCommand => ({ type: 'save_layout', moves: [{ building: id, x, y, rotation }], demolish: [] });
+    expect(apply(built.state, [save(ox, oy)])).toMatchObject({ ok: false, code: 'NOT_CORE', detail: { building: id } });
+    expect(apply(built.state, [save(g.spawn[0] - 1, g.spawn[1] - 1)])).toMatchObject({ ok: false, detail: { building: id } });
+    expect(apply(built.state, [save(mx, my, 1)]).ok).toBe(true);
   });
 
   it('tills only free core cells: the extension, off the parcel, the protected path and uncleared props are refused', () => {
