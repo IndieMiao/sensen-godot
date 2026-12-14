@@ -78,7 +78,10 @@ func _model() -> void:
 		"wheat flour: Make, 3m · 12 coins")
 	_check(rows.corn_flour.reason == "Make" and rows.corn_flour.command == null, "corn flour without corn: a grey Make (the tile shows it)")
 	_check(rows.tofu.reason == "Cooking Lv5 needed", "tofu at Cooking 4: `Cooking Lv5 needed`")
+	WorkshopPanel.last_recipe[3] = "wheat_flour"   # another plot's building 3 (ids are a plot's own)
 	var ovens: Dictionary = WorkshopPanel.model(rules, farm, 3, now)
+	_check(ovens.queue.last == "" and ovens.queue.again.command == null, "a remembered recipe of another building type is not the oven's")
+	WorkshopPanel.last_recipe.erase(3)
 	var bread: Dictionary = ovens.rows.filter(func(r): return r.id == "bread")[0]
 	_check(bread.label == "Make Wheat Flour first" and bread.reason == "" and not bread.primary
 		and bread.command == {"type": "process", "building": 2, "recipe": "wheat_flour", "count": 1}, "bread without flour: `Make Wheat Flour first` at the mill")

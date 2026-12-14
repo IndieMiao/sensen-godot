@@ -3787,6 +3787,246 @@
    }
   },
   {
+   "name": "a batch at 999 (done ones uncollected) takes no more: the next goes in its own batch",
+   "farm": {
+    "v": 1,
+    "buildings": [
+     {
+      "id": 2,
+      "type": "mill",
+      "model": "mill",
+      "x": 0,
+      "y": 0,
+      "width": 3,
+      "depth": 3,
+      "rotation": 0,
+      "built_at": 1795402800000,
+      "jobs": [
+       {
+        "recipe": "wheat_flour",
+        "count": 990,
+        "seconds": 180,
+        "start_at": 1795226400000,
+        "items": {
+         "crop_wheat": 3
+        }
+       }
+      ]
+     },
+     {
+      "id": 3,
+      "type": "oven",
+      "model": "oven",
+      "x": 4,
+      "y": 0,
+      "width": 3,
+      "depth": 3,
+      "rotation": 0,
+      "built_at": 1795402800000
+     },
+     {
+      "id": 4,
+      "type": "workbench",
+      "model": "workbench",
+      "x": 8,
+      "y": 0,
+      "width": 2,
+      "depth": 2,
+      "rotation": 0,
+      "built_at": 1795402800000
+     },
+     {
+      "id": 5,
+      "type": "jam_pot",
+      "model": "jam_pot",
+      "x": 0,
+      "y": 4,
+      "width": 3,
+      "depth": 3,
+      "rotation": 0,
+      "built_at": 1795402800000
+     },
+     {
+      "id": 6,
+      "type": "loom",
+      "model": "loom",
+      "x": 4,
+      "y": 4,
+      "width": 3,
+      "depth": 3,
+      "rotation": 0,
+      "built_at": 1795402800000
+     },
+     {
+      "id": 7,
+      "type": "dairy",
+      "model": "dairy",
+      "x": 8,
+      "y": 4,
+      "width": 3,
+      "depth": 3,
+      "rotation": 0,
+      "built_at": 1795402800000
+     }
+    ],
+    "house": null,
+    "cleared": [],
+    "tilled": [],
+    "crops": {},
+    "bag": {
+     "hoe_starter": 1,
+     "crop_wheat": 30
+    },
+    "welcomed_at": 1792814400000,
+    "coins": 5000,
+    "sales": 3,
+    "gathered": {},
+    "blueprints_claimed": {},
+    "energy": {
+     "value": 200,
+     "at": 1795406400000,
+     "rested_on": null
+    },
+    "drops": [],
+    "drop_seq": 0,
+    "pail_water": 0,
+    "grants": {
+     "watering": 1795402800000,
+     "barn_corn": 1795402800000
+    },
+    "level": 10,
+    "requests_done": 0,
+    "skills": {
+     "xp": {
+      "cooking": 1400,
+      "crafting": 110
+     },
+     "firsts": []
+    },
+    "farm_upgrades": {
+     "queue": 1795402800000
+    }
+   },
+   "commands": [
+    {
+     "type": "process",
+     "building": 2,
+     "recipe": "wheat_flour",
+     "count": 10
+    }
+   ],
+   "now": 1795404540000,
+   "expect": {
+    "ok": true,
+    "buildings": [
+     {
+      "id": 2,
+      "type": "mill",
+      "model": "mill",
+      "x": 0,
+      "y": 0,
+      "width": 3,
+      "depth": 3,
+      "rotation": 0,
+      "built_at": 1795402800000,
+      "jobs": [
+       {
+        "recipe": "wheat_flour",
+        "count": 990,
+        "seconds": 180,
+        "start_at": 1795226400000,
+        "items": {
+         "crop_wheat": 3
+        }
+       },
+       {
+        "recipe": "wheat_flour",
+        "count": 10,
+        "seconds": 180,
+        "start_at": 1795404600000,
+        "items": {
+         "crop_wheat": 3
+        }
+       }
+      ]
+     },
+     {
+      "id": 3,
+      "type": "oven",
+      "model": "oven",
+      "x": 4,
+      "y": 0,
+      "width": 3,
+      "depth": 3,
+      "rotation": 0,
+      "built_at": 1795402800000
+     },
+     {
+      "id": 4,
+      "type": "workbench",
+      "model": "workbench",
+      "x": 8,
+      "y": 0,
+      "width": 2,
+      "depth": 2,
+      "rotation": 0,
+      "built_at": 1795402800000
+     },
+     {
+      "id": 5,
+      "type": "jam_pot",
+      "model": "jam_pot",
+      "x": 0,
+      "y": 4,
+      "width": 3,
+      "depth": 3,
+      "rotation": 0,
+      "built_at": 1795402800000
+     },
+     {
+      "id": 6,
+      "type": "loom",
+      "model": "loom",
+      "x": 4,
+      "y": 4,
+      "width": 3,
+      "depth": 3,
+      "rotation": 0,
+      "built_at": 1795402800000
+     },
+     {
+      "id": 7,
+      "type": "dairy",
+      "model": "dairy",
+      "x": 8,
+      "y": 4,
+      "width": 3,
+      "depth": 3,
+      "rotation": 0,
+      "built_at": 1795402800000
+     }
+    ],
+    "bag": {
+     "hoe_starter": 1
+    },
+    "coins": 5000,
+    "skills": {
+     "xp": {
+      "cooking": 1400,
+      "crafting": 110
+     },
+     "firsts": []
+    },
+    "farm_upgrades": {
+     "queue": 1795402800000
+    },
+    "blueprints_claimed": {},
+    "drops": 0,
+    "pail_water": 0,
+    "traps": null
+   }
+  },
+  {
    "name": "raisins: one 8-hour batch fits, a second does not",
    "farm": {
     "v": 1,

@@ -1468,7 +1468,7 @@ func _process(delta: float) -> void:
 		_door.refresh(_actor.position, facilities)
 		if _stall_key != null: _stall_key.refresh(_actor.position, facilities)
 	if _workshops != null and _farming != null:
-		_workshops.refresh(_actor.position, _facilities_shown() and not _farming.workshop_open(), _farming.server_now())
+		_workshops.refresh(_actor.position, _facilities_shown(), _farming.server_now())
 	if steering: _showing_house = false
 	if _shake_left > 0.0: _shake_left = maxf(0.0, _shake_left - dt)
 	if not _overview and not _showing_house and _arrange == null:
@@ -1489,7 +1489,7 @@ func loading_timed_out(delta: float) -> bool:
 ## farm open, no mode or overlay holding the screen.
 func _facilities_shown() -> bool:
 	return _farming.loaded() and not _farming.held and _placement == null and _arrange == null and not book_open() and not profile_open() \
-		and not _farming.bag_open() and not _farming.phone_open() and _farming.energy_modal == "" and not stall_open()
+		and not _farming.bag_open() and not _farming.phone_open() and _farming.energy_modal == "" and not stall_open() and not _farming.workshop_open()
 
 ## SEN-C-778: a cell's middle on the ground, in scene space (the home stall finds the door's cell nearest it).
 func cell_point(cell: Vector2i) -> Vector3:

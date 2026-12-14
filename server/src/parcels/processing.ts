@@ -424,8 +424,8 @@ export function processingCommand(rules: ParcelRules, s: ParcelFarmState, c: Pro
       for (const [item, n] of Object.entries(rec.items)) take(s.bag, item, n * c.count);
       const jobs = b.jobs ?? [];
       const last = jobs[jobs.length - 1];
-      // 接在队尾；队尾正好是同一个配方、同样的秒数和原料时并成一项（还是一件接一件）。
-      if (last && last.recipe === c.recipe && last.seconds === rec.seconds && jobEnd(last) >= now
+      // 接在队尾；队尾正好是同一个配方、同样的秒数和原料、并起来不超过一项的上限时并成一项（还是一件接一件）。
+      if (last && last.recipe === c.recipe && last.seconds === rec.seconds && jobEnd(last) >= now && last.count + c.count <= MAX_PROCESS_COUNT
         && JSON.stringify(last.items) === JSON.stringify(rec.items)) last.count += c.count;
       else jobs.push({ recipe: c.recipe, count: c.count, seconds: rec.seconds, start_at: queueEnd(b, now), items: { ...rec.items } });
       b.jobs = jobs;

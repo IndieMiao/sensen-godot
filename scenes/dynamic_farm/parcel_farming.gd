@@ -2483,7 +2483,7 @@ func bag_open() -> bool: return _bag != null
 ## A processing building's panel (WorkshopPanel) over the farm, as the bag is: one overlay at a time (the bag, the phone and
 ## the drop-down close first). Its keys send `process`, `collect_goods` and `craft`; the answer redraws it.
 func open_workshop(id: int) -> void:
-	if workshop != null or farm.is_empty() or visiting: return
+	if workshop != null or farm.is_empty() or visiting or held: return
 	close_bag()
 	close_phone()
 	close_energy()

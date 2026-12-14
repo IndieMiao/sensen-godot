@@ -446,8 +446,9 @@ static func command(rules: Dictionary, next: Dictionary, c: Dictionary, now: int
 			for item: String in rec.items: _take(next.bag, item, int(rec.items[item]) * n)
 			var jobs: Array = b.get("jobs", [])
 			var last: Dictionary = jobs.back() if not jobs.is_empty() else {}
-			# Queued after the queue's end; the same recipe, seconds and inputs at its end joins that batch.
+			# Queued after the queue's end; the same recipe, seconds and inputs at its end joins that batch while it stays within MAX_COUNT.
 			if not last.is_empty() and last.recipe == recipe and int(last.seconds) == int(rec.seconds) and job_end(last) >= now \
+					and int(last.count) + n <= MAX_COUNT \
 					and last.items == rec.items:
 				last.count = int(last.count) + n
 			else:

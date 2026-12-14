@@ -15,6 +15,8 @@ var now_ms: Callable
 var keys := {}
 var _list: VBoxContainer
 var _tick := 0.0
+## The rows drawn last (the tick redraws only when they change, so a key under a finger stays).
+var _shown: Array = []
 
 func _init(rules_: Dictionary, farm_: Dictionary, now_ms_: Callable) -> void:
 	super(Copy.TRAPS, UiArt.hero("parcel"))
@@ -58,13 +60,14 @@ func refresh(farm_: Dictionary) -> void:
 		_list.remove_child(c)
 		c.queue_free()
 	keys = {}
-	for row: Dictionary in model(rules, farm, int(now_ms.call())): _list.add_child(_card(row))
+	_shown = model(rules, farm, int(now_ms.call()))
+	for row: Dictionary in _shown: _list.add_child(_card(row))
 
 func _process(dt: float) -> void:
 	_tick += dt
 	if _tick < 1.0 or closing: return
 	_tick = 0.0
-	refresh(farm)
+	if model(rules, farm, int(now_ms.call())) != _shown: refresh(farm)
 
 func _card(row: Dictionary) -> Control:
 	var card := PanelContainer.new()

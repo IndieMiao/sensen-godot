@@ -74,6 +74,8 @@ const cases: [string, Farm, FarmCommand[], number][] = [
   ['201 flour: QUEUE_FULL with the free seconds', base(3, 1, 1, { crop_wheat: 603 }), [process(2, 'wheat_flour', 201)], T0],
   ['a full queue an hour later: 20 more fit (it counts from now)', milling([flour(200, T0)], { crop_wheat: 63 }), [process(2, 'wheat_flour', 20)], T0 + HOUR],
   ['... but not 21', milling([flour(200, T0)], { crop_wheat: 63 }), [process(2, 'wheat_flour', 21)], T0 + HOUR],
+  ['a batch at 999 (done ones uncollected) takes no more: the next goes in its own batch', milling([flour(990, T0 - 50 * HOUR)], { crop_wheat: 30 },
+    { farm_upgrades: { queue: T0 - HOUR } }), [process(2, 'wheat_flour', 10)], T0 - 50 * HOUR + 990 * 180_000 - 60_000],
   ['raisins: one 8-hour batch fits, a second does not', base(10, 10, 5, { crop_grape: 8 }), [process(5, 'raisins'), process(5, 'raisins')], T0],
   ['with the queue upgrade (16 hours) two raisins fit', base(10, 10, 5, { crop_grape: 8 }, { farm_upgrades: { queue: T0 - HOUR } }),
     [process(5, 'raisins', 2)], T0],

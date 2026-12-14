@@ -44,6 +44,8 @@ var cards := {}
 var keys := {}
 var _list: VBoxContainer
 var _tick := 0.0
+## The model drawn last (the tick redraws only when it changes).
+var _shown := {}
 
 func _init(farm_: Dictionary, building: int, now_ms_: Callable) -> void:
 	var b := _building(farm_, building)
@@ -62,7 +64,7 @@ static func _building(farm_: Dictionary, id: int) -> Dictionary:
 	for b: Dictionary in ParcelFarm.buildings_of(farm_): if int(b.id) == id: return b
 	return {}
 
-## What the panel shows (pure; tests read it): {type, name, queue: {line, batches: [{recipe, name, done, count, left_ms}], ready,
+## What the panel shows (pure; tests read it): {type, name, queue: {line, batches: [{recipe, name, done, count, left}], ready,
 ## collect, again, fill: {count, reason}}, rows: [{id, name, facts, tiles, reason, label, primary, command}], tools: [...]}.
 ## A row's `command` is what its key sends (null when grey), `label` its words, `reason` its grey words ("" when it can go).
 static func model(rules: Dictionary, farm_: Dictionary, id: int, now: int) -> Dictionary:
@@ -77,12 +79,14 @@ static func model(rules: Dictionary, farm_: Dictionary, id: int, now: int) -> Di
 		var done := Processing.job_done(j, now)
 		var left := Processing.job_end(j) - now
 		batches.append({"recipe": str(j.recipe), "name": ParcelItems.name_of(str(j.recipe)), "done": done, "count": int(j.count),
-			"left_ms": maxi(0, left)})
+			"left": P0Logic.span(float(maxi(0, left))) if done < int(j.count) else ""})
 	var hours := Processing.queue_hours(rules, farm_)
 	var queued := Processing.queue_end(b, now) - now
 	var ready := Processing.goods_ready(b, now)
 	var last := str(last_recipe.get(id, ""))
 	if (b.get("jobs", []) as Array).size() > 0: last = str((b.jobs as Array).back().recipe)
+	# Building ids are a plot's own: a recipe remembered for another plot's building of that id is not this one's.
+	if str(p.get("recipes", {}).get(last, {}).get("building", "")) != type: last = ""
 	var again := {"command": null, "reason": ""}
 	var fill := {"count": 0, "command": null}
 	if not last.is_empty() and p.get("recipes", {}).has(last):
@@ -171,6 +175,7 @@ func refresh(farm_: Dictionary) -> void:
 	keys = {}
 	queue_keys = {}
 	var m := model(ParcelFarm.rules(), farm, building_id, int(now_ms.call()))
+	_shown = m
 	if not m.has("queue"): return
 	queue_card = _queue_card(m.queue)
 	_list.add_child(queue_card)
@@ -186,19 +191,13 @@ func refresh(farm_: Dictionary) -> void:
 		_list.add_child(card)
 		cards[t.id] = card
 
-## Ticks the queue's times while open (the save is not read again: done items show by the clock).
+## Follows the clock while open (the save is not read again: done items show by it): redrawn only when what it shows changes
+## (a time's minute, an item done, a key's state), so a key under a finger is not swapped mid-tap.
 func _process(dt: float) -> void:
 	_tick += dt
 	if _tick < TICK_S or closing: return
 	_tick = 0.0
-	var m := model(ParcelFarm.rules(), farm, building_id, int(now_ms.call()))
-	if not m.has("queue") or queue_card == null: return
-	var fresh := _queue_card(m.queue)
-	_list.add_child(fresh)
-	_list.move_child(fresh, queue_card.get_index())
-	_list.remove_child(queue_card)
-	queue_card.queue_free()
-	queue_card = fresh
+	if model(ParcelFarm.rules(), farm, building_id, int(now_ms.call())) != _shown: refresh(farm)
 
 func _section(title: String) -> Label:
 	var l := UiKit.label(title, UiTokens.STYLE_C13_XB, UiTokens.COLOR_SECONDARY)
@@ -222,7 +221,7 @@ func _queue_card(q: Dictionary) -> Control:
 	box.add_child(line)
 	for bt: Dictionary in q.batches:
 		var text := "%s %d/%d" % [bt.name, int(bt.done), int(bt.count)]
-		if int(bt.done) < int(bt.count): text += " · " + Copy.LEFT % P0Logic.span(float(bt.left_ms))
+		if int(bt.done) < int(bt.count): text += " · " + Copy.LEFT % str(bt.left)
 		var l := UiKit.label(text, UiTokens.STYLE_C12_B, UiTokens.COLOR_SECONDARY)
 		l.name = "Batch_%s" % bt.recipe
 		box.add_child(l)
