@@ -16,8 +16,10 @@
  * 社交连接（SEN-C-523，social.ts）：进房、离房时经 moved 告诉它，好友看到的所在地点跟着变。
  * 房间公共频道（SEN-C-529，方案 docs/plans/C-514.md 第 2.3 节）：`{t:'say'}` 先过聊天安全（chat_safety.ts ChatGuard：禁言、
  * 长短、重复、限流、词表），再以 `{t:'said'}` 发给同一层看得见说话人、join 里写了 `chat` 的人（p0/online/hub.ts say）。
- * 每句记进 safety.roomChat（每层最近 10 分钟，只在内存），举报时从这里取原文。房间表每个房间有频道开关 `chat`：
- * 码头、驿站开（SEN-Q-835 R5），农场拜访这一期不开（`online.farm.chat` 不写为关）。发言先查聊天条款（C-526，SEN-C-557）：
+ * 每句记进 safety.roomChat（每层最近 10 分钟，只在内存），举报时从这里取原文。房间表每个房间有频道开关 `chat`，
+ * 不写为开（SEN-C-827，C-817#12 第 1 题：多人空间默认都带频道）：码头、驿站、农场（自己的和拜访的，`online.farm.chat`）都开，
+ * 只有写了 `"chat": false` 的房间没有。以后的多人空间在 ROOM_KINDS 登记一处、房间表里写一行，就带频道。
+ * 农场的频道就是此刻在这块地上的人（农场主和访客同一层，只有农场主一个人时也照常有）。发言先查聊天条款（C-526，SEN-C-557）：
  * 没同意当前版本回 TERMS_REQUIRED，这句不发、不记。年龄（SEN-C-720、SEN-C-782，age.ts）：没有记录或没过的发言回 AGE_GATE；
  * 进开着频道的房间时也查（和禁言一起查，P0OnlineHub RoomChat.barred），这次进房不给他频道：joined 回 `chat: false`，同层的发言
  * 不推给他，他的 say 直接回 AGE_GATE；查不出来也不给（ONLINE_UNAVAILABLE）。连着时答成“没过”（ageAnswered）马上收回
@@ -53,9 +55,14 @@ export const PRESENCE_PATH = '/v1/parcels/online/presence';
  */
 export const BASE_ACTIONS = 16;
 
-/** 房间表里的场景种类：码头、驿站。农场拜访的房间（`df-farm:…`）不在表里，按地块现开（visits.ts，C-390）。 */
-export const ROOM_KINDS = ['pier', 'post'] as const;
-export type RoomKind = typeof ROOM_KINDS[number];
+/**
+ * 房间表里的场景种类，和它在 P0 房间服务里的 role（驿站用 P0 室内据点的 post，码头是自己的 pier）。
+ * 以后的多人空间只在这里登记一处（SEN-C-827）：编号格式 `df-<种类>:…`、房间表校验、P0 role 都从这张表来，
+ * 频道不写就开，不用再一处处加。新空间要的是这里一行加房间表 `online.rooms` 一行；role 必须是 p0/online/rooms.ts 的 OutpostRole
+ * （比如矿井要映射到已有的 role，或先在 OutpostRole 里加一个），编译时由 satisfies 检查。农场拜访的房间（`df-farm:…`）不在表里，按地块现开（visits.ts，C-390），频道看 `online.farm.chat`。
+ */
+export const ROOM_KINDS = { pier: 'pier', post: 'post' } as const satisfies Record<string, OutpostRole>;
+export type RoomKind = keyof typeof ROOM_KINDS;
 
 export interface ParcelRoom {
   /** 房间编号，`df-pier:<码头>`、`df-post:<驿站>`；客户端 join 时原样发。 */
@@ -69,7 +76,7 @@ export interface ParcelRoom {
   seats: string[];
   /** 有没有钓鱼动作广播（码头有）。 */
   fishing: boolean;
-  /** 有没有房间公共频道（SEN-C-529）；不写为没有。 */
+  /** 有没有房间公共频道（SEN-C-529）；不写为有（SEN-C-827），写 false 才没有。 */
   chat: boolean;
 }
 
@@ -79,8 +86,8 @@ export interface FarmRoomConfig {
   visitors: number;
   /** 可走范围的外接框 [min_x, max_x, min_z, max_z]（农场场景米数：x 向东、z 向南为负），越界的位置收回框内。 */
   bounds: [number, number, number, number];
-  /** 农场拜访房间有没有公共频道（SEN-C-529）；不写为没有，这一期不开（SEN-Q-835 R5）。 */
-  chat?: boolean;
+  /** 农场房间（自己的和拜访的）有没有公共频道（SEN-C-529）；不写为有（SEN-C-827），写 false 才没有。 */
+  chat: boolean;
 }
 
 export interface ParcelOnlineConfig {
@@ -91,10 +98,10 @@ export interface ParcelOnlineConfig {
   farm?: FarmRoomConfig;
 }
 
-/** 没写 `online.farm` 时的默认值：8 个访客（C-305 §2.3），范围盖住最大的地块（geometry.ts MAX_AXIS 格 × 0.8 米）。 */
-export const DEFAULT_FARM_ROOM: FarmRoomConfig = { visitors: 8, bounds: [-40, 480, -480, 40] };
+/** 没写 `online.farm` 时的默认值：8 个访客（C-305 §2.3），范围盖住最大的地块（geometry.ts MAX_AXIS 格 × 0.8 米），带频道。 */
+export const DEFAULT_FARM_ROOM: FarmRoomConfig = { visitors: 8, bounds: [-40, 480, -480, 40], chat: true };
 
-const ID_RE = /^df-(pier|post):[a-z0-9_]{1,40}$/;
+const ID_RE = new RegExp(`^df-(${Object.keys(ROOM_KINDS).join('|')}):[a-z0-9_]{1,40}$`);
 const SEAT_RE = /^seat_[a-z0-9_]+$/;
 /** 快照帧一帧最多 64 人（frame.ts FRAME_MAX_MEMBERS），每层人数不能超过它。 */
 export const MAX_CAPACITY = 64;
@@ -128,7 +135,7 @@ export function parseParcelOnline(raw: unknown): ParcelOnlineConfig {
     if (room.fishing !== undefined && typeof room.fishing !== 'boolean') fail(`${at}.fishing 要是 true / false`);
     if (room.chat !== undefined && typeof room.chat !== 'boolean') fail(`${at}.chat 要是 true / false`);
     return { id: id as string, kind: room.kind as RoomKind, capacity: room.capacity as number, bounds: [...b as number[]] as ParcelRoom['bounds'],
-      seats: [...seats as string[]], fishing: room.fishing === true, chat: room.chat === true };
+      seats: [...seats as string[]], fishing: room.fishing === true, chat: room.chat !== false };
   });
   let farm = DEFAULT_FARM_ROOM;
   if (o.farm !== undefined) {
@@ -140,7 +147,7 @@ export function parseParcelOnline(raw: unknown): ParcelOnlineConfig {
     if (!Array.isArray(b) || b.length !== 4 || !b.every(v => typeof v === 'number' && Number.isFinite(v)) || !(b[0] < b[1] && b[2] < b[3]))
       fail('farm.bounds 要是 [min_x, max_x, min_z, max_z]');
     if (f.chat !== undefined && typeof f.chat !== 'boolean') fail('farm.chat 要是 true / false');
-    farm = { visitors: f.visitors as number, bounds: [...b as number[]] as FarmRoomConfig['bounds'], ...(f.chat === true ? { chat: true } : {}) };
+    farm = { visitors: f.visitors as number, bounds: [...b as number[]] as FarmRoomConfig['bounds'], chat: f.chat !== false };
   }
   return { max_connections: o.max_connections as number, rooms, farm };
 }
@@ -161,7 +168,8 @@ export function parcelOnlineFromEnv(env: Record<string, string | undefined>): bo
  */
 export function roomChannels(config: ParcelOnlineConfig, friendsOn: boolean): ParcelOnlineConfig {
   if (friendsOn) return config;
-  return { ...config, rooms: config.rooms.map(r => ({ ...r, chat: false })), ...(config.farm ? { farm: { ...config.farm, chat: false } } : {}) };
+  // 没写 farm 时农场按 DEFAULT_FARM_ROOM（默认带频道），所以关的时候总要写上 farm 并关掉，不靠它在不在（SEN-C-827 V-2909）
+  return { ...config, rooms: config.rooms.map(r => ({ ...r, chat: false })), farm: { ...(config.farm ?? DEFAULT_FARM_ROOM), chat: false } };
 }
 
 /**
@@ -171,12 +179,12 @@ export function roomChannels(config: ParcelOnlineConfig, friendsOn: boolean): Pa
 export function roomChatLog(config: ParcelOnlineConfig | undefined, friendsOn: boolean, realtime: boolean): 'on' | 'off' {
   if (!config || !realtime) return 'off';
   const c = roomChannels(config, friendsOn);
-  return c.rooms.some(r => r.chat) || c.farm?.chat === true ? 'on' : 'off';
+  return c.rooms.some(r => r.chat) || c.farm?.chat !== false ? 'on' : 'off';
 }
 
-/** 房间表 → P0 房间服务的 spec（驿站用 P0 室内据点的 role，码头是自己的 pier）。 */
+/** 房间表 → P0 房间服务的 spec（role 取 ROOM_KINDS 里登记的）。 */
 export const roomSpec = (r: ParcelRoom): OutpostSpec =>
-  ({ id: r.id, role: (r.kind === 'post' ? 'post' : 'pier') as OutpostRole, capacity: r.capacity, bounds: r.bounds, seats: r.seats });
+  ({ id: r.id, role: ROOM_KINDS[r.kind], capacity: r.capacity, bounds: r.bounds, seats: r.seats });
 
 export interface ParcelOnlineDeps {
   config: ParcelOnlineConfig;
@@ -226,7 +234,7 @@ export function registerParcelOnline(app: FastifyInstance, deps: ParcelOnlineDep
   const rooms = new OutpostRooms(deps.config.rooms.map(roomSpec), deps.now ?? Date.now, visits ? (id, layout) => visits.spec(id, layout) : undefined,
     friends ? (a, b) => friends.together(a, b) : undefined);
   const fishing = new Set(deps.config.rooms.filter(r => r.fishing).map(r => r.id));
-  const chatRooms = new Set(deps.config.rooms.filter(r => r.chat).map(r => r.id)), farmChat = deps.config.farm?.chat === true;
+  const chatRooms = new Set(deps.config.rooms.filter(r => r.chat).map(r => r.id)), farmChat = deps.config.farm?.chat !== false;
   // 频道原文记在屏蔽和举报那一层（举报从那里取）；没接屏蔽时只记在这里，没人取
   const recent = deps.safety?.roomChat ?? new RecentChat(), now = deps.now ?? Date.now;
   const guard = deps.chat, terms = deps.terms, age = deps.age;
