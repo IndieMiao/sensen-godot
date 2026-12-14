@@ -14,6 +14,7 @@ const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Space = preload("res://modules/dynamic_farm/parcel_space.gd")
+const Land = preload("res://modules/dynamic_farm/parcel_land.gd")
 const Data = preload("res://modules/dynamic_farm/farm_data.gd")
 const Fixture = preload("res://tests/dynamic_farm/selection_fixtures.gd")
 const HOE := "hoe_starter"
@@ -24,6 +25,8 @@ var dir := ""
 var scene
 ## The three seeded cells: empty soil, a dry carrot, a ripe carrot.
 var cells: Array[Vector2i] = []
+## SEN-C-793: the yard obstacles' cells (the land holds some), which the cells to till keep off.
+var yard := {}
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -315,6 +318,12 @@ func _spade_pose() -> void:
 func _seed_save() -> void:
 	var data := Data.decode(raw)
 	var path := Space.protected_path(data)
+	# SEN-C-793: the cells are picked inside the land, as the farm draws it for this save (no steps bought).
+	data["land_zone"] = Land.zone_cells_of(ParcelFarm.rules().land, data, path, {})
+	# and off the yard's obstacles (the land holds some; the scene lays them out the same way).
+	var plan := preload("res://modules/dynamic_farm/farm_scenery.gd").plan(data, preload("res://modules/dynamic_farm/farm_walk.gd").new(data))
+	for item: Dictionary in plan.core_obstacles.layout:
+		for at: Vector2i in item.get("cells", [item.cell]): yard[at] = true
 	var house := Vector2i(-1, -1)
 	for cell: Dictionary in data.cells:
 		var at := Vector2i(cell.x, cell.y)
@@ -338,7 +347,8 @@ func _seed_save() -> void:
 	file.store_string(JSON.stringify({"block_id": raw.block_id, "farm_version": 0, "farm": seeded}))
 	file.close()
 
-## Three core cells off the path, the house and each other (two apart), tilled in `seeded` with its crops.
+## Three core cells off the path, the house, the yard's obstacles (`yard`) and each other (two apart), tilled in `seeded`
+## with its crops.
 func _pick_cells(data: Dictionary, path: Dictionary, house: Vector2i, seeded: Dictionary) -> void:
 	var now := int(Time.get_unix_time_from_system() * 1000.0)
 	var under := {}
@@ -346,7 +356,7 @@ func _pick_cells(data: Dictionary, path: Dictionary, house: Vector2i, seeded: Di
 		for dx in range(-1, 4): under[house + Vector2i(dx, dy)] = true
 	for cell: Dictionary in data.cells:
 		var at := Vector2i(cell.x, cell.y)
-		if cell.zone != "core" or path.has(at) or under.has(at) or (at - data.spawn).length() < 3: continue
+		if cell.zone != "core" or path.has(at) or under.has(at) or yard.has(at) or (at - data.spawn).length() < 3: continue
 		if not Space.till_refusal(data, path, seeded, at).is_empty(): continue
 		var apart := true
 		for other: Vector2i in cells: apart = apart and (absi(other.x - at.x) > 2 or absi(other.y - at.y) > 2)

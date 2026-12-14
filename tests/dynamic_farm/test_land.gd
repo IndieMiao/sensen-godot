@@ -3,9 +3,15 @@ extends SceneTree
 ## numbers (server/test/parcels/buildings_land.test.ts holds the same): the land's cap by core cells, the steps scaled to it,
 ## a parcel's land from its steps, NO_LAND past it on tilling and building, expand_land at Scott's in order and from its level,
 ## ×1.25 a building more on the parcel (.5 up) and a fifth of building it again back on demolishing.
+## SEN-C-793 (R29, R31): the land's rectangles (ParcelLand.zone, the server's landZone: the same cases as
+## buildings_land.test.ts), tilling and building refused outside them (ParcelSpace OUTSIDE_LAND, FarmBuilding), and the
+## parcel card's "up to N tiles" (DynamicFarmMap.land_line) as the server's cap. test_server_geometry.gd holds zone_of to the
+## server's rectangles on the real parcels.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_land.gd
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Land = preload("res://modules/dynamic_farm/parcel_land.gd")
+const Space = preload("res://modules/dynamic_farm/parcel_space.gd")
+const Building = preload("res://modules/dynamic_farm/farm_building.gd")
 const T0 := 1795406400000
 var checks := 0
 var failures := 0
@@ -23,6 +29,9 @@ func _run() -> void:
 	_land_numbers()
 	_land_commands()
 	_prices()
+	_zone()
+	_outside_land()
+	_card_line()
 	print("LAND_TESTS checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -97,3 +106,51 @@ func _prices() -> void:
 	var gone := ParcelFarm.apply(rules, two.state, [{"type": "store_building", "building": 1}], T0)
 	_check(gone.ok and gone.state.coins == two.state.coins + 150 and gone.state.bag.wood == two.state.bag.wood + 5,
 		"demolishing one of two: a fifth of the 2nd's price back (150 coins, 5 Timber)")
+
+## A grid of `size` every cell farmable but `holes`.
+static func _open(size: Vector2i, holes := {}) -> Dictionary:
+	var out := {}
+	for y in size.y:
+		for x in size.x:
+			if not holes.has(Vector2i(x, y)): out[Vector2i(x, y)] = true
+	return out
+
+func _zone() -> void:
+	var land: Dictionary = ParcelFarm.rules().land
+	_check(land.depth == 6, "the rules' land: steps 6 deep")
+	# The server's cases (buildings_land.test.ts): 11×11 round the spawn's cell, then a step against it, the box kept square.
+	var zone := Land.zone(Vector2i(30, 30), _open(Vector2i(30, 30)), Vector2i(10, 10), [120, 30, 40], 6)
+	_check(zone.size() == 3 and zone[0] == Rect2i(5, 5, 11, 11) and zone[1] == Rect2i(16, 8, 6, 5),
+		"an open yard: 11×11 round the spawn, then 6 deep beside it (%s)" % [zone])
+	_check(zone[2].size.x == 6 or zone[2].size.y == 6, "every step 6 deep (%s)" % zone[2])
+	var strip := Land.zone(Vector2i(80, 3), _open(Vector2i(80, 3)), Vector2i(2, 1), [120, 15], 6)
+	_check(strip == [Rect2i(0, 0, 40, 3), Rect2i(40, 0, 6, 3)], "a strip 3 tall: the land runs along it (%s)" % [strip])
+	_check(Land.zone(Vector2i(10, 10), {}, Vector2i(5, 5), [120], 6).is_empty(), "nothing farmable: no land")
+	# The spawn's own cell (on the path) is not farmable: the base starts beside it.
+	var spawn_hole := Land.zone(Vector2i(30, 30), _open(Vector2i(30, 30), {Vector2i(10, 10): true}), Vector2i(10, 10), [120], 6)
+	_check(spawn_hole[0].has_point(Vector2i(10, 10)), "the base still covers the spawn's cell, round it")
+	var all := Land.zone(Vector2i(40, 40), _open(Vector2i(40, 40)), Vector2i(15, 15), Land.targets(land, 300, 7), 6)
+	var cells := 0
+	for r: Rect2i in all: cells += r.get_area()
+	_check(all.size() == 8 and cells >= 300 and cells < 320, "every step bought on a median parcel: 300 and a few to spare (%d)" % cells)
+	for i in range(1, all.size()):
+		for j in i:
+			_check(not (all[i] as Rect2i).intersects(all[j]), "step rectangles do not overlap (%d, %d)" % [i, j])
+
+func _outside_land() -> void:
+	var data := {"ok": true, "by_cell": {}, "spawn": Vector2i(9, 9), "capabilities": {"core": {"till": true}, "extension": {"till": false}}}
+	for cell in _open(Vector2i(10, 10)): data.by_cell[cell] = {"zone": "core"}
+	var state := {"buildings": []}
+	_check(Space.till_refusal(data, {}, state, Vector2i(8, 8)) == "", "no land drawn (a preview, a visit): no more checks")
+	data["land_zone"] = {Vector2i(1, 1): true, Vector2i(2, 1): true, Vector2i(1, 2): true, Vector2i(2, 2): true}
+	_check(Space.till_refusal(data, {}, state, Vector2i(1, 1)) == "" and Space.till_refusal(data, {}, state, Vector2i(8, 8)) == Space.OUTSIDE_LAND,
+		"tilling: inside the land, not outside it")
+	_check(Building.reason(data, Vector2i(1, 1), Vector2i(2, 2), 0, {}, {}, {}) in ["", Building.PATH] \
+		and Building.reason(data, Vector2i(2, 2), Vector2i(2, 2), 0, {}, {}, {}) == Building.OUTSIDE_LAND,
+		"building: the footprint inside the land, not reaching out of it")
+
+func _card_line() -> void:
+	var Map: GDScript = load("res://scenes/dynamic_farm/dynamic_farm_map.gd")
+	_check(Map.land_line(717) == "Land up to 300 tiles" and Map.land_line(2137) == "Land up to 600 tiles"
+		and Map.land_line(455) == "Land up to 240 tiles" and Map.land_line(0) == "",
+		"the parcel card: the server's cap, no comparison (%s)" % Map.land_line(1141))
