@@ -263,6 +263,17 @@ func _keyboard() -> void:
 	for name in DirAccess.get_files_at(own_dir): DirAccess.remove_absolute(own_dir.path_join(name))
 	DirAccess.remove_absolute(own_dir)
 
+## SEN-C-833: scenery batches paint with parcel_paint (it reads their vertex colours) in a scenery finish, at the batch
+## mesh's own height (parcel_fieldkit.paint, farm_scenery.build).
+func _flat_paint(batch: MultiMeshInstance3D) -> bool:
+	var paint := batch.material_override as ShaderMaterial
+	if paint == null or paint.shader == null or paint.shader.resource_path != "res://modules/dynamic_farm/parcel_paint.gdshader":
+		return false
+	var Kit := preload("res://modules/dynamic_farm/parcel_fieldkit.gd")
+	return int(paint.get_shader_parameter("surface_kind")) in [Kit.Finish.MEADOW, Kit.Finish.CONIFER, Kit.Finish.BROADLEAF,
+		Kit.Finish.ROCK] and is_equal_approx(float(paint.get_shader_parameter("height_m")),
+		maxf(batch.multimesh.mesh.get_aabb().end.y, 0.001))
+
 ## C-345: saplings, young trees and fallen branches are drawn with SEN-C-308's models in FarmArt's vertex-colour material
 ## (V-1016), grown trees with the groves' four; a cell keeps its species from sapling to grown tree.
 func _regrowth_art(farming: Node, wild: Dictionary) -> void:
@@ -279,9 +290,8 @@ func _regrowth_art(farming: Node, wild: Dictionary) -> void:
 		var mesh: Mesh = batch.multimesh.mesh if batch != null else null
 		var colours = mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR] if mesh != null else null
 		_check(str(item.asset).ends_with(own[item.kind]) and mesh == WildArt.model_record(item.asset).get("mesh")
-			and batch.material_override == FarmArt.material() and FarmArt.material().vertex_color_use_as_albedo
-			and colours is PackedColorArray and not (colours as PackedColorArray).is_empty(),
-			"regrowth art: %s at %s is %s in vertex colours" % [item.kind, cell, item.asset])
+			and _flat_paint(batch) and colours is PackedColorArray and not (colours as PackedColorArray).is_empty(),
+			"regrowth art: %s at %s is %s in vertex colours, flat painted" % [item.kind, cell, item.asset])
 		drawn += 1
 	_check(drawn > 0, "regrowth art: some saplings, young trees or branches came up (%d)" % drawn)
 	# Every species from sapling to grown tree, on the same cells: one species per cell; a young tree blocks, a sapling not.

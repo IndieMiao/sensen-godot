@@ -111,13 +111,19 @@ func setup(building: String, footprint: Vector2i, data: Dictionary, walk: RefCou
 		var model := Building.model(type, base, walk.cell_m) as MeshInstance3D
 		model.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_ghost.add_child(model)
-		# See-through, so the cells' green / red under it reads; its own copy of the shared material.
-		var see_through := (model.material_override as StandardMaterial3D).duplicate() as StandardMaterial3D
-		see_through.albedo_color.a = 0.6
-		see_through.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		model.material_override = see_through
-		for prop: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
-			prop.material_override = see_through
+		# See-through, so the cells' green / red under it reads.
+		if model.material_override is StandardMaterial3D:
+			# Its own copy of the shared material.
+			var see_through := (model.material_override as StandardMaterial3D).duplicate() as StandardMaterial3D
+			see_through.albedo_color.a = 0.6
+			see_through.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			model.material_override = see_through
+			for prop: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+				prop.material_override = see_through
+		else:
+			# SEN-C-833: the well and the cottage paint with parcel_paint (a ShaderMaterial, no alpha of its own): keep
+			# that look and fade each mesh instead, as the coop's yard does (0.4 → the same 0.6 opacity).
+			Building.Livestock.see_through(model, 0.4)
 	elif Building.kind(type).get("livestock", false):
 		# C-154: the coop's yard (its scene or placeholder), see-through by each mesh's own transparency.
 		var yard := Building.model(type, base, walk.cell_m)
