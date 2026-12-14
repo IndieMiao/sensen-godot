@@ -1,8 +1,7 @@
-[gd_resource type="StandardMaterial3D" format=3]
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://assets/dynamic_farm/gathering/gather_surface.gdshader" id="paint"]
 
 [resource]
-vertex_color_use_as_albedo = true
-vertex_color_is_srgb = false
-roughness = 0.90
-metallic_specular = 0.18
-cull_mode = 2
+resource_local_to_scene = true
+shader = ExtResource("paint")

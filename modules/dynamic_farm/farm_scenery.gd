@@ -179,7 +179,10 @@ static func build(planned: Dictionary, walk: RefCounted, recipe: Variant = null,
 		var node := Art.batch(batch.asset, batch.transforms, batch.shadow, PackedColorArray(batch.tints), mesh,
 			LEAF_KEYS.has(batch.replacement))
 		var finish := Kit.Finish.MEADOW
-		if batch.replacement in ["Spruce", "Fir"] or "pine" in batch.asset:
+		if batch.has("mesh"):
+			# Field-grown and gathered copies share the same bark and canopy paints.
+			finish = Kit.Finish.YOUNG_PINE if batch.asset.begins_with("Fir") or batch.asset.begins_with("Spruce") else Kit.Finish.SAPLING
+		elif batch.replacement in ["Spruce", "Fir"] or "pine" in batch.asset:
 			finish = Kit.Finish.CONIFER
 		elif LEAF_KEYS.has(batch.replacement) or "tree" in batch.asset:
 			finish = Kit.Finish.BROADLEAF

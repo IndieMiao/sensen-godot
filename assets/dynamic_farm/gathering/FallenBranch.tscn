@@ -1,7 +1,12 @@
 [gd_scene format=3]
 
-[ext_resource type="Material" path="res://assets/dynamic_farm/gathering/parcel_pigment.tres" id="mat"]
+[ext_resource type="Shader" path="res://assets/dynamic_farm/gathering/gather_surface.gdshader" id="paint"]
 [ext_resource type="PackedScene" path="res://assets/dynamic_farm/regrowth/FallenBranch.glb" id="geo"]
+
+[sub_resource type="ShaderMaterial" id="active"]
+resource_local_to_scene = true
+shader = ExtResource("paint")
+shader_parameter/subject = 1
 
 [sub_resource type="Animation" id="reset"]
 resource_name = "reset"
@@ -50,6 +55,6 @@ _data = {&"reset": SubResource("reset"), &"hit": SubResource("hit"), &"collapse"
 libraries/ = SubResource("clips")
 
 [node name="FallenBranch" parent="Plant"]
-material_override = ExtResource("mat")
+material_override = SubResource("active")
 
 [editable path="Plant"]
