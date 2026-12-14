@@ -1,7 +1,7 @@
 /**
  * SEN-C-795: writes tests/dynamic_farm/fixtures/house_level_cases.json, the shared cases of a livestock building's own level (R17 per
  * building, owner SEN-Q-1231 / SEN-Q-1254 A; SEN-C-771 v2 rules 1–3, 6, 8): `upgrade_building` on one building, its level's
- * capacity for `buy_animal`, the level's bonus on `feed` and a fifth of its upgrades back on `store_building`. Every `expect` is the
+ * capacity for `buy_animal`, the level's bonus on `feed` and a fifth of its upgrades back on a demolish (SEN-C-800's `save_layout`). Every `expect` is the
  * server's (server/src/parcels/farm.ts on the shipped rules, assets/farm/data/dynamic_farm.json); server/test/parcels/house_levels.test.ts
  * and tests/dynamic_farm/test_house_levels.gd both check them. Rerun after the rules change and review the diff.
  *
@@ -68,15 +68,15 @@ const cases: { name: string; farm: ParcelFarmState; commands: FarmCommand[]; now
     commands: [1, 2, 3].map(id => ({ type: 'feed', building: id, count: 20 }) as FarmCommand), now: T0 },
   { name: 'feeding a Lv3 barn: a milk sometimes 2',
     farm: farm([barn(1, Array(8).fill('cow'), 3)], { crop_corn: 200 }, 0), commands: [{ type: 'feed', building: 1, count: 40 }], now: T0 },
-  { name: 'demolishing a Lv3 coop gives a fifth of the coop and of its two upgrades (2,280 coins, 18 Timber, 12 Stone)',
-    farm: farm([coop(1, 2, hens(1), 3)], {}, 0), commands: [{ type: 'store_building', building: 1 }], now: T0 },
-  { name: 'demolishing a Lv2 sheep pen, a second standing: its ×1.25 price\'s fifth plus 1,200 coins, 10 Timber, 10 Stone',
-    farm: farm([pen(1, ['sheep'], 2), pen(2, ['sheep'])], {}, 0), commands: [{ type: 'store_building', building: 1 }], now: T0 },
+  { name: 'demolishing an empty Lv3 coop (SEN-C-800 save_layout) gives a fifth of the coop and of its two upgrades (2,280 coins, 18 Timber, 12 Stone)',
+    farm: farm([coop(1, 2, [], 3)], {}, 0), commands: [{ type: 'save_layout', moves: [], demolish: [1] }], now: T0 },
+  { name: 'demolishing an empty Lv2 sheep pen, a second standing: its ×1.25 price\'s fifth plus 1,200 coins, 10 Timber, 10 Stone',
+    farm: farm([pen(1, [], 2), pen(2, ['sheep'])], {}, 0), commands: [{ type: 'save_layout', moves: [], demolish: [1] }], now: T0 },
   { name: 'upgrading leaves the laying eggs as they are; the next meal gets the bonus',
     farm: { ...farm([coop(1, 2, hens(1))], { wood: 30, stone: 20, crop_carrot: 30 }, 2400),
       drops: [{ id: 1, item: 'egg', amount: 1, building: 1, animal: 0, spot: 0, ready_at: T0 + 1_800_000 }], drop_seq: 1 } as ParcelFarmState,
     commands: [up(1), { type: 'feed', building: 1, count: 19 }], now: T0 },
-  { name: 'V-2873: a Lv3 coop\'s 14 hens kept when it was demolished: a coop built again is Lv1 and takes 6, the other 8 stay kept',
+  { name: 'V-2873: a Lv3 coop\'s 14 hens kept (a dataset rebase): a coop built again is Lv1 and takes 6, the other 8 stay kept',
     farm: { ...farm([], { wood: 8, stone: 4 }, 0), stored_animals: { coop: [hens(14)] } } as ParcelFarmState,
     commands: [{ type: 'place_building', building: 'coop', x: 2, y: 4, rotation: 0 }], now: T0 },
   { name: 'V-2873: a second coop then takes 6 more, the last 2 still kept',

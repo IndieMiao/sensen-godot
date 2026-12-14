@@ -209,12 +209,17 @@ describe('SEN-C-600 buy_animal at Scott\'s', () => {
     expect(run(s, [{ type: 'pick_up', drop: 2 }], T0 + 2 * MIN).bag.egg).toBe(1);
   });
 
-  it('bought animals are kept when the pen is demolished and built again (SEN-C-776), and through a dataset rebase', () => {
+  it('a pen with animals is not demolished yet (SEN-C-800 until SEN-C-784); bought animals are kept through a dataset rebase', () => {
     const [p, q] = rules.buildings.sheep_pen.livestock!.buy!.prices;
     const s = run(withPen('sheep_pen', p.coins + q.coins, p.feed + q.feed), [buyOne(1), buyOne(1)]);
     expect(s.buildings[0].animals).toEqual(['sheep', 'sheep', 'sheep']);
-    const stored = run(s, [{ type: 'store_building', building: 1 }]);
+    expect(applyFarmCommands(rules, s, [{ type: 'save_layout', moves: [], demolish: [1] }], T0))
+      .toEqual({ ok: false, index: 0, code: 'HAS_ANIMALS', detail: { building: 1, animals: 3 } });
+    // Rebase onto a newer dataset: the pen's price back (the blueprint stays claimed) and the bought sheep kept for the new pen.
+    const stored = rebaseFarm(rules, s, T0);
     expect(stored.buildings).toEqual([]);
+    expect(stored.coins).toBe(s.coins + 1200);
+    expect(stored.blueprints_claimed.sheep_pen).toBe(T0);
     expect(stored.stored_animals).toEqual({ sheep_pen: [['sheep', 'sheep', 'sheep']] });
     // Survives the database (JSON) and a read.
     const reread = withEconomy(JSON.parse(JSON.stringify(stored)));
@@ -228,13 +233,8 @@ describe('SEN-C-600 buy_animal at Scott\'s', () => {
     expect(applyFarmCommands(rules, blocked, [{ type: 'place_building', building: 'sheep_pen', x: 40, y: 40, rotation: 0 }], T0)).toMatchObject({ ok: false });
     expect(blocked.stored_animals).toEqual({ sheep_pen: [['sheep', 'sheep', 'sheep']] });
     // A coop with only the hen it came with leaves nothing behind; SEN-C-775: a pen's one sheep was bought, so she is kept.
-    expect(run(withPen('coop'), [{ type: 'store_building', building: 1 }]).stored_animals).toBeUndefined();
-    expect(run(withPen('sheep_pen'), [{ type: 'store_building', building: 1 }]).stored_animals).toEqual({ sheep_pen: [['sheep']] });
-    // Rebase onto a newer dataset: the pen's price back (the blueprint stays claimed) and the bought sheep kept for the new pen.
-    const moved = rebaseFarm(rules, s, T0);
-    expect(moved.coins).toBe(s.coins + 1200);
-    expect(moved.blueprints_claimed.sheep_pen).toBe(T0);
-    expect(moved.stored_animals).toEqual({ sheep_pen: [['sheep', 'sheep', 'sheep']] });
+    expect(rebaseFarm(rules, withPen('coop'), T0).stored_animals).toBeUndefined();
+    expect(rebaseFarm(rules, withPen('sheep_pen'), T0).stored_animals).toEqual({ sheep_pen: [['sheep']] });
     // Malformed stored animals are dropped on read.
     const odd = { ...stored, stored_animals: { sheep_pen: [[], ['sheep', 3], ['sheep']], coop: 'x' } } as unknown as ParcelFarmState;
     expect(withEconomy(odd).stored_animals).toEqual({ sheep_pen: [['sheep']] });

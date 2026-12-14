@@ -112,7 +112,7 @@ func _refund() -> void:
 	_check(int(barn.coins) - int(barn1.coins) == 1000 and int(barn.materials.wood) - int(barn1.materials.wood) == 10, "refund: a Lv2 barn 1,000 coins, 10 Timber more")
 	var farm := {"buildings": [{"id": 4, "type": "coop", "model": "chicken_yard", "x": 2, "y": 2, "width": 7, "depth": 5, "rotation": 0, "built_at": 0,
 		"animals": ["hen_white"], "level": 3}], "drops": []}
-	_check(ParcelFarm.store_returns(rules, farm, 4) == {"coins": 2280, "wood": 20, "stone": 13}, "refund: the Demolish question's returns count the upgrades: %s" % ParcelFarm.store_returns(rules, farm, 4))
+	_check(ParcelFarm.demolish_returns(rules, farm, 4, 0) == {"coins": 2280, "wood": 20, "stone": 13}, "refund: the Demolish question's returns count the upgrades: %s" % ParcelFarm.demolish_returns(rules, farm, 4, 0))
 
 ## The page's upgrade cards, the pick list and the Animals sheet's building, from a save (no scene).
 func _models() -> void:

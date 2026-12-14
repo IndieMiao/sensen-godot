@@ -60,7 +60,8 @@ extends RefCounted
 ## {building, x, y, rotation} moves a building with the place checks, its own old cells not counting; its animals,
 ## drops (kept by spot, so they go with it) and timers stay. `store_building` {building} takes it down into its
 ## blueprint and the rules' materials (D1), its laid drops into the bag; never the cottage (D3, CANNOT_STORE), never
-## while a drop is on its way (D2, PRODUCING {ready_at} of the last). Both are free; no save field is added.
+## while a drop is on its way (D2, PRODUCING {ready_at} of the last). Both are free; no save field is added. (SEN-C-800:
+## `store_building` is gone, demolishing is the Save's `save_layout`, below.)
 ## C-209: a building placed before its type had cutouts (C-192's 8×6 barn) is taken down when the save is read, its
 ## blueprint, materials and drops given back (`retire_draft_buildings`); no save field is added.
 ## C-231 (0.4.7, SEN-C-223's numbers, owner SEN-Q-342): wheat, potato, cabbage, corn and pumpkin grow as the carrot; a
@@ -88,10 +89,17 @@ extends RefCounted
 ## item. `economy.blueprints.<type>` is `start` (the cottage, well and coop, R23, R25) or claimed free at Scott's from its
 ## `min_level` (`claim_blueprint` writes `blueprints_claimed`); placing takes none. Only the cottage keeps a `max`; wells are
 ## no level reward. A building's first one costs its `coins` and `materials`; each more of a type on this parcel ×
-## `economy.repeat.mult` (1.25, .5 up; the cottage and wells never rise). `store_building` demolishes (owner SEN-Q-1245): a
-## fifth (`economy.demolish.refund`) of what building it again would cost comes back. An old save's bag blueprints read as
-## claimed (retire_draft_buildings). The land (ParcelLand): tilled cells and footprints within the parcel's land, NO_LAND past
-## it; `expand_land` buys the next step. A livestock building placed before Ranching opens (Lv2) is empty until then.
+## `economy.repeat.mult` (1.25, .5 up; the cottage and wells never rise). Demolishing (owner SEN-Q-1245; SEN-C-800's
+## `save_layout`) gives back a fifth (`economy.demolish.refund`) of what building it again would cost. An old save's bag
+## blueprints read as claimed (retire_draft_buildings). The land (ParcelLand): tilled cells and footprints within the
+## parcel's land, NO_LAND past it; `expand_land` buys the next step. A livestock building placed before Ranching opens
+## (Lv2) is empty until then.
+## SEN-C-800 (the edit mode, design SEN-C-783 v3, owner SEN-Q-1264 A, SEN-Q-1254 A) mirrors server farm.ts: `store_building`
+## is gone; the Save sends one `save_layout` {moves: [{building, x, y, rotation}], demolish: [ids]}, judged as the final
+## layout (every moved building checked against the others where they end up, demolished ones taking no cells; two may
+## swap), all of it or nothing, a refusal's detail naming the `building`. Demolishing gives back the fifth (`demolish_returns`,
+## one after another for several of a type), the laid drops into the bag, a drop on its way lost (`demolish_lost`); never the
+## cottage (CANNOT_DEMOLISH), a shed with animals not yet (HAS_ANIMALS, until SEN-C-784). Free; no save field is added.
 const RULES_PATH := "res://assets/farm/data/dynamic_farm.json"
 const STATE_VERSION := 1
 const MAX_COORD := 1024
@@ -99,7 +107,7 @@ const MAX_CELLS := 8192
 const MAX_BATCH := 50
 const COMMANDS := ["place_house", "place_building", "clear_obstacle", "till", "flatten", "sow", "harvest", "sell", "buy", "claim_blueprint",
 	"gather", "feed", "buy_animal", "pick_up", "draw_water", "water", "upgrade_farm", "accept_request", "deliver_request", "drop_request",
-	"claim_seed_aid", "move_building", "store_building", "cook", "cook_inputs", "collect_dish", "eat", "buy_kitchen_upgrade",
+	"claim_seed_aid", "move_building", "save_layout", "cook", "cook_inputs", "collect_dish", "eat", "buy_kitchen_upgrade",
 	"cabinet_take", "visit_pier", "cast_line", "reel_line", "cancel_line", "clear_wild", "claim_coffee", "drink_coffee",
 	"expand_land", "fertilize", "pick_fruit", "upgrade_building"]
 ## C-191 request commands: the request id is their one field.
@@ -156,7 +164,7 @@ const Skills = preload("res://modules/dynamic_farm/parcel_skills.gd")
 const Land = preload("res://modules/dynamic_farm/parcel_land.gd")
 ## SEN-C-776: the most coins a first building may ask (server rules.ts MAX_BUILDING_COINS).
 const MAX_BUILDING_COINS := 1000000
-## SEN-C-776: a demolish's coins in store_returns (beside the items).
+## SEN-C-776: a demolish's coins in demolish_returns (beside the items).
 const COINS := "coins"
 ## SEN-C-754: a farm level's "any fish" (server rules.ts FISH_ANY).
 const FISH_ANY := "@fish"
@@ -702,7 +710,7 @@ static func _parse_levels(raw: Variant, buildings: Dictionary, has_fish := true)
 
 ## C-58 `economy`: sell prices and blueprints; C-149 buy prices (Jasmine's shelf). SEN-C-776: a blueprint is
 ## {start: bool, min_level: int} (start: from the beginning; else claimed free from `min_level`, default 1), `repeat`
-## {mult, exempt} and `demolish` {refund} when given; {} (the rules refused) when a blueprint, repeat or demolish is out of
+## {mult, exempt} and `demolish` {refund, sapling?} when given; {} (the rules refused) when a blueprint, repeat or demolish is out of
 ## the server's bounds.
 ## C-290: `clear_drops`, a yard obstacle role -> {item, amount, energy, max_objects} (server rules.ts ClearDrop bounds:
 ## 1–99 items, 0–1000 Energy, 1–8192 drops a farm ever gets for the role); an entry out of them is left out.
@@ -759,8 +767,10 @@ static func _parse_economy(raw: Variant) -> Dictionary:
 		out["repeat"] = {"mult": float(r.mult), "exempt": (r.exempt as Array).duplicate()}
 	if raw.has("demolish"):
 		var d = raw.demolish
-		if not d is Dictionary or not _number(d.get("refund")) or float(d.refund) < 0.0 or float(d.refund) > 1.0: return {}
+		var share := func(v: Variant) -> bool: return _number(v) and float(v) >= 0.0 and float(v) <= 1.0
+		if not d is Dictionary or not share.call(d.get("refund")) or (d.has("sapling") and not share.call(d.sapling)): return {}
 		out["demolish"] = {"refund": float(d.refund)}
+		if d.has("sapling"): out.demolish["sapling"] = float(d.sapling)   # SEN-C-800 (owner SEN-Q-1296 A): a fruit tree's share
 	return out
 
 ## C-148 `energy` with the server's bounds (energy.ts parseEnergyRules), integers made ints; {} when out of them.
@@ -2018,8 +2028,8 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 			if not whole_in(command.get("building"), 1, MAX_ID) or not whole_in(command.get("x"), 0, MAX_COORD - 1) \
 					or not whole_in(command.get("y"), 0, MAX_COORD - 1) or not whole_in(command.get("rotation"), 0, 3):
 				return {"ok": false, "index": index, "code": "SCHEMA"}
-		elif command.type == "store_building":
-			if not whole_in(command.get("building"), 1, MAX_ID): return {"ok": false, "index": index, "code": "SCHEMA"}
+		elif command.type == "save_layout":
+			if not layout_shape(command): return {"ok": false, "index": index, "code": "SCHEMA"}
 		elif command.type in REQUEST_COMMANDS:
 			if not whole_in(command.get("request"), 1, MAX_ID): return {"ok": false, "index": index, "code": "SCHEMA"}
 		elif command.type in Kitchen.COMMANDS:
@@ -2055,8 +2065,8 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 				var outcome := _move(next, command)
 				failure = outcome.code
 				detail = outcome.detail
-			"store_building":
-				var outcome := _store(rule_set, next, int(command.building), now)
+			"save_layout":
+				var outcome := _save_layout(rule_set, next, command, now)
 				failure = outcome.code
 				detail = outcome.detail
 			"clear_obstacle":
@@ -2622,58 +2632,123 @@ static func _move(next: Dictionary, command: Dictionary) -> Dictionary:
 	next.house = home_of(next.buildings)
 	return {"code": "", "detail": {}}
 
-## C-229 why building `id` cannot be stored now ({code, detail}, code "" when it can), as the server: NO_BUILDING;
-## the cottage never (D3, CANNOT_STORE); a type the rules no longer have (UNKNOWN_BUILDING); a drop still on its way
-## (D2, PRODUCING with the last one's `ready_at`). The scene reads it for the Store key too.
-static func store_refusal(rule_set: Dictionary, state: Dictionary, id: int, now: int) -> Dictionary:
-	var building := {}
-	for b: Dictionary in buildings_of(state):
-		if int(b.id) == id: building = b
-	if building.is_empty(): return {"code": "NO_BUILDING", "detail": {"building": id}}
-	if str(building.type) == HOME_BUILDING: return {"code": "CANNOT_STORE", "detail": {"building": id}}
-	if not rule_set.get("buildings", {}).get(str(building.type)) is Dictionary:
-		return {"code": "UNKNOWN_BUILDING", "detail": {"building": str(building.type)}}
-	var last := 0
-	for d: Dictionary in drops_in(state, id):
-		if int(d.ready_at) > now: last = maxi(last, int(d.ready_at))
-	if last > 0: return {"code": "PRODUCING", "detail": {"ready_at": last}}
+## SEN-C-800 why building `b` (a saved building) cannot be demolished ({code, detail}, code "" when it can), as the server's
+## demolishRefusal: never the cottage (CANNOT_DEMOLISH); a type the rules no longer have (UNKNOWN_BUILDING); a shed with
+## animals not yet (HAS_ANIMALS {building, animals}, until SEN-C-784 brings them into the bag). The scene reads it for the
+## card's Demolish key too.
+static func demolish_refusal(rule_set: Dictionary, b: Dictionary) -> Dictionary:
+	if str(b.type) == HOME_BUILDING: return {"code": "CANNOT_DEMOLISH", "detail": {"building": int(b.id)}}
+	if not rule_set.get("buildings", {}).get(str(b.type)) is Dictionary: return {"code": "UNKNOWN_BUILDING", "detail": {"building": str(b.type)}}
+	var animals: Array = b.get("animals", []) if b.get("animals") is Array else []
+	if not animals.is_empty(): return {"code": "HAS_ANIMALS", "detail": {"building": int(b.id), "animals": animals.size()}}
 	return {"code": "", "detail": {}}
 
 ## What demolishing building `id` gives back (SEN-C-776, owner SEN-Q-1245 rule 8): a fifth of what building it again would
-## cost (COINS for its coins, its materials by item) and its laid drops, as {item: count} without zeros; {} for a building
-## that is not there or whose type the rules no longer have.
-static func store_returns(rule_set: Dictionary, state: Dictionary, id: int) -> Dictionary:
+## cost on this parcel now (COINS for its coins, its materials by item; a fruit tree: a share of its sapling's price, SEN-Q-1296
+## A), its drops laid by `now` and a fruit tree's ripe fruit, as {item: count} without zeros; {} for a building that is not there or whose type the rules no longer have.
+static func demolish_returns(rule_set: Dictionary, state: Dictionary, id: int, now: int) -> Dictionary:
 	for b: Dictionary in buildings_of(state):
 		if int(b.id) != id: continue
 		var type := str(b.type)
 		if not rule_set.get("buildings", {}).get(type) is Dictionary: return {}
+		# SEN-C-795 (SEN-Q-1254 A ②): an upgraded livestock building also gives back a fifth of its upgrades.
 		var refund := demolish_refund(rule_set, type, standing(state, type), int(b.get("level", 1)))
+		if rule_set.buildings[type].get("sapling") is Dictionary:
+			# SEN-C-800 (owner SEN-Q-1296 A): a fruit tree (no price of its own) gives back `demolish.sapling` of what its sapling
+			# costs at Jasmine's once it is gone, coins only (the server's demolishBack).
+			var without := state.duplicate()
+			without.buildings = buildings_of(state).filter(func(x: Dictionary): return int(x.id) != id)
+			var share := float(rule_set.get("economy", {}).get("demolish", {}).get("sapling", 0.0))
+			refund = {"coins": _half_up(float(sapling_price(rule_set, without, type)) * share), "materials": {}}
 		var back := {}
 		if int(refund.coins) > 0: back[COINS] = int(refund.coins)
 		for item: String in refund.materials: back[item] = int(refund.materials[item])
-		for d: Dictionary in drops_in(state, id): back[d.item] = int(back.get(d.item, 0)) + int(d.amount)
+		for d: Dictionary in drops_in(state, id):
+			if int(d.ready_at) <= now: back[d.item] = int(back.get(d.item, 0)) + int(d.amount)
+		# SEN-C-800: a fruit tree's ripe fruit hanging on it comes too.
+		var fruit = rule_set.buildings[type].get("fruit")
+		if fruit is Dictionary and fruits_hanging(rule_set, b, now) > 0:
+			back[fruit.item] = int(back.get(fruit.item, 0)) + fruits_hanging(rule_set, b, now) * int(fruit.amount)
 		return back
 	return {}
 
-## C-229 `store_building` on `next`, changed only on success. SEN-C-776: it demolishes: store_returns' coins and items into
-## the save, the building and its drops gone (its animals with it; SEN-C-600: more than one kept in `stored_animals` for
-## the type's next placement). {code, detail}, code "" when done.
-static func _store(rule_set: Dictionary, next: Dictionary, id: int, now: int) -> Dictionary:
-	var refusal := store_refusal(rule_set, next, id, now)
-	if refusal.code != "": return refusal
-	var back := store_returns(rule_set, next, id)
-	for item: String in back:
-		if item == COINS: next.coins = mini(MAX_COINS, int(next.coins) + int(back[item]))
-		else: next.bag[item] = int(next.bag.get(item, 0)) + int(back[item])
-	for b: Dictionary in next.buildings:
-		if int(b.id) == id: _stash_animals(next, b, (livestock_of(rule_set, b).get("animals", []) as Array).size())
-	next.drops = next.get("drops", []).filter(func(d: Dictionary): return int(d.building) != id)
-	next.buildings = next.buildings.filter(func(b: Dictionary): return int(b.id) != id)
+## SEN-C-800 (SEN-Q-1254 A): building `id`'s drops still on their way at `now`, lost when it is demolished, {item: count}.
+static func demolish_lost(state: Dictionary, id: int, now: int) -> Dictionary:
+	var lost := {}
+	for d: Dictionary in drops_in(state, id):
+		if int(d.ready_at) > now: lost[d.item] = int(lost.get(d.item, 0)) + int(d.amount)
+	return lost
+
+## SEN-C-800 whether `command` has save_layout's shape, as the server's parse: `moves` of {building, x, y, rotation} and
+## `demolish` ids, at least one and at most MAX_BUILDINGS of each, every building once.
+static func layout_shape(command: Dictionary) -> bool:
+	if not command.get("moves") is Array or not command.get("demolish") is Array: return false
+	var moves: Array = command.moves
+	var gone: Array = command.demolish
+	if moves.size() + gone.size() < 1 or moves.size() > MAX_BUILDINGS or gone.size() > MAX_BUILDINGS: return false
+	var seen := {}
+	for m in moves:
+		if not m is Dictionary or not whole_in(m.get("building"), 1, MAX_ID) or not whole_in(m.get("x"), 0, MAX_COORD - 1) \
+				or not whole_in(m.get("y"), 0, MAX_COORD - 1) or not whole_in(m.get("rotation"), 0, 3) or seen.has(int(m.building)):
+			return false
+		seen[int(m.building)] = true
+	for id in gone:
+		if not whole_in(id, 1, MAX_ID) or seen.has(int(id)): return false
+		seen[int(id)] = true
+	return true
+
+## SEN-C-800 `save_layout` on `next` (the server's): every building there, the demolished ones demolishable; they go (their
+## fifth and laid drops into the save, one after another), the moved ones stand at their final spots, and then each moved
+## one is checked against that final layout. {code, detail}, code "" when done; `next` is thrown away on a refusal.
+static func _save_layout(rule_set: Dictionary, next: Dictionary, command: Dictionary, now: int) -> Dictionary:
+	var ids: Array = command.moves.map(func(m): return int(m.building)) + command.demolish.map(func(id): return int(id))
+	for id: int in ids:
+		if _building_at(next, id) < 0: return {"code": "NO_BUILDING", "detail": {"building": id}}
+	for id in command.demolish:
+		var refusal := demolish_refusal(rule_set, next.buildings[_building_at(next, int(id))])
+		if refusal.code != "": return refusal
+	for id in command.demolish:
+		var back := demolish_returns(rule_set, next, int(id), now)
+		for item: String in back:
+			if item == COINS: next.coins = mini(MAX_COINS, int(next.coins) + int(back[item]))
+			else: next.bag[item] = int(next.bag.get(item, 0)) + int(back[item])
+		next.drops = next.get("drops", []).filter(func(d: Dictionary): return int(d.building) != int(id))
+		next.buildings = next.buildings.filter(func(b: Dictionary): return int(b.id) != int(id))
+	for m: Dictionary in command.moves:
+		var b: Dictionary = next.buildings[_building_at(next, int(m.building))]
+		b.x = int(m.x)
+		b.y = int(m.y)
+		b.rotation = int(m.rotation)
+	for m: Dictionary in command.moves:
+		var spot := _spot_refusal(next, next.buildings[_building_at(next, int(m.building))], int(m.building))
+		if spot.code != "":
+			spot.detail = (spot.detail as Dictionary).merged({"building": int(m.building)})
+			return spot
 	next.house = home_of(next.buildings)
 	return {"code": "", "detail": {}}
 
+## SEN-C-800 the edit mode's draft: `state` with each building of `moves` ({id: {x, y, rotation}}) at its new spot and those
+## of `demolished` (ids) gone with their drops. A copy; `state` is not changed.
+static func layout_draft(state: Dictionary, moves: Dictionary, demolished: Array) -> Dictionary:
+	var out := state.duplicate()
+	var buildings: Array = []
+	for b: Dictionary in buildings_of(state):
+		var id := int(b.id)
+		if demolished.has(id): continue
+		var c := b.duplicate(true)
+		if moves.has(id):
+			c.x = int(moves[id].x)
+			c.y = int(moves[id].y)
+			c.rotation = int(moves[id].rotation)
+		buildings.append(c)
+	out.buildings = buildings
+	out.house = home_of(buildings)
+	out.drops = state.get("drops", []).filter(func(d: Dictionary): return not demolished.has(int(d.building)))
+	return out
+
 ## SEN-C-600: a taken-down livestock building's animals, when more than the rules bring (`starter`; SEN-C-775: none for the
-## barn and the pen), kept for its type (the server's stashAnimals).
+## barn and the pen), kept for its type (the server's stashAnimals). SEN-C-800: demolishing no longer takes a shed with
+## animals; a building retired on reading still does.
 static func _stash_animals(next: Dictionary, building: Dictionary, starter: int) -> void:
 	if not building.get("animals") is Array or (building.animals as Array).size() <= starter: return
 	var stored: Dictionary = next.get("stored_animals", {})

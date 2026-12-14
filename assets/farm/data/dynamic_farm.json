@@ -667,7 +667,7 @@
       "sheep_pen": { "min_level": 5 }
     },
     "repeat": { "mult": 1.25, "exempt": ["cottage", "well"] },
-    "demolish": { "refund": 0.2 }
+    "demolish": { "refund": 0.2, "sapling": 0.2 }
   },
   "land": {
     "start": 120,

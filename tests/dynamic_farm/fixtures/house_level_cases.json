@@ -2227,7 +2227,7 @@
    }
   },
   {
-   "name": "demolishing a Lv3 coop gives a fifth of the coop and of its two upgrades (2,280 coins, 18 Timber, 12 Stone)",
+   "name": "demolishing an empty Lv3 coop (SEN-C-800 save_layout) gives a fifth of the coop and of its two upgrades (2,280 coins, 18 Timber, 12 Stone)",
    "farm": {
     "v": 1,
     "buildings": [
@@ -2241,9 +2241,7 @@
       "depth": 5,
       "rotation": 0,
       "built_at": 1797217200000,
-      "animals": [
-       "hen_white"
-      ],
+      "animals": [],
       "level": 3
      }
     ],
@@ -2280,8 +2278,11 @@
    },
    "commands": [
     {
-     "type": "store_building",
-     "building": 1
+     "type": "save_layout",
+     "moves": [],
+     "demolish": [
+      1
+     ]
     }
    ],
    "now": 1797220800000,
@@ -2297,7 +2298,7 @@
    }
   },
   {
-   "name": "demolishing a Lv2 sheep pen, a second standing: its ×1.25 price's fifth plus 1,200 coins, 10 Timber, 10 Stone",
+   "name": "demolishing an empty Lv2 sheep pen, a second standing: its ×1.25 price's fifth plus 1,200 coins, 10 Timber, 10 Stone",
    "farm": {
     "v": 1,
     "buildings": [
@@ -2311,9 +2312,7 @@
       "depth": 6,
       "rotation": 0,
       "built_at": 1797217200000,
-      "animals": [
-       "sheep"
-      ],
+      "animals": [],
       "level": 2
      },
      {
@@ -2364,8 +2363,11 @@
    },
    "commands": [
     {
-     "type": "store_building",
-     "building": 1
+     "type": "save_layout",
+     "moves": [],
+     "demolish": [
+      1
+     ]
     }
    ],
    "now": 1797220800000,
@@ -2392,13 +2394,6 @@
     "bag": {
      "wood": 14,
      "stone": 14
-    },
-    "stored_animals": {
-     "sheep_pen": [
-      [
-       "sheep"
-      ]
-     ]
     }
    }
   },
@@ -2687,7 +2682,7 @@
    }
   },
   {
-   "name": "V-2873: a Lv3 coop's 14 hens kept when it was demolished: a coop built again is Lv1 and takes 6, the other 8 stay kept",
+   "name": "V-2873: a Lv3 coop's 14 hens kept (a dataset rebase): a coop built again is Lv1 and takes 6, the other 8 stay kept",
    "farm": {
     "v": 1,
     "buildings": [],

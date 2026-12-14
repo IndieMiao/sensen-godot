@@ -50,9 +50,13 @@ const RoomOnline = preload("res://modules/dynamic_farm/parcel_room_online.gd")
 const SafetyApi = preload("res://modules/dynamic_farm/parcel_safety_api.gd")
 const Emotes = preload("res://modules/dynamic_farm/parcel_emotes.gd")
 const OnlineCrowd = preload("res://modules/net/online_crowd.gd")
-## C-229 (SEN-C-227 README §8): a stored building shrinks away over STORE_FADE_MS with dust round its footprint.
-const STORE_FADE_MS := 220.0
-const STORED := "%s stored"
+## C-229 (SEN-C-227 README §8; SEN-C-800 the edit mode's Demolish, SEN-C-783 README §9): a demolished building shrinks
+## away over DEMOLISH_FADE_MS with dust round its footprint.
+const DEMOLISH_FADE_MS := 220.0
+## SEN-C-800 (SEN-C-783 README §4): a Save with no answer this long is checked by reading the parcel; a connection lost
+## with changes not saved says so once it is back (LOCK-23 draft, PM finalises it on SEN-C-45).
+const SAVE_WAIT_MS := 10000
+const NOT_SAVED := "Changes not saved"
 ## SEN-C-795: a building upgraded (`Coop is now Lv2`), and an upgrade that failed for another reason than the save; copy for PM (C-45).
 const UPGRADED := "%s is now Lv%d"
 const UPGRADE_FAILED := "Couldn't upgrade. Try again."
@@ -300,6 +304,12 @@ var _placement: Placement
 ## C-229: the arrange mode while on (building_arrange.gd), else null; the building being moved in the preview, else 0.
 var _arrange: Control
 var _moving := 0
+## SEN-C-800: a demolished building's dashed outline in the edit mode (building id -> its dashes); the connection was lost
+## with changes not saved (NOT_SAVED once it is back).
+var _demolished_marks := {}
+var _unsaved_lost := false
+## SEN-C-800: how long a Save waits for its answer before reading the parcel (SAVE_WAIT_MS; tests shorten it).
+var save_wait_ms := SAVE_WAIT_MS
 ## Building id -> ms: the next time the save takes that building's model away it shrinks away (stored).
 var _fade_out := {}
 var _sending := false
@@ -713,12 +723,46 @@ func _on_farm_changed(farm: Dictionary) -> void:
 	# C-633: the number it shows is kept apart from its text, which is short (`12.8k`, coins_text) when the whole does not
 	# fit; SEN-C-623: the shared capsule (parcel_coins.gd) does both, with this bar's coins_text.
 	_coins_capsule.show_coins(int(farm.get("coins", 0)))
-	_sync_buildings(farm)
-	_ground_paint.update(farm)
+	# SEN-C-800: in the edit mode the scene shows the draft on the new save.
+	if _arrange != null:
+		_arrange.sync_saved()
+		_show_layout()
+	else:
+		_sync_buildings(farm)
+		_ground_paint.update(farm)
 	# C-644: the blueprint count reads only the bag, the buildings and the level; a reply changing none of them (a
 	# Water, a Fill) does not count it again (book_entries and the bar's redraw took about 1 ms on a desktop).
 	if _build_key != _build_inputs(farm): _refresh_build()
 	if _arrange != null and _placement == null: _arrange.refresh()
+
+## SEN-C-800: what the scene shows: the edit mode's draft (building_arrange.gd draft) while it is on, else the save.
+func layout_farm() -> Dictionary:
+	if _arrange != null: return _arrange.draft()
+	return _farming.farm if _farming != null else {}
+
+## SEN-C-800: the scene, the animals and the ground drawn from layout_farm() again; `gone` shrink away (demolished just
+## now); a demolished building's place keeps its dashed outline while the edit mode is on.
+func _show_layout(gone: Array = []) -> void:
+	if _farming == null: return
+	var farm := layout_farm()
+	for id: int in gone: _fade_out[id] = DEMOLISH_FADE_MS
+	_sync_buildings(farm)
+	_ground_paint.update(farm)
+	if _farming.livestock != null: _farming.livestock.sync(farm, ParcelFarm.rules(), _farming.server_now())
+	var wanted := {}
+	if _arrange != null:
+		for id: int in _arrange.demolished: wanted[id] = _arrange.spot_of(id)
+	for id: int in _demolished_marks.keys():
+		if wanted.has(id): continue
+		for dash: Node in _demolished_marks[id]: if is_instance_valid(dash): dash.queue_free()
+		_demolished_marks.erase(id)
+	for id: int in wanted:
+		if _demolished_marks.has(id) or (wanted[id] as Dictionary).is_empty(): continue
+		var marks := Placement.dashes(_walk, ParcelFarm.building_footprint(wanted[id]))
+		for dash in marks:
+			dash.name = "DemolishedDash"
+			add_child(dash)
+		_demolished_marks[id] = marks
 
 ## The saved buildings (ParcelFarm.buildings_of), or [] without the owner's farm.
 func buildings_state() -> Array:
@@ -928,10 +972,10 @@ func _cleared(farm := {}) -> Dictionary:
 	var f: Dictionary = farm if not farm.is_empty() else _farming.farm
 	return {"taken": Building.blocked({}, f), "walk_blocked": _walk_blocked({}, f)}
 
-## The save without building `id` (C-229: a moved building's own cells are free for it).
+## The save without building `id` (C-229: a moved building's own cells are free for it; SEN-C-800: the edit mode's draft).
 func _farm_without(id: int) -> Dictionary:
-	var farm: Dictionary = _farming.farm.duplicate()
-	farm.buildings = buildings_state().filter(func(b: Dictionary): return int(b.id) != id)
+	var farm: Dictionary = layout_farm().duplicate()
+	farm.buildings = ParcelFarm.buildings_of(farm).filter(func(b: Dictionary): return int(b.id) != id)
 	farm.erase("house")
 	return farm
 
@@ -977,11 +1021,12 @@ func _on_place_confirmed(at: Vector2i, rotation_steps: int) -> void:
 		var obstacles: Dictionary = _farming.obstacle_cells()
 		_placement.retake(Building.blocked(obstacles, _farming.farm), _walk_blocked(obstacles), _cleared())
 
-# ------------------------------------------------------------------ Arrange: moving and storing (C-229)
+# ------------------------------------------------------------------ Arrange: the edit mode (C-229, SEN-C-800)
 
-## The book's Arrange (SEN-C-227 README §5): the bag fades (C-302: the book is its Blueprints page), the farming UI
-## stays away (key, toggle, quick bar, phone: M-16), every building gets its marker and the bottom has one `Done`. The camera and the player stay
-## as they are (R1); a drag pans.
+## The book's Arrange (SEN-C-227 README §5; SEN-C-783 README §2 ①): the bag fades (C-302: the book is its Blueprints
+## page), the farming UI stays away (key, toggle, quick bar, phone: M-16), every building gets its marker and the bottom
+## has one `Done`. The camera and the player stay as they are (R1); one finger on open ground pans, two pinch (the owner on
+## SEN-Q-1264). SEN-C-800: what is moved, turned or demolished stays a draft on this phone until Save.
 func begin_arrange() -> Control:
 	if _arrange != null or _farming == null or _farming.farm.is_empty() or _placement != null or buildings_state().is_empty(): return null
 	if _book != null: close_book(true)
@@ -994,14 +1039,20 @@ func begin_arrange() -> Control:
 	_arrange = Arrange.new(self)
 	_arrange.done.connect(end_arrange)
 	_arrange.move_requested.connect(begin_move)
-	_arrange.store_requested.connect(_on_store_requested)
+	_arrange.save_requested.connect(save_layout)
+	_arrange.changed.connect(_show_layout)
 	_arrange.upgrade_requested.connect(_on_upgrade_requested)
 	_canvas.add_child(_arrange)
+	# SEN-C-800 (README §4): the connection lost ends the mode (its changes not saved).
+	var room = visits.get("online") if visits != null else null
+	if room is P0Online and not (room as P0Online).connection_changed.is_connected(_on_room_connection):
+		(room as P0Online).connection_changed.connect(_on_room_connection)
 	_refresh_build()
 	return _arrange
 
-## Done (or Back with nothing up): the markers and the tray go, the farming UI comes back; the Bag end's disc shows
-## the new count (it pops when it changed, C-302). False when the mode was not on.
+## Done, Discard (or Back with nothing changed), leaving the page: the markers and the tray go, the farming UI comes back;
+## the Bag end's disc shows the new count (it pops when it changed, C-302). SEN-C-800: what was not saved goes with it,
+## the scene stands as the save has it. False when the mode was not on.
 func end_arrange() -> bool:
 	if _arrange == null: return false
 	if _placement != null:
@@ -1014,6 +1065,7 @@ func end_arrange() -> bool:
 		_sending = false
 	_arrange.queue_free()
 	_arrange = null
+	_show_layout()
 	_farming.held = false
 	_controls.process_mode = Node.PROCESS_MODE_INHERIT
 	_controls.reset()
@@ -1025,8 +1077,6 @@ func end_arrange() -> bool:
 func arranging() -> bool: return _arrange != null
 
 ## The arrange mode's host calls (building_arrange.gd).
-func drops() -> Array: return _farming.farm.get("drops", []) if _farming != null else []
-## SEN-C-795: the save the pick card prices from (coins and bag).
 func saved_farm() -> Dictionary: return _farming.farm if _farming != null else {}
 func now_ms() -> int: return _farming.server_now()
 func thumb(type: String) -> Texture2D: return _thumb(type)
@@ -1054,7 +1104,18 @@ func marker_point(id: int) -> Variant:
 			for i in 8:
 				var corner := box.get_endpoint(i)
 				if not _camera.is_position_behind(corner): low = maxf(low, _camera.unproject_position(corner).y)
-	var at := Vector3(middle.x, top + Arrange.MARKER_LIFT, middle.z)
+	return _marker_at(Vector3(middle.x, top + Arrange.MARKER_LIFT, middle.z), low)
+
+## SEN-C-800: a demolished building's restore marker, MARKER_LIFT over the middle of where it stood (README §5 ③); null
+## when that is behind the camera or up behind the top bar.
+func spot_point(b: Dictionary) -> Variant:
+	if b.is_empty() or _camera == null: return null
+	var middle := Building.center(_walk, Building.at_of(b), Building.base_of(b), int(b.rotation))
+	return _marker_at(Vector3(middle.x, Arrange.MARKER_LIFT, middle.z),
+		-INF if _camera.is_position_behind(middle) else _camera.unproject_position(middle).y)
+
+## A marker over the scene point `at`, its building's lowest point on the screen `low` (C-254, marker_point).
+func _marker_at(at: Vector3, low: float) -> Variant:
 	if _camera.is_position_behind(at): return null
 	var bar := top_bar_bottom()
 	if low < bar: return null
@@ -1062,13 +1123,13 @@ func marker_point(id: int) -> Variant:
 	point.y = maxf(point.y, bar + Arrange.MARKER_HIT * 0.5)
 	return point
 
-## The building whose cells are under `screen`, 0 for none.
+## The building (as the edit mode's draft has it) whose cells are under `screen`, 0 for none.
 func building_at_screen(screen: Vector2) -> int:
 	if _camera == null: return 0
 	var hit = Plane(Vector3.UP, 0.0).intersects_ray(_camera.project_ray_origin(screen), _camera.project_ray_normal(screen))
 	if not hit is Vector3: return 0
 	var cell: Vector2i = _walk.cell_at(hit)
-	for b: Dictionary in buildings_state():
+	for b: Dictionary in ParcelFarm.buildings_of(layout_farm()):
 		if ParcelFarm.building_footprint(b).has(cell): return int(b.id)
 	return 0
 
@@ -1083,14 +1144,24 @@ func pan(from: Vector2, to: Vector2) -> void:
 	_overview = false
 	_place_camera()
 
-## Move on a building's card (README §5): the card folds and the building's own placement preview starts where it
-## stands, turned as it is, its own cells free for it, its old outline dashed; `Cancel · Rotate · Move`.
+## SEN-C-800 (README §5 ③): why demolished building `id` cannot come back where it stood now, as Building.reason judges a
+## spot against the draft (another building put there: `Space taken`); "" when it can.
+func restore_reason(id: int) -> String:
+	if _arrange == null: return ""
+	var b: Dictionary = _arrange.spot_of(id)
+	if b.is_empty() or Building.kind(str(b.type)).is_empty(): return ""
+	var farm: Dictionary = _arrange.draft()
+	var obstacles: Dictionary = _farming.obstacle_cells()
+	return Building.reason(_data, Building.at_of(b), Building.base_of(b), int(b.rotation), Building.blocked(obstacles, farm),
+		_farming.protected_path(), _walk_blocked(obstacles, farm), str(b.type))
+
+## Move on a building's card (README §2 ③): the card folds and the building's own placement preview starts where the
+## draft has it, turned as it is, its own cells free for it; its place when the mode began dashed; `Cancel · Rotate ·
+## Move`. SEN-C-800: the other buildings count where the draft has them; a finger off the preview pans.
 func begin_move(id: int) -> bool:
-	if _arrange == null or _placement != null: return false
-	var b: Dictionary = {}
-	for x: Dictionary in buildings_state():
-		if int(x.id) == id: b = x
-	if b.is_empty() or Building.kind(str(b.type)).is_empty(): return false
+	if _arrange == null or _placement != null or _arrange.saving: return false
+	var b: Dictionary = _arrange.spot_of(id)
+	if b.is_empty() or _arrange.demolished.has(id) or Building.kind(str(b.type)).is_empty(): return false
 	var type := str(b.type)
 	var base := Building.base_of(b)
 	var farm := _farm_without(id)
@@ -1101,7 +1172,8 @@ func begin_move(id: int) -> bool:
 	_show_moved(false)
 	_placement = Placement.new()
 	_placement.confirm_word = Arrange.MOVE
-	_placement.origin = ParcelFarm.building_footprint(b)
+	_placement.origin = ParcelFarm.building_footprint(_arrange.saved_of(id))
+	_placement.pan_off_preview = true
 	_show_placement_grid(true)
 	add_child(_placement)
 	_placement.setup(type, base, _data, _walk, _camera, _canvas, Building.blocked(obstacles, farm), _farming.protected_path(),
@@ -1125,61 +1197,144 @@ func _show_moved(shown: bool) -> void:
 	if node is Node3D and is_instance_valid(node): (node as Node3D).visible = shown
 	if _farming != null and _farming.livestock != null: _farming.livestock.show_yard(_moving, shown)
 
-## Move in the preview: move_building through ParcelFarming's save. The moved building lands with the Build pop where
-## the preview was; back in the arrange mode. A refused spot keeps the preview (judged again on the reply's farm, without the
-## building); anything else ends it.
+## Move in the preview (SEN-C-783 README §2 ⑥): put down on this phone only; the building with its animals and drops
+## lands with the Build pop where the preview was; back in the edit mode, its marker dotted amber.
 func _on_move_confirmed(at: Vector2i, rotation_steps: int) -> void:
-	if _sending or _farming.busy or _moving == 0: return
+	if _arrange == null or _moving == 0: return
 	var id := _moving
-	var b: Dictionary = {}
-	for x: Dictionary in buildings_state():
-		if int(x.id) == id: b = x
-	if not b.is_empty() and Building.at_of(b) == at and int(b.rotation) == rotation_steps:
-		end_placement()   # where it stood, as it stood: nothing to send
-		return
-	_sending = true
-	var reply: Dictionary = await _farming.send({"type": "move_building", "building": id, "x": at.x, "y": at.y, "rotation": rotation_steps})
-	_sending = false
-	if not is_inside_tree() or _placement == null: return
-	if reply.get("ok", false):
-		Sfx.play(Sfx.CONFIRM)   # C-691 (SEN-C-690 U2): the move's ✓ answered
-		for x: Dictionary in buildings_state():
-			if int(x.id) == id: _pop(x)
-		end_placement()
-	elif str(reply.get("code", "")) in ["CELL_OCCUPIED", "BUILDING_OVERLAP"]:
-		var obstacles: Dictionary = _farming.obstacle_cells()
-		var farm := _farm_without(id)
-		_placement.retake(Building.blocked(obstacles, farm), _walk_blocked(obstacles, farm), _cleared(farm))
-	else:
-		end_placement()
+	var was: Dictionary = _arrange.spot_of(id)
+	end_placement()
+	if _arrange == null: return
+	_arrange.put(id, at, rotation_steps)
+	if not was.is_empty() and (Building.at_of(was) != at or int(was.rotation) != posmod(rotation_steps, 4)):
+		var now: Dictionary = _arrange.spot_of(id)
+		if not now.is_empty(): _pop(now)
 
-## Store on the question: store_building through ParcelFarming's save; the building shrinks away with dust, a toast
-## says `<name> stored` and the gains fly into the Bag; the mode stays.
-func _on_store_requested(id: int) -> void:
-	if _arrange == null or _sending or _farming.busy: return
-	var b: Dictionary = {}
-	for x: Dictionary in buildings_state():
-		if int(x.id) == id: b = x
-	if b.is_empty(): return
-	var name_ := str(Building.kind(str(b.type)).get("name", b.type))
-	var from := screen_point(Building.center(_walk, Building.at_of(b), Building.base_of(b), int(b.rotation)), 1.0)
+## Save (SEN-C-783 README §4): the whole draft in one save_layout; meanwhile Save and Cancel do nothing and the scene takes no
+## touch. No answer in SAVE_WAIT_MS, or none from the server: the parcel is read, the draft on it is a success, else a
+## failure. Saved: the mode ends
+## (the confirm sound, the fifths back flying into the Bag, a player under a building stepping out where the camera sees
+## them). Not saved for want of the server: the draft stays, `Couldn't save. Try again.` above the bar. Refused: the save's
+## buildings stand as the server has them, the draft goes, `Couldn't save · <why>` above the bar and the building refused
+## ringed red. The connection lost meanwhile: an unsaved draft ends the mode (NOT_SAVED when it is back).
+func save_layout() -> void:
+	if _arrange == null or _arrange.saving or not _arrange.has_changes(): return
+	if _farming.busy:
+		# A Save given up on (no answer in time) may still be out: not again until it answers.
+		_arrange.tray.caption = Arrange.SAVE_FAILED
+		return
+	var arrange := _arrange
+	var command: Dictionary = arrange.command()
 	var before: Dictionary = _farming.farm.get("bag", {}).duplicate()
-	_sending = true
-	_fade_out[id] = STORE_FADE_MS
-	var reply: Dictionary = await _farming.send({"type": "store_building", "building": id})
-	_sending = false
-	if not reply.get("ok", false): _fade_out.erase(id)
+	var from := _gain_point(command)
+	arrange.saving = true
+	var box := {"done": false, "reply": {}, "late": false, "before": before, "from": from, "arrange": arrange}
+	_send_layout(command, box)
+	var deadline := Time.get_ticks_msec() + save_wait_ms
+	while not box.done and Time.get_ticks_msec() < deadline and is_inside_tree(): await get_tree().process_frame
 	if not is_inside_tree(): return
+	var reply: Dictionary = box.reply
+	if not box.done or (not reply.get("ok", false) and not reply.has("farm")):
+		# README §4: no answer, or none from the server: read the parcel; the draft found there is saved, else it is not.
+		box.late = not box.done
+		var read: Dictionary = await _farming.read_now()
+		if not is_inside_tree(): return
+		var saved: bool = read.get("ok", false) and _layout_saved(command, ParcelFarm.normalize(read.get("farm")))
+		if saved: box.late = false
+		reply = {"ok": true} if saved else {"ok": false, "code": "NETWORK"}
+	if is_instance_valid(arrange):
+		arrange.saving = false
+		# Given up on but still out (SEN-C-800 V-2849): no more editing until it answers, so a late success cannot take
+		# changes made after it; Cancel still lets the draft go.
+		arrange.waiting = box.late and not box.done
+	_finish_save(arrange, reply, before, from)
+
+## A Save's answer shown (save_layout): saved, the mode ends; not reached, the draft stays with SAVE_FAILED; refused, the
+## save's buildings back with the reason and the refused building ringed. Nothing when the mode it was sent from is gone.
+func _finish_save(arrange: Control, reply: Dictionary, before: Dictionary, from: Vector2) -> void:
+	if _arrange != arrange or arrange == null: return   # left meanwhile: the draft went with the mode
 	if reply.get("ok", false):
-		_farming._toast.show_toast(STORED % name_, ToastLayer.Severity.SUCCESS)
+		_unsaved_lost = false   # saved after all: nothing to say once the connection is back
+		Sfx.play(Sfx.CONFIRM)
 		var gains := {}
 		for item: String in _farming.farm.get("bag", {}):
 			var more := int(_farming.farm.bag[item]) - int(before.get(item, 0))
 			if more > 0: gains[item] = more
-		_farming.announce_gains(gains, from)
-	if _arrange != null:
-		_arrange.close_card()
-		_arrange.refresh()
+		if not gains.is_empty(): _farming.announce_gains(gains, from)
+		arrange.clear_draft()
+		end_arrange()
+		_step_out_if_covered()
+		return
+	if _unsaved_lost:   # the connection went meanwhile: the mode ends, NOT_SAVED once it is back
+		end_arrange()
+		return
+	if not reply.has("farm"):
+		arrange.tray.caption = Arrange.SAVE_FAILED
+		return
+	# Refused by the server (its farm came back with the reply and is the save now).
+	arrange.clear_draft()
+	arrange.tray.caption = Arrange.SAVE_REFUSED % _refusal_words(str(reply.get("code", "")))
+	var refused = reply.get("detail", {}).get("building") if reply.get("detail") is Dictionary else null
+	if refused is int or refused is float: arrange.ring(int(refused))
+
+## The Save's send; one answering after it was given up on (`late`) is shown then (the edit mode held still meanwhile,
+## `waiting`), unless the mode is gone.
+func _send_layout(command: Dictionary, box: Dictionary) -> void:
+	box.reply = await _farming.send_silent(command)
+	box.done = true
+	var arrange = box.arrange
+	if not box.late or not is_instance_valid(arrange) or arrange.saving: return
+	arrange.waiting = false
+	if box.reply.has("farm") or box.reply.get("ok", false): _finish_save(arrange, box.reply, box.before, box.from)
+
+## Whether `farm` (the parcel read back) has `command`'s layout: each moved building where it was put, the demolished gone.
+static func _layout_saved(command: Dictionary, farm: Dictionary) -> bool:
+	if farm.is_empty(): return false
+	var standing := {}
+	for b: Dictionary in ParcelFarm.buildings_of(farm): standing[int(b.id)] = b
+	for id in command.demolish: if standing.has(int(id)): return false
+	for m: Dictionary in command.moves:
+		var b: Dictionary = standing.get(int(m.building), {})
+		if b.is_empty() or int(b.x) != int(m.x) or int(b.y) != int(m.y) or int(b.rotation) != int(m.rotation): return false
+	return true
+
+## A refused Save's reason in the words of a spot refused in the preview (README §3), the save changed under the draft as
+## FARM_CHANGED.
+static func _refusal_words(code: String) -> String:
+	match code:
+		"BUILDING_OVERLAP", "CELL_OCCUPIED": return Building.TAKEN
+		"NOT_CORE", "OUT_OF_BOUNDS": return Building.OUTSIDE
+		"OUTSIDE_LAND": return Building.OUTSIDE_LAND   # SEN-C-793
+		"ON_PATH": return Building.PATH
+		"OBSTACLE": return Building.CLEAR
+	return Arrange.FARM_CHANGED
+
+## Where a Save's gains fly from: the first demolished building's middle on the screen, else the screen's.
+func _gain_point(command: Dictionary) -> Vector2:
+	for id in command.demolish:
+		var b: Dictionary = _arrange.spot_of(int(id))
+		if not b.is_empty(): return screen_point(Building.center(_walk, Building.at_of(b), Building.base_of(b), int(b.rotation)), 1.0)
+	return get_viewport().get_visible_rect().size * 0.5
+
+## SEN-C-800 (README §4): the room's connection lost in the edit mode ends it, its changes not saved (a Save already out
+## finishes first: its reply or the parcel read says whether it was); once the connection is back, NOT_SAVED says so.
+func _on_room_connection(connected: bool) -> void:
+	if connected:
+		if _unsaved_lost and _arrange == null and _farming != null and _farming._toast != null:
+			_farming._toast.show_toast(NOT_SAVED, ToastLayer.Severity.INFO)
+		_unsaved_lost = false
+		return
+	if _arrange == null: return
+	_unsaved_lost = _arrange.has_changes()
+	if not _arrange.saving: end_arrange()
+
+## C-247 after a Save: a player now under a building steps out where the camera sees them.
+func _step_out_if_covered() -> void:
+	if _actor == null or _walk.clear_position(_walk.position): return
+	_walk.position = _step_out(_walk.position)
+	_actor.position = _walk.position
+	_focus = _actor.position
+	_place_camera()
 
 ## Build succeeded (C-114): the building the reply just built grows in with the main farm's overshoot and puffs
 ## dust round its footprint. One that comes with the save (reopening, a refused Build) only stands there.
@@ -1278,7 +1433,8 @@ func _build_building(building: Dictionary) -> void:
 		add_child(wire)
 		wires.append(wire)
 	_buildings[int(building.id)] = {"state": building.duplicate(), "node": node, "proxies": proxies, "wires": wires}
-	if _actor != null and not _walk.clear_position(_walk.position):
+	# SEN-C-800: in the edit mode a building may stand over the player until Save (README §5); then they step out.
+	if _actor != null and _arrange == null and not _walk.clear_position(_walk.position):
 		_walk.position = _step_out(_walk.position)
 		_actor.position = _walk.position
 		_focus = _actor.position
@@ -1308,14 +1464,23 @@ func seen(at: Vector3, boxes = null) -> bool:
 			if box.intersects_ray(at + Vector3(0, y, 0), back) != null: return false
 	return true
 
-## The world bounds of every shown standing building's model parts.
+## The world bounds of every shown standing building's model parts, at its full size (SEN-C-800: one still popping in
+## after the edit mode's Move counts as it will stand).
 func _building_boxes() -> Array:
 	var out := []
 	for built: Dictionary in _buildings.values():
 		var node = built.get("node")
 		if not node is Node3D or not is_instance_valid(node) or not (node as Node3D).is_visible_in_tree(): continue
-		for mesh: VisualInstance3D in (node as Node3D).find_children("*", "VisualInstance3D", true, false):
-			if mesh.is_visible_in_tree(): out.append(mesh.global_transform * mesh.get_aabb())
+		var n := node as Node3D
+		var full := Transform3D(n.global_basis.orthonormalized(), n.global_position)
+		for mesh: VisualInstance3D in n.find_children("*", "VisualInstance3D", true, false):
+			if not mesh.is_visible_in_tree(): continue
+			var local := Transform3D.IDENTITY
+			var part: Node = mesh
+			while part != n and part is Node3D:
+				local = (part as Node3D).transform * local
+				part = part.get_parent()
+			out.append(full * local * mesh.get_aabb())
 	return out
 
 # For the parcel's opaque silhouettes use two coverage samples instead of four;
@@ -2559,6 +2724,7 @@ func suspend() -> void:
 	_release_parcel_aa()
 	_suspended = true
 	end_placement()
+	end_arrange()   # SEN-C-800 (README §4): leaving for another page lets an unsaved draft go
 	close_book()
 	if stall_open(): _stall.close()   # SEN-C-778: the home stall's panel does not wait under another page
 	if not _route.is_empty(): _end_route("cancelled")
