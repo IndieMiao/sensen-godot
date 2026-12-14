@@ -140,10 +140,10 @@ const REFUSALS := {Space.OUTSIDE: "Not farmland", Space.PATH: "On the path", Spa
 	Space.NO_PAIL: "Need a pail", Space.PAIL_EMPTY: "Pail empty", Space.PAIL_FULL: "Pail full",
 	# SEN-C-776 (R29): the land used up; copy for PM (C-45).
 	Space.LAND_FULL: "Land full",
-	# SEN-C-793 (R29): a core cell outside the land's rectangles; copy for PM (C-45).
+	# SEN-C-793 (R29): a core cell outside the land's rectangles; copy finalised by PM (SEN-C-793#22).
 	Space.OUTSIDE_LAND: "Outside land"}
-## SEN-C-793: the server's OUTSIDE_LAND (a till or a building outside the land's rectangles); copy for PM.
-const OUTSIDE_LAND_TOAST := "Outside your land · Expand at Scott's"
+## SEN-C-793: the server's OUTSIDE_LAND (a till or a building outside the land's rectangles); copy finalised by PM (SEN-C-793#22).
+const OUTSIDE_LAND_TOAST := "Outside land · Expand at Scott's"
 ## SEN-C-793 (R29): the outline round the land's rectangles on the owner's farm: a band this wide (m) along the inside of
 ## the edge, this high over the ground, in this colour (unshaded); the land inside it lightly washed (LAND_FILL_COLOR).
 const LAND_EDGE_WIDTH := 0.12

@@ -253,7 +253,7 @@ func _map_card() -> void:
 	# SEN-C-793 (R31): the card says the most land the parcel can open (the server's cap).
 	var core := int(selector.selection.core_cell_count)
 	check(page._card_land.visible and page._card_land.text == page.land_line(core)
-		and page._card_land.text == "Up to %d tiles of farmland" % clampi(roundi(core * 0.42 / 10.0) * 10, 240, 600),
+		and page._card_land.text == "Land up to %d tiles" % clampi(roundi(core * 0.42 / 10.0) * 10, 240, 600),
 		"the parcel card: '%s'" % page._card_land.text)
 	page._claim.pressed.emit()
 	check(page._confirm.visible and not page._claim.visible, "claim asks for confirmation first")

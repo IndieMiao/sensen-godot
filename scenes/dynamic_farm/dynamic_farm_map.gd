@@ -141,8 +141,8 @@ const CLAIMED_LINE := "This house is yours. Your farm is ready."
 const CLAIMED_LATER := "Later"
 const CELLS_LINE := "%d farm & build tiles · %d walk-only tiles"
 ## SEN-C-793 (final plan SEN-C-748 §10 R31; LOCK-24 card lines, SEN-Q-1231): the most land this parcel can open (its
-## cap: ParcelLand.cap, the server's landCap), with no comparison (PM, SEN-C-793#6); copy for PM (C-45).
-const LAND_LINE := "Up to %d tiles of farmland"
+## cap: ParcelLand.cap, the server's landCap), with no comparison; copy finalised by PM (SEN-C-793#22, C-45).
+const LAND_LINE := "Land up to %d tiles"
 ## The first framing for a player without a home: on the lit house at this zoom, where single houses read clearly;
 ## config.json first_home.zoom overrides (clamped to the camera's 13–21). Parcels can be picked from minzoom (16).
 const FIRST_HOME_ZOOM := 18.0

@@ -36,8 +36,8 @@ const KINDS := {
 }
 const HOME := ParcelFarm.HOME_BUILDING
 const OUTSIDE := "Outside your yard"
-## SEN-C-793 (R29): a footprint cell in the core but outside the land's rectangles (ParcelSpace.in_land); copy for PM (C-45).
-const OUTSIDE_LAND := "Outside your land"
+## SEN-C-793 (R29): a footprint cell in the core but outside the land's rectangles (ParcelSpace.in_land); copy finalised by PM (SEN-C-793#22).
+const OUTSIDE_LAND := "Outside land"
 const TAKEN := "Space taken"
 const PATH := "Keep the path clear"
 ## C-175: the spot is refused only for the core obstacles standing on it; it is valid once they are cleared.
