@@ -1,16 +1,25 @@
 extends SceneTree
 ## SEN-C-814 (owner SEN-C-809; the farm's track chosen in SEN-C-811, SEN-Q-1293): the background music and its bus.
-## - The table: bgm_farm_01 is the owner's D (attachment-9320) as delivered, an OGG imported to loop, a `music` row
-##   that Sfx never plays; tools/audio/music_check.py has checked it (format, length, peak, seam, level).
+## - The table: bgm_farm_01 is the owner's D (attachment-9320) as delivered; SEN-C-821 (the owner's SEN-Q-1297, all):
+##   bgm_farm_02–04 are SEN-C-811's G, H and I (attachment-9362/9363/9364) as delivered. Each an OGG imported to loop, a
+##   `music` row that Sfx never plays; tools/audio/music_check.py has checked them (format, length, peak, seam, level).
 ## - The Music bus (MusicBus): made on first use, sending to Master, 80 % at 0 dB, 0 mutes it, its volume kept apart
 ##   from Sound's in the same file; the two never move each other.
 ## - Music: a set's tracks in order (<set>_01, _02… naturally sorted); in over 2 s, out over 1.5 s; asked again while
 ##   playing, nothing restarts; asked again while fading out, it comes back up where it is; a stop by a scene that did
-##   not ask for it last does nothing; one track loops on itself (no turn), two take turns with a 3 s cross-fade near the
-##   end and the next entry starts with the next track; the background pauses it where it is.
+##   not ask for it last does nothing; one track loops on itself (no turn); the farm's four take turns 01→02→03→04→01
+##   with a 3 s cross-fade near each end, and each entry starts with the track after the last entry's first; the
+##   background pauses it where it is.
 ## The farm scene's own start and stop are checked in test_parcel_farming_scene (_music).
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_music.gd
 const STORE := "user://test_music_sound_%d.cfg"
+## The farm's tracks: name -> [bytes, SHA-256, length in s] of the file as delivered (D: SEN-C-814; G, H, I: SEN-C-821).
+const TRACKS := {
+	&"bgm_farm_01": [1524073, "28f026d943d9f913d12ca6657dd9ebebef0ac8e087345d56eded742aa6d38915", 82.30],
+	&"bgm_farm_02": [1452622, "ffea0787cb447e305ccfcd03d73f21945b35b265723a61b81331e90cba8f9f03", 80.02],
+	&"bgm_farm_03": [1342118, "29517f5797ab646c190cef8878e8ce8a33c029343be4d3ba59d3675509872d27", 72.91],
+	&"bgm_farm_04": [1534889, "8151308955172d334169c5560908a49f2d6a8f7e24af8aeb0d22cd196b46dfa3", 79.99],
+}
 
 var checked := 0
 var failed := 0
@@ -40,16 +49,20 @@ func _run() -> void:
 	quit(1 if failed else 0)
 
 func _table() -> void:
-	var row := Sfx.row_of(&"bgm_farm_01")
-	verify(row.get("path") == "res://assets/audio/music/bgm_farm_01.ogg" and row.get("music") == true and row.get("loop") == true
-		and is_equal_approx(float(row.get("volume_db", 0.0)), -9.3), "the table: bgm_farm_01, a looping music row at -9.3 dB (%s)" % row)
-	var bytes := FileAccess.get_file_as_bytes("res://assets/audio/music/bgm_farm_01.ogg")
-	verify(bytes.size() == 1524073 and FileAccess.get_sha256("res://assets/audio/music/bgm_farm_01.ogg")
-		== "28f026d943d9f913d12ca6657dd9ebebef0ac8e087345d56eded742aa6d38915", "the file is the owner's D as delivered (attachment-9320)")
-	var stream := Sfx.stream(&"bgm_farm_01")
-	verify(stream is AudioStreamOggVorbis and (stream as AudioStreamOggVorbis).loop and absf(stream.get_length() - 82.30) < 0.05,
-		"imported as an OGG Vorbis stream that loops, 82.3 s (%.2f)" % (stream.get_length() if stream != null else -1.0))
-	verify(Music.tracks_of(Music.FARM) == ([&"bgm_farm_01"] as Array[StringName]), "the farm's set: bgm_farm_01")
+	for name: StringName in TRACKS:
+		var want: Array = TRACKS[name]
+		var path := "res://assets/audio/music/%s.ogg" % name
+		var row := Sfx.row_of(name)
+		verify(row.get("path") == path and row.get("music") == true and row.get("loop") == true
+			and is_equal_approx(float(row.get("volume_db", 0.0)), -9.3), "the table: %s, a looping music row at -9.3 dB (%s)" % [name, row])
+		var bytes := FileAccess.get_file_as_bytes(path)
+		verify(bytes.size() == want[0] and FileAccess.get_sha256(path) == want[1], "%s: the file as delivered (%d bytes)" % [name, bytes.size()])
+		var stream := Sfx.stream(name)
+		verify(stream is AudioStreamOggVorbis and (stream as AudioStreamOggVorbis).loop and absf(stream.get_length() - float(want[2])) < 0.05,
+			"%s: imported as an OGG Vorbis stream that loops, %.2f s (%.2f)" % [name, want[2], stream.get_length() if stream != null else -1.0])
+	var farm: Array[StringName] = []
+	farm.assign(TRACKS.keys())
+	verify(Music.tracks_of(Music.FARM) == farm, "the farm's set: bgm_farm_01–04, in order (%s)" % [Music.tracks_of(Music.FARM)])
 	verify(Music.tracks_of(&"bgm_town").is_empty() and not Music.play(&"bgm_town"), "a set with no track: nothing to play")
 	Sfx.reset()
 	verify(not Sfx.play(&"bgm_farm_01") and Sfx.played.is_empty(), "Sfx never plays a music row (it is Music's, on its own bus)")
@@ -87,7 +100,14 @@ func _host() -> Music:
 	if m != null: m.set_process(false)   # stepped by hand below
 	return m
 
+## The farm's set as one track (02–04 taken out of the table for the case, put back after).
 func _one_track() -> void:
+	var others := {}
+	for name: StringName in TRACKS:
+		if name != &"bgm_farm_01":
+			others[str(name)] = Sfx._rows[str(name)]
+			Sfx._rows.erase(str(name))
+	verify(Music.tracks_of(Music.FARM) == ([&"bgm_farm_01"] as Array[StringName]), "one track: the set is bgm_farm_01 alone")
 	verify(Music.play(Music.FARM), "the farm's music asked for")
 	var m: Music = await _host()
 	verify(m != null and m.get_parent() == root and m.voices().all(func(v): return v.bus == &"Music"),
@@ -144,41 +164,49 @@ func _one_track() -> void:
 	farm.free()
 	next_farm.free()
 	Music.reset()
+	for name: String in others: Sfx._rows[name] = others[name]
 
 func _turns() -> void:
-	# A second (and a tenth) track: the table's rows as a new version would add them, the same file for the test.
-	var row := Sfx.row_of(&"bgm_farm_01").duplicate()
-	Sfx._rows["bgm_farm_02"] = row
-	Sfx._rows["bgm_farm_10"] = row
-	verify(Music.tracks_of(Music.FARM) == ([&"bgm_farm_01", &"bgm_farm_02", &"bgm_farm_10"] as Array[StringName]),
-		"a set's tracks in order: _01, _02, _10")
+	# A tenth track (the same row, for the order only): _10 sorts after _04, not after _01.
+	Sfx._rows["bgm_farm_10"] = Sfx.row_of(&"bgm_farm_01").duplicate()
+	verify(Music.tracks_of(Music.FARM) == ([&"bgm_farm_01", &"bgm_farm_02", &"bgm_farm_03", &"bgm_farm_04", &"bgm_farm_10"] as Array[StringName]),
+		"a set's tracks in order: _01, _02, _03, _04, _10")
 	Sfx._rows.erase("bgm_farm_10")
 	Music.play(Music.FARM)
 	var m: Music = await _host()
 	var first := m.voice()
 	m.step(2.0)
-	verify(Music.track() == &"bgm_farm_01", "two tracks: the first entry starts with _01")
+	verify(Music.track() == &"bgm_farm_01" and first.stream == Sfx.stream(&"bgm_farm_01"), "four tracks: the first entry starts with _01")
 	first.seek(first.stream.get_length() - 2.5)
 	m.step(0.02)
 	var second := m.voice()
-	verify(second != first and Music.track() == &"bgm_farm_02" and second.playing and first.playing,
-		"3 s before its end: _02 comes in on the other voice, _01 still heard")
+	verify(second != first and Music.track() == &"bgm_farm_02" and second.stream == Sfx.stream(&"bgm_farm_02") and second.playing
+		and first.playing, "3 s before its end: _02 comes in on the other voice, _01 still heard")
 	m.step(1.5)
 	verify(absf(m.level(m.voices().find(second)) - 0.5) < 0.02 and absf(m.level(m.voices().find(first)) - 0.5) < 0.02,
 		"half way through the cross-fade: both at half")
 	m.step(1.5)
 	verify(not first.playing and second.playing and is_equal_approx(second.volume_db, -9.3), "after 3 s: _02 alone at its level")
-	second.seek(second.stream.get_length() - 2.0)
-	m.step(0.02)
-	verify(Music.track() == &"bgm_farm_01" and m.voice() == first, "_02's end: back to _01")
-	Music.stop()
-	await process_frame
-	m.step(3.0)
-	Music.play(Music.FARM)
-	await process_frame
-	verify(Music.track() == &"bgm_farm_02", "the next entry starts with the track after the last entry's first (_02)")
+	# Each end hands over to the next track on the other voice: _02 → _03 → _04 → back to _01.
+	for next: StringName in [&"bgm_farm_03", &"bgm_farm_04", &"bgm_farm_01"]:
+		var was := m.voice()
+		was.seek(was.stream.get_length() - 2.0)
+		m.step(0.02)
+		var now := m.voice()
+		verify(Music.track() == next and now != was and now.stream == Sfx.stream(next) and now.playing,
+			"the end of the track before: %s comes in on the other voice" % next)
+		m.step(3.0)
+		verify(not was.playing and now.playing and is_equal_approx(now.volume_db, -9.3), "%s alone at its level after the cross-fade" % next)
+	# Each later entry starts with the track after the one the last entry started with, round to _01 again.
+	for next: StringName in [&"bgm_farm_02", &"bgm_farm_03", &"bgm_farm_04", &"bgm_farm_01"]:
+		Music.stop()
+		await process_frame
+		m.step(3.0)
+		Music.play(Music.FARM)
+		await process_frame
+		verify(Music.track() == next and m.voice().stream == Sfx.stream(next) and m.voice().get_playback_position() < 1.0,
+			"the next entry starts with %s, from the top" % next)
 	Music.reset()
-	Sfx._rows.erase("bgm_farm_02")
 
 func _background() -> void:
 	Music.play(Music.FARM)
