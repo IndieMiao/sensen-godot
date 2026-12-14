@@ -66,15 +66,26 @@ describe('SEN-C-600 rules: one animal per new pen, the buy rule from the config'
     expect(rules.buildings.sheep_pen.livestock!.buy!.first).toEqual({ coins: 100, feed: 0 });
     // Q-957 (C-600#26): from the 2nd animal on, coins each plus the animal's own feed (SEN-C-592#2 question 3).
     const table = {
-      // SEN-C-775: each with the Ranching level it opens at (C-748 final §7); the ground holds the trough of a full pen, SEN-C-777 the auto
+      // SEN-C-775: each with the Ranching level it opens at (C-748 final §7); the ground holds the 10-hour trough of a full pen.
+      // SEN-C-795 (R17, SEN-Q-1254 A): a Lv1 building holds the Q-957 numbers (6 / 4 / 8, `capacity`); the most (`max`) is what a Lv3 one
+      // holds (14 / 8 / 16), the ones past Lv1 at the final plan's R15 batches split a head each (hens 7–10: 720 at Ranching 10, 11–14:
+      // 1,000 at 15; cows 5–6: 1,000 at 12, 7–8: 1,200 at 15; sheep 9–12: 1,600 at 14, 13–16: 2,000 at 15); the ground holds a full Lv3 trough, SEN-C-777 the auto
       // feeder's 16 hours of it.
-      coop: { max: 6, coins: [60, 80, 100, 120, 140], feed: 5, item: 'crop_carrot', ground: 192, ranching: [1, 1, 3, 3, 3] },
-      barn: { max: 4, coins: [200, 300, 400], feed: 10, item: 'crop_corn', ground: 32, ranching: [5, 5, 5] },
-      sheep_pen: { max: 8, coins: [100, 130, 160, 190, 220, 250, 280], feed: 6, item: 'wild_herb', ground: 32, ranching: [8, 8, 8, 8, 8, 8, 8] },
+      coop: { cap: 6, max: 14, coins: [60, 80, 100, 120, 140, 165, 175, 185, 195, 235, 245, 255, 265], feed: 5, item: 'crop_carrot', ground: 448,
+        ranching: [1, 1, 3, 3, 3, 10, 10, 10, 10, 15, 15, 15, 15] },
+      barn: { cap: 4, max: 8, coins: [200, 300, 400, 450, 550, 550, 650], feed: 10, item: 'crop_corn', ground: 64, ranching: [5, 5, 5, 12, 12, 15, 15] },
+      sheep_pen: { cap: 8, max: 16, coins: [100, 130, 160, 190, 220, 250, 280, 370, 390, 410, 430, 470, 490, 510, 530], feed: 6, item: 'wild_herb',
+        ground: 64, ranching: [8, 8, 8, 8, 8, 8, 8, 14, 14, 14, 14, 15, 15, 15, 15] },
     } as const;
+    const sum = (a: readonly number[], from: number, to: number) => a.slice(from - 2, to - 1).reduce((x, y) => x + y, 0);
+    expect([sum(table.coop.coins, 7, 10), sum(table.coop.coins, 11, 14)]).toEqual([720, 1000]);
+    expect([sum(table.barn.coins, 5, 6), sum(table.barn.coins, 7, 8)]).toEqual([1000, 1200]);
+    expect([sum(table.sheep_pen.coins, 9, 12), sum(table.sheep_pen.coins, 13, 16)]).toEqual([1600, 2000]);
     for (const [type, want] of Object.entries(table)) {
       const l = rules.buildings[type].livestock!;
       expect(l.buy!.max).toBe(want.max);
+      expect(l.capacity).toBe(want.cap);
+      expect(l.levels!.at(-1)!.capacity).toBe(want.max);
       expect(l.buy!.max).toBeLessThanOrEqual(MAX_ANIMALS);
       expect(l.buy!.prices).toEqual(want.coins.map((coins, i) => ({ coins, feed: want.feed, ranching: want.ranching[i] })));
       expect(l.feed).toBe(want.item);
@@ -86,7 +97,7 @@ describe('SEN-C-600 rules: one animal per new pen, the buy rule from the config'
   it('the bought hens alternate brown and white; cows and sheep look like the first', () => {
     const coop = rules.buildings.coop.livestock!;
     expect([1, 2, 3, 4, 5].map(n => nextAnimal(coop, n)?.animal)).toEqual(['hen_brown', 'hen_white', 'hen_brown', 'hen_white', 'hen_brown']);
-    expect(nextAnimal(coop, 6)).toBeNull();
+    expect(nextAnimal(coop, 14)).toBeNull();
     // SEN-C-775: an empty building's first animal at buy.first, opening at livestock.open.ranching.
     expect(nextAnimal(coop, 0)).toEqual({ coins: 0, feed: 0, animal: 'hen_brown', ranching: 1 });
     expect(nextAnimal(rules.buildings.barn.livestock!, 0)).toEqual({ coins: 200, feed: 0, animal: 'cow', ranching: 3 });
@@ -97,7 +108,7 @@ describe('SEN-C-600 rules: one animal per new pen, the buy rule from the config'
   it('refuses a malformed buy rule at load time', () => {
     const l = rules.buildings.coop.livestock!;
     const withBuy = (buy: unknown, animals: string[] = l.animals) => () => parseParcelRules({ ...rules, buildings: { ...rules.buildings,
-      coop: { ...rules.buildings.coop, livestock: { ...l, animals, buy } } } });
+      coop: { ...rules.buildings.coop, livestock: { ...l, animals, buy, capacity: undefined, levels: undefined } } } });
     expect(withBuy(l.buy)).not.toThrow();
     expect(withBuy(undefined)).not.toThrow(); // no buy rule: cannot buy
     expect(withBuy({ max: 1, prices: [] })).not.toThrow();
@@ -140,18 +151,21 @@ describe('SEN-C-600 buy_animal at Scott\'s', () => {
       const feed = buy.prices.reduce((sum, p) => sum + p.feed, 0) + 2;
       let s = withPen(type, coins, feed);
       const energy = s.energy;
-      for (let have = 1; have < buy.max; have++) {
+      // SEN-C-795: a Lv1 building holds `capacity`; the rest wait for its upgrades (house_levels.test.ts).
+      const room = l.capacity!;
+      for (let have = 1; have < room; have++) {
         const before = s;
         s = run(s, [buyOne(1)]);
         expect(s.buildings[0].animals).toHaveLength(have + 1);
         expect(s.coins).toBe(before.coins - buy.prices[have - 1].coins);
         expect(s.bag[l.feed]).toBe(before.bag[l.feed] - buy.prices[have - 1].feed);
       }
-      expect(s.coins).toBe(7);
-      expect(s.bag[l.feed]).toBe(2);
+      const left = buy.prices.slice(room - 1);
+      expect(s.coins).toBe(7 + left.reduce((sum, p) => sum + p.coins, 0));
+      expect(s.bag[l.feed]).toBe(2 + left.reduce((sum, p) => sum + p.feed, 0));
       expect(s.energy).toEqual(energy); // no Energy
       expect(s.drops).toEqual([]);
-      refused(s, [buyOne(1)], { index: 0, code: 'ANIMAL_LIMIT', detail: { building: 1, max: buy.max } });
+      refused(s, [buyOne(1)], { index: 0, code: 'ANIMAL_LIMIT', detail: { building: 1, max: room } });
     });
   }
 

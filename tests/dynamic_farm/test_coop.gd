@@ -59,7 +59,7 @@ func _rules() -> void:
 	# SEN-C-775 (R15, R16): an egg in 30 min (2 in the first 48 hours), a 10-hour trough (20 meals a hen, 120 for six), the hens at farm Lv2.
 	_check(l.animals == ["hen_white"] and l.feed == "crop_carrot" and l.product == "egg" and l.amount == 1 \
 		and l.produce_seconds == 1800 and l.newbie == {"hours": 48, "produce_seconds": 120} and l.trough_hours == 10 \
-		and l.max_ground == 192 and l.open == {"level": 2, "ranching": 1} and not l.spots.is_empty(),
+		and l.max_ground == 448 and l.open == {"level": 2, "ranching": 1} and not l.spots.is_empty(),
 		"coop: one hen (SEN-C-600, more bought at Scott's), a carrot gives an egg in 30 min (2 in the first 48 hours), a 10-hour trough (SEN-C-775)")
 	_check(ParcelFarm.trough_cap(l, 3) == 60 and ParcelFarm.trough_cap(l, 6) == 120, "trough: 20 meals a hen")
 	_check(rules.energy.costs.feed == 1 and rules.economy.sell_prices.egg == 20, "feeding 1 Energy (P0); an egg sells for 20")

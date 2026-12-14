@@ -30,8 +30,13 @@
       "livestock": {
         "animals": ["hen_white"],
         "open": { "level": 2, "ranching": 1 },
+        "capacity": 6,
+        "levels": [
+          { "farm_level": 9, "coins": 2400, "materials": { "wood": 30, "stone": 20 }, "capacity": 10, "bonus_percent": 15 },
+          { "farm_level": 13, "coins": 9000, "materials": { "wood": 60, "stone": 40 }, "capacity": 14, "bonus_percent": 30 }
+        ],
         "buy": {
-          "max": 6,
+          "max": 14,
           "animals": ["hen_brown", "hen_white"],
           "first": { "coins": 0, "feed": 0 },
           "prices": [
@@ -39,7 +44,15 @@
             { "coins": 80, "feed": 5, "ranching": 1 },
             { "coins": 100, "feed": 5, "ranching": 3 },
             { "coins": 120, "feed": 5, "ranching": 3 },
-            { "coins": 140, "feed": 5, "ranching": 3 }
+            { "coins": 140, "feed": 5, "ranching": 3 },
+            { "coins": 165, "feed": 5, "ranching": 10 },
+            { "coins": 175, "feed": 5, "ranching": 10 },
+            { "coins": 185, "feed": 5, "ranching": 10 },
+            { "coins": 195, "feed": 5, "ranching": 10 },
+            { "coins": 235, "feed": 5, "ranching": 15 },
+            { "coins": 245, "feed": 5, "ranching": 15 },
+            { "coins": 255, "feed": 5, "ranching": 15 },
+            { "coins": 265, "feed": 5, "ranching": 15 }
           ]
         },
         "feed": "crop_carrot",
@@ -48,7 +61,7 @@
         "produce_seconds": 1800,
         "newbie": { "hours": 48, "produce_seconds": 120 },
         "trough_hours": 10,
-        "max_ground": 192,
+        "max_ground": 448,
         "spots": [[0.7, 1.2], [1.6, 1.6], [2.8, 2.3], [1.4, 3.6], [3.6, 3.0], [4.6, 3.9], [5.8, 1.0], [6.2, 4.2], [3.4, 4.4], [5.6, 2.6]]
       }
     },
@@ -66,14 +79,23 @@
       "livestock": {
         "animals": [],
         "open": { "level": 4, "ranching": 3 },
+        "capacity": 4,
+        "levels": [
+          { "farm_level": 11, "coins": 5000, "materials": { "wood": 50, "stone": 40 }, "capacity": 6, "bonus_percent": 15 },
+          { "farm_level": 15, "coins": 12000, "materials": { "wood": 80, "stone": 60 }, "capacity": 8, "bonus_percent": 30 }
+        ],
         "buy": {
-          "max": 4,
+          "max": 8,
           "animals": ["cow"],
           "first": { "coins": 200, "feed": 0 },
           "prices": [
             { "coins": 200, "feed": 10, "ranching": 5 },
             { "coins": 300, "feed": 10, "ranching": 5 },
-            { "coins": 400, "feed": 10, "ranching": 5 }
+            { "coins": 400, "feed": 10, "ranching": 5 },
+            { "coins": 450, "feed": 10, "ranching": 12 },
+            { "coins": 550, "feed": 10, "ranching": 12 },
+            { "coins": 550, "feed": 10, "ranching": 15 },
+            { "coins": 650, "feed": 10, "ranching": 15 }
           ]
         },
         "feed": "crop_corn",
@@ -82,7 +104,7 @@
         "amount": 1,
         "produce_seconds": 7200,
         "trough_hours": 10,
-        "max_ground": 32,
+        "max_ground": 64,
         "spots": [[3.6, 3.2], [5.0, 1.6], [4.6, 4.0], [6.6, 3.6], [8.4, 3.4], [3.2, 2.0]]
       }
     },
@@ -99,8 +121,13 @@
       "livestock": {
         "animals": [],
         "open": { "level": 6, "ranching": 6 },
+        "capacity": 8,
+        "levels": [
+          { "farm_level": 13, "coins": 6000, "materials": { "wood": 50, "stone": 50 }, "capacity": 12, "bonus_percent": 15 },
+          { "farm_level": 15, "coins": 14000, "materials": { "wood": 80, "stone": 80 }, "capacity": 16, "bonus_percent": 30 }
+        ],
         "buy": {
-          "max": 8,
+          "max": 16,
           "animals": ["sheep"],
           "first": { "coins": 100, "feed": 0 },
           "prices": [
@@ -110,7 +137,15 @@
             { "coins": 190, "feed": 6, "ranching": 8 },
             { "coins": 220, "feed": 6, "ranching": 8 },
             { "coins": 250, "feed": 6, "ranching": 8 },
-            { "coins": 280, "feed": 6, "ranching": 8 }
+            { "coins": 280, "feed": 6, "ranching": 8 },
+            { "coins": 370, "feed": 6, "ranching": 14 },
+            { "coins": 390, "feed": 6, "ranching": 14 },
+            { "coins": 410, "feed": 6, "ranching": 14 },
+            { "coins": 430, "feed": 6, "ranching": 14 },
+            { "coins": 470, "feed": 6, "ranching": 15 },
+            { "coins": 490, "feed": 6, "ranching": 15 },
+            { "coins": 510, "feed": 6, "ranching": 15 },
+            { "coins": 530, "feed": 6, "ranching": 15 }
           ]
         },
         "feed": "wild_herb",
@@ -119,7 +154,7 @@
         "amount": 1,
         "produce_seconds": 14400,
         "trough_hours": 10,
-        "max_ground": 32,
+        "max_ground": 64,
         "spots": [[2.5, 3.9], [3.7, 3.3], [4.6, 4.4], [1.9, 1.2], [3.3, 4.9], [5.3, 3.5], [2.8, 2.4], [5.2, 4.9]]
       }
     },
@@ -1327,8 +1362,8 @@
   "online": {
     "max_connections": 512,
     "rooms": [
-      { "id": "df-pier:aquatic_park", "kind": "pier", "capacity": 12, "bounds": [-2.4, 17.6, -3.7, 10.5], "seats": [], "fishing": true, "chat": true },
-      { "id": "df-post:washington_square", "kind": "post", "capacity": 12, "bounds": [-3.45, 3.45, -3.15, 3.15], "seats": ["seat_stool_1"], "chat": true }
+      { "id": "df-pier:aquatic_park", "kind": "pier", "capacity": 12, "bounds": [-2.4, 17.6, -3.7, 10.5], "seats": [], "fishing": true },
+      { "id": "df-post:washington_square", "kind": "post", "capacity": 12, "bounds": [-3.45, 3.45, -3.15, 3.15], "seats": ["seat_stool_1"] }
     ],
     "farm": { "visitors": 8, "bounds": [-40, 480, -480, 40] }
   },

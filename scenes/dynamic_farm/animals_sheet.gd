@@ -27,6 +27,9 @@ extends "res://scenes/dynamic_farm/shop_panel.gd"
 ## SEN-C-775 (R15; LOCK-16 reused as it stands): the barn and the pen go down empty, their first animal bought here (`0/4`,
 ## buy.first's price on the tiles); an animal not open yet keeps the row's grey key with the gate in the server's order,
 ## after `full`: `Farm Lv4 needed` (the first one's farm level), then `Ranching Lv3 needed`.
+## SEN-C-795 (R17 per building; LOCK-16 reused as it stands): a row buys for the building of its type on this parcel that is the
+## highest level with room (the first such one; none with room: the highest level), and its `2/6` is that building's count
+## and what its level holds (`7/10` in a Lv2 coop). Until SEN-C-784's animals in the bag (SEN-C-816).
 
 signal buy_requested(building: int)
 ## SEN-C-777 (R37; LOCK-16 reused): the auto feeder's card after the animals' (FarmUpgradeCard); the town sends `buy_farm_upgrade`.
@@ -121,20 +124,17 @@ static func model(rules: Dictionary, farm_: Dictionary, translate := false) -> A
 		var rule: Dictionary = rules.get("buildings", {}).get(type, {}).get("livestock", {})
 		if rule.is_empty(): continue
 		var house := str(Building.kind(type).get("name", type.capitalize()))
-		var b := {}
-		for x: Dictionary in ParcelFarm.buildings_of(farm_):
-			if str(x.type) == type:
-				b = x
-				break
+		var b := house_for(rule, farm_, type)
 		var looks: Array = rule.animals if not (rule.animals as Array).is_empty() else rule.get("buy", {}).get("animals", [type])
 		var entry := {"type": type, "name": say(str(row.name), translate), "en": str(row.name), "house": house, "building": int(b.get("id", 0)), "animal": str(looks[0]),
-			"built": not b.is_empty(), "count": 0, "max": int(rule.get("buy", {}).get("max", looks.size())), "tiles": [], "reason": ""}
+			"built": not b.is_empty(), "count": 0, "max": _room(rule, b, looks.size()), "tiles": [], "reason": ""}
 		var refusal := ParcelFarm.buy_animal_refusal(rules, farm_, b)
 		if not b.is_empty():
 			var herd: Array = b.get("animals", [])
 			entry.count = herd.size()
 			if not herd.is_empty(): entry.animal = str(herd[0])
-			var next := ParcelFarm.next_animal(rule, herd.size())
+			# SEN-C-795: full at its level, no price (the next one needs an upgrade).
+			var next := ParcelFarm.next_animal(rule, herd.size()) if herd.size() < int(entry.max) else {}
 			if not next.is_empty():
 				var feed := str(rule.feed)
 				# SEN-C-775 (R15): the first cow or sheep asks no feed, so no `Corn 0/0` tile.
@@ -144,6 +144,27 @@ static func model(rules: Dictionary, farm_: Dictionary, translate := false) -> A
 		entry.reason = reason_of(refusal, house, translate)
 		out.append(entry)
 	return out
+
+## SEN-C-795: the `type` building a row buys for: the highest level with room (the first such), else the highest level; {} none.
+static func house_for(rule: Dictionary, farm_: Dictionary, type: String) -> Dictionary:
+	var best := {}
+	var best_key := -1
+	for x: Dictionary in ParcelFarm.buildings_of(farm_):
+		if str(x.type) != type: continue
+		var level := ParcelFarm.house_level(rule, x)
+		var room := 1 if (x.get("animals", []) as Array).size() < _room(rule, x, 0) else 0
+		var key := room * 1000 + level
+		if key > best_key:
+			best = x
+			best_key = key
+	return best
+
+## How many building `b` holds at its level (SEN-C-795; at most buy.max); without a building what a Lv1 one holds (`fallback`
+## without buy).
+static func _room(rule: Dictionary, b: Dictionary, fallback: int) -> int:
+	if not rule.has("buy"): return fallback
+	var level := 1 if b.is_empty() else ParcelFarm.house_level(rule, b)
+	return mini(int(rule.buy.max), ParcelFarm.house_capacity(rule, level))
 
 ## A refusal in the key's words (LOCK-10; SEN-C-599#19): `Coop needed`, `Coop full`; short of feed or coins the key keeps
 ## its verb, a grey `Buy` (C-704, SEN-Q-1125: the amber tile shows the gap); "" when there is none. `house` is the

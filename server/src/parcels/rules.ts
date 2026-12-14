@@ -135,6 +135,13 @@ export const MAX_CUTOUTS = 8;
 export interface LivestockRule {
   animals: string[];
   open?: { level: number; ranching?: number };
+  /**
+   * SEN-C-795（R17 每栋单独升，所有者 SEN-Q-1231、SEN-Q-1254 A；SEN-C-771 第 2 版细则 1–3、6）：一级这一座住得下几只（鸡舍 6、牛棚 4、羊圈 8）；
+   * 不写按 buy.max（没有 buy 按开局带的只数）。
+   */
+  capacity?: number;
+  /** SEN-C-795：二级起每一级（levels[0] 是二级），见 HouseLevelRule；没有这一项的建筑不能升级。 */
+  levels?: HouseLevelRule[];
   newbie?: { hours: number; produce_seconds: number };
   trough_hours?: number;
   buy?: AnimalBuyRule;
@@ -146,6 +153,12 @@ export interface LivestockRule {
   max_ground: number;
   spots: [number, number][];
 }
+/**
+ * 养殖建筑升到某一级（SEN-C-795，方案最终版 R17 的表，SEN-C-771 第 2 版第 3.2 节）：每座单独升、单独付钱，不随座数涨（不乘 economy.repeat），
+ * 不加占地；要农场到 farm_level 级，花 coins 金币和 materials（物品编号 → 个数，先核材料再核金币，同 upgrade_farm）。升完这一座住得下
+ * capacity 只，这一座的产物多 bonus_percent%（零头按一份一掷，同施肥）。要升三级这座先得是二级（按顺序升）。
+ */
+export interface HouseLevelRule { farm_level: number; coins: number; materials: Record<string, number>; capacity: number; bonus_percent: number }
 /**
  * 买动物（SEN-C-600，所有者 SEN-C-592#3 按推荐：金币 + 这种动物的饲料，每多一只比上一只贵一点，上限约是原来默认数的 2 倍）：
  * max 是这栋最多几只（不超过 MAX_ANIMALS，不少于放下时带的只数）；prices[i] 是棚里已有 i + 1 只时买下一只的价，
@@ -480,6 +493,21 @@ function parseLivestock(l: LivestockRule, b: BuildingRule, fail: (what: string) 
       || (buy.animals !== undefined && (!Array.isArray(buy.animals) || !buy.animals.length || buy.animals.length > MAX_ANIMALS
         || !buy.animals.every(isId)))) fail(`${at}.buy 不对`);
   }
+  // SEN-C-795：一级住几只在开局只数到 buy.max 之间；每一级住得下的不比上一级少、不超过 buy.max，开放等级不比上一级低。
+  const top = l.buy?.max ?? MAX_ANIMALS;
+  if (l.capacity !== undefined && !count(l.capacity, Math.max(1, l.animals.length), top)) fail(`${at}.capacity 不对`);
+  if (l.levels !== undefined) {
+    if (!Array.isArray(l.levels) || !l.levels.length || l.levels.length > MAX_HOUSE_LEVEL - 1) fail(`${at}.levels 不对`);
+    let room = houseCapacity(l, 1), from = 1;
+    l.levels.forEach((v, i) => {
+      if (!v || typeof v !== 'object' || !count(v.farm_level, from, MAX_FARM_LEVEL) || !count(v.coins, 0, MAX_BUILDING_COINS)
+        || !count(v.capacity, room, top) || !count(v.bonus_percent, 0, 1000) || !v.materials || typeof v.materials !== 'object'
+        || Array.isArray(v.materials) || !Object.entries(v.materials).every(([item, n]) => isId(item) && count(n, 1, 9999)))
+        fail(`${at}.levels[${i}] 不对`);
+      room = v.capacity;
+      from = v.farm_level;
+    });
+  }
   // 空棚（不带动物）要能买第一只：有 buy.first，买来的样子另写（buy.animals）。
   if (!l.animals.length && (!l.buy?.first || !l.buy.animals)) fail(`${at} 不带动物时要有 buy.first 和 buy.animals`);
   if (!Array.isArray(l.spots) || l.spots.length < 1 || l.spots.length > MAX_GROUND_DROPS * 4) fail(`${at}.spots 个数不对`);
@@ -627,6 +655,42 @@ export function nextAnimal(l: LivestockRule, have: number): { coins: number; fee
 export function pailUses(rules: ParcelRules, bag: Record<string, number>): number {
   const big = rules.watering.big;
   return big && (bag[big.item] ?? 0) > 0 ? big.uses : rules.watering.pail_uses;
+}
+
+/** SEN-C-795：养殖建筑最高几级（一级加 levels 的项数不超过它）。 */
+export const MAX_HOUSE_LEVEL = 9;
+
+/** SEN-C-795：存档里一座养殖建筑的等级：没有（老存档、新盖的）或不成形按 1；超过规则里最高一级按最高一级。 */
+export function houseLevelOf(l: LivestockRule, b: { level?: unknown }): number {
+  const v = b.level;
+  const n = Number.isInteger(v) && (v as number) >= 1 ? v as number : 1;
+  return Math.min(n, 1 + (l.levels?.length ?? 0));
+}
+
+/** SEN-C-795（细则 3）：level 级的这一座住得下几只。 */
+export function houseCapacity(l: LivestockRule, level: number): number {
+  if (level >= 2 && l.levels?.[level - 2]) return l.levels[level - 2].capacity;
+  return l.capacity ?? l.buy?.max ?? Math.max(1, l.animals.length);
+}
+
+/** SEN-C-795（细则 6）：level 级的这一座的产物多几成（百分数；一级 0）。 */
+export function houseBonus(l: LivestockRule, level: number): number {
+  return level >= 2 && l.levels?.[level - 2] ? l.levels[level - 2].bonus_percent : 0;
+}
+
+/** SEN-C-795：level 级的一座再升一级的规则；已经最高或不能升为 null。 */
+export function nextHouseLevel(l: LivestockRule, level: number): HouseLevelRule | null {
+  return l.levels?.[level - 1] ?? null;
+}
+
+/** SEN-C-795（细则 8、拍板 3 ②）：一座从一级升到 level 级一共花的金币和材料（照 R17 表，按这座的等级算，不另记）。 */
+export function upgradesCost(l: LivestockRule, level: number): { coins: number; materials: Record<string, number> } {
+  const out = { coins: 0, materials: {} as Record<string, number> };
+  for (const v of (l.levels ?? []).slice(0, Math.max(0, level - 1))) {
+    out.coins += v.coins;
+    for (const [item, n] of Object.entries(v.materials)) out.materials[item] = (out.materials[item] ?? 0) + n;
+  }
+  return out;
 }
 
 /** 从 level 级升到下一级的规则；已经是配置里最高一级时为 null。 */
