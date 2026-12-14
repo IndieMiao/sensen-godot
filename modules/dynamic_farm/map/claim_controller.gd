@@ -9,6 +9,9 @@ extends Node
 ## `candidate`, which only the tilted 3D buildings colour (docs/plans/C-311.md); the flat map and the claim are unchanged.
 ## SEN-C-779: the player's second and third parcel (`plots`, bought outside the starter zone from farm Lv6 / Lv14): the server's
 ## offer for a free parcel (`offers`), buying it with a line, giving a bought one up. `mine` stays the first parcel (home).
+## SEN-C-805 (owner SEN-Q-1233 ①, A): after the farm wipe an old player may move their first parcel once, for free, to a
+## free parcel in the starter zone (`repick`, from the server); first come, first served as a new claim. `repicking` is the
+## map's pick of the new home under way; the server decides the move and records it used, or declined.
 signal changed
 ## C-286 (playtest G04): a claim the server accepted; the map celebrates it.
 signal claimed
@@ -22,6 +25,10 @@ const BUYING := "Buying…"
 ## SEN-C-779: an offer the network lost is asked again after this long (the card redraws far more often).
 const OFFER_RETRY_MS := 10000
 const OUTSIDE_ZONE := "Not in the starter area."
+## SEN-C-805: the toast while the home moves, and its refusals (English first drafts; PM finalises them per SEN-C-45).
+const MOVING := "Moving…"
+const REPICK_GONE := "You can no longer move your home."
+const MOVE_FAILED := "Could not move. Try again."
 ## The zone marker (its own native layer): UI v3 primary green dashed edge, the cream panel tone washing the map
 ## outside it.
 const ZONE_STYLE := {"line_color": "#3E7D43", "line_width": 3.0, "mask_color": "#FBF8F1", "mask_opacity": 0.55}
@@ -55,6 +62,9 @@ var _reading_offer := ""
 ## SEN-C-779: what the last give-up paid back ({coins, items}); the map reports it.
 var refunded := {}
 var mine_known := false
+## SEN-C-805: the server still offers the one free re-pick of the first parcel; the player is choosing the new home.
+var repick := false
+var repicking := false
 var signed_out := false
 var busy := false
 var message := ""
@@ -140,6 +150,8 @@ func start() -> void:
 	if r.ok:
 		mine = r.parcel; mine_known = true; mine_failures = 0
 		_take_plots(r.get("plots", []))
+		repick = r.get("repick", false) == true and has_home()
+		repicking = repicking and repick
 		if has_home():
 			_set_owner(str(mine.parcel_id), "mine", "")
 			_take_outfit(mine.get("farm"), user)
@@ -304,6 +316,62 @@ func claim(selection: Dictionary) -> void:
 	_sync(); changed.emit()
 	if r.ok: claimed.emit()
 
+## SEN-C-805: a free parcel the player may move their home to with the re-pick under way (the server decides).
+func movable(id: String) -> bool:
+	return repicking and repick and has_home() and status(id) == "none" and in_zone(id)
+
+## SEN-C-805: the player chose to pick a new home (the map then offers free starter-zone parcels).
+func start_repick() -> void:
+	if not repick or busy: return
+	repicking = true; message = ""
+	_sync(); changed.emit()
+
+## SEN-C-805: moves the home to the selected parcel; the old one is free again. Celebrated as a claim.
+func repick_to(selection: Dictionary) -> void:
+	if busy or selection.is_empty() or not repicking: return
+	var id := str(selection.block_id)
+	var old := str(mine.get("parcel_id", ""))
+	busy = true; message = MOVING; changed.emit()
+	var epoch := _epoch
+	var r: Dictionary = await api.repick(id, selection.center)
+	if epoch != _epoch: return
+	busy = false; message = ""
+	if r.ok:
+		if old != id: owners[old] = {"owner": "none", "nickname": ""}
+		mine = r.parcel; mine_known = true
+		_set_owner(id, "mine", "")
+		_take_plots(r.json.get("plots", []) if r.json.get("plots") is Array else [])
+		repick = false; repicking = false; offers = {}
+	else:
+		match r.code:
+			"PARCEL_TAKEN":
+				_set_owner(id, "other", "")
+				message = "Someone just claimed this parcel."
+				refresh([id])
+			"OUTSIDE_STARTER_ZONE":
+				message = OUTSIDE_ZONE
+				zone_known = false; read_zone()
+			"REPICK_UNAVAILABLE":
+				repick = false; repicking = false; message = REPICK_GONE
+			"LOGIN_REQUIRED", "UNAUTHENTICATED", "OFFLINE": signed_out = true
+			_: message = MOVE_FAILED
+	revision += 1
+	_sync(); changed.emit()
+	if r.ok: claimed.emit()
+
+## SEN-C-805: keeps the current home; the re-pick is gone once the server has it. True when it is gone.
+func decline_repick() -> bool:
+	if busy or not repick: return not repick
+	busy = true; message = ""; changed.emit()
+	var epoch := _epoch
+	var r: Dictionary = await api.decline_repick()
+	if epoch != _epoch: return false
+	busy = false
+	if r.ok: repick = false; repicking = false
+	else: message = "Could not save. Try again."
+	_sync(); changed.emit()
+	return not repick
+
 ## SEN-C-779: the server's list of the player's parcels; each is the player's on the map.
 func _take_plots(rows: Array) -> void:
 	plots = rows.filter(func(row): return row is Dictionary and Contract.valid_id(row.get("parcel_id")))
@@ -323,7 +391,7 @@ func bought(id: String) -> bool:
 ## SEN-C-779: a free parcel the player might buy as the next one: a home, the parcel outside the starter zone (as far as the map
 ## knows; the server decides).
 func buyable(id: String) -> bool:
-	return mine_known and has_home() and status(id) == "none" and (zone.is_empty() or not zone.parcel_ids.has(id))
+	return mine_known and has_home() and not repicking and status(id) == "none" and (zone.is_empty() or not zone.parcel_ids.has(id))
 
 ## SEN-C-779: reads the server's offer for `id` once (again after a buy or give-up), while it is buyable. A read the network
 ## lost is asked again after OFFER_RETRY_MS, not on every redraw.
@@ -408,6 +476,7 @@ func abandon() -> void:
 func forget() -> void:
 	_epoch += 1; busy = false; _reading_mine = false; mine_failures = 0; _stop_retry()
 	owners = {}; mine = {}; mine_known = false; signed_out = false; message = ""; revision += 1
+	repick = false; repicking = false
 	plots = []; offers = {}; _reading_offer = ""
 	example = {}; _reading_example = false; _example_read = false
 	_reading_zone = false # The zone is the same for every account; a read cut off here starts again below.

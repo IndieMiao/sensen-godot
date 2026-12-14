@@ -64,6 +64,11 @@ extends Control
 ## not; the server asks it before every private message and room channel line. A phone that answered before (or whose
 ## send did not get there) sends its answer when the server has none, and takes the server's no, in the background as
 ## the map opens (ParcelAgeApi.sync).
+## SEN-C-805 (owner SEN-Q-1233 ①, A): after the farm wipe an old player may move their home once, for free, to a free
+## starter-zone house (Claims.repick, from the server). The map asks once a visit as it frames the home (REPICK_TITLE):
+## Choose a new home lets the player pick one as a first home is picked (the free starter-zone houses offer
+## MOVE_KEY), Keep this home declines it for good. The home's card has the same choice while it lasts, and Enter my farm
+## asks first (entering the farm keeps the home). The server decides the move and celebrates it as a claim.
 ## SEN-C-614 (SEN-C-609: one device per account): signed in on another device, Net's card (NetService.session_lost) stands
 ## over everything; its OK clears the account and takes the scenes over the map away (AppRouter.pop_to_root): the map
 ## then closes the profile, its dialogs, place cards and a trip under way and puts up the sign-in panel, as after Sign out.
@@ -214,6 +219,16 @@ const PLOT_GIVE_UP_ASK := "Give up your %s farm?"
 const PLOT_GIVE_UP_NOTE := "Crops are lost."
 const PLOT_GIVE_UP_KEY := "Give up"
 const NOT_NOW := "Not now"
+## SEN-C-805: the one free re-pick after the farm wipe: the question, the home card's key while it lasts, the hint and
+## keys while choosing, the move's confirm. English first drafts; PM finalises them per SEN-C-45 (LOCK-23).
+const REPICK_TITLE := "Choose a new home?"
+const REPICK_LINE := "Farms have started over. You can move your home once, for free."
+const REPICK_GO := "Choose a new home"
+const REPICK_KEEP := "Keep this home"
+const PICK_NEW := "Tap a building to choose your new home."
+const MOVE_KEY := "Move my home here"
+const MOVE_ASK := "Move your home here?"
+const MOVE_NOTE := "You can only move once."
 const PREVIEW_NOTE := "Explore and walk. Farming actions come later."
 const READY_TO_PREVIEW := "Ready to preview this farm."
 const CHOOSE_PREVIEW := "Choose a parcel to preview."
@@ -258,6 +273,13 @@ var _toasts: ToastLayer
 ## Tests: the visit's server answer (parcel_visit.gd `request`: (path) -> {ok, status, json}); unset, the server's.
 var visit_request := Callable()
 var _confirm: Control
+## SEN-C-805: the re-pick's question, its move confirm and the home card's key (Choose a new home / Keep this home).
+var _repick_dialog: Control
+var _move_confirm: Control
+var _repick_key: Button
+## Asked once a map visit; Enter my farm asked it (and enters once the home is kept).
+var _repick_asked := false
+var _repick_then_enter := false
 ## SEN-C-779: the buy key and its dialog (made for the offer it shows), the line's collect key, giving a bought parcel up.
 var _buy_key: Button
 var _buy_dialog: Control
@@ -688,6 +710,10 @@ func _build_ui() -> void:
 	_travel.settled.connect(_render)
 	_confirm = _dialog("ClaimConfirm", CLAIM_ASK, CLAIM_NOTE, UiArt.hero("parcel"),
 		[["Claim", UiTokens.BUTTON_CMD_PRIMARY, _claim_selection], ["Cancel", UiTokens.BUTTON_CMD_SECONDARY, _cancel_claim]], _cancel_claim)
+	_move_confirm = _dialog("MoveConfirm", MOVE_ASK, MOVE_NOTE, UiArt.hero("home"),
+		[["Move", UiTokens.BUTTON_CMD_PRIMARY, _claim_selection], ["Cancel", UiTokens.BUTTON_CMD_SECONDARY, _cancel_claim]], _cancel_claim)
+	_repick_dialog = _dialog("Repick", REPICK_TITLE, REPICK_LINE, UiArt.hero("home"),
+		[[REPICK_GO, UiTokens.BUTTON_CMD_PRIMARY, _start_repick], [REPICK_KEEP, UiTokens.BUTTON_CMD_SECONDARY, _keep_home]], _close_repick)
 	_quit_confirm = _dialog("QuitConfirm", QUIT_ASK, "", null,
 		[[QUIT_KEY, UiTokens.BUTTON_CMD_PRIMARY, _quit], ["Cancel", UiTokens.BUTTON_CMD_SECONDARY, _cancel_quit]], _cancel_quit)
 	_welcome = _dialog("Welcome", WELCOME_TITLE, WELCOME_LINE, UiArt.hero("parcel"),
@@ -768,6 +794,8 @@ func _build_card() -> void:
 	_collect_key.hide(); _collect_key.pressed.connect(_collect_line); actions.add_child(_collect_key)
 	_plot_give_up = MapUi.link(PLOT_GIVE_UP, UiTokens.COLOR_ACTION_DANGER); _plot_give_up.name = "GiveUpPlot"
 	_plot_give_up.hide(); _plot_give_up.pressed.connect(_ask_plot_give_up); actions.add_child(_plot_give_up)
+	_repick_key = MapUi.link(REPICK_GO, UiPalette.primary()); _repick_key.name = "Repick"
+	_repick_key.hide(); _repick_key.pressed.connect(_repick_pressed); actions.add_child(_repick_key)
 
 static func _gap(height: float) -> Control:
 	var gap := Control.new(); gap.custom_minimum_size.y = height; gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -814,10 +842,32 @@ func _show_dialog(dialog: Control) -> void:
 	UiMotion.panel_in(dialog.get_node("Center/Panel"), dialog.get_node("Scrim"))
 
 func _ask_claim() -> void:
-	_show_dialog(_confirm); _render()
+	_show_dialog(_move_confirm if _claims.repicking else _confirm); _render()
 
 func _cancel_claim() -> void:
-	_confirm.hide(); _render()
+	_confirm.hide(); _move_confirm.hide(); _render()
+
+## SEN-C-805: the home card's key: the question while not choosing, Keep this home while choosing.
+func _repick_pressed() -> void:
+	if _claims == null: return
+	if _claims.repicking: _keep_home()
+	else: _repick_then_enter = false; _show_dialog(_repick_dialog); _render()
+
+func _close_repick() -> void:
+	_repick_then_enter = false; _repick_dialog.hide(); _render()
+
+## Choose a new home: free starter-zone houses offer MOVE_KEY.
+func _start_repick() -> void:
+	_repick_then_enter = false; _repick_dialog.hide()
+	_claims.start_repick()
+	_render()
+
+## Keep this home: the server forgets the re-pick; asked from Enter my farm, the farm opens then.
+func _keep_home() -> void:
+	var enter := _repick_then_enter
+	_repick_then_enter = false; _repick_dialog.hide(); _render()
+	if await _claims.decline_repick() and enter and is_inside_tree(): _enter_farm()
+	_render()
 
 func _cancel_quit() -> void:
 	_quit_confirm.hide(); _render()
@@ -884,9 +934,16 @@ func _render() -> void:
 	_camera.input_enabled = (not _selector.busy or _traveling()) and not _opening and not _claims.busy and _profile == null and not _gated
 	_render_card(id, state)
 	_render_first_home(id)
-	var claimable: bool = state == "none" and _claims.mine_known and not _claims.has_home() and _claims.in_zone(id)
-	if not claimable or not idle: _confirm.hide()
-	_claim.visible = claimable and not _confirm.visible; _claim.disabled = not idle
+	var moving: bool = _claims.movable(id)
+	var claimable: bool = moving or (state == "none" and _claims.mine_known and not _claims.has_home() and _claims.in_zone(id))
+	if not claimable or not idle or moving: _confirm.hide()
+	if not moving or not idle: _move_confirm.hide()
+	_claim.visible = claimable and not _confirm.visible and not _move_confirm.visible; _claim.disabled = not idle
+	_claim.text = MOVE_KEY if moving else "Make this my first home"
+	# SEN-C-805: the re-pick's key on the home's card while it lasts.
+	_repick_key.visible = state == "mine" and _claims.repick and not _claims.bought(id) and _own_farm_entry(); _repick_key.disabled = not idle
+	_repick_key.text = REPICK_KEEP if _claims.repicking else REPICK_GO
+	if not _claims.repick: _repick_dialog.hide()
 	_enter.visible = state == "mine"; _enter.disabled = not idle
 	var visitable := state == "other" and visits_on() and not refused_visit(id)
 	_visit_key.visible = visitable; _visit_key.disabled = not idle or not _visit_asking.is_empty()
@@ -1036,7 +1093,7 @@ func _collect_line() -> void:
 
 ## The card for the selected parcel (or the list of overlapping ones): name, counts, whose it is and the next step.
 func _render_card(id: String, state: String) -> void:
-	var claiming: bool = _claims.busy and _claims.message in [CLAIMING, Claims.BUYING]
+	var claiming: bool = _claims.busy and _claims.message in [CLAIMING, Claims.BUYING, Claims.MOVING]
 	_card.visible = (not id.is_empty() or _choices.visible) and not claiming and not _travel_card
 	var mine := state == "mine"
 	_card_tag.text = HOME_TAG if mine and not _claims.bought(id) else PARCEL_TAG
@@ -1064,6 +1121,7 @@ func _render_card(id: String, state: String) -> void:
 		var owner: String = _claims.owner_name(id)
 		line = ("Claimed by %s" % owner) if not owner.is_empty() else Claims.NO_NAME
 		color = UiTokens.COLOR_BADGE_UNREAD
+	elif state == "none" and _claims.repicking: line = NOT_CLAIMED if _claims.in_zone(id) else Claims.OUTSIDE_ZONE
 	elif state == "none" and _claims.has_home() and not offer.is_empty(): line = price_line(offer)
 	elif state == "none" and _claims.has_home(): line = "You already have a home."
 	elif _claims.signed_out: line = "Sign in to claim a home."
@@ -1085,7 +1143,7 @@ func _render_feedback(id: String) -> void:
 	_set_hint(hint_line())
 	var note: String = _claims.message
 	_claim_toast.visible = not note.is_empty()
-	if note == CLAIMING or note == Claims.BUYING:
+	if note == CLAIMING or note == Claims.BUYING or note == Claims.MOVING:
 		_claim_note.text = "• • •  " + note
 		_claim_note.theme_type_variation = UiTokens.STYLE_TYPE_LABEL_ON_DARK
 		_claim_toast.add_theme_stylebox_override("panel", MapUi.hint_box())
@@ -1152,10 +1210,18 @@ func _frame_on_entry() -> void:
 		_framed = true
 		if _claims.mine_known and not _claims.has_home() and not _claims.signed_out and not _welcomed:
 			_welcomed = true; _show_dialog(_welcome)
+		_ask_repick()
 		if _player_moved: return
 		if not _frame_home() and not _frame_example(): _reset_area()
 	elif _framed_home.is_empty() and not _player_moved and _claims.has_home():
 		_frame_home()
+	if _framed: _ask_repick()
+
+## SEN-C-805: the re-pick's question, once a map visit, as soon as the home and its offer are known (a package that
+## enters one's own farm).
+func _ask_repick() -> void:
+	if _repick_asked or not _own_farm_entry() or not _claims.has_home() or not _claims.repick or _claims.repicking: return
+	_repick_asked = true; _show_dialog(_repick_dialog)
 
 ## Moves the camera to the player's home (the centre the server stored at claim time); `fly` for the buttons.
 func _frame_home(fly := false) -> bool:
@@ -1204,7 +1270,7 @@ func _close_welcome() -> void:
 ## outside keeps the map, where the home's card still has Enter my farm.
 func _celebrate() -> void:
 	if _celebration == null or not is_inside_tree(): return
-	_welcome.hide()
+	_welcome.hide(); _repick_dialog.hide()
 	_show_dialog(_celebration)
 	var hero: Control = _celebration.get_node("Center/Panel/Hero")
 	var half := Vector2(MapUi.HERO, MapUi.HERO) * 0.5
@@ -1341,7 +1407,7 @@ func _on_replaced() -> void:
 ## the dressing room it opens again), an open dialog, a trip under way.
 func _drop_over_map() -> void:
 	if is_instance_valid(_profile): _profile.close()
-	for dialog in [_quit_confirm, _confirm, _celebration, _welcome]:
+	for dialog in [_quit_confirm, _confirm, _move_confirm, _repick_dialog, _celebration, _welcome]:
 		if dialog != null: dialog.hide()
 	if _traveling(): _travel.cancel()
 
@@ -1389,6 +1455,7 @@ func _no_selection() -> String:
 	if not _own_farm_entry(): return PICK_PREVIEW
 	if not _claims.mine_known: return PICK_PREVIEW if _claims.signed_out else LOADING_HOME
 	if not _claims.has_home(): return PICK_LIT if not _claims.example.is_empty() else PICK_FIRST
+	if _claims.repicking: return PICK_NEW
 	return PICK_HOME if guide_line().is_empty() else guide_line()
 
 ## The guide's step done off the parcel (C-61: Market, Carpenter, back to gather) for the home's save, or "". C-264: while
@@ -1464,6 +1531,10 @@ func _preview() -> void:
 		_settle_unread()
 
 func _enter_farm() -> void:
+	# SEN-C-805: entering the farm keeps the home, so with the re-pick still open the question comes first.
+	if _claims != null and _claims.repick and _own_farm_entry() and _selector != null \
+			and _claims.status(str(_selector.selection.get("block_id", ""))) == "mine" and not _claims.bought(str(_selector.selection.get("block_id", ""))):
+		_repick_then_enter = true; _show_dialog(_repick_dialog); _render(); return
 	if _selector != null and not _opening and not _traveling():
 		_entering = str(_selector.selection.get("block_id", "")); _visit_view = {}
 		var mine: bool = _claims != null and _claims.status(_entering) == "mine"
@@ -1522,10 +1593,11 @@ func show_toast(text: String) -> void:
 	if _toasts != null and not text.is_empty(): _toasts.show_toast(text, ToastLayer.Severity.INFO)
 
 func _claim_selection() -> void:
-	_confirm.hide()
+	_confirm.hide(); _move_confirm.hide()
 	if _selector != null and not _selector.selection.is_empty():
 		_framed_home = str(_selector.selection.block_id) # The player is already looking at the parcel they claim.
-		_claims.claim(_selector.selection)
+		if _claims.repicking: _claims.repick_to(_selector.selection)
+		else: _claims.claim(_selector.selection)
 
 func _open_sign_in() -> void:
 	if _claims == null or find_children("*", "AccountPanel", true, false).size() > 0: return
@@ -2078,7 +2150,8 @@ func is_back_navigation_locked() -> bool:
 		if e.is_open():
 			e.close_card(); return true
 	# C-293: an open dialog goes first, as its Cancel (or Later) would; then, on the first page, QUIT_ASK before leaving.
-	for dialog in [[_quit_confirm, _cancel_quit], [_confirm, _cancel_claim], [_celebration, _close_celebration], [_welcome, _close_welcome]]:
+	for dialog in [[_quit_confirm, _cancel_quit], [_confirm, _cancel_claim], [_move_confirm, _cancel_claim], [_repick_dialog, _close_repick],
+			[_celebration, _close_celebration], [_welcome, _close_welcome]]:
 		if dialog[0] != null and dialog[0].visible:
 			dialog[1].call(); return true
 	if _leaves_app() and _quit_confirm != null and not _leaving and not _opening:
