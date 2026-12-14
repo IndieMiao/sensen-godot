@@ -5,8 +5,20 @@ extends Control
 ## past it, so a two-digit count in a panel's last column stays off the panel's edge). States: EMPTY, FILLED,
 ## SELECTED (a 3 `action/primary` ring, M-03), NEW (a Ø8 `badge/unread` dot), LOCKED (50 % and a 16 lock), ADD (a +).
 ## A tap on a filled slot emits `tapped(id)`; presses play M-01. Data in: `item` {id, icon, qty}.
+## SEN-C-818 (design SEN-C-799 v4 §1.2, §1.5; LOCK-12 reconsidered on SEN-Q-1290, dynamic farm only): `locked` > 0 draws the
+## lock pill (ui_lock_pill.gd) at the disc's top left, clear of the new dot, the count and the ring. A `holdable` slot (what
+## can be locked) runs a GestureArbiter in CELL mode: held still for its LONG_PRESS_MS (450) it emits `held(id)` on the `lift`
+## (the finger still down, a light buzz on a phone) and the lift is no tap; moving past TAP_SLOP first is the scroll's, a
+## release before is the tap as ever. A slot that is not holdable keeps its tap as it was.
 
 signal tapped(id: String)
+signal held(id: String)
+
+const LockPill := preload("res://scenes/ui_kit/ui_lock_pill.gd")
+## Where the lock pill's top left sits on the slot (design SEN-C-799 v4 L4: just past the disc's edge, at its top).
+const LOCK_PILL_AT := Vector2(-2, 2)
+## The quick bar's buzz (ui_quick_bar.gd), the lift's.
+const HOLD_BUZZ_MS := 20
 
 enum State { EMPTY, FILLED, SELECTED, NEW, LOCKED, ADD }
 
@@ -20,7 +32,15 @@ const _PLUS_STROKE := 3.5
 var item := {}: set = set_item
 var state: State = State.EMPTY: set = set_state
 var is_new := false: set = set_is_new
+## SEN-C-818: how many of the item are locked (0: no pill).
+var locked := 0: set = set_locked
+## SEN-C-818: a long press emits held() (the item can be locked); off, the slot only taps.
+var holdable := false
+## Milliseconds for the arbiter; tests inject a fake clock.
+var clock := Callable(Time, &"get_ticks_msec")
 var _icon: TextureRect
+var _pill: PanelContainer
+var _arbiter := GestureArbiter.new(GestureArbiter.Mode.CELL)
 var _qty: Label
 var _ring_alpha := 0.0
 var _down := false
@@ -44,6 +64,10 @@ func _init(item_ := {}) -> void:
 	_qty.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_qty.minimum_size_changed.connect(_fit_qty)
 	add_child(_qty)
+	_pill = LockPill.new()
+	_pill.position = LOCK_PILL_AT
+	add_child(_pill)
+	set_process(false)
 	item = item_
 
 func set_item(v: Dictionary) -> void:
@@ -74,6 +98,13 @@ func set_state(v: State) -> void:
 		_icon.scale = Vector2.ONE * (UiTokens.MOTION_SELECT_SCALE if on else 1.0)
 	queue_redraw()
 
+func set_locked(v: int) -> void:
+	locked = maxi(0, v)
+	if _pill != null: _pill.count = locked
+
+## The lock pill's text ("" when hidden), for tests and frames.
+func lock_text() -> String: return _pill.text() if _pill != null and _pill.visible else ""
+
 func set_is_new(v: bool) -> void:
 	is_new = v
 	queue_redraw()
@@ -84,8 +115,10 @@ func _set_ring(a: float) -> void:
 
 func _notification(what: int) -> void:
 	# A scroll container took over the drag: the lift is no tap.
-	if what == NOTIFICATION_SCROLL_BEGIN and _down:
+	if what == NOTIFICATION_SCROLL_BEGIN and (_down or _arbiter.is_active()):
 		_down = false
+		_arbiter.reset()
+		set_process(false)
 		UiMotion.press(self, false)
 
 ## The count's box its own size, its right edge on the slot's and its baseline on the slot's bottom.
@@ -116,6 +149,9 @@ func _has_point(p: Vector2) -> bool:
 	return p.distance_to(size * 0.5) <= maxf(minf(size.x, size.y), UiTokens.SIZE_TOUCH_MIN) * 0.5
 
 func _gui_input(e: InputEvent) -> void:
+	if holdable and not item.is_empty():
+		_hold_input(e)
+		return
 	var touch := DisplayServer.is_touchscreen_available()
 	var is_press: bool = (touch and e is InputEventScreenTouch) or \
 		(not touch and e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT)
@@ -128,3 +164,35 @@ func _gui_input(e: InputEvent) -> void:
 		UiMotion.press(self, false)
 		if _has_point(e.position) and not item.is_empty() and state != State.LOCKED: tapped.emit(str(item.get("id", "")))
 	accept_event()
+
+## SEN-C-818: a holdable slot's press through its arbiter (CELL): tap on a quick still release, held() on the lift, nothing
+## once the finger moved past the slop (the scroll container takes it) or a second finger came down.
+func _hold_input(e: InputEvent) -> void:
+	for o: Dictionary in _arbiter.feed(e, clock.call()):
+		match o.kind:
+			&"tap":
+				_release()
+				if _has_point(e.position if "position" in e else size * 0.5) and state != State.LOCKED: tapped.emit(str(item.get("id", "")))
+			&"cancel", &"long_press", &"drop":
+				_release()
+	var down: bool = (e is InputEventScreenTouch or e is InputEventMouseButton) and e.pressed
+	if down and _arbiter.is_active() and not _down:
+		_down = true
+		UiMotion.press(self, true)
+	set_process(_arbiter.is_active())
+	# Held (lifted): the touch is the slot's, the scroll behind must not take it.
+	if _arbiter.is_lifted() or _arbiter.is_dragging(): accept_event()
+	elif e is InputEventScreenTouch or e is InputEventMouseButton: accept_event()
+
+func _process(_delta: float) -> void:
+	for o: Dictionary in _arbiter.tick(clock.call()):
+		if o.kind == &"lift":
+			_release()
+			if OS.has_feature("mobile"): Input.vibrate_handheld(HOLD_BUZZ_MS)
+			held.emit(str(item.get("id", "")))
+	if not _arbiter.is_active(): set_process(false)
+
+func _release() -> void:
+	if not _down: return
+	_down = false
+	UiMotion.press(self, false)

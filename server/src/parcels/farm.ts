@@ -160,6 +160,11 @@
  * 第二、三块地（SEN-C-779，见 new_plots.ts）：买来的地带 bought（第几块、格数、付的钱、特色产线）。它的开垦区买下就是 bought.cells，
  * 不能扩地（LAND_MAX）、不能盖小屋（家只在第一块地）、不刷杂草、耕地不退回（R34）；collect_line 收这块地的特色产线，不花体力。
  * 委托板“要有某种建筑”看所有地块：存储层读出时把别的地块上有的建筑类型放进 other_buildings（只读，不存）。
+ * 锁定数量（SEN-C-818，设计 SEN-C-799 v4，所有者 SEN-Q-1290 选 A、SEN-Q-1284）：玩家在背包或 Jasmine 柜台长按一样能卖的东西
+ * （economy.sell_prices 里有的），自己设“要留几个”，存在 locks（物品 → 锁定数，跟人走，0 就去掉；没锁过的存档没有这一项，版本号不变）。
+ * set_lock 设一样东西的锁定数：0 到 economy.lock_max（rules.ts lockMax，不看拥有数，可以比拥有的多），不是能卖的东西拒 NOT_LOCKABLE，
+ * 超过上限拒 LOCK_RANGE；不花体力。锁定只挡卖出：sell 的个数大于“拥有 − 锁定”拒 LOCKED（客户端灰键已经挡住，这里兜底）。
+ * 别的消耗（交东西、委托单、加工、做菜、喂动物、播种、吃喝）不看锁定，用掉以后锁定数也不变，只有玩家自己改或解锁才变。
  */
 import { dayIndex, dayKey, energyCost, nextTickIn, settleEnergy, spendEnergy, type EnergyState } from './energy.js';
 import { boardOf, emptyBoard, hash32, requestCommand, settleBoard, type BoardState } from './requests.js';
@@ -168,7 +173,7 @@ import { claimCoffee, drinkCoffee, isCoffeeAt } from './coffee.js';
 import { emptyKitchen, kitchenCommand, kitchenOf, parseDish, parseKitchenCommand, sellPrice, type KitchenCommand, type KitchenState } from './kitchen.js';
 import { fishingCommand, fishingOf, goodsRefusal, parseFishingCommand, type FishingCommand, type FishingState } from './fishing.js';
 import { parsePizzaCommand, pizzaCommand, pizzaOf, settlePizza, type PizzaCommand, type PizzaState } from './pizza.js';
-import { animalQuota, buildingMax, clearDropOf, FISH_ANY, gatherSourceOf, hasPump, HOME_BUILDING, MAX_BUILDINGS, nextAnimal, nextFarmLevel, MARKET_SHOP, ownCells, pailUses, saplingTree, seedLevel,
+import { animalQuota, buildingMax, lockMax, clearDropOf, FISH_ANY, gatherSourceOf, hasPump, HOME_BUILDING, MAX_BUILDINGS, nextAnimal, nextFarmLevel, MARKET_SHOP, ownCells, pailUses, saplingTree, seedLevel,
   seedSkill, shopDaily, shopOf, troughCap, houseBonus, houseCapacity, houseLevelOf, nextHouseLevel, upgradesCost, type Cutout, type LivestockRule,
   type ParcelRules } from './rules.js';
 import { onClear, onFruit, onGather, onHarvest, onPickUp, openRefusal, skillLevel, skillsOf, skillShort, type SkillState } from './skills.js';
@@ -205,6 +210,8 @@ export const MAX_BATCH = 50;
 export const MAX_COINS = 1_000_000_000;
 /** 一条出售命令最多卖的个数。 */
 export const MAX_SELL_COUNT = 999;
+/** SEN-C-818：命令和存档里锁定数的形状上限（规则 economy.lock_max 最多这么大，实际上限看规则）。 */
+export const MAX_LOCK_COUNT = 99_999;
 /** 命令里建筑、掉落物编号的上限。 */
 export const MAX_ID = 2 ** 31 - 1;
 /** 一条买入命令最多买的个数（C-149）。 */
@@ -373,6 +380,11 @@ export interface ParcelFarmState {
    * 只有一块地或别的地上没有动物的没有这一项。
    */
   other_animals?: Record<string, number>;
+  /**
+   * SEN-C-818：玩家锁定的个数，物品 → 1 到 MAX_LOCK_COUNT（只在卖出时看，见文件头）。跟人走（不在 PLOT_FIELDS）；没锁过的存档没有这一项。
+   * 物品用光了锁定数照样留着。
+   */
+  locks?: Record<string, number>;
 }
 
 /** SEN-C-805：重选起步地的结果：moved 搬到了新地块，kept 留在原地（放弃重选），at 是服务端时间。 */
@@ -405,6 +417,8 @@ export type FarmCommand =
   | { type: 'sow'; cell: string; crop: string }
   | { type: 'harvest'; cell: string }
   | { type: 'sell'; item: string; count: number }
+  /** SEN-C-818：把物品 item 的锁定数设成 count（0 是解锁）。 */
+  | { type: 'set_lock'; item: string; count: number }
   | { type: 'buy'; item: string; count: number; shop?: string }
   /** C-37：at 是采的时候玩家站的位置，网格本地格坐标 [x, y]（可带小数，格 (x, y) 的中心是 x + 0.5, y + 0.5）；旧客户端不带。 */
   | { type: 'gather'; object: string; at?: [number, number] }
@@ -523,6 +537,16 @@ export function emptyFarm(): ParcelFarmState {
  * C-224 之前的没有厨房，按空厨房补上（不成形的锅丢掉）。
  * 只补缺的，不动已有字段；返回新对象，不改入参。
  */
+/** SEN-C-818：存档里的 locks 读成物品 → 锁定数（1–MAX_LOCK_COUNT 的整数）；不成形的项丢掉。 */
+export function locksOf(v: unknown): Record<string, number> {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+  return Object.fromEntries(Object.entries(v as Record<string, unknown>)
+    .filter(([id, n]) => id.length >= 1 && id.length <= 64 && Number.isInteger(n) && (n as number) >= 1 && (n as number) <= MAX_LOCK_COUNT)) as Record<string, number>;
+}
+
+/** SEN-C-818：物品 id 锁了几个（没锁为 0）。 */
+export const lockedOf = (s: ParcelFarmState, id: string): number => (s.locks && Object.hasOwn(s.locks, id) ? s.locks[id] : 0);
+
 export function withEconomy(state: ParcelFarmState): ParcelFarmState {
   const s = structuredClone(state) as Partial<ParcelFarmState> & ParcelFarmState;
   withBuildings(s);
@@ -608,6 +632,12 @@ export function withEconomy(state: ParcelFarmState): ParcelFarmState {
       .filter(([t, n]) => /^[a-z0-9_-]{1,64}$/.test(t) && Number.isInteger(n) && (n as number) >= 1 && (n as number) <= MAX_ID) : [];
     if (kept.length) s.other_animals = Object.fromEntries(kept) as Record<string, number>;
     else delete s.other_animals;
+  }
+  // SEN-C-818：有就按物品 → 1–MAX_LOCK_COUNT 读，不成形的项丢掉；读完是空的就去掉。
+  if (s.locks !== undefined) {
+    const locks = locksOf(s.locks);
+    if (Object.keys(locks).length) s.locks = locks;
+    else delete s.locks;
   }
   // SEN-C-805：有就要是成形的重选记录，不成形的丢掉（按没用过读）；没有就不补。
   if (s.repick !== undefined) {
@@ -1026,6 +1056,11 @@ export function parseFarmCommands(raw: unknown): FarmCommand[] | null {
       case 'sell':
         if (typeof c.item !== 'string' || c.item.length > 64 || !Number.isInteger(c.count) || (c.count as number) < 1 || (c.count as number) > MAX_SELL_COUNT) return null;
         out.push({ type: 'sell', item: c.item, count: c.count as number });
+        break;
+      case 'set_lock':
+        if (typeof c.item !== 'string' || c.item.length < 1 || c.item.length > 64 || !Number.isInteger(c.count) || (c.count as number) < 0
+          || (c.count as number) > MAX_LOCK_COUNT) return null;
+        out.push({ type: 'set_lock', item: c.item, count: c.count as number });
         break;
       case 'buy':
         // 只取物品、个数和在哪个摊买（SEN-C-778，可不带）；请求里的 price 等其它字段不进命令（单价只看服务端配置）。
@@ -1458,11 +1493,26 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         if (price === undefined) return fail('NOT_SELLABLE', { item: c.item });
         const have = s.bag[c.item] ?? 0;
         if (have < c.count) return fail('NOT_ENOUGH', { item: c.item, have, need: c.count });
+        // SEN-C-818：锁住的部分不能卖（有几个减锁几个，小于 0 就是全锁着）。
+        const locked = lockedOf(s, c.item);
+        if (have - locked < c.count) return fail('LOCKED', { item: c.item, have, locked, need: c.count });
         const earned = price * c.count;
         if (s.coins + earned > MAX_COINS) return fail('COINS_CAP', { coins: s.coins, max: MAX_COINS });
         take(s.bag, c.item, c.count);
         s.coins += earned;
         s.sales += 1;
+        break;
+      }
+      case 'set_lock': {
+        // SEN-C-818：只有 Jasmine 按 sell_prices 收的东西能锁；个数不看拥有数（SEN-Q-1284），上限看规则。
+        if (!Object.hasOwn(eco.sell_prices, c.item)) return fail('NOT_LOCKABLE', { item: c.item });
+        const max = lockMax(rules);
+        if (c.count > max) return fail('LOCK_RANGE', { count: c.count, max });
+        if (c.count > 0) s.locks = { ...(s.locks ?? {}), [c.item]: c.count };
+        else if (s.locks && Object.hasOwn(s.locks, c.item)) {
+          delete s.locks[c.item];
+          if (!Object.keys(s.locks).length) delete s.locks;
+        }
         break;
       }
       case 'buy': {

@@ -110,6 +110,9 @@ extends RefCounted
 ## SEN-C-779 (ParcelPlots): a bought second or third parcel (`bought`) has its whole land from the start and no expanding,
 ## no cottage, no weeds and no tilled ground taken back; `collect_line` collects its line. The request board looks at the
 ## player's other parcels too (`other_buildings`, filled by the server); so does the animal quota (`other_animals`, SEN-C-816).
+## SEN-C-818 (design SEN-C-799 v4, owner SEN-Q-1290 A, SEN-Q-1284) mirrors the server's locks: `set_lock` {item, count} keeps how
+## many of an item Jasmine buys (economy.sell_prices; else NOT_LOCKABLE) are not for sale, 0 to economy.lock_max (LOCK_RANGE) whatever
+## the bag holds, in the save's `locks` (0 drops it); `sell` past what is held less what is locked is LOCKED. Nothing else reads it.
 const RULES_PATH := "res://assets/farm/data/dynamic_farm.json"
 const STATE_VERSION := 1
 const MAX_COORD := 1024
@@ -120,7 +123,7 @@ const COMMANDS := ["place_house", "place_building", "clear_obstacle", "till", "f
 	"claim_seed_aid", "move_building", "save_layout", "cook", "cook_inputs", "collect_dish", "eat", "buy_kitchen_upgrade",
 	"cabinet_take", "visit_pier", "cast_line", "reel_line", "cancel_line", "clear_wild", "claim_coffee", "drink_coffee",
 	"expand_land", "fertilize", "pick_fruit", "process", "collect_goods", "craft", "buy_farm_upgrade", "set_trap", "collect_trap",
-	"collect_line", "upgrade_building"]
+	"collect_line", "upgrade_building", "set_lock"]
 ## C-191 request commands: the request id is their one field.
 const REQUEST_COMMANDS := ["accept_request", "deliver_request", "drop_request"]
 ## Most request board slots (server requests.ts MAX_SLOTS).
@@ -163,6 +166,9 @@ const HOUSE_FIELDS := ["model", "x", "y", "width", "depth", "rotation", "built_a
 const MAX_COINS := 1000000000
 const MAX_SELL_COUNT := 999
 const MAX_BUY_COUNT := 999
+## SEN-C-818 (server farm.ts MAX_LOCK_COUNT, rules.ts LOCK_MAX_DEFAULT): a lock's shape bound, and economy.lock_max when unwritten.
+const MAX_LOCK_COUNT := 99999
+const LOCK_MAX_DEFAULT := 999
 const Gather = preload("res://modules/dynamic_farm/parcel_gather.gd")
 const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
@@ -841,6 +847,10 @@ static func _parse_economy(raw: Variant) -> Dictionary:
 		if not d is Dictionary or not share.call(d.get("refund")) or (d.has("sapling") and not share.call(d.sapling)): return {}
 		out["demolish"] = {"refund": float(d.refund)}
 		if d.has("sapling"): out.demolish["sapling"] = float(d.sapling)   # SEN-C-800 (owner SEN-Q-1296 A): a fruit tree's share
+	# SEN-C-818: the most one item may be locked (server rules.ts: 1–99999).
+	if raw.has("lock_max"):
+		if not whole_in(raw.lock_max, 1, MAX_LOCK_COUNT): return {}
+		out["lock_max"] = int(raw.lock_max)
 	return out
 
 ## C-148 `energy` with the server's bounds (energy.ts parseEnergyRules), integers made ints; {} when out of them.
@@ -1000,6 +1010,9 @@ static func normalize(raw: Variant) -> Dictionary:
 		if not elsewhere.is_empty(): state.other_animals = elsewhere
 	# C-232: the pier's fishing, kept only when the save has it (as the server reads it, fishingOf).
 	if raw.has("fishing") and raw.fishing != null: state.fishing = Fishing.fishing_of(raw.fishing)
+	# SEN-C-818: the locks, kept only when some are well formed (as the server's locksOf).
+	var locks := locks_of(raw.get("locks"))
+	if not locks.is_empty(): state.locks = locks
 	# SEN-C-778: the day's stall purchases, kept only when well formed (as the server's shopBoughtOf); bad counts dropped.
 	var shop = raw.get("shop_bought")
 	if shop is Dictionary and _is_day(shop.get("day")):
@@ -1030,6 +1043,30 @@ static func normalize(raw: Variant) -> Dictionary:
 		if (in_bag[type] as Array).is_empty(): in_bag.erase(type)
 	if not in_bag.is_empty(): state.bag_animals = in_bag
 	return state
+
+## SEN-C-818: a save's locks as the server reads them (locksOf): item -> 1..MAX_LOCK_COUNT, the rest left out.
+static func locks_of(raw: Variant) -> Dictionary:
+	var out := {}
+	if not raw is Dictionary: return out
+	for id in raw:
+		if id is String and str(id).length() >= 1 and str(id).length() <= 64 and whole_in(raw[id], 1, MAX_LOCK_COUNT): out[id] = int(raw[id])
+	return out
+
+## SEN-C-818: how many of `id` the player has locked (0: none).
+static func locked(state: Dictionary, id: String) -> int:
+	return int(state.get("locks", {}).get(id, 0))
+
+## SEN-C-818: how many of `id` Jasmine may buy: what is held less what is locked, never under 0.
+static func unlocked(state: Dictionary, id: String) -> int:
+	return maxi(0, int(state.get("bag", {}).get(id, 0)) - locked(state, id))
+
+## SEN-C-818: whether `id` can be locked: Jasmine buys it (economy.sell_prices). A long press on anything else does nothing.
+static func lockable(rule_set: Dictionary, id: String) -> bool:
+	return rule_set.get("economy", {}).get("sell_prices", {}).has(id)
+
+## SEN-C-818: the most one item may be locked (economy.lock_max).
+static func lock_max(rule_set: Dictionary) -> int:
+	return int(rule_set.get("economy", {}).get("lock_max", LOCK_MAX_DEFAULT))
 
 ## SEN-C-816: a save's bag_animals as the server reads it (type -> non-empty list of looks); {} none.
 static func bag_animals_of(raw: Variant) -> Dictionary:
@@ -2162,6 +2199,10 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 			var most := MAX_SELL_COUNT if command.type == "sell" else MAX_BUY_COUNT
 			if not command.get("item") is String or str(command.item).length() > 64 or not whole_in(command.get("count"), 1, most):
 				return {"ok": false, "index": index, "code": "SCHEMA"}
+		elif command.type == "set_lock":
+			if not command.get("item") is String or str(command.item).length() < 1 or str(command.item).length() > 64 \
+					or not whole_in(command.get("count"), 0, MAX_LOCK_COUNT):
+				return {"ok": false, "index": index, "code": "SCHEMA"}
 		elif command.type == "claim_blueprint":
 			if not command.get("blueprint") is String or str(command.blueprint).length() > 64:
 				return {"ok": false, "index": index, "code": "SCHEMA"}
@@ -2378,6 +2419,10 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 				elif have < count:
 					failure = "NOT_ENOUGH"
 					detail = {"item": item, "have": have, "need": count}
+				elif have - locked(next, item) < count:
+					# SEN-C-818: what is locked is not for sale.
+					failure = "LOCKED"
+					detail = {"item": item, "have": have, "locked": locked(next, item), "need": count}
 				elif int(next.coins) + price * count > MAX_COINS:
 					failure = "COINS_CAP"
 					detail = {"coins": next.coins, "max": MAX_COINS}
@@ -2385,6 +2430,23 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 					_take(next.bag, item, count)
 					next.coins = int(next.coins) + price * count
 					next.sales = int(next.sales) + 1
+			"set_lock":
+				# SEN-C-818: only what Jasmine buys; any count to the rules' top, whatever the bag holds (SEN-Q-1284).
+				var item: String = command.item
+				var count := int(command.count)
+				if not lockable(rule_set, item):
+					failure = "NOT_LOCKABLE"
+					detail = {"item": item}
+				elif count > lock_max(rule_set):
+					failure = "LOCK_RANGE"
+					detail = {"count": count, "max": lock_max(rule_set)}
+				elif count > 0:
+					var locks: Dictionary = next.get("locks", {}).duplicate()
+					locks[item] = count
+					next.locks = locks
+				elif next.get("locks", {}).has(item):
+					next.locks.erase(item)
+					if (next.locks as Dictionary).is_empty(): next.erase("locks")
 			"buy":
 				# The price is the rules' only (the server ignores any price in a request).
 				var item: String = command.item

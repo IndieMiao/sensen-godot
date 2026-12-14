@@ -150,6 +150,7 @@ func refresh() -> void:
 			c.liked = bool(it.get("liked", false))
 			c.gain = it.get("gain", null)
 			c.gain_hit = bool(it.get("gain_hit", false))
+			c.locked = int(it.get("locked", 0))   # SEN-C-818: the counter's lock pill
 		else:
 			c.icon = null
 			c.quantity = ""
@@ -164,6 +165,7 @@ func refresh() -> void:
 			c.liked = false
 			c.gain = null
 			c.gain_hit = false
+			c.locked = 0
 	if selected_id != "" and _item(selected_id).is_empty():
 		clear_selection()
 	else:

@@ -2689,7 +2689,7 @@ func close_modal() -> bool:
 	if _arrange != null:
 		if not _arrange.back(): end_arrange()
 		return true
-	return _farming != null and (_farming.close_energy() or _farming.close_bag() or _farming.close_phone())
+	return _farming != null and (_farming.close_energy() or _farming.close_lock() or _farming.close_bag() or _farming.close_phone())
 
 ## The profile over the parcel (C-108; C-85 ①: the HUD avatar opens it): the parcel's HUD hides and its touches stop
 ## until it closes; Settings and the dressing room open from it (parcel_profile.gd). The player stops where they are.
