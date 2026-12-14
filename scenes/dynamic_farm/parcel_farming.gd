@@ -203,9 +203,9 @@ const SECOND_GAP := 6.0
 const TIP_TOP := UiTokens.SIZE_SCREEN_SAFE_INSET + UiTokens.SIZE_TOUCH_MIN + UiTokens.SPACE_PAGE
 const LOADING := "Loading your farm…"
 const OPEN_FAILED := "Could not open your farm."
-## SEN-C-829 (R37): the card back on the farm after a while away (English first drafts; PM finalises them per SEN-C-45).
-const AWAY_LINES := {"title": "While you were away", "ready": "All ready for you to collect", "other": "Other items",
-	"count": "×%d", "ok": "OK"}
+## SEN-C-829 (R37): the card back on the farm after a while away (copy finalised by PM per SEN-C-45 in SEN-C-829#14: no
+## subtitle).
+const AWAY_LINES := {"title": "While you were away", "other": "Other items", "count": "×%d", "ok": "OK"}
 ## The Energy card's scrim (P0Ui.open_energy_card: UiTokens.OPACITY_SCRIM_MODAL over P0's veil colour).
 const SCRIM := Color(0.184, 0.227, 0.2, UiTokens.OPACITY_SCRIM_MODAL)
 
@@ -1726,9 +1726,8 @@ func mark_away() -> void:
 
 ## SEN-C-829: the while-away card on the Energy card's layer (the level-up card's look, UiRewardMoment: the home over it,
 ## `While you were away`, one row per item made with its icon and count, the most first within crops, fruit, the line,
-## animals, goods and fish; past ParcelAway.MAX_ROWS the rest as `Other items` with the bag's icon), `All ready for you to
-## collect` and OK.
-## OK, a scrim tap or Back closes it; nothing is collected.
+## animals, goods and fish; past ParcelAway.MAX_ROWS the rest as `Other items` with the bag's icon) and OK. OK, a scrim tap
+## or Back closes it; nothing is collected.
 func show_away_card(made: Array) -> void:
 	close_energy()
 	var m := UiRewardMoment.new()
@@ -1742,7 +1741,6 @@ func show_away_card(made: Array) -> void:
 		var label := AWAY_LINES.other if other else item_name(id)
 		return {"icon": UiArt.bag_end() if other else item_icon(id), "label": label if label != "" else id.capitalize(),
 			"value": AWAY_LINES.count % int(r[1])})
-	m.strip = AWAY_LINES.ready
 	m.primary = AWAY_LINES.ok
 	m.primary_pressed.connect(close_energy)
 	var center := CenterContainer.new()

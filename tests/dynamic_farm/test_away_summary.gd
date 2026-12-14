@@ -206,8 +206,8 @@ func _farm() -> void:
 	_check(await _wait_for(func(): return farming.away_card != null), "two hours away: the card shows on entering")
 	var card: UiRewardMoment = farming.away_card
 	if card != null:
-		_check(farming.energy_modal == "away" and card.event == "While you were away" and card.strip == "All ready for you to collect"
-			and card.primary == "OK" and card.hero != null, "the card: While you were away, All ready for you to collect, OK, the home over it")
+		_check(farming.energy_modal == "away" and card.event == "While you were away" and card.strip == "" and card.primary == "OK"
+			and card.hero != null, "the card: While you were away, no subtitle (SEN-C-829#14), OK, the home over it")
 		_check(card.rows.map(func(r): return [r.label, r.value]) == [["Wheat Flour", "×3"], ["Corn Flour", "×1"]] and card.rows[0].icon != null,
 			"a row per item made, its icon and count (%s)" % [card.rows.map(func(r): return [r.label, r.value])])
 		card.primary_pressed.emit()

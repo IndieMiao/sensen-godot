@@ -496,6 +496,6 @@ still there, as collecting it puts it in the bag: ripe crops (with the fertilize
 line, what the animals laid, the processing buildings' goods and, on the first parcel only, the pier's traps. Nothing is
 collected for the player. The card is the level-up card's look (`UiRewardMoment`: the home over it, `While you were away`, a
 row per item with its icon and `×N`, the most first within crops, fruit, the line, animals, goods and fish; past six rows the
-rest as `Other items` with the bag's icon), the strip `All ready for you to collect` and OK, on the Energy card's layer
+rest as `Other items` with the bag's icon; no subtitle, SEN-C-829#14) and OK, on the Energy card's layer
 (`energy_modal` `away`): OK, a scrim tap or Back closes it. Tests: `tests/dynamic_farm/test_away_summary.gd`; pictures
 `tools/dev/dynamic_farm/c829_away_shots.gd`.
