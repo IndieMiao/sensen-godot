@@ -76,11 +76,18 @@ const cases: { name: string; farm: ParcelFarmState; commands: FarmCommand[]; now
     farm: { ...farm([coop(1, 2, hens(1))], { wood: 30, stone: 20, crop_carrot: 30 }, 2400),
       drops: [{ id: 1, item: 'egg', amount: 1, building: 1, animal: 0, spot: 0, ready_at: T0 + 1_800_000 }], drop_seq: 1 } as ParcelFarmState,
     commands: [up(1), { type: 'feed', building: 1, count: 19 }], now: T0 },
+  { name: 'V-2873: a Lv3 coop\'s 14 hens kept when it was demolished: a coop built again is Lv1 and takes 6, the other 8 stay kept',
+    farm: { ...farm([], { wood: 8, stone: 4 }, 0), stored_animals: { coop: [hens(14)] } } as ParcelFarmState,
+    commands: [{ type: 'place_building', building: 'coop', x: 2, y: 4, rotation: 0 }], now: T0 },
+  { name: 'V-2873: a second coop then takes 6 more, the last 2 still kept',
+    farm: { ...farm([coop(1, 2, hens(6))], { wood: 10, stone: 5 }, 0), stored_animals: { coop: [hens(8)] } } as ParcelFarmState,
+    commands: [{ type: 'place_building', building: 'coop', x: 12, y: 4, rotation: 0 }], now: T0 },
 ];
 
 const out = cases.map(c => {
   const r = applyFarmCommands(rules, structuredClone(c.farm), c.commands, c.now);
-  const expect = r.ok ? { ok: true, buildings: r.state.buildings, drops: r.state.drops, coins: r.state.coins, bag: r.state.bag }
+  const expect = r.ok ? { ok: true, buildings: r.state.buildings, drops: r.state.drops, coins: r.state.coins, bag: r.state.bag,
+    ...(r.state.stored_animals ? { stored_animals: r.state.stored_animals } : {}) }
     : { ok: false, index: r.index, code: r.code, detail: r.detail ?? {} };
   return { ...c, expect };
 });

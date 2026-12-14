@@ -2392,6 +2392,13 @@
     "bag": {
      "wood": 14,
      "stone": 14
+    },
+    "stored_animals": {
+     "sheep_pen": [
+      [
+       "sheep"
+      ]
+     ]
     }
    }
   },
@@ -2676,6 +2683,255 @@
     "coins": 0,
     "bag": {
      "crop_carrot": 11
+    }
+   }
+  },
+  {
+   "name": "V-2873: a Lv3 coop's 14 hens kept when it was demolished: a coop built again is Lv1 and takes 6, the other 8 stay kept",
+   "farm": {
+    "v": 1,
+    "buildings": [],
+    "house": null,
+    "cleared": [],
+    "tilled": [],
+    "crops": {},
+    "bag": {
+     "wood": 8,
+     "stone": 4
+    },
+    "welcomed_at": 1796356800000,
+    "coins": 0,
+    "sales": 3,
+    "gathered": {},
+    "blueprints_claimed": {
+     "barn": 1797217200000,
+     "sheep_pen": 1797217200000
+    },
+    "energy": {
+     "value": 400,
+     "at": 1797220800000,
+     "rested_on": null
+    },
+    "drops": [],
+    "drop_seq": 0,
+    "pail_water": 0,
+    "grants": {},
+    "level": 15,
+    "requests_done": 15,
+    "skills": {
+     "xp": {
+      "ranching": 4500
+     },
+     "firsts": []
+    },
+    "stored_animals": {
+     "coop": [
+      [
+       "hen_white",
+       "hen_brown",
+       "hen_white",
+       "hen_brown",
+       "hen_white",
+       "hen_brown",
+       "hen_white",
+       "hen_brown",
+       "hen_white",
+       "hen_brown",
+       "hen_white",
+       "hen_brown",
+       "hen_white",
+       "hen_brown"
+      ]
+     ]
+    }
+   },
+   "commands": [
+    {
+     "type": "place_building",
+     "building": "coop",
+     "x": 2,
+     "y": 4,
+     "rotation": 0
+    }
+   ],
+   "now": 1797220800000,
+   "expect": {
+    "ok": true,
+    "buildings": [
+     {
+      "id": 1,
+      "type": "coop",
+      "model": "chicken_yard",
+      "x": 2,
+      "y": 4,
+      "width": 7,
+      "depth": 5,
+      "rotation": 0,
+      "built_at": 1797220800000,
+      "animals": [
+       "hen_white",
+       "hen_brown",
+       "hen_white",
+       "hen_brown",
+       "hen_white",
+       "hen_brown"
+      ]
+     }
+    ],
+    "drops": [],
+    "coins": 0,
+    "bag": {},
+    "stored_animals": {
+     "coop": [
+      [
+       "hen_white",
+       "hen_brown",
+       "hen_white",
+       "hen_brown",
+       "hen_white",
+       "hen_brown",
+       "hen_white",
+       "hen_brown"
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "name": "V-2873: a second coop then takes 6 more, the last 2 still kept",
+   "farm": {
+    "v": 1,
+    "buildings": [
+     {
+      "id": 1,
+      "type": "coop",
+      "model": "chicken_yard",
+      "x": 2,
+      "y": 4,
+      "width": 7,
+      "depth": 5,
+      "rotation": 0,
+      "built_at": 1797217200000,
+      "animals": [
+       "hen_white",
+       "hen_brown",
+       "hen_white",
+       "hen_brown",
+       "hen_white",
+       "hen_brown"
+      ]
+     }
+    ],
+    "house": null,
+    "cleared": [],
+    "tilled": [],
+    "crops": {},
+    "bag": {
+     "wood": 10,
+     "stone": 5
+    },
+    "welcomed_at": 1796356800000,
+    "coins": 0,
+    "sales": 3,
+    "gathered": {},
+    "blueprints_claimed": {
+     "barn": 1797217200000,
+     "sheep_pen": 1797217200000
+    },
+    "energy": {
+     "value": 400,
+     "at": 1797220800000,
+     "rested_on": null
+    },
+    "drops": [],
+    "drop_seq": 0,
+    "pail_water": 0,
+    "grants": {},
+    "level": 15,
+    "requests_done": 15,
+    "skills": {
+     "xp": {
+      "ranching": 4500
+     },
+     "firsts": []
+    },
+    "stored_animals": {
+     "coop": [
+      [
+       "hen_white",
+       "hen_brown",
+       "hen_white",
+       "hen_brown",
+       "hen_white",
+       "hen_brown",
+       "hen_white",
+       "hen_brown"
+      ]
+     ]
+    }
+   },
+   "commands": [
+    {
+     "type": "place_building",
+     "building": "coop",
+     "x": 12,
+     "y": 4,
+     "rotation": 0
+    }
+   ],
+   "now": 1797220800000,
+   "expect": {
+    "ok": true,
+    "buildings": [
+     {
+      "id": 1,
+      "type": "coop",
+      "model": "chicken_yard",
+      "x": 2,
+      "y": 4,
+      "width": 7,
+      "depth": 5,
+      "rotation": 0,
+      "built_at": 1797217200000,
+      "animals": [
+       "hen_white",
+       "hen_brown",
+       "hen_white",
+       "hen_brown",
+       "hen_white",
+       "hen_brown"
+      ]
+     },
+     {
+      "id": 2,
+      "type": "coop",
+      "model": "chicken_yard",
+      "x": 12,
+      "y": 4,
+      "width": 7,
+      "depth": 5,
+      "rotation": 0,
+      "built_at": 1797220800000,
+      "animals": [
+       "hen_white",
+       "hen_brown",
+       "hen_white",
+       "hen_brown",
+       "hen_white",
+       "hen_brown"
+      ]
+     }
+    ],
+    "drops": [],
+    "coins": 0,
+    "bag": {},
+    "stored_animals": {
+     "coop": [
+      [
+       "hen_white",
+       "hen_brown"
+      ]
+     ]
     }
    }
   }

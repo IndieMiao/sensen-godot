@@ -257,6 +257,28 @@ describe('SEN-C-795 demolishing an upgraded one gives back a fifth of its upgrad
     expect(gone.bag).toMatchObject({ wood: (plain.materials.wood ?? 0) + 18, stone: (plain.materials.stone ?? 0) + 12 });
   });
 
+  it('V-2873: a demolished Lv3 coop\'s 14 hens come back into a new Lv1 coop only up to 6, the rest kept for the next one', () => {
+    let s = run(fund(farmWith('coop', 1), 'coop', 1, 3), [up(1), up(1)]);
+    const l = rules.buildings.coop.livestock!;
+    for (let have = 1; have < 14; have++) {
+      const p = l.buy!.prices[have - 1];
+      s = run({ ...s, coins: s.coins + p.coins, bag: { ...s.bag, crop_carrot: (s.bag.crop_carrot ?? 0) + p.feed } }, [{ type: 'buy_animal', building: 1 }]);
+    }
+    expect(s.buildings[0].animals).toHaveLength(14);
+    s = run(s, [{ type: 'store_building', building: 1 }]);
+    expect(s.stored_animals?.coop?.[0]).toHaveLength(14);
+    s = run({ ...s, bag: { ...s.bag, wood: 99, stone: 99 } }, [{ type: 'place_building', building: 'coop', x: 2, y: 2, rotation: 0 }], T0, roomy);
+    expect(s.buildings[0].level).toBeUndefined();
+    expect(s.buildings[0].animals).toHaveLength(6);
+    expect(s.stored_animals?.coop?.map(h => h.length)).toEqual([8]);
+    s = run(s, [{ type: 'place_building', building: 'coop', x: 16, y: 2, rotation: 0 }], T0, roomy);
+    expect(s.buildings[1].animals).toHaveLength(6);
+    expect(s.stored_animals?.coop?.map(h => h.length)).toEqual([2]);
+    // A dataset rebase keeps them the same way: the next Lv1 coop takes at most 6.
+    const moved = rebaseFarm(rules, s, T0);
+    expect(moved.stored_animals?.coop?.flat()).toHaveLength(14);
+  });
+
   it('a dataset rebase gives the upgrades back whole, with the buildings\' price', () => {
     const s = run(fund(farmWith('barn', 1), 'barn', 1, 2), [up(1)]);
     const plain = rebaseFarm(rules, farmWith('barn', 1), T0);
@@ -276,7 +298,8 @@ describe('SEN-C-795 the client runs the same house level cases (shared fixture)'
   for (const c of shared.cases) {
     it(c.name, () => {
       const r = applyFarmCommands(rules, structuredClone(c.farm), c.commands, c.now);
-      const got = r.ok ? { ok: true, buildings: r.state.buildings, drops: r.state.drops, coins: r.state.coins, bag: r.state.bag }
+      const got = r.ok ? { ok: true, buildings: r.state.buildings, drops: r.state.drops, coins: r.state.coins, bag: r.state.bag,
+        ...(r.state.stored_animals ? { stored_animals: r.state.stored_animals } : {}) }
         : { ok: false, index: r.index, code: r.code, detail: r.detail ?? {} };
       expect(got).toEqual(c.expect);
     });

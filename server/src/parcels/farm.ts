@@ -582,7 +582,7 @@ function settleEmptyHouses(rules: ParcelRules, s: ParcelFarmState): void {
   for (const b of s.buildings) {
     const rule = Object.hasOwn(rules.buildings, b.type) ? rules.buildings[b.type].livestock : undefined;
     if (rule && Array.isArray(b.animals) && !b.animals.length && animalsOpen(rules, s, rule))
-      b.animals = unstashAnimals(s, b.type) ?? [...rule.animals];
+      b.animals = unstashAnimals(s, b.type, Math.min(rule.buy?.max ?? Infinity, houseCapacity(rule, houseLevelOf(rule, b)))) ?? [...rule.animals];
   }
 }
 
@@ -595,11 +595,16 @@ function stashAnimals(s: ParcelFarmState, b: BuildingState, starter: number): vo
   s.stored_animals = { ...s.stored_animals, [b.type]: [...(s.stored_animals?.[b.type] ?? []), [...b.animals]] };
 }
 
-/** SEN-C-600：摆一栋 type 时带回的动物（stored_animals 里这一类的第一份，取出后删掉）；没有返回 undefined。就地修改 s。 */
-function unstashAnimals(s: ParcelFarmState, type: string): string[] | undefined {
+/**
+ * SEN-C-600：摆一栋 type 时带回的动物（stored_animals 里这一类的第一份，取出后删掉）；没有返回 undefined。就地修改 s。
+ * SEN-C-795（V-2873）：最多带回 room 只（这座的等级住得下的，新盖的是一级）；多出的留在这一类的第一份里，等下一座再带回。
+ */
+function unstashAnimals(s: ParcelFarmState, type: string, room: number): string[] | undefined {
   const herds = s.stored_animals?.[type];
   if (!herds?.length) return undefined;
-  const [first, ...rest] = herds;
+  const [whole, ...after] = herds;
+  const first = whole.slice(0, Math.max(0, room));
+  const rest = whole.length > first.length ? [whole.slice(first.length), ...after] : after;
   if (rest.length) s.stored_animals![type] = rest;
   else delete s.stored_animals![type];
   if (!Object.keys(s.stored_animals!).length) delete s.stored_animals;
@@ -1059,7 +1064,9 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         const spot = spotRefusal(rules, s, building, undefined, ctx);
         if (spot) return fail(spot.code, spot.detail);
         // SEN-C-600：这一类收回过、记着买过的动物的，带回来（不论规则现在带几只；SEN-C-775：开没开放都带回，买过的不等开放）。
-        if (rule.livestock) building.animals = unstashAnimals(s, type) ?? building.animals;
+        // SEN-C-795（V-2873）：新盖的是一级，最多带回一级住得下的。
+        if (rule.livestock) building.animals = unstashAnimals(s, type, Math.min(rule.livestock.buy?.max ?? Infinity, houseCapacity(rule.livestock, 1)))
+          ?? building.animals;
         for (const [item, need] of Object.entries(price.materials)) take(s.bag, item, need);
         s.coins -= price.coins;
         if (rule.sapling) take(s.bag, rule.blueprint, 1);

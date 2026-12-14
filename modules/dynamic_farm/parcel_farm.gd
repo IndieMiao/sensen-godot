@@ -1813,8 +1813,13 @@ static func _settle_empty_houses(rule_set: Dictionary, next: Dictionary) -> void
 	for b: Dictionary in next.buildings:
 		var rule := livestock_of(rule_set, b)
 		if not rule.is_empty() and b.get("animals") is Array and (b.animals as Array).is_empty() and animals_open(rule_set, next, rule):
-			var kept = _unstash_animals(next, str(b.type))
+			var kept = _unstash_animals(next, str(b.type), _room_of(rule, house_level(rule, b)))
 			b.animals = kept if kept != null else (rule.animals as Array).duplicate()
+
+## SEN-C-795: how many a building of `rule` at `level` holds, at most buy.max (the server's min(buy.max, houseCapacity)).
+static func _room_of(rule: Dictionary, level: int) -> int:
+	var room := house_capacity(rule, level)
+	return mini(room, int(rule.buy.max)) if rule.has("buy") else room
 
 ## Prices and refunds into the save (server farm.ts refundPrice), coins capped.
 static func _refund(next: Dictionary, price: Dictionary) -> void:
@@ -2559,7 +2564,8 @@ static func _place(rule_set: Dictionary, next: Dictionary, command: Dictionary, 
 	if rule.has("sapling"): _take(next.bag, rule.blueprint, 1)
 	if rule.has("livestock"):
 		# SEN-C-600: a type taken down with bought animals gets them back (the server's unstashAnimals), open or not (SEN-C-775).
-		var kept = _unstash_animals(next, type)
+		# SEN-C-795 (V-2873): a new one is Lv1, so at most what a Lv1 one holds comes back.
+		var kept = _unstash_animals(next, type, _room_of(rule.livestock, 1))
 		# SEN-C-776 (R25), SEN-C-775 (R15): else before its animals open (farm and Ranching level) the house goes down empty.
 		var starter: Array = (rule.livestock.animals as Array).duplicate() if animals_open(rule_set, next, rule.livestock) else []
 		building.animals = kept if kept != null else starter
@@ -2677,11 +2683,14 @@ static func _stash_animals(next: Dictionary, building: Dictionary, starter: int)
 	next.stored_animals = stored
 
 ## SEN-C-600: the first herd kept for `type`, taken out of `stored_animals`; null when none (the server's unstashAnimals).
-static func _unstash_animals(next: Dictionary, type: String) -> Variant:
+## SEN-C-795 (V-2873): at most `room` of it (what the building's level holds); the rest stays first in the type's herds.
+static func _unstash_animals(next: Dictionary, type: String, room: int) -> Variant:
 	var stored: Dictionary = next.get("stored_animals", {})
 	var herds: Array = stored.get(type, [])
 	if herds.is_empty(): return null
-	var first = herds.pop_front()
+	var whole: Array = herds.pop_front()
+	var first := whole.slice(0, maxi(0, room))
+	if whole.size() > first.size(): herds.push_front(whole.slice(first.size()))
 	if herds.is_empty(): stored.erase(type)
 	if stored.is_empty(): next.erase("stored_animals")
 	return first
