@@ -15,10 +15,15 @@ extends SceneTree
 ## Loaded at run time: the scene's scripts use autoloads a preload here would compile before.
 const HOST := "res://scenes/dynamic_farm/dynamic_farm_host.tscn"
 const ART_FOLDERS := ["res://assets/farm/art", "res://assets/dynamic_farm"]
+## SEN-C-856: the animal yards' art (SEN-C-839).
+const YARDS := ["res://assets/dynamic_farm/chicken_yard", "res://assets/dynamic_farm/cow_barn",
+	"res://assets/dynamic_farm/sheep_pen"]
 var checks := 0
 var failures := 0
 ## C-389: the first BaseMaterial3D found for each key (_key), to compare its shader with the warm-up's.
 static var _materials := {}
+## SEN-C-856: the .gdshader files of the ShaderMaterials found by _loaded, {path: where}.
+static var _shader_users := {}
 
 ## C-389: a material's shader, as Material.inspect_native_shader_code() hands it (deferred, to this group's
 ## _inspect_shader) when the engine has its editor tools, as this test's Godot does (BaseMaterial3D.get_shader_rid is not
@@ -73,6 +78,8 @@ static func _loaded(resource: Resource, into: Dictionary, where: String, seen: D
 	if resource == null or seen.has(resource): return
 	seen[resource] = true
 	if resource is Material:
+		if resource is ShaderMaterial and resource.shader != null and resource.shader.resource_path.begins_with("res://"):
+			_shader_users[resource.shader.resource_path.get_slice("::", 0)] = where
 		if resource is BaseMaterial3D:
 			into[_key(resource)] = where
 			if not _materials.has(_key(resource)): _materials[_key(resource)] = resource
@@ -312,10 +319,18 @@ func _run() -> void:
 	# the player and others with them, loaded with the avatar's scripts before the parcel (or with a pack's emitters).
 	var figures: Array[String] = load("res://modules/avatar/avatar_fx_warmup.gd").figure_shaders()
 	var shaders_unused: Array = warmup.SHADERS.filter(func(shader: String) -> bool:
-		return not parcel_shaders.has(shader) and not figures.has(shader))
+		return not parcel_shaders.has(shader) and not figures.has(shader) and not _shader_users.has(shader))
 	_check(not parcel_shaders.is_empty() and shaders_unused.is_empty(),
-		"and every warm-up shader is one the parcel loads or a figure's (%d; unused %s)" % [parcel_shaders.size(),
-			str(shaders_unused)])
+		"and every warm-up shader is one the parcel loads, its art's materials draw with or a figure's (%d; unused %s)"
+			% [parcel_shaders.size(), str(shaders_unused)])
+	# SEN-C-856: the .gdshader files the animal yards' materials draw with (SEN-C-839; loaded by name as a yard opens) are
+	# warmed too. (The fishing splash's are the pier's own warm-up's, C-376.)
+	var yards: Array = _shader_users.keys().filter(func(shader: String) -> bool: return shader.get_extension() == "gdshader" \
+		and YARDS.any(func(yard: String) -> bool: return _shader_users[shader].begins_with(yard)))
+	var yards_unwarmed: Array = yards.filter(func(shader: String) -> bool: return not warmup.SHADERS.has(shader))
+	_check(yards.size() >= 3 and yards_unwarmed.is_empty(),
+		"every .gdshader the animal yards' materials draw with is warmed (%d; missing %s)" % [yards.size(),
+			str(yards_unwarmed)])
 	var figures_missing: Array = figures.filter(func(shader: String) -> bool: return not warmup.SHADERS.has(shader))
 	_check(figures.size() == 15 and figures_missing.is_empty(),
 		"every figure shader (matte finish, particles' draw passes) is warmed (%d; missing %s)" % [figures.size(),
