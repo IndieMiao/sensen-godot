@@ -82,6 +82,9 @@ const SHADERS: Array[String] = [
 	"res://modules/map/shaders/map_fog.gdshader",
 	"res://scenes/p0/kitchen/p0_wait_pot_layer.gdshader",
 	"res://scenes/p0/panels/p0_city_row_tint.gdshader",
+	# SEN-C-856: the processing buildings' and the outpost's paint (SEN-C-833; their porcelain and enamel), loaded by name
+	# as a building first showed.
+	"res://modules/dynamic_farm/post_paint.gdshader",
 	# SEN-C-856: the animal yards' own (SEN-C-839: the chicken yard's, cow barn's and sheep pen's materials), compiled as a
 	# yard first showed: a phone's first sight of the chicken yard after its shader cache was cleared stood 3.1 s against
 	# 1.3 s before them (C-856#4).

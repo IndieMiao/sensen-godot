@@ -18,6 +18,9 @@ const ART_FOLDERS := ["res://assets/farm/art", "res://assets/dynamic_farm"]
 ## SEN-C-856: the animal yards' art (SEN-C-839).
 const YARDS := ["res://assets/dynamic_farm/chicken_yard", "res://assets/dynamic_farm/cow_barn",
 	"res://assets/dynamic_farm/sheep_pen"]
+## SEN-C-856: the processing buildings' and the outpost's paint (SEN-C-833), and what the pier's warm-up draws itself.
+const POST_PAINT := "res://modules/dynamic_farm/post_paint.gdshader"
+const PIER_OWN := ["res://assets/dynamic_farm/fishing_splash/"]
 var checks := 0
 var failures := 0
 ## C-389: the first BaseMaterial3D found for each key (_key), to compare its shader with the warm-up's.
@@ -77,9 +80,10 @@ static func _drawn(node: Node, into: Dictionary, where := "", seen = null) -> vo
 static func _loaded(resource: Resource, into: Dictionary, where: String, seen: Dictionary) -> void:
 	if resource == null or seen.has(resource): return
 	seen[resource] = true
-	if resource is Material:
-		if resource is ShaderMaterial and resource.shader != null and resource.shader.resource_path.begins_with("res://"):
-			_shader_users[resource.shader.resource_path.get_slice("::", 0)] = where
+	if resource is Shader:
+		if resource.resource_path.get_extension() == "gdshader": _shader_users[resource.resource_path] = where
+	elif resource is Material:
+		if resource is ShaderMaterial and resource.shader != null: _loaded(resource.shader, into, where, seen)
 		if resource is BaseMaterial3D:
 			into[_key(resource)] = where
 			if not _materials.has(_key(resource)): _materials[_key(resource)] = resource
@@ -323,14 +327,18 @@ func _run() -> void:
 	_check(not parcel_shaders.is_empty() and shaders_unused.is_empty(),
 		"and every warm-up shader is one the parcel loads, its art's materials draw with or a figure's (%d; unused %s)"
 			% [parcel_shaders.size(), str(shaders_unused)])
-	# SEN-C-856: the .gdshader files the animal yards' materials draw with (SEN-C-839; loaded by name as a yard opens) are
-	# warmed too. (The fishing splash's are the pier's own warm-up's, C-376.)
-	var yards: Array = _shader_users.keys().filter(func(shader: String) -> bool: return shader.get_extension() == "gdshader" \
-		and YARDS.any(func(yard: String) -> bool: return _shader_users[shader].begins_with(yard)))
-	var yards_unwarmed: Array = yards.filter(func(shader: String) -> bool: return not warmup.SHADERS.has(shader))
-	_check(yards.size() >= 3 and yards_unwarmed.is_empty(),
-		"every .gdshader the animal yards' materials draw with is warmed (%d; missing %s)" % [yards.size(),
-			str(yards_unwarmed)])
+	# SEN-C-856: every .gdshader the parcel's scripts and scenes preload or its art folders' models and materials draw
+	# with (loaded by name as a building or yard opens: SEN-C-833's processing buildings and outpost, post_paint; the
+	# animal yards', SEN-C-839) is warmed too; the fishing splash's are the pier's own warm-up's (C-376, PIER_OWN).
+	var drawn_shaders: Array = _shader_users.keys().filter(func(shader: String) -> bool:
+		return not PIER_OWN.any(func(dir: String) -> bool: return shader.begins_with(dir)))
+	var drawn_unwarmed: Array = drawn_shaders.filter(func(shader: String) -> bool: return not warmup.SHADERS.has(shader))
+	var in_yards := drawn_shaders.filter(func(shader: String) -> bool:
+		return YARDS.any(func(yard: String) -> bool: return _shader_users[shader].begins_with(yard)))
+	_check(in_yards.size() >= 3 and drawn_shaders.has(POST_PAINT) and drawn_unwarmed.is_empty(),
+		"every .gdshader the parcel preloads or its art draws with is warmed (%d, %d of the yards; missing %s)"
+			% [drawn_shaders.size(), in_yards.size(), str(drawn_unwarmed.map(func(shader: String) -> String:
+				return "%s (%s)" % [shader, _shader_users[shader]]))])
 	var figures_missing: Array = figures.filter(func(shader: String) -> bool: return not warmup.SHADERS.has(shader))
 	_check(figures.size() == 15 and figures_missing.is_empty(),
 		"every figure shader (matte finish, particles' draw passes) is warmed (%d; missing %s)" % [figures.size(),
