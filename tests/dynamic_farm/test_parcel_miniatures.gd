@@ -70,6 +70,7 @@ func _run() -> void:
 	_parts()
 	_shapes()
 	_filling()
+	_vertex_colours()
 	await _controller()
 	await _first_home()
 	print("DYNAMIC MAP MINIATURES ", checks - failures, "/", checks)
@@ -384,6 +385,38 @@ func _filling() -> void:
 		check(json.nodes.all(func(n): return not (n.has("matrix") or n.has("translation") or n.has("rotation") or n.has("scale")))
 			and range(3).all(func(k): return absf(want[k] - b[k]) < 0.01) and absf(lo.y) < 0.01,
 			"%s: BOUNDS %s are the GLB's own %s" % [name, b, want.map(func(v): return snappedf(v, 0.001))])
+
+## C-854 (V-3021, C-850#35): Godot imports each part's first surface with vertex_color_use_as_albedo off, so C-850
+## puts a surface with all-white COLOR_0 first. A re-export that changes the surface order would lose its colour
+## silently: every imported surface carries COLOR_0, and every one whose material ignores it carries only white.
+func _vertex_colours() -> void:
+	for name in Minis.BASES + Minis.BUILDINGS:
+		var path := "res://assets/dynamic_farm/map_miniatures/%s.glb" % name
+		var scene := load(path) as PackedScene
+		var node := scene.instantiate() if scene != null else null
+		var surfaces := 0; var plain := 0; var missing: Array = []; var tinted: Array = []
+		var meshes: Array = node.find_children("*", "MeshInstance3D", true, false) if node != null else []
+		if node is MeshInstance3D: meshes.push_front(node)
+		for instance: MeshInstance3D in meshes:
+			var mesh := instance.mesh
+			if mesh == null: continue
+			for s in mesh.get_surface_count():
+				surfaces += 1
+				var label := "%s#%d" % [instance.name, s]
+				var arrays := mesh.surface_get_arrays(s)
+				var colours = arrays[Mesh.ARRAY_COLOR]
+				var count: int = (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+				if not (colours is PackedColorArray) or (colours as PackedColorArray).size() != count or count == 0:
+					missing.append(label); continue
+				var material := instance.get_active_material(s) as BaseMaterial3D
+				if material != null and material.vertex_color_use_as_albedo: continue
+				plain += 1
+				var off: Array = Array(colours).filter(func(c: Color) -> bool: return not c.is_equal_approx(Color.WHITE))
+				if not off.is_empty(): tinted.append("%s (%d of %d, e.g. %s)" % [label, off.size(), count, off[0]])
+		check(surfaces > 0 and missing.is_empty() and tinted.is_empty(),
+			"%s: all %d surfaces have COLOR_0, the %d not using it as albedo are pure white (missing %s, tinted %s)"
+			% [name, surfaces, plain, missing, tinted])
+		if node != null: node.free()
 
 func _controller() -> void:
 	var native := Native.new()
