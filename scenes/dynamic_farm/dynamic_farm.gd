@@ -255,6 +255,10 @@ var _ready_sent := false
 var _failed := false
 var _back_sent := false
 var _suspended := false
+## SEN-C-812: the farm's day ambience (C-729's version B, Sfx's table row), looping on the SFX bus under the farm's
+## sounds from the moment its music starts until the farm leaves; out while another page covers the farm.
+const AMBIENCE := "amb_farm_day_loop"
+var ambience: SfxLoop
 var _focused := true
 var _overview := false
 var _started_ms := 0
@@ -1529,6 +1533,14 @@ func _exit_tree() -> void:
 	Music.stop(Music.FADE_OUT_MS, self)   # SEN-C-814: leaving the farm, its music fades out (only the one this farm began)
 	if visits != null: visits.stop()   # C-392: out of the farm's room, its cards closed
 
+## SEN-C-812: the ambience in over SfxLoop's 80 ms. It processes on its own (PROCESS_MODE_ALWAYS) so that it can fade
+## out once suspend() has stopped the farm's processing; it goes with the farm.
+func _start_ambience() -> void:
+	if ambience != null: return
+	ambience = SfxLoop.make(self, AMBIENCE)
+	ambience.process_mode = Node.PROCESS_MODE_ALWAYS
+	ambience.set_level(1.0)
+
 func _release_parcel_aa() -> void:
 	if not is_instance_valid(_aa_view) or not _aa_view.has_meta(PARCEL_AA_LEASE): return
 	var lease: Dictionary = _aa_view.get_meta(PARCEL_AA_LEASE)
@@ -1633,7 +1645,9 @@ func _process(delta: float) -> void:
 			if visits != null: visits.start(_actor.position, _visit_state)
 			# SEN-C-814: the farm's music, on the player's own farm and a visited one (not a map preview), until the
 			# farm leaves (_exit_tree); the cottage or the dressing room pushed over it do not stop it.
-			if _args.get("own_parcel") == true or visiting(): Music.play(Music.FARM, self)
+			if _args.get("own_parcel") == true or visiting():
+				Music.play(Music.FARM, self)
+				_start_ambience()
 		elif loading_timed_out(delta):
 			_fail("The farm preview could not finish loading.")
 		return
@@ -2792,6 +2806,7 @@ func suspend() -> void:
 	_canvas.visible = false
 	if is_instance_valid(_profile_layer): _profile_layer.visible = false
 	if visits != null: visits.hold()   # C-392: out of the farm's room until it comes back (the cottage over it)
+	if ambience != null: ambience.set_level(0.0)   # SEN-C-812: the cottage or the dressing room over it: out over 150 ms
 	visible = false
 	if _environment != null:
 		_saved_environment = _environment.environment
@@ -2811,6 +2826,7 @@ func resume() -> void:
 	if _environment != null: _environment.environment = _saved_environment
 	if _camera != null: _camera.make_current()
 	if visits != null: visits.release()
+	if ambience != null: ambience.set_level(1.0)   # SEN-C-812: back on the farm, in again
 	_movement = Vector2.ZERO
 	_controls.reset()
 	# C-224: back from the cottage, whose commands moved the save on.

@@ -5,7 +5,8 @@ extends SceneTree
 ## nothing without a mark; the rows' fold past six. On the farm (dynamic_farm.tscn, the local save): entering it two hours after
 ## the mark shows the card (the level-up card's look, `While you were away`, a row per item, OK closes it), the time is marked
 ## then; back from the background (APPLICATION_RESUMED) sooner than 30 minutes nothing shows, later the card again; going to the
-## background or another page over the farm marks the time.
+## background or another page over the farm marks the time. SEN-C-812: the farm's day ambience loops while it is up, out
+## while another page covers it and in again on its return, gone with the farm.
 ##   godot --headless --path "$QA" --script res://tests/dynamic_farm/test_away_summary.gd
 const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
@@ -203,6 +204,13 @@ func _farm() -> void:
 	scene.preview_ready.connect(func(_s): state.ready = true)
 	root.add_child(scene)
 	_check(await _wait_for(func(): return state.ready, 30.0), "own parcel opens")
+	# SEN-C-812: the farm's day ambience loops from the moment the farm is up, at its row's level.
+	var amb: SfxLoop = scene.ambience
+	_check(amb != null and amb.get_parent() == scene and amb.sound == "amb_farm_day_loop" and amb.level == 1.0
+		and amb.process_mode == Node.PROCESS_MODE_ALWAYS, "the farm up: its day ambience asked for, full")
+	_check(amb != null and await _wait_for(func(): return amb.sounding() and amb.current() == 1.0, 2.0)
+		and is_equal_approx(amb.get_child(0).volume_db, float(Sfx.row_of(&"amb_farm_day_loop").volume_db)),
+		"the ambience sounds at the table's level")
 	var farming: Node = scene.get_node("ParcelFarming")
 	_check(farming.away_path == record, "the farm keeps its record where ParcelAway.record_path says")
 	_check(await _wait_for(func(): return farming.loaded()), "the save is applied")
@@ -236,7 +244,11 @@ func _farm() -> void:
 	Away.mark(record, raw.block_id, farming.server_now() - 3 * HOUR)
 	farming.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
 	_check(farming.away_card == null, "the app coming back to another page over the farm: no card")
+	_check(amb != null and amb.level == 0.0 and await _wait_for(func(): return not amb.sounding(), 2.0),
+		"another page over the farm: the ambience fades out and stops")
 	scene.resume()
+	_check(amb != null and await _wait_for(func(): return amb.sounding() and amb.current() == 1.0, 2.0),
+		"back on the farm: the ambience in again")
 	farming.visiting = true
 	Away.mark(record, raw.block_id, farming.server_now() - 3 * HOUR)
 	farming.welcome_back()
@@ -244,6 +256,8 @@ func _farm() -> void:
 	farming.visiting = false
 	scene.queue_free()
 	await process_frame
+	_check(not is_instance_valid(amb), "the farm gone: its ambience with it")
+	await create_timer(0.1).timeout   # the audio server lets go of the stopped loop's playback
 	Away.record_path = Away.PATH
 
 func _free_block(data: Dictionary) -> Vector2i:
