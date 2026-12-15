@@ -61,6 +61,8 @@ func _run() -> void:
 
 	# The particle set-ups: each a shader of its own.
 	var made: Array = range(warm.PARTICLES.size()).map(func(i: int) -> ParticleProcessMaterial: return warm.particles(i))
+	# Each made as make_particles() makes it on the map (its RID asked for).
+	for material: Material in made: material.get_rid()
 	for material: Material in made: material.inspect_native_shader_code()
 	await process_frame
 	var warm_rids: Array = inspected.duplicate()
@@ -108,13 +110,22 @@ func _run() -> void:
 	var looks_unused: Array = listed.keys().filter(func(key: String) -> bool: return not looks.has(key))
 	_check(listed.size() == warm.LOOKS.size() and looks_unused.is_empty(),
 		"and every warmed look is one a part has (unused %s)" % str(looks_unused))
+	# SEN-C-868: each emitter's shader as it draws, not as its scene's load left it. A material loaded with a scene may
+	# finish its set-up only after the load (handed to the main loop); on mac-mini (Godot 4.7.2) the emitters loaded after
+	# the first of their scene, inspected straight away, gave a shader no set-up has. So the load's deferred calls run
+	# first (a few frames), then each material's RID is asked for (as an emitter in the tree does), then each inspected.
+	for i in 3: await process_frame
+	for material: Material in emitters: material.get_rid()
 	inspected.clear()
 	for material: Material in emitters: material.inspect_native_shader_code()
 	await process_frame
 	var unmatched: Array = range(emitters.size()).filter(func(i: int) -> bool:
 		return i >= inspected.size() or not warm_rids.has(inspected[i])).map(func(i: int) -> String: return where[i])
-	_check(emitters.size() >= 49 and unmatched.is_empty(),
-		"every pack emitter draws with a warm-up set-up's shader (%d emitters; not %s)" % [emitters.size(), str(unmatched)])
+	var emitter_shaders := {}
+	for rid in inspected: emitter_shaders[rid] = true
+	_check(emitters.size() >= 49 and inspected.size() == emitters.size() and unmatched.is_empty(),
+		"every pack emitter draws with a warm-up set-up's shader (%d emitters, %d inspected, %d shaders; not %s)" % [
+			emitters.size(), inspected.size(), emitter_shaders.size(), str(unmatched)])
 	var unused: Array = range(warm_rids.size()).filter(func(i: int) -> bool: return not inspected.has(warm_rids[i]))
 	_check(unused.is_empty(), "and every set-up is one an emitter has (unused %s)" % str(unused.map(func(i: int):
 		return warm.PARTICLES[i])))
