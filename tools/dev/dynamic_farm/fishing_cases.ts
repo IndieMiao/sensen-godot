@@ -9,7 +9,7 @@
  * SEN-C-796 (R40 / R50, C-748 final §12): ten fishing spots along the pier (fishing.spots). The old cases stand on the Dock (Fishing 1,
  * its three common fish); the Legendary, Fishing-level and edge cases stand on the spot they need; the new cases lock and open spots,
  * give the spot's experience and its coins per cast (the fraction carried).
- * SEN-C-846 (R20, SEN-Q-1401 recommended A): with the pearl rod in the bag a catch's coins per cast are the spot's × 1.3.
+ * SEN-C-846 (R20, the owner chose A in SEN-Q-1401): with the pearl rod in the bag a catch's coins per cast are the spot's × 1.3.
  *
  *   cd server && npx tsx ../tools/dev/dynamic_farm/fishing_cases.ts
  */

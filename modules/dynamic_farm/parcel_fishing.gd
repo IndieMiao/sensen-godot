@@ -35,7 +35,7 @@ extends RefCounted
 ## Dock outside them all); below its level or without its rod a cast is refused SPOT_LOCKED, no Energy taken. A spot bites its own fish
 ## and the lower spots' (the gate's top is the spot's level), gives its level's experience, and each catch pays the fish's price ×
 ## (coins − 1) on top, the fraction kept in `fishing.carry` (thousandths) until it makes a coin (`last.coins`). spot_at, spot_lack.
-## SEN-C-846 (R20 the pearl rod's “每竿金币 +30%”, SEN-Q-1401 recommended A): with the `coin_bonus` item (rod_pearl) in the bag a catch's
+## SEN-C-846 (R20 the pearl rod's “每竿金币 +30%”, the owner chose A in SEN-Q-1401): with the `coin_bonus` item (rod_pearl) in the bag a catch's
 ## coins per cast are the spot's × (1 + percent %) (the Dock ×1.3, the night rail ×1.56, Salmon Point ×1.885; ×1 without spots), paid
 ## as above (cast_coins). It is not the rod cast with (not in `rods`); a fish that gets away, a line given up and the traps get nothing.
 const Skills = preload("res://modules/dynamic_farm/parcel_skills.gd")

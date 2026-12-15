@@ -2,6 +2,7 @@
  * SEN-C-780 动态农场第 7 批（C-748 最终版第 12 节 R41；所有者 SEN-Q-1201 选 A）：高等级行动掉稀有材料（内容 8 级 1% … 20 级 4%）、150 次之内必掉、
  * 5 种稀有材料、金南瓜、工作台反复做的高级产物和一次性工具。客户端用同一份 rare_cases.json（tests/dynamic_farm/test_rare.gd）。
  */
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -10,7 +11,8 @@ import { applyFarmCommands, emptyFarm, welcome, withEconomy, type BuildingState,
   type ParcelFarmState } from '../../src/parcels/farm.js';
 import { farmFor, saveFor } from '../../src/parcels/plots.js';
 import { makeableGoods } from '../../src/parcels/processing.js';
-import { basisPoints, isRare, rareItem, rareOf, rareView, rollRare, untilSure, withRareSalt } from '../../src/parcels/rare.js';
+import { basisPoints, isRare, rareItem, rareOf, rollRare, untilSure } from '../../src/parcels/rare.js';
+import { rollsView, withRollKey } from '../../src/parcels/rolls.js';
 import { loadParcelRules, parseParcelRules, type ParcelRules } from '../../src/parcels/rules.js';
 import { SKILLS, type SkillId } from '../../src/parcels/skills.js';
 
@@ -18,6 +20,8 @@ const rules = loadParcelRules(DEFAULT_CONTENT_DIR);
 const q = rules.rare!;
 const T0 = Date.UTC(2026, 11, 14, 4);
 const HOUR = 3_600_000;
+/** SEN-C-848: a fixed 32-byte roll key (rolls.ts) numbered n, for repeatable tests. */
+const KEY = (n: number) => createHash('sha256').update(`test-key-${n}`).digest('hex');
 const xpAt = (id: SkillId, level: number) => level <= 1 ? 0 : rules.skills!.list[id].xp[level - 2];
 const at = (skills: Partial<Record<SkillId, number>>, bag: Record<string, number> = {}, change: Partial<ParcelFarmState> = {}): ParcelFarmState => ({
   ...welcome(rules, emptyFarm(), T0 - HOUR)!, level: 12, coins: 500, bag: { hoe_starter: 1, pail: 1, ...bag }, tilled: ['1,1', '2,1', '3,1'], pail_water: 3,
@@ -108,10 +112,10 @@ describe('dynamic_farm.json rare materials (SEN-C-780, R41)', () => {
 });
 
 describe('the rolls and the pity (R41)', () => {
-  /** A save salted with `salt` (the server's, rare.ts withRareSalt). */
-  const salted = (salt: number) => ({ ...withEconomy(emptyFarm()), rare: { since: {}, rolls: 0, salt } }) as ParcelFarmState;
-  const SERVER = { parcel: 'p-1', salted: true };
-  /** n tries at content `content` on a save salted with `salt`: drops, and the longest run of tries up to and including a drop. */
+  /** A save with the roll key numbered `salt` (the server's, SEN-C-848 rolls.ts). */
+  const salted = (salt: number) => ({ ...withEconomy(emptyFarm()), roll_key: KEY(salt) }) as ParcelFarmState;
+  const SERVER = { parcel: 'p-1', keyed: true };
+  /** n tries at content `content` on a save keyed with `salt`: drops, and the longest run of tries up to and including a drop. */
   function tries(content: number, n: number, salt: number, r: ParcelRules = rules) {
     const s = salted(salt);
     let drops = 0, run = 0, longest = 0;
@@ -163,7 +167,7 @@ describe('the rolls and the pity (R41)', () => {
     expect(rareOf(s.rare).since.gold_seed).toBe(149);
     expect(untilSure(r, s, 'gold_seed')).toBe(1);
     expect(rollRare(r, s, 'farming', 8, 1, SERVER)).toBe(1);
-    expect(rareOf(s.rare)).toEqual({ since: {}, rolls: 150, salt: 7 });
+    expect(rareOf(s.rare)).toEqual({ since: {}, rolls: 150 });
     expect(untilSure(r, s, 'gold_seed')).toBe(150);
     // At 100% every try gives one; below Lv8 and for Cooking nothing is rolled or counted.
     const all = flat(100);
@@ -181,44 +185,52 @@ describe('the rolls and the pity (R41)', () => {
     const seq = (s: ParcelFarmState) => Array.from({ length: 2000 }, () => rollRare(rules, s, 'farming', 20, 1, SERVER)).join('');
     expect(seq(a)).toBe(seq(b));
     expect(seq(a)).not.toBe(seq(c));
-    // On the live server (rare_salted) a save without its salt yet rolls and counts nothing; the stand-in without a salt uses the parcel.
+    // On the live server (keyed_rolls) a save without its key yet rolls and counts nothing; the stand-in without a key uses the parcel.
     const unsalted = withEconomy(emptyFarm());
     expect(rollRare(flat(100), unsalted, 'farming', 8, 5, SERVER)).toBe(0);
     expect(unsalted.rare).toBeUndefined();
     expect(rollRare(flat(100), unsalted, 'farming', 8, 1, { parcel: 'p-1' })).toBe(1);
   });
 
-  it('the salt: set once on entering, kept, never shown to the client', () => {
+  it('SEN-C-848 the key: set once, kept, never shown to the client; C-780\'s 32-bit salt is no longer read', () => {
     const s = withEconomy(emptyFarm());
-    expect(withRareSalt(rules, s, () => 0xdeadbeef)).toBe(true);
-    expect(s.rare).toEqual({ since: {}, rolls: 0, salt: 0xdeadbeef });
-    expect(withRareSalt(rules, s, () => 1)).toBe(false);
-    expect(s.rare!.salt).toBe(0xdeadbeef);
-    expect(rareView(s.rare)).toEqual({ since: {}, rolls: 0 });
-    expect(s.rare!.salt).toBe(0xdeadbeef);
-    const { rare: _, ...none } = structuredClone(rules);
-    expect(withRareSalt(parseParcelRules(none), withEconomy(emptyFarm()), () => 1)).toBe(false);
-    expect(rareOf({ since: {}, rolls: 3, salt: 2 ** 32 })).toEqual({ since: {}, rolls: 3 });
+    expect(withRollKey(s, () => KEY(1))).toBe(true);
+    expect(s.roll_key).toBe(KEY(1));
+    expect(withRollKey(s, () => KEY(2))).toBe(false);
+    expect(s.roll_key).toBe(KEY(1));
+    expect(rollsView(structuredClone(s)).roll_key).toBeUndefined();
+    expect(s.roll_key).toBe(KEY(1));
+    // A malformed key is replaced; a source giving a malformed one is a bug.
+    const bad = { ...withEconomy(emptyFarm()), roll_key: 'abc' } as ParcelFarmState;
+    expect(withRollKey(bad, () => KEY(3))).toBe(true);
+    expect(bad.roll_key).toBe(KEY(3));
+    expect(() => withRollKey(withEconomy(emptyFarm()), () => 'ABC')).toThrow();
+    expect(rareOf({ since: {}, rolls: 3 })).toEqual({ since: {}, rolls: 3 });
   });
 
   it('a malformed save reads as nothing rolled yet', () => {
     expect(rareOf(undefined)).toEqual({ since: {}, rolls: 0 });
     expect(rareOf({ since: { gold_seed: 12, pearl: -1, amber: 1.5, 'BAD ID': 3, lucky_bell: 0 }, rolls: 'x' })).toEqual({ since: { gold_seed: 12 }, rolls: 0 });
-    expect(withEconomy({ ...emptyFarm(), rare: { since: { pearl: 3 }, rolls: 9, salt: 4 } } as ParcelFarmState).rare).toEqual({ since: { pearl: 3 }, rolls: 9, salt: 4 });
+    expect(withEconomy({ ...emptyFarm(), rare: { since: { pearl: 3 }, rolls: 9, salt: 4 } } as ParcelFarmState).rare).toEqual({ since: { pearl: 3 }, rolls: 9 });
+    expect(withEconomy({ ...emptyFarm(), roll_key: KEY(1) }).roll_key).toBe(KEY(1));
+    expect(withEconomy({ ...emptyFarm(), roll_key: KEY(1).toUpperCase() }).roll_key).toBeUndefined();
+    expect(withEconomy({ ...emptyFarm(), roll_key: 7 } as unknown as ParcelFarmState).roll_key).toBeUndefined();
     expect(withEconomy({ ...emptyFarm(), rare: 'x' } as unknown as ParcelFarmState).rare).toEqual({ since: {}, rolls: 0 });
     expect(withEconomy(emptyFarm()).rare).toBeUndefined();
   });
 
-  it('the pity and the salt go with the player, not the parcel (plots.ts PLOT_FIELDS)', () => {
-    const s = { ...at({ farming: 8 }), rare: { since: { gold_seed: 77 }, rolls: 200, salt: 9 } } as ParcelFarmState;
+  it('the pity and the roll key go with the player, not the parcel (plots.ts PLOT_FIELDS)', () => {
+    const s = { ...at({ farming: 8 }), rare: { since: { gold_seed: 77 }, rolls: 200 }, roll_key: KEY(9) } as ParcelFarmState;
     const save = saveFor(null, 'p-1', s);
-    expect((save as unknown as Record<string, unknown>).rare).toEqual({ since: { gold_seed: 77 }, rolls: 200, salt: 9 });
-    expect(farmFor(save, 'p-1').rare).toEqual({ since: { gold_seed: 77 }, rolls: 200, salt: 9 });
+    expect((save as unknown as Record<string, unknown>).rare).toEqual({ since: { gold_seed: 77 }, rolls: 200 });
+    expect((save as unknown as Record<string, unknown>).roll_key).toBe(KEY(9));
+    expect(save.plots[0]).not.toHaveProperty('roll_key');
+    expect(farmFor(save, 'p-1')).toMatchObject({ rare: { since: { gold_seed: 77 }, rolls: 200 }, roll_key: KEY(9) });
   });
 });
 
-describe('the actions roll on the live server (FarmContext.rare_salted)', () => {
-  const live: FarmContext = { parcel_id: 'p-1', rare_salted: true };
+describe('the actions roll on the live server (FarmContext.keyed_rolls)', () => {
+  const live: FarmContext = { parcel_id: 'p-1', keyed_rolls: true };
   /** Every try gives one (100%) or none (0.01% and the pity out of reach). */
   const lucky = (() => { const r = structuredClone(rules); r.rare!.base_percent = 100; r.rare!.step_percent = 0; return r; })();
   const unlucky = (() => { const r = structuredClone(rules); r.rare!.base_percent = 0.01; r.rare!.step_percent = 0; r.rare!.pity = 100_000; return r; })();
@@ -227,33 +239,32 @@ describe('the actions roll on the live server (FarmContext.rare_salted)', () => 
     if (!out.ok) throw new Error(`${out.code} @${out.index}`);
     return out.state;
   };
-  const SALT = { since: {}, rolls: 0, salt: 7 };
 
   it('a harvested cell: one try each; a carrot none', () => {
-    const s = at({ farming: 16 }, {}, { crops: { ...ripe('crop_artichoke', ['1,1', '2,1']), ...ripe('crop_carrot', ['3,1']) }, rare: SALT });
+    const s = at({ farming: 16 }, {}, { crops: { ...ripe('crop_artichoke', ['1,1', '2,1']), ...ripe('crop_carrot', ['3,1']) }, roll_key: KEY(7) });
     const out = runWith(lucky, s, ['1,1', '2,1', '3,1'].map(cell => ({ type: 'harvest', cell })));
     expect(out.bag.gold_seed).toBe(2);
-    expect(out.rare).toEqual({ since: {}, rolls: 2, salt: 7 });
-    expect(runWith(unlucky, s, ['1,1', '2,1', '3,1'].map(cell => ({ type: 'harvest', cell }))).rare).toEqual({ since: { gold_seed: 2 }, rolls: 2, salt: 7 });
+    expect(out.rare).toEqual({ since: {}, rolls: 2 });
+    expect(runWith(unlucky, s, ['1,1', '2,1', '3,1'].map(cell => ({ type: 'harvest', cell }))).rare).toEqual({ since: { gold_seed: 2 }, rolls: 2 });
   });
 
   it('a fruit tree: a try a fruit (four avocados hanging twice, eight)', () => {
     const tree: BuildingState = { id: 9, type: 'avocado_tree', model: 'avocado_tree', x: 20, y: 20, width: 2, depth: 2, rotation: 0,
       built_at: T0 - 30 * 24 * HOUR, fruit_day: Math.floor(T0 / 86_400_000) - 10 };
-    const out = runWith(unlucky, at({ farming: 13 }, {}, { buildings: [tree], rare: SALT }), [{ type: 'pick_fruit', building: 9 }]);
+    const out = runWith(unlucky, at({ farming: 13 }, {}, { buildings: [tree], roll_key: KEY(7) }), [{ type: 'pick_fruit', building: 9 }]);
     expect(out.bag.fruit_avocado).toBe(8);
-    expect(out.rare).toEqual({ since: { gold_seed: 8 }, rolls: 8, salt: 7 });
+    expect(out.rare).toEqual({ since: { gold_seed: 8 }, rolls: 8 });
   });
 
   it('a cast at the night rail: settled after the bite rolls for a pearl, reeled in before it does not', () => {
     const cast = (bite_at: number) => ({ cast: { at: T0 - 60_000, bite_at, hook_ms: 1500, rarity: 1, seed: 1, bait: null, rod: 'rod_carbon',
       spot: [8.5, 1.0] as [number, number], site: 'night_rail' }, casts: 9, caught: {}, landed_at: null, gifted_at: T0 - HOUR,
     bought: { day: null, counts: {} }, last: null, bites: 9 });
-    const bitten = runWith(lucky, at({ fishing: 9 }, { rod_carbon: 1 }, { fishing: cast(T0 - 1000) as ParcelFarmState['fishing'], rare: SALT }), [{ type: 'cancel_line' }]);
+    const bitten = runWith(lucky, at({ fishing: 9 }, { rod_carbon: 1 }, { fishing: cast(T0 - 1000) as ParcelFarmState['fishing'], roll_key: KEY(7) }), [{ type: 'cancel_line' }]);
     expect(bitten.bag.pearl).toBe(1);
-    const early = runWith(lucky, at({ fishing: 9 }, { rod_carbon: 1 }, { fishing: cast(T0 + 5000) as ParcelFarmState['fishing'], rare: SALT }), [{ type: 'cancel_line' }]);
+    const early = runWith(lucky, at({ fishing: 9 }, { rod_carbon: 1 }, { fishing: cast(T0 + 5000) as ParcelFarmState['fishing'], roll_key: KEY(7) }), [{ type: 'cancel_line' }]);
     expect(early.bag.pearl).toBeUndefined();
-    expect(early.rare).toEqual(SALT);
+    expect(early.rare).toBeUndefined();
   });
 
   it('V-2962: [harvest, sow a gold seed] sent again and again lands the same each time, it cannot be rerolled', () => {
@@ -262,7 +273,7 @@ describe('the actions roll on the live server (FarmContext.rare_salted)', () => 
     const batch: FarmCommand[] = [{ type: 'harvest', cell: '1,1' }, { type: 'sow', cell: '2,1', crop: 'crop_golden_pumpkin' }];
     let landed = 0;
     for (let salt = 0; salt < 40; salt++) {
-      const s0 = at({ farming: 11 }, {}, { crops: ripe('crop_strawberry', ['1,1']), rare: { since: {}, rolls: 0, salt } });
+      const s0 = at({ farming: 11 }, {}, { crops: ripe('crop_strawberry', ['1,1']), roll_key: KEY(salt) });
       const frozen = structuredClone(s0);
       const answers = new Set(Array.from({ length: 40 }, () => JSON.stringify(applyFarmCommands(rules, s0, batch, T0, live))));
       expect(answers.size).toBe(1);

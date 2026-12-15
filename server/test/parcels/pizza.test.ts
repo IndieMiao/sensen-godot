@@ -6,6 +6,7 @@
  * SEN-C-483（所有者 SEN-Q-768 plan1_recommended）：砖炉转饼按 8 扇区重算火候（熟度 12 + 均匀 8），小费按交单心情 × 档位查表，
  * 急性子耐心 × 0.7、小费 × 1.5，不再扣总分。
  */
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -39,11 +40,14 @@ const COUNT_ONLY = withPizza({ placement: { ...RAW.pizza.placement, weight: 0 } 
 /** 进过农场、2 级、体力满的农场（过了新手期）。 */
 const level2 = (level = 2): ParcelFarmState => ({ ...welcome(rules, emptyFarm(), T0 - 30 * DAY)!, level });
 
-function apply(state: ParcelFarmState, commands: FarmCommand[], now = T0, r: ParcelRules = rules, seed?: () => number) {
-  return applyFarmCommands(r, state, commands, now, { parcel_id: PARCEL, ...(seed ? { pizza_seed: seed } : {}) });
+/** SEN-C-848：一把固定的 32 字节掷数钥匙（rolls.ts），按编号取。 */
+const KEY = (n: number) => createHash('sha256').update(`pizza-key-${n}`).digest('hex');
+/** key 是存档的掷数钥匙：给了就按正式服（keyed_rolls）掷；不给按 pizzaSeed。 */
+function apply(state: ParcelFarmState, commands: FarmCommand[], now = T0, r: ParcelRules = rules, key?: string) {
+  return applyFarmCommands(r, key ? { ...state, roll_key: key } : state, commands, now, { parcel_id: PARCEL, ...(key ? { keyed_rolls: true } : {}) });
 }
-function run(state: ParcelFarmState, commands: FarmCommand[], now = T0, r: ParcelRules = rules, seed?: () => number): ParcelFarmState {
-  const out = apply(state, commands, now, r, seed);
+function run(state: ParcelFarmState, commands: FarmCommand[], now = T0, r: ParcelRules = rules, key?: string): ParcelFarmState {
+  const out = apply(state, commands, now, r, key);
   if (!out.ok) throw new Error(`${out.code} @${out.index} ${JSON.stringify(out.detail ?? {})}`);
   return out.state;
 }
@@ -312,7 +316,7 @@ describe('pizza_serve: tiers and rewards (SEN-Q-697, SEN-Q-762)', () => {
   it('settles coins and the tip only: no item in the bag or in pizza.last, a first perfect and the critic\'s perfect included (T-04)', () => {
     const o = order();
     const s = { ...withOrder(o), bag: { wood: 1 } };
-    const out = run(s, [serve(o, perfect(o))], serveAt(o), rules, () => 0);
+    const out = run(s, [serve(o, perfect(o))], serveAt(o), rules, KEY(0));
     expect(out.bag).toEqual({ wood: 1 });
     expect(out.pizza!.last).not.toHaveProperty('item');
     const critic = order({ critic: true });
@@ -516,7 +520,7 @@ describe('pizza_serve: tiers and rewards (SEN-Q-697, SEN-Q-762)', () => {
     expect(at(okay, 30_000)).toMatchObject({ score: 70, tier: 'okay', mood: 'happy', tip: 1, coins: 11 });
     // 同一单不管种子怎么掷，小费都一样。
     const tips = new Set(Array.from({ length: 50 }, (_, i) =>
-      (run(withOrder(o), [serve(o, right)], o.at + 30_000, rules, () => i * 7919).pizza!.last as { tip: number }).tip));
+      (run(withOrder(o), [serve(o, right)], o.at + 30_000, rules, KEY(i)).pizza!.last as { tip: number }).tip));
     expect([...tips]).toEqual([4]);
     // SEN-C-483#12：同一组第 2 位起扣 3.6 秒宽限（客户端停结果卡、上一位离场、下一位进门），第 1 位不扣；served_ms 照记原值。
     expect(p.patience.grace_ms).toBe(3600);
@@ -611,7 +615,7 @@ describe('pizza_serve: tiers and rewards (SEN-Q-697, SEN-Q-762)', () => {
   it('no Energy back on the shipped rules; the setting still works when turned on, up to the cap', () => {
     const o = order(), right = perfect(o);
     const low = { ...withOrder(o), energy: { value: 50, at: serveAt(o), rested_on: null } };
-    const shipped = run(low, [serve(o, right)], serveAt(o), rules, () => 0);
+    const shipped = run(low, [serve(o, right)], serveAt(o), rules, KEY(0));
     expect(shipped.energy!.value).toBe(50);
     expect(shipped.pizza!.last).toMatchObject({ energy: 0 });
     const on = withPizza({ patience: NO_TIP, energy_back: { chance: 1, amount: 4 } });
@@ -640,6 +644,43 @@ describe('pizza_serve: replay and cheating', () => {
     const alone = run(withOrder(o), [serve(o, right)], serveAt(o), NO_LUCK);
     expect(apply(alone, [serve(o, right)], serveAt(o) + 1000, NO_LUCK)).toMatchObject({ ok: false, code: 'NO_ORDER' });
     expect(apply(withOrder(o), [{ ...serve(o, right), order_id: 4 } as FarmCommand], serveAt(o))).toMatchObject({ ok: false, code: 'ORDER_MISMATCH' });
+  });
+
+  it('SEN-C-848 (V-2962 probe): [serve, open a shift with exactly the Energy back] resent again and again lands the same each time', () => {
+    // The batch succeeds only when the serve rolls the Energy back (36 + 4 = 40 opens the shop), so a refused batch, unwritten, used
+    // to be a free reroll. Now the roll is the save key's and the order number's: 40 resends over 40 ms, one answer, for each of 40 keys.
+    const on = withPizza({ patience: NO_TIP, energy_back: { chance: 0.5, amount: 4 } });
+    const o = order();
+    const batch = [serve(o, perfect(o)), OPEN];
+    let landed = 0;
+    for (let k = 0; k < 40; k++) {
+      const s0 = { ...withOrder(o), energy: { value: 36, at: serveAt(o), rested_on: null } };
+      const frozen = structuredClone(s0);
+      const answers = new Set(Array.from({ length: 40 }, (_, i) => apply(s0, batch, serveAt(o) + i, on, KEY(k)).ok));
+      expect(answers.size, `key ${k}`).toBe(1);
+      expect(s0).toEqual(frozen);
+      if ([...answers][0]) landed += 1;
+    }
+    // About half the keys land (the chance is 50 %), never all or none.
+    expect(landed).toBeGreaterThan(8);
+    expect(landed).toBeLessThan(32);
+  });
+
+  it('SEN-C-848: the next customer is the save key\'s and the order number\'s too, not the time; another key another customer', () => {
+    const o = order();
+    const next = (key: string, at: number) => {
+      const s = run(inShift(o), [serve(o, perfect(o))], at, NO_LUCK, key);
+      const { at: _at, ...rest } = current(s);
+      return JSON.stringify(rest);
+    };
+    expect(new Set(Array.from({ length: 20 }, (_, i) => next(KEY(1), serveAt(o) + i * 997))).size).toBe(1);
+    expect(new Set(Array.from({ length: 20 }, (_, k) => next(KEY(k), serveAt(o)))).size).toBeGreaterThan(1);
+    // On the live server a save without its key yet cannot open, serve or let go (the route writes the key first); it can still close.
+    const live = { parcel_id: PARCEL, keyed_rolls: true };
+    expect(applyFarmCommands(rules, inShift(o), [serve(o, perfect(o))], serveAt(o), live)).toMatchObject({ ok: false, code: 'NO_ROLL_KEY' });
+    expect(applyFarmCommands(rules, inShift(o), [{ type: 'pizza_drop', order_id: o.id }], serveAt(o), live)).toMatchObject({ ok: false, code: 'NO_ROLL_KEY' });
+    expect(applyFarmCommands(rules, level2(), [OPEN], T0, live)).toMatchObject({ ok: false, code: 'NO_ROLL_KEY' });
+    expect(applyFarmCommands(rules, inShift(o), [{ type: 'pizza_close', shift_id: 1 }], serveAt(o), live).ok).toBe(true);
   });
 
   it('serving before 8 s + 4 s per bake + 2 s for slicing on the server clock is TOO_FAST, whatever the client times say', () => {
@@ -1034,9 +1075,9 @@ describe('order generation (plan §2, SEN-C-478)', () => {
     const normal = Array.from({ length: 300 }, (_, i) => generateOrder(PLAIN_ONLY, ps({ served: 60 }), 8, T0, i, 61).difficulty);
     const avg = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
     expect(avg(lows)).toBeLessThan(avg(normal) - 1);
-    // 同一时刻、同一存档，两个随机种子出不同的单（routes.ts 传的是 crypto 随机数）。
+    // 同一时刻、同一存档，两把钥匙出不同的单（SEN-C-848：routes.ts 认领、进农场时定的 32 字节随机钥匙）。
     const s = { ...level2(), pizza: { ...emptyPizza(), served: 30 } };
-    const a = run(s, [OPEN], T0, rules, () => 1), b = run(s, [OPEN], T0, rules, () => 0xDEADBEEF);
+    const a = run(s, [OPEN], T0, rules, KEY(1)), b = run(s, [OPEN], T0, rules, KEY(2));
     expect(a.pizza!.order!.look_seed).not.toBe(b.pizza!.order!.look_seed);
   });
 });
@@ -1355,14 +1396,12 @@ describe('pizza_open short: the 3-customer short shift for 24 Energy (SEN-C-774,
   it('a short shift gives at most 1 guess or variant order, a full shift 2 (第 13 节“每班最多 2 张猜单（短班 1 张）”)', () => {
     const MYSTERY = withPizza({ orders: { ...RAW.pizza.orders, kinds: { plain: 0.0001, named: 0, mystery: 10_000 } } });
     const kinds = (cmd: FarmCommand, seed: number): string[] => {
-      let n = seed;
-      const r = () => (n = (n * 1_103_515_245 + 12_345) % 2 ** 31) / 2 ** 31;
-      let s = run(regular(), [cmd], T0, MYSTERY, () => Math.floor(r() * 2 ** 32));
+      let s = run(regular(), [cmd], T0, MYSTERY, KEY(seed));
       const out: string[] = [];
       for (let i = 0; s.pizza!.order; i++) {
         const o = current(s);
         out.push(o.kind ?? 'plain');
-        s = run(s, [{ type: 'pizza_drop', order_id: o.id }], o.at + 1000, MYSTERY, () => Math.floor(r() * 2 ** 32));
+        s = run(s, [{ type: 'pizza_drop', order_id: o.id }], o.at + 1000, MYSTERY, KEY(seed));
       }
       return out;
     };
