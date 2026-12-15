@@ -7,6 +7,10 @@ noise and simple filters. No recorded or third-party material: the WAVs this wri
 
 Mono, 16-bit, 22 050 Hz, each well under a second. Loudness is left to the game (gather_presentation.json
 common.sfx_volume_db, -6 dB, and a ±6 % pitch jitter per play); every file peaks at -1 dBFS here.
+
+SEN-C-812 replaced seven of the eight with ElevenLabs files (tools/audio/replace_sfx.py makes those); the owner kept
+item_pickup (SEN-Q-1441). Into assets/audio/gather this writes item_pickup only and skips the seven (ELEVENLABS), so a
+run without arguments no longer puts the synthesised ones back; into any other out_dir it still writes all eight.
 """
 import math
 import os
@@ -156,6 +160,9 @@ def item_pickup(rng):
 
 SOUNDS = {"chop_hit": chop_hit, "tree_crack": tree_crack, "tree_thud": tree_thud, "stone_hit": stone_hit,
           "stone_crumble": stone_crumble, "rustle": rustle, "pluck_pop": pluck_pop, "item_pickup": item_pickup}
+# SEN-C-812: the ones now ElevenLabs' (replace_sfx.py), never written into the repository's assets/audio/gather.
+ELEVENLABS = {"chop_hit", "tree_crack", "tree_thud", "stone_hit", "stone_crumble", "rustle", "pluck_pop"}
+GATHER = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "assets", "audio", "gather"))
 
 
 def write(path: str, x: list) -> None:
@@ -171,9 +178,13 @@ def write(path: str, x: list) -> None:
 
 
 def main() -> None:
-    out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), "..", "..", "assets", "audio", "gather")
+    out = sys.argv[1] if len(sys.argv) > 1 else GATHER
     os.makedirs(out, exist_ok=True)
+    in_repo = os.path.realpath(out) == os.path.realpath(GATHER)
     for i, (name, make) in enumerate(SOUNDS.items()):
+        if in_repo and name in ELEVENLABS:
+            print(name, "skipped (ElevenLabs, SEN-C-812: tools/audio/replace_sfx.py)")
+            continue
         write(os.path.join(out, name + ".wav"), make(random.Random(236_000 + i)))
         print(name)
 
