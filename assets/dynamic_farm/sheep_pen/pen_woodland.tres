@@ -1,10 +1,10 @@
-[gd_resource type="StandardMaterial3D" format=3]
+[gd_resource type="ShaderMaterial" format=3]
 
-[ext_resource type="Texture2D" path="res://assets/dynamic_farm/sheep_pen/pen_atlas.png" id="atlas"]
+[ext_resource type="Shader" path="res://assets/dynamic_farm/chicken_yard/yard_paint.gdshader" id="1"]
+[ext_resource type="Texture2D" path="res://assets/dynamic_farm/sheep_pen/pen_atlas.png" id="2"]
 
 [resource]
-resource_name = "Oiled pine, sheaves and yard earth"
-albedo_texture = ExtResource("atlas")
-roughness = 0.94
-metallic_specular = 0.16
-texture_filter = 4
+resource_name = "Pen woodland"
+shader = ExtResource("1")
+shader_parameter/atlas = ExtResource("2")
+shader_parameter/part = 6

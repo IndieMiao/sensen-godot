@@ -1,5 +1,9 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene format=3]
 
 [ext_resource type="PackedScene" path="res://assets/dynamic_farm/cow_barn/cow.glb" id="1_cow"]
+[ext_resource type="Material" path="res://assets/dynamic_farm/cow_barn/piebald.tres" id="mat_piebald"]
 
 [node name="Cow" instance=ExtResource("1_cow")]
+
+[node name="Piebald" parent="DairyRig/Skeleton3D" index="0"]
+material_override = ExtResource("mat_piebald")

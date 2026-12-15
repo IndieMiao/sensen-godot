@@ -1,0 +1,11 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://assets/dynamic_farm/chicken_yard/yard_paint.gdshader" id="1"]
+[ext_resource type="Texture2D" path="res://assets/dynamic_farm/sheep_pen/pen_atlas.png" id="2"]
+
+[resource]
+resource_name = "Rim"
+shader = ExtResource("1")
+shader_parameter/atlas = ExtResource("2")
+shader_parameter/part = 7
+shader_parameter/lip_height = 0.388
