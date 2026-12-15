@@ -7,7 +7,8 @@ extends RefCounted
 ## clearing (trees, flowers, weeds and bushes Foraging; rocks and yard stones Mining: LOCK-02 review, SEN-Q-1231 / 1232),
 ## a landed fish 8 (Fishing), a dish 10, the first 12 of a player day (Cooking). One decay for all: base ÷ (1 + (gap ÷ 2)²),
 ## gap = min(level, the newest content the farm can do now up to the level) − the content's level, never below 0 (content
-## held back by the farm's level, a building, a rod or a kitchen upgrade does not count). Below the next farm
+## held back by the farm's level, a building, a rod or a kitchen upgrade does not count; SEN-C-853: nor a recipe needing
+## a rare material with no source yet, _rares_sourced). Below the next farm
 ## level's need for the skill (`farm_levels[].skills`) no decay and ×3. The first harvest of a crop and the first dish of
 ## a recipe give 10 more, once. Experience keeps three decimals (no random rounding; SEN-C-754#22), shown floored.
 ## R6: `list.<skill>.open` is the farm level a skill opens at (none: not yet, Smelting); `shown` the level its card shows
@@ -20,6 +21,9 @@ extends RefCounted
 ## SEN-C-797: the shipped gifts sit on the levels C-748 §5 opens nothing at (the list SEN-C-797#6, the owner's SEN-Q-1300);
 ## a level that opens something or gives a gift says so once (level_ups, level_up_line).
 
+## SEN-C-780 (R41): the hooks below are also the rare materials' tries (ParcelRare.roll, the decay's content level); `parcel`
+## names the parcel for the roll's hash, as the server without a random source.
+const Rare = preload("res://modules/dynamic_farm/parcel_rare.gd")
 const SKILLS := ["farming", "ranching", "foraging", "fishing", "cooking", "pizza", "crafting", "mining", "smelting"]
 ## Player-visible names (LOCK-23 English), as on SEN-C-754#22 until PM finalises them (SEN-C-45).
 const NAMES := {"farming": "Farming", "ranching": "Ranching", "foraging": "Foraging", "fishing": "Fishing", "cooking": "Cooking",
@@ -233,7 +237,8 @@ static func _content_levels(rule_set: Dictionary, state: Dictionary, id: String)
 			out.append_array(_workshop_levels(rule_set, state, "crafting"))
 			var p: Dictionary = rule_set.get("processing", {})
 			if p.has("crafts_at") and _workshop_open(rule_set, state, str(p.crafts_at)):
-				for c in p.get("crafts", {}).values(): if _farm_level(state) >= int(c.min_level): out.append(int(c.crafting))
+				for c in p.get("crafts", {}).values():
+					if _farm_level(state) >= int(c.min_level) and _rares_sourced(rule_set, state, c.items): out.append(int(c.crafting))
 	return out
 
 ## SEN-C-777: the farm has a processing building of `type` standing, or is at its blueprint's level (server workshopOpen).
@@ -249,8 +254,26 @@ static func _workshop_levels(rule_set: Dictionary, state: Dictionary, skill: Str
 	var p: Dictionary = rule_set.get("processing", {})
 	var out: Array = []
 	for r in p.get("recipes", {}).values():
-		if str(p.buildings.get(r.building, "")) == skill and _workshop_open(rule_set, state, str(r.building)): out.append(int(r.level))
+		if str(p.buildings.get(r.building, "")) == skill and _workshop_open(rule_set, state, str(r.building)) \
+				and _rares_sourced(rule_set, state, r.items): out.append(int(r.level))
 	return out
+
+## SEN-C-853 (R3, as SEN-C-831's "every material has a source" and SEN-C-780's Golden Pumpkin): every rare material in
+## `items` has a source now, i.e. the skill dropping it (rare.items) has content the farm can do now at a level that drops it
+## (rare.min_content). Amber, the Lucky Bell and the Rough Gem have none yet (Foraging's, Ranching's and Mining's content
+## all sit below Lv8), so a recipe needing them is not "can do now"; it counts again once such content exists (server
+## raresSourced). Other materials are not looked at.
+static func _rares_sourced(rule_set: Dictionary, state: Dictionary, items: Dictionary) -> bool:
+	var q: Dictionary = rule_set.get("rare", {})
+	var k: Dictionary = rule_set.get("skills", {})
+	for item: String in items:
+		if q.is_empty() or k.is_empty() or not Rare.is_rare(rule_set, item): continue
+		var sourced := false
+		for skill: String in q.items:
+			if str(q.items[skill]) != item: continue
+			for n in _content_levels(rule_set, state, skill): sourced = sourced or Rare.basis_points(q, int(k.max_level), int(n)) > 0
+		if not sourced: return false
+	return true
 
 ## R3: min(level, the newest content the farm can do up to it) − the content's level, never below 0.
 static func decay_gap(rule_set: Dictionary, state: Dictionary, id: String, at_level: int, content: int) -> int:
@@ -297,29 +320,38 @@ static func earn(rule_set: Dictionary, state: Dictionary, id: String, base: floa
 			amount += float(k.first_xp)
 	_add(rule_set, state, id, amount)
 
-static func on_harvest(rule_set: Dictionary, state: Dictionary, crop: String) -> void:
+static func on_harvest(rule_set: Dictionary, state: Dictionary, crop: String, parcel := "") -> void:
 	var k: Dictionary = rule_set.get("skills", {})
 	if k.is_empty() or not rule_set.crops.has(crop): return
 	earn(rule_set, state, "farming", float(rule_set.crops[crop].energy), int(k.farming.get(crop, 1)), crop)
+	Rare.roll(rule_set, state, "farming", int(k.farming.get(crop, 1)), 1, parcel)
 
 ## SEN-C-775: `fruits` picked off a tree of `type` (Farming, `fruit.xp` each); the first of its fruit 10 more.
-static func on_fruit(rule_set: Dictionary, state: Dictionary, type: String, fruits: int) -> void:
+## SEN-C-780: a try a fruit.
+static func on_fruit(rule_set: Dictionary, state: Dictionary, type: String, fruits: int, parcel := "") -> void:
 	var f = rule_set.get("buildings", {}).get(type, {}).get("fruit")
 	if not rule_set.get("skills", {}).is_empty() and f is Dictionary:
 		earn(rule_set, state, "farming", float(f.xp) * fruits, int(f.farming), str(f.item))
+		Rare.roll(rule_set, state, "farming", int(f.farming), fruits, parcel)
 
-static func on_pick_up(rule_set: Dictionary, state: Dictionary, item: String) -> void:
+static func on_pick_up(rule_set: Dictionary, state: Dictionary, item: String, parcel := "") -> void:
 	var p = rule_set.get("skills", {}).get("products", {}).get(item)
-	if p != null: earn(rule_set, state, "ranching", float(p[1]), int(p[0]))
+	if p == null: return
+	earn(rule_set, state, "ranching", float(p[1]), int(p[0]))
+	Rare.roll(rule_set, state, "ranching", int(p[0]), 1, parcel)
 
-static func on_gather(rule_set: Dictionary, state: Dictionary, kind: String, energy: int) -> void:
+static func on_gather(rule_set: Dictionary, state: Dictionary, kind: String, energy: int, parcel := "") -> void:
 	var g = rule_set.get("skills", {}).get("gather", {}).get(kind)
-	if g != null: earn(rule_set, state, g[0], float(energy), int(g[1]))
+	if g == null: return
+	earn(rule_set, state, g[0], float(energy), int(g[1]))
+	Rare.roll(rule_set, state, str(g[0]), int(g[1]), 1, parcel)
 
-static func on_clear(rule_set: Dictionary, state: Dictionary, role: Variant, energy: int) -> void:
+static func on_clear(rule_set: Dictionary, state: Dictionary, role: Variant, energy: int, parcel := "") -> void:
 	if not role is String: return
 	var c = rule_set.get("skills", {}).get("clear", {}).get(role)
-	if c != null: earn(rule_set, state, c[0], float(energy), int(c[1]))
+	if c == null: return
+	earn(rule_set, state, c[0], float(energy), int(c[1]))
+	Rare.roll(rule_set, state, str(c[0]), int(c[1]), 1, parcel)
 
 ## SEN-C-796: `spot` is the Fishing level of the spot it was caught at (its experience and content level); 0 for none, the fish's level.
 static func on_landed(rule_set: Dictionary, state: Dictionary, fish: String, spot := 0) -> void:
@@ -420,7 +452,8 @@ static func opened(rule_set: Dictionary, skill: String, at_level: int, names: Di
 			for type: String in rule_set.get("buildings", {}):
 				var l: Dictionary = rule_set.buildings[type].get("livestock", {})
 				if l.is_empty(): continue
-				var gates: Array = [int(l.get("open", {}).get("ranching", 0))] + (l.get("buy", {}).get("prices", []) as Array).map(func(p): return int(p.get("ranching", 0)))
+				# SEN-C-825: the batches (R15) carry the Ranching levels SEN-C-795's per-head prices did.
+				var gates: Array = [int(l.get("open", {}).get("ranching", 0))] + (l.get("buy", {}).get("batches", []) as Array).map(func(p): return int(p.get("ranching", 0)))
 				if gates.has(at_level): add.call(str(l.product))
 		"fishing":
 			for fish: String in k.fishing.fish: if int(k.fishing.fish[fish]) == at_level: add.call(fish)

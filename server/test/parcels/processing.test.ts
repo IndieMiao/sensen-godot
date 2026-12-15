@@ -10,7 +10,8 @@ import { applyFarmCommands, emptyFarm, parseFarmCommands, rebaseFarm, welcome, w
   type ParcelFarmState } from '../../src/parcels/farm.js';
 import { energyCost } from '../../src/parcels/energy.js';
 import { farmFor, saveFor } from '../../src/parcels/plots.js';
-import { goodsReady, nextReadyAt, processRoom, queueEnd, recipeXp } from '../../src/parcels/processing.js';
+import { goodsReady, nextReadyAt, processRoom, queueEnd, recipeXp, trapPool } from '../../src/parcels/processing.js';
+import { keyedRoll } from '../../src/parcels/rolls.js';
 import { loadParcelRules, pailUses, parseParcelRules } from '../../src/parcels/rules.js';
 import type { SkillId } from '../../src/parcels/skills.js';
 
@@ -59,7 +60,7 @@ describe('dynamic_farm.json batch 4 (SEN-C-777)', () => {
       hash_browns: ['oven', { crop_potato: 3 }, 15, 24, 3], bread: ['oven', { egg: 1, wheat_flour: 1 }, 20, 40, 4],
       corn_tortilla: ['oven', { egg: 1, corn_flour: 1 }, 15, 46, 5], pumpkin_pie: ['oven', { egg: 1, crop_pumpkin: 1, wheat_flour: 1 }, 45, 71, 6],
       sweet_potato_pie: ['oven', { egg: 1, crop_sweet_potato: 2, wheat_flour: 1 }, 120, 87, 7], apple_pie: ['oven', { fruit_apple: 2, egg: 1, wheat_flour: 1 }, 60, 83, 12],
-      golden_pumpkin_pie: ['oven', { egg: 1, golden_pumpkin: 1, wheat_flour: 1 }, 120, 395, 12], honey_cake: ['oven', { egg: 1, honey: 1, wheat_flour: 1 }, 90, 113, 13],
+      golden_pumpkin_pie: ['oven', { egg: 1, crop_golden_pumpkin: 1, wheat_flour: 1 }, 120, 395, 12], honey_cake: ['oven', { egg: 1, honey: 1, wheat_flour: 1 }, 90, 113, 13],
       ketchup: ['jam_pot', { crop_tomato: 3, beet_sugar: 1 }, 30, 49, 6], strawberry_jam: ['jam_pot', { crop_strawberry: 3, beet_sugar: 1 }, 60, 63, 8],
       lemon_jam: ['jam_pot', { fruit_lemon: 3, beet_sugar: 1 }, 120, 85, 9], raisins: ['jam_pot', { crop_grape: 4 }, 480, 146, 10],
       kimchi: ['jam_pot', { crop_cabbage: 2, crop_chili: 1 }, 120, 65, 11], salted_duck_egg: ['jam_pot', { duck_egg: 3 }, 240, 199, 12],
@@ -97,7 +98,8 @@ describe('dynamic_farm.json batch 4 (SEN-C-777)', () => {
     expect(c.sickle).toEqual({ items: { stone: 4, crop_wheat: 10, wood: 8 }, min_level: 4, crafting: 1, xp: 30, nth: 1 });
     expect([c.fish_trap.nth, c.fish_trap_2.item, c.fish_trap_2.nth, c.fish_trap_3.min_level, c.fish_trap_3.crafting]).toEqual([1, 'fish_trap', 2, 7, 6]);
     expect(c.bait_pea).toEqual({ items: { crop_pea: 2 }, min_level: 4, crafting: 1, xp: 2 });
-    expect(Object.keys(c)).toHaveLength(15);
+    // SEN-C-780 (R41): and the three made again and again from rare materials (rare.test.ts).
+    expect(Object.keys(c)).toHaveLength(18);
     expect([rules.economy.buy_prices.copper_ingot, rules.economy.buy_prices.iron_ingot]).toEqual([60, 120]);
     // The tools' reach (the client splits a press into this many harvest / sow commands) and the big watering can's 6.
     expect(p.tools).toEqual({ harvest: [{ item: 'sickle', cells: 3 }, { item: 'sickle_2', cells: 4 }, { item: 'copper_sickle', cells: 5 },
@@ -182,6 +184,57 @@ describe('dynamic_farm.json batch 4 (SEN-C-777)', () => {
     // 3 done into the bag (no experience), 7 not done give their 21 wheat back; the mill's price comes back too.
     expect([rebased.bag.wheat_flour, rebased.bag.crop_wheat, rebased.buildings]).toEqual([3, 21, []]);
     expect(rebased.skills).toEqual(queued.skills);
+  });
+});
+
+describe('SEN-C-857 the pier trap\'s fish are the save key\'s throws (keyed rolls)', () => {
+  const KEY = 'ab'.repeat(32);
+  const ctx = { parcel_id: 'p-1', keyed_rolls: true, cast_seed: () => Math.floor(Math.random() * 2 ** 32) };
+  const fisher = (bag: Record<string, number>, extra: Partial<ParcelFarmState> = {}): ParcelFarmState =>
+    ({ ...at(2, { fishing: 1 }, bag), roll_key: KEY, ...extra });
+  const keyed = (s: ParcelFarmState, commands: FarmCommand[], now: number) => applyFarmCommands(rules, s, commands, now, ctx);
+  const fishOf = (s: ParcelFarmState, n: number) => [0, 1, 2].map(i => trapPool(rules, s)[keyedRoll(KEY, `trap:${n}:${i}`) % trapPool(rules, s).length]);
+
+  it('the same save gets the same fish whenever it is sent (the time and the request\'s random source do not matter); the count goes up', () => {
+    const s = fisher({ fish_trap: 1, bait_pea: 2 });
+    const outs = [T0, T0 + 7_000, T0 + HOUR].map(now => keyed(s, [{ type: 'set_trap', trap: 0 }], now));
+    for (const out of outs) {
+      if (!out.ok) throw new Error(out.code);
+      expect(out.state.traps![0]!.fish).toEqual(fishOf(s, 0));
+      expect([out.state.trap_sets, out.state.bag.bait_pea]).toEqual([1, 1]);
+    }
+  });
+
+  it('each trap set is its own throw: two slots in one batch, then collected and set again', () => {
+    const s = fisher({ fish_trap: 2, bait_pea: 3 });
+    const two = keyed(s, [{ type: 'set_trap', trap: 0 }, { type: 'set_trap', trap: 1 }], T0);
+    if (!two.ok) throw new Error(two.code);
+    expect([two.state.traps![0]!.fish, two.state.traps![1]!.fish, two.state.trap_sets]).toEqual([fishOf(s, 0), fishOf(s, 1), 2]);
+    const again = keyed(two.state, [{ type: 'collect_trap', trap: 0 }, { type: 'set_trap', trap: 0 }], T0 + 9 * HOUR);
+    if (!again.ok) throw new Error(again.code);
+    expect([again.state.traps![0]!.fish, again.state.trap_sets]).toEqual([fishOf(s, 2), 3]);
+    // A refused batch writes nothing, the count included: the resend is the same throw.
+    const refused = keyed(two.state, [{ type: 'collect_trap', trap: 0 }, { type: 'set_trap', trap: 0 }, { type: 'sell', item: 'crop_carrot', count: 99 }],
+      T0 + 9 * HOUR);
+    expect(refused).toMatchObject({ ok: false, index: 2 });
+    expect(two.state.trap_sets).toBe(2);
+  });
+
+  it('keyed without a key: setting is NO_ROLL_KEY (nothing taken), collecting still works; unkeyed writes no count', () => {
+    const { roll_key: _k, ...bare } = fisher({ fish_trap: 1, bait_pea: 1 });
+    expect(keyed(bare, [{ type: 'set_trap', trap: 0 }], T0)).toMatchObject({ ok: false, index: 0, code: 'NO_ROLL_KEY' });
+    const set = { ...bare, traps: [{ set_at: T0, fish: ['fish_carp', 'fish_crucian', 'fish_carp'] }] };
+    const collected = keyed(set, [{ type: 'collect_trap', trap: 0 }], T0 + 9 * HOUR);
+    if (!collected.ok) throw new Error(collected.code);
+    expect([collected.state.bag.fish_carp, collected.state.bag.fish_crucian, collected.state.traps]).toEqual([2, 1, undefined]);
+    // The local stand-in and the shared cases (no keyed_rolls) keep their hash32 fallback and write no count.
+    expect(run(fisher({ fish_trap: 1, bait_pea: 1 }), [{ type: 'set_trap', trap: 0 }])).not.toHaveProperty('trap_sets');
+  });
+
+  it('a malformed count is dropped when read (counted from 0)', () => {
+    for (const bad of [-1, 1.5, '3', 2 ** 31] as unknown[])
+      expect(withEconomy({ ...fisher({}), trap_sets: bad as number })).not.toHaveProperty('trap_sets');
+    expect(withEconomy({ ...fisher({}), trap_sets: 4 }).trap_sets).toBe(4);
   });
 });
 

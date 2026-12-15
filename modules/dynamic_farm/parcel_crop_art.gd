@@ -61,13 +61,43 @@ const CROPS := {
 	"crop_melon": [preload("res://assets/dynamic_farm/kitchen_garden/melon_stages.glb"),
 		[&"Sowing", &"Emergence", &"VineGrowth", &"Flowering", &"FruitSet", &"Maturity"]],
 }
-## SEN-C-775: new crop → [the existing crop it grows as, the tint on its stage materials].
+## SEN-C-775: new crop → [shared mesh library, original albedo tint kept for material consumers].
 const BATCH_2 := {"crop_pea": ["crop_wheat", Color(0.62, 1.0, 0.55)], "crop_lettuce": ["crop_cabbage", Color(0.85, 1.0, 0.7)],
 	"crop_beet": ["crop_carrot", Color(0.9, 0.45, 0.6)], "crop_tomato": ["crop_strawberry", Color(1.0, 0.75, 0.7)],
 	"crop_soybean": ["crop_wheat", Color(0.8, 0.95, 0.6)], "crop_onion": ["crop_carrot", Color(1.0, 0.95, 0.85)],
 	"crop_cotton": ["crop_wheat", Color(1.0, 1.0, 0.95)], "crop_grape": ["crop_melon", Color(0.75, 0.6, 0.95)],
 	"crop_chili": ["crop_strawberry", Color(1.0, 0.6, 0.5)], "crop_tea": ["crop_cabbage", Color(0.55, 0.8, 0.5)],
-	"crop_sunflower": ["crop_corn", Color(1.0, 0.95, 0.5)], "crop_artichoke": ["crop_cabbage", Color(0.7, 0.85, 0.75)]}
+	"crop_sunflower": ["crop_corn", Color(1.0, 0.95, 0.5)], "crop_artichoke": ["crop_cabbage", Color(0.7, 0.85, 0.75)],
+	# SEN-C-780 (R41): the golden pumpkin grows as the pumpkin, tinted gold, until its own art.
+	"crop_golden_pumpkin": ["crop_pumpkin", Color(1.0, 0.85, 0.35)]}
+## The same geometry serves several crops. Pigments belong to the crop, UV islands
+## belong to its mesh library. In order: foliage, ripe body, cool return on the body.
+const PIGMENTS := {
+	"crop_carrot": ["88b748", "fc932d", "df582e"],
+	"crop_beet": ["729f4e", "d94970", "973657"],
+	"crop_onion": ["77b369", "ffe4a4", "d39b60"],
+	"crop_wheat": ["99b043", "ffca48", "da892a"],
+	"crop_pea": ["74ae41", "aeda50", "60a340"],
+	"crop_soybean": ["87af45", "d9c96b", "a19245"],
+	"crop_cotton": ["63995a", "fff3de", "afbfaa"],
+	"crop_cabbage": ["7cb554", "cbe880", "83b558"],
+	"crop_lettuce": ["9bca42", "dbf582", "a1ca46"],
+	"crop_tea": ["42885b", "83b54d", "347659"],
+	"crop_artichoke": ["579976", "99c492", "508679"],
+	"crop_corn": ["86b248", "ffcc36", "df9027"],
+	"crop_sunflower": ["7eaa45", "ffab04", "d87321"],
+	"crop_pumpkin": ["7fac47", "ff9831", "d85e30"],
+	# SEN-C-780: the golden pumpkin keeps the pumpkin's leaves, a gold body (placeholder until its own art).
+	"crop_golden_pumpkin": ["7fac47", "ffd23f", "d9a21f"],
+	"crop_potato": ["89b348", "ebbe74", "b77e45"],
+	"crop_pineapple": ["4c996f", "ffbe38", "d98026"],
+	"crop_sweet_potato": ["7caf4a", "cf6277", "954461"],
+	"crop_strawberry": ["86b247", "f94d65", "c33154"],
+	"crop_tomato": ["6fa549", "fc6741", "d33929"],
+	"crop_chili": ["539450", "ea3032", "b72841"],
+	"crop_melon": ["7ba74f", "c5d766", "8da44c"],
+	"crop_grape": ["68984a", "9065ed", "6149af"],
+}
 static var _all := {}
 
 ## Every crop drawn: CROPS with its own art, BATCH_2's as their stand-in's library and stages with the tint.
@@ -106,7 +136,7 @@ const DUST_COLOR := Color(0.86, 0.78, 0.64, 0.75)
 const COLLAR_DRY := Color.WHITE
 const COLLAR_WET := Color(0.41, 0.34, 0.27)
 ## MS-07 water drops: a splash this colour, sized to the cell, gone in half a second.
-const DROP_COLOR := Color(0.62, 0.82, 0.97, 0.9)
+const DROP_COLOR := Color(0.447, 0.878, 0.969, 0.9)
 const DROP_LIFE_S := 0.5
 ## C-208: a layer's chunk is CHUNK × CHUNK cells. Smaller chunks cull closer to the view's edge but add draws: at the
 ## game camera 4 draws about 45 % of a 14 × 60 field (one cell chunks 35 %), some 26 chunks a layer.
@@ -238,7 +268,7 @@ func _init(point: Callable, cell_m: float) -> void:
 			var mesh := (source.get_node(NodePath(plant)) as MeshInstance3D).mesh
 			var layer := _layer(mesh, true)
 			layer.name = "%s_%s" % [crop, plant]
-			materials.append(_sway_material(mesh, plant == plants[-1], tint))
+			materials.append(_sway_material(mesh, plant == plants[-1], tint, crop, plant == plants[0]))
 			layer.material_override = materials[-1]
 			layers.append(layer)
 		source.free()
@@ -631,7 +661,7 @@ func shake_data(cell: Vector2i) -> Color:
 
 ## The stage's own copy of the sway material: the painted atlas of the imported material, the mesh's height for the
 ## bend, and the ripe sway on the mature stage only.
-func _sway_material(mesh: Mesh, is_ripe: bool, tint := Color.WHITE) -> ShaderMaterial:
+func _sway_material(mesh: Mesh, is_ripe: bool, tint: Color, crop: String, sowing: bool) -> ShaderMaterial:
 	var painted := mesh.surface_get_material(0) as StandardMaterial3D
 	var mat := ShaderMaterial.new()
 	mat.shader = SWAY_SHADER
@@ -639,6 +669,14 @@ func _sway_material(mesh: Mesh, is_ripe: bool, tint := Color.WHITE) -> ShaderMat
 		mat.set_shader_parameter(&"albedo_tex", painted.albedo_texture)
 		mat.set_shader_parameter(&"albedo", painted.albedo_color * tint)
 		mat.set_shader_parameter(&"roughness", painted.roughness)
+	var palette: Array = PIGMENTS.get(crop, PIGMENTS[CARROT])
+	mat.set_shader_parameter(&"leaf", Color(palette[0]))
+	mat.set_shader_parameter(&"fruit", Color(palette[1]))
+	mat.set_shader_parameter(&"fruit_shade", Color(palette[2]))
+	mat.set_shader_parameter(&"sowing", sowing)
+	var source: String = BATCH_2[crop][0] if BATCH_2.has(crop) else crop
+	mat.set_shader_parameter(&"carrot_uv", source == CARROT)
+	mat.set_shader_parameter(&"orchard_uv", source in ["crop_melon", "crop_pineapple", "crop_sweet_potato", "crop_strawberry"])
 	var box := mesh.get_aabb()
 	mat.set_shader_parameter(&"plant_base", box.position.y)
 	mat.set_shader_parameter(&"plant_top", box.end.y)

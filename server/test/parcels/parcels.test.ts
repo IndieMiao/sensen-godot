@@ -4,6 +4,7 @@
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import pg from 'pg';
@@ -24,6 +25,8 @@ import { farmFor, saveFor, type FarmSave } from '../../src/parcels/plots.js';
 import { emptyBoard, settleBoard } from '../../src/parcels/requests.js';
 import { dayKey } from '../../src/parcels/energy.js';
 import { periodOf, periodStart } from '../../src/parcels/regrow.js';
+import { keyedRoll } from '../../src/parcels/rolls.js';
+import { trapPool } from '../../src/parcels/processing.js';
 import type { StarterZones } from '../../src/parcels/starter_zone.js';
 import { castSeed, initialReel, pickFish, reelTier, stepReel } from '../../src/parcels/fishing.js';
 import { emptyKitchen } from '../../src/parcels/kitchen.js';
@@ -37,7 +40,7 @@ const ROOT = path.resolve(DEFAULT_CONTENT_DIR, '..', '..', '..');
 const REGIONS = path.join(DEFAULT_CONTENT_DIR, 'regions.json');
 /**
  * SEN-C-754（R6）：钓鱼、养殖要农场 2 级；SEN-C-776：牛棚蓝图 3 级。这里的用例走的是 1 级农场的老流程（到码头就钓、1 级盖的鸡舍
- * 当场有鸡、领牛棚蓝图），规则里把这几处改回 1 级；开放等级和蓝图等级本身在 skills.test.ts、farm.test.ts、buildings_land.test.ts
+ * 能买鸡、领牛棚蓝图），规则里把这几处改回 1 级；开放等级和蓝图等级本身在 skills.test.ts、farm.test.ts、buildings_land.test.ts
  * 里测，农场升级见上面的 upgrade_farm 用例（用原样的规则）。
  */
 const shipped = loadParcelRules(DEFAULT_CONTENT_DIR);
@@ -46,13 +49,17 @@ const rules = (() => {
   r.skills!.list.fishing.open = 1;
   r.skills!.list.ranching.open = 1;
   r.economy.blueprints.barn = { min_level: 1 };
-  // SEN-C-775: the animals open at farm Lv1 here and the barn and pen come with their first animal, as a fresh farm reaches over HTTP;
-  // the shipped opening levels and the empty barn and pen are farm.test.ts's / livestock_buy.test.ts's.
-  for (const type of ['coop', 'barn', 'sheep_pen']) delete r.buildings[type].livestock!.open;
-  r.buildings.barn.livestock!.animals = ['cow'];
-  r.buildings.sheep_pen.livestock!.animals = ['sheep'];
+  // SEN-C-775: the animals open at farm Lv1 here, as a fresh farm reaches over HTTP; SEN-C-816: a house goes down empty, so the first
+  // animal of each kind is free here, bought and placed (stock). The shipped opening levels, prices and farm Lv2's gift hen are
+  // farm.test.ts's / livestock_buy.test.ts's / livestock_bag.test.ts's.
+  for (const type of ['coop', 'barn', 'sheep_pen']) {
+    delete r.buildings[type].livestock!.open;
+    r.buildings[type].livestock!.buy!.first = { coins: 0, feed: 0 };
+  }
   return r;
 })();
+/** SEN-C-816：给 building 号棚买 n 只（第一只这里免费）并放进去。 */
+const stock = (building: number, n = 1) => Array.from({ length: n }, () => [{ type: 'buy_animal', building }, { type: 'place_animal', building }]).flat();
 const DATASET = 'sf-dynamic-farm-20261118-r4';
 const T0 = Date.UTC(2026, 10, 23, 4);
 /** 旧金山一带的两块地，坐标是 GeoJSON 顺序 [lng, lat]。 */
@@ -426,7 +433,8 @@ for (const [name, enabled, makeStores] of makers) {
       const ada = await account(old, 'Ada');
       await claim(old, ada, A);
       await enter(old, ada);
-      expect((await command(old, ada, 1, [{ type: 'place_building', building: 'barn', x: 20, y: 20, rotation: 0 }, { type: 'feed', building: 1 }])).statusCode).toBe(200);
+      expect((await command(old, ada, 1, [{ type: 'place_building', building: 'barn', x: 20, y: 20, rotation: 0 }, ...stock(1),
+        { type: 'feed', building: 1 }])).statusCode).toBe(200);
       expect((await mine(old, ada)).farm).toMatchObject({ buildings: [{ type: 'barn', width: 8 }], drops: [{ id: 1, item: 'milk' }] });
       await old.close();
       const read = await mine(app, ada);
@@ -448,8 +456,9 @@ for (const [name, enabled, makeStores] of makers) {
       const { crop_carrot } = rules.crops;
       const c046 = { ...rules, crops: { crop_carrot }, building_grants: undefined,
         // 0.4.6 barns came with two cows (before SEN-C-600); the building took no coins (its blueprint was sold, SEN-C-776 folds that in).
-        buildings: { ...rules.buildings, barn: { ...rules.buildings.barn, coins: 0, livestock: { ...rules.buildings.barn.livestock!, animals: ['cow', 'cow'], feed: 'crop_carrot', feed_amount: 2,
-          produce_seconds: 900 } } },
+        // SEN-C-816: a barn goes down empty here; its two cows are bought free and placed.
+        buildings: { ...rules.buildings, barn: { ...rules.buildings.barn, coins: 0, livestock: { ...rules.buildings.barn.livestock!, feed: 'crop_carrot', feed_amount: 2,
+          produce_seconds: 900, buy: { ...rules.buildings.barn.livestock!.buy!, batches: [{ to: 2, coins: 0, feed: 0 }, ...rules.buildings.barn.livestock!.buy!.batches] } } } },
         grants: { ...rules.grants, c046: { blueprint_barn: 1, wood: 20, stone: 10, crop_carrot: 3 } } };
       const old = await appFor(stores, { rules: c046 });
       const ada = await account(old, 'Ada');
@@ -458,7 +467,7 @@ for (const [name, enabled, makeStores] of makers) {
       await claim(old, bob, B);
       await enter(old, ada);
       await enter(old, bob);
-      const fed = await command(old, ada, 1, [{ type: 'place_building', building: 'barn', x: 20, y: 20, rotation: 0 }, { type: 'feed', building: 1 }]);
+      const fed = await command(old, ada, 1, [{ type: 'place_building', building: 'barn', x: 20, y: 20, rotation: 0 }, ...stock(1, 2), { type: 'feed', building: 1 }]);
       expect(fed.statusCode).toBe(200);
       const milk = fed.json().parcel.farm.drops;
       expect(milk).toEqual([expect.objectContaining({ id: 1, item: 'milk', ready_at: T0 + 900_000 })]);
@@ -751,6 +760,148 @@ for (const [name, enabled, makeStores] of makers) {
       expect((await command(app, ada, v + 2, [{ type: 'buy', item: 'wood', count: 1, shop: 'Home Stall' }])).json().code).toBe('SCHEMA');
     });
 
+    it('SEN-C-848 over HTTP: claiming sets the save\'s 32-byte roll key once, it stays in the save and never reaches the client', async () => {
+      const reg = await app.inject({ method: 'POST', url: '/v1/auth/email/register',
+        payload: { email: 'ada@example.com', password: 'correct horse', display_name: 'Ada' } });
+      const { token: ada, player_id } = reg.json();
+      const claimed = await claim(app, ada, A);
+      expect(claimed.json().parcel.farm).not.toHaveProperty('roll_key');
+      const key = (await stores.parcels.mine(player_id))!.farm.roll_key;
+      expect(key).toMatch(/^[0-9a-f]{64}$/);
+      const first = await enter(app, ada);
+      expect(first.json().parcel.farm).not.toHaveProperty('roll_key');
+      // Entering again writes nothing for it and keeps the same key.
+      const version = (await mine(app, ada)).farm_version;
+      expect((await enter(app, ada)).json().parcel.farm_version).toBe(version);
+      expect((await stores.parcels.mine(player_id))!.farm.roll_key).toBe(key);
+      // A command's answer hides it too.
+      const res = await command(app, ada, version, [{ type: 'till', cell: '1,1' }]);
+      expect(res.statusCode).toBe(200);
+      expect(JSON.stringify(res.json())).not.toContain(key!);
+      expect(JSON.stringify(res.json())).not.toContain('roll_key');
+      expect((await stores.parcels.mine(player_id))!.farm.roll_key).toBe(key);
+    });
+
+    it('SEN-C-848 over HTTP: an old save without a key gets one on entering; C-780\'s 32-bit salt is dropped', async () => {
+      const reg = await app.inject({ method: 'POST', url: '/v1/auth/email/register',
+        payload: { email: 'ada@example.com', password: 'correct horse', display_name: 'Ada' } });
+      const { token: ada, player_id } = reg.json();
+      await claim(app, ada, A);
+      const v0 = (await mine(app, ada)).farm_version;
+      const { roll_key: _k, ...old } = (await stores.parcels.mine(player_id))!.farm;
+      expect((await stores.parcels.updateFarm(player_id, v0, () => ({ ok: true, state: { ...old, rare: { since: {}, rolls: 4, salt: 7 } as never } }), clock)).kind).toBe('applied');
+      expect((await stores.parcels.mine(player_id))!.farm.roll_key).toBeUndefined();
+      expect((await enter(app, ada)).json().parcel.farm.rare).toEqual({ since: {}, rolls: 4 });
+      const saved = (await stores.parcels.mine(player_id))!.farm;
+      expect(saved.roll_key).toMatch(/^[0-9a-f]{64}$/);
+      expect(withEconomy(saved).rare).toEqual({ since: {}, rolls: 4 });
+    });
+
+    it('SEN-C-848 over HTTP: an old save sending a command before entering gets its key written first, then the batch, in one answer', async () => {
+      const reg = await app.inject({ method: 'POST', url: '/v1/auth/email/register',
+        payload: { email: 'ada@example.com', password: 'correct horse', display_name: 'Ada' } });
+      const { token: ada, player_id } = reg.json();
+      await claim(app, ada, A);
+      await enter(app, ada);
+      const v = (await mine(app, ada)).farm_version;
+      const { roll_key: _k, ...old } = (await stores.parcels.mine(player_id))!.farm;
+      expect((await stores.parcels.updateFarm(player_id, v, () => ({ ok: true, state: old }), clock)).kind).toBe('applied');
+      // The key is its own write (version + 1), then the batch on top (version + 2); the client sees one success.
+      const res = await command(app, ada, v + 1, [{ type: 'till', cell: '1,1' }]);
+      expect(res.statusCode).toBe(200);
+      expect(res.json().parcel).toMatchObject({ farm_version: v + 3, farm: { tilled: ['1,1'] } });
+      expect(res.json().parcel.farm).not.toHaveProperty('roll_key');
+      const key = (await stores.parcels.mine(player_id))!.farm.roll_key;
+      expect(key).toMatch(/^[0-9a-f]{64}$/);
+      // A refused batch still leaves the key written (it is not part of the batch), so a resend is not a reroll.
+      const { roll_key: _k2, ...again } = (await stores.parcels.mine(player_id))!.farm;
+      expect((await stores.parcels.updateFarm(player_id, v + 3, () => ({ ok: true, state: again }), clock)).kind).toBe('applied');
+      const refused = await command(app, ada, v + 4, [{ type: 'sell', item: 'crop_carrot', count: 99 }]);
+      expect(refused.statusCode).toBe(422);
+      expect(refused.json().parcel.farm_version).toBe(v + 5);
+      const kept = (await stores.parcels.mine(player_id))!.farm.roll_key;
+      expect(kept).toMatch(/^[0-9a-f]{64}$/);
+      expect((await command(app, ada, v + 5, [{ type: 'sell', item: 'crop_carrot', count: 99 }])).json().parcel.farm_version).toBe(v + 5);
+      expect((await stores.parcels.mine(player_id))!.farm.roll_key).toBe(kept);
+      // A stale base version stays a version conflict; the key is not written for it.
+      const { roll_key: _k3, ...stale } = (await stores.parcels.mine(player_id))!.farm;
+      expect((await stores.parcels.updateFarm(player_id, v + 5, () => ({ ok: true, state: stale }), clock)).kind).toBe('applied');
+      expect((await command(app, ada, v + 5, [{ type: 'till', cell: '2,1' }])).statusCode).toBe(409);
+      expect((await stores.parcels.mine(player_id))!.farm.roll_key).toBeUndefined();
+    });
+
+    it('SEN-C-848 (V-2962 probe) over HTTP: [fertilize, harvest, sell one more than the yield] resent 40 times gets one answer', async () => {
+      // Before this card each request threw the fertilizer's share anew (a crypto random number), so the batch, refused and unwritten,
+      // could be resent until it landed. Now the throw is the save key's: every resend answers the same, and the save stays as it was.
+      const reg = await app.inject({ method: 'POST', url: '/v1/auth/email/register',
+        payload: { email: 'ada@example.com', password: 'correct horse', display_name: 'Ada' } });
+      const { token: ada, player_id } = reg.json();
+      await claim(app, ada, A);
+      await enter(app, ada);
+      const v = (await mine(app, ada)).farm_version;
+      // Farming Lv6 (the fertilizer's level), 20 coins and a ripe carrot in 1,1, set on the save directly, with a roll key whose throw for
+      // this carrot misses a carrot's 25 % share (and then one whose throw lands).
+      const planted = clock - 120_000;
+      const throwOf = (key: string) => keyedRoll(key, `fertilizer:${A.parcel_id}:1,1:${planted}`) % 100;
+      const keys = Array.from({ length: 100 }, (_, n) => createHash('sha256').update(`probe-${n}`).digest('hex'));
+      const miss = keys.find(k => throwOf(k) >= 25)!, hit = keys.find(k => throwOf(k) < 25)!;
+      const ready = (key: string, base: number) => stores.parcels.updateFarm(player_id, base, f => ({ ok: true, state: { ...f, coins: 20, tilled: ['1,1'],
+        skills: { xp: { farming: rules.skills!.list.farming.xp[4] }, firsts: [] }, roll_key: key, bag: { ...f.bag, crop_carrot: 0 },
+        crops: { '1,1': { crop: 'crop_carrot', planted_at: planted, ripe_at: clock - 60_000, watered_at: planted } } } }), clock);
+      expect((await ready(miss, v)).kind).toBe('applied');
+      const batch = [{ type: 'fertilize', cell: '1,1' }, { type: 'harvest', cell: '1,1' }, { type: 'sell', item: 'crop_carrot', count: 2 }];
+      const answers = new Set<string>();
+      for (let i = 0; i < 40; i++) {
+        clock += 1000;
+        const res = await command(app, ada, v + 1, batch);
+        answers.add(res.statusCode === 200 ? 'landed' : `${res.statusCode} ${res.json().code}@${res.json().index}`);
+      }
+      expect([...answers]).toEqual(['422 NOT_ENOUGH@2']);
+      expect((await mine(app, ada)).farm_version).toBe(v + 1);
+      // The same crop on a save whose key lands it lands the first time.
+      expect((await ready(hit, v + 1)).kind).toBe('applied');
+      const landed = await command(app, ada, v + 2, batch);
+      expect(landed.statusCode).toBe(200);
+      expect(landed.json().parcel.farm.crops['1,1']).toBeUndefined();
+    });
+
+    it('SEN-C-857 (probe) over HTTP: a fish trap set on the same save, after a refused batch and resent 20 times, gets the same fish', async () => {
+      // Before this card each request drew the trap's fish anew (a crypto random number): the same save, set again after a refused batch,
+      // got other fish. Now they are the save key's throws for its n-th trap set (trap:<n>:<which>): the same save always gets the same.
+      const reg = await app.inject({ method: 'POST', url: '/v1/auth/email/register',
+        payload: { email: 'ada@example.com', password: 'correct horse', display_name: 'Ada' } });
+      const { token: ada, player_id } = reg.json();
+      await claim(app, ada, A);
+      await enter(app, ada);
+      const saved = (await stores.parcels.mine(player_id))!.farm;
+      const key = saved.roll_key!;
+      const pool = trapPool(rules, withEconomy(saved));
+      expect(pool.length).toBeGreaterThanOrEqual(3);
+      const expected = [0, 1, 2].map(i => pool[keyedRoll(key, `trap:0:${i}`) % pool.length]);
+      const answers = new Set<string>();
+      let last: Record<string, unknown> = {};
+      for (let i = 0; i < 20; i++) {
+        clock += 1000;
+        const v = (await mine(app, ada)).farm_version;
+        // The same save every time: one trap, one pea bait, no trap set yet.
+        expect((await stores.parcels.updateFarm(player_id, v, () => ({ ok: true, state: { ...saved, bag: { ...saved.bag, fish_trap: 1, bait_pea: 1 } } }),
+          clock)).kind).toBe('applied');
+        const refused = await command(app, ada, v + 1, [{ type: 'set_trap', trap: 0 }, { type: 'sell', item: 'crop_carrot', count: 99 }]);
+        expect([refused.statusCode, refused.json().code, refused.json().index]).toEqual([422, 'NOT_ENOUGH', 1]);
+        expect(refused.json().parcel.farm).not.toHaveProperty('traps');
+        clock += 1000;
+        const landed = await command(app, ada, v + 1, [{ type: 'set_trap', trap: 0 }]);
+        expect(landed.statusCode).toBe(200);
+        expect(landed.json().parcel.farm.bag).toMatchObject({ fish_trap: 1 });
+        expect(landed.json().parcel.farm.bag).not.toHaveProperty('bait_pea');
+        answers.add(JSON.stringify(landed.json().parcel.farm.traps[0].fish));
+        last = landed.json().parcel.farm;
+      }
+      expect([...answers]).toEqual([JSON.stringify(expected)]);
+      expect(last.trap_sets).toBe(1);
+      expect(JSON.stringify((await mine(app, ada)).farm)).not.toContain(key);
+    });
+
     it('C-152 / SEN-C-754 upgrade_farm: short of the goods or coins is refused and the save stays; paid, the farm is Lv2 with 15 more max Energy', async () => {
       const reg = await app.inject({ method: 'POST', url: '/v1/auth/email/register',
         payload: { email: 'ada@example.com', password: 'correct horse', display_name: 'Ada' } });
@@ -919,11 +1070,11 @@ for (const [name, enabled, makeStores] of makers) {
       // Sell one carrot, build the coop turned a quarter (building 2, after C-151's well; SEN-C-776: its blueprint from the start, the
       // gift's 8 Timber and 4 Stone left after the well), feed the other carrot.
       const built = await command(app, ada, v, [{ type: 'sell', item: 'crop_carrot', count: 1 },
-        { type: 'place_building', building: 'coop', x: 22, y: 22, rotation: 1 }, { type: 'feed', building: 2 }]);
+        { type: 'place_building', building: 'coop', x: 22, y: 22, rotation: 1 }, ...stock(2), { type: 'feed', building: 2 }]);
       expect(built.statusCode).toBe(200);
       const laidAt = T0 + 60_000 + 120_000;
       expect(built.json().parcel.farm).toMatchObject({ bag: { hoe_starter: 1, pail: 1 }, drop_seq: 1,
-        buildings: [{ type: 'well' }, { id: 2, type: 'coop', width: 7, depth: 5, rotation: 1, animals: ['hen_white'] }],
+        buildings: [{ type: 'well' }, { id: 2, type: 'coop', width: 7, depth: 5, rotation: 1, animals: ['hen_brown'] }],
         drops: [{ id: 1, item: 'egg', amount: 1, building: 2, animal: 0, ready_at: laidAt }] });
       v += 1;
       // No carrot left: refused, save and version unchanged.
@@ -943,28 +1094,31 @@ for (const [name, enabled, makeStores] of makers) {
       expect(sold.json().parcel.farm).toMatchObject({ coins: 32, sales: 2 });
     });
 
-    it('SEN-C-600 buy_animal over HTTP: a hen for the config\'s price joins the coop; refusals change nothing; one buy even sent many times at once', async () => {
-      // The shipped prices are farm.test.ts's / livestock_buy.test.ts's; here the first hen costs what a fresh farm has over HTTP (one carrot).
+    it('SEN-C-600 buy_animal over HTTP: a hen for the config\'s price goes into the bag (SEN-C-816); refusals change nothing; one buy even sent many times at once', async () => {
+      // The shipped prices are farm.test.ts's / livestock_buy.test.ts's; here the second hen, a batch of her own (SEN-C-825), costs what a
+      // fresh farm has over HTTP (one carrot).
       const cheap = structuredClone(rules);
-      cheap.buildings.coop.livestock!.buy!.prices[0] = { coins: 0, feed: 1 };
+      cheap.buildings.coop.livestock!.buy!.batches.unshift({ to: 2, coins: 0, feed: 1 });
       const coopApp = await appFor(stores, { rules: cheap });
       try {
         const ada = await account(coopApp, 'Ada');
         let v = await withCarrots(coopApp, ada, A);
         // No coop yet: building 2 does not exist.
         expect((await command(coopApp, ada, v, [{ type: 'buy_animal', building: 2 }])).json()).toMatchObject({ code: 'NO_BUILDING', parcel: { farm_version: v } });
+        // SEN-C-816: the coop goes down empty; its first hen (free here) bought and placed.
         const built = await command(coopApp, ada, v, [{ type: 'sell', item: 'crop_carrot', count: 1 },
-          { type: 'place_building', building: 'coop', x: 22, y: 22, rotation: 1 }]);
+          { type: 'place_building', building: 'coop', x: 22, y: 22, rotation: 1 }, ...stock(2)]);
         expect(built.statusCode).toBe(200);
         v += 1;
         expect(built.json().parcel.farm.bag.crop_carrot).toBe(1);
         const results = await Promise.all(Array.from({ length: 5 }, () => command(coopApp, ada, v, [{ type: 'buy_animal', building: 2 }])));
         expect(results.filter(r => r.statusCode === 200)).toHaveLength(1);
         const after = await mine(coopApp, ada);
-        expect(after.farm.buildings[1].animals).toEqual(['hen_white', 'hen_brown']);
+        expect(after.farm.buildings[1].animals).toEqual(['hen_brown']);
+        expect(after.farm.bag_animals).toEqual({ coop: ['hen_brown'] });
         expect(after.farm.bag.crop_carrot).toBeUndefined();
-        // The second hen is the shipped price: short of carrots, refused, nothing changes.
-        const [, second] = rules.buildings.coop.livestock!.buy!.prices;
+        // The next batch ends at the shipped 3rd hen (one hen here, at that batch's price and feed): short of carrots, refused, nothing changes.
+        const [second] = rules.buildings.coop.livestock!.buy!.batches;
         const short = await command(coopApp, ada, after.farm_version, [{ type: 'buy_animal', building: 2 }]);
         expect(short.statusCode).toBe(422);
         expect(short.json()).toMatchObject({ code: 'NOT_ENOUGH', detail: { item: 'crop_carrot', have: 0, need: second.feed }, parcel: { farm_version: after.farm_version } });
@@ -992,7 +1146,7 @@ for (const [name, enabled, makeStores] of makers) {
         // C-236: one tree gives 2 Timber.
         const built = await command(barnApp, ada, v, [{ type: 'gather', object: tree(7) },
           { type: 'sell', item: 'wood', count: 1 }, { type: 'claim_blueprint', blueprint: 'barn' },
-          { type: 'place_building', building: 'barn', x: 22, y: 22, rotation: 1 }, { type: 'feed', building: 2 }]);
+          { type: 'place_building', building: 'barn', x: 22, y: 22, rotation: 1 }, ...stock(2), { type: 'feed', building: 2 }]);
         expect(built.statusCode).toBe(200);
         const givenAt = T0 + 60_000 + 7_200_000;   // SEN-C-775: a milk every 2 hours
         expect(built.json().parcel.farm).toMatchObject({ coins: 0, blueprints_claimed: { barn: T0 + 60_000 }, drop_seq: 1,
@@ -1040,7 +1194,7 @@ for (const [name, enabled, makeStores] of makers) {
         const built = await command(penApp, ada, v, [{ type: 'gather', object: outer('wild_pz_tree_20', 7) }, { type: 'gather', object: outer('wild_pz_tree_20', 8) },
           ...[11, 12, 13, 14].map(y => ({ type: 'gather', object: outer('wild_pz_flower_20', y) })),
           { type: 'sell', item: 'wood', count: 1 }, { type: 'claim_blueprint', blueprint: 'sheep_pen' },
-          { type: 'place_building', building: 'sheep_pen', x: 22, y: 22, rotation: 1 }, { type: 'feed', building: 2 }]);
+          { type: 'place_building', building: 'sheep_pen', x: 22, y: 22, rotation: 1 }, ...stock(2), { type: 'feed', building: 2 }]);
         expect(built.statusCode).toBe(200);
         const givenAt = T0 + 60_000 + 14_400_000;   // SEN-C-775: a wool every 4 hours
         expect(built.json().parcel.farm).toMatchObject({ coins: 0, blueprints_claimed: { sheep_pen: T0 + 60_000 }, drop_seq: 1,
@@ -1512,7 +1666,7 @@ describe.skipIf(!DSN)('PgStore: dynamic farm parcels across processes and restar
     const v = await withCarrots(app, ada, A);
     // SEN-C-776: the coop's blueprint is there from the start (nothing to claim); the gift's Timber and Stone build it.
     expect((await command(app, ada, v, [{ type: 'sell', item: 'crop_carrot', count: 1 },
-      { type: 'place_building', building: 'coop', x: 22, y: 22, rotation: 1 }, { type: 'feed', building: 2 }])).statusCode).toBe(200);
+      { type: 'place_building', building: 'coop', x: 22, y: 22, rotation: 1 }, ...stock(2), { type: 'feed', building: 2 }])).statusCode).toBe(200);
     const saved = await mine(app, ada);
     await app.close();
     await before.end();
@@ -1575,7 +1729,9 @@ describe.skipIf(!DSN)('PgStore: dynamic farm parcels across processes and restar
       expect((await enter(app, ada)).json()).toMatchObject({ granted: false, gift: WATERING, parcel: { farm_version: 5 } });
       const bag = { hoe_starter: 1, seed_carrot: 2, crop_carrot: 1, ...WATERING };
       const entered = { ...legacy, buildings, bag, coins: 0, sales: 0, gathered: {}, blueprints_claimed: {}, drops: [], drop_seq: 0, pail_water: 0,
-        grants: { watering: clock, barn_corn: clock }, level: 1, board: emptyBoard(), requests_done: 0, seed_aid_day: null, kitchen: emptyKitchen(), ...regrow };
+        grants: { watering: clock, barn_corn: clock }, level: 1, board: emptyBoard(), requests_done: 0, seed_aid_day: null, kitchen: emptyKitchen(), ...regrow,
+        // SEN-C-848: the entry also sets the save's roll key (kept in the save, never shown).
+        roll_key: expect.stringMatching(/^[0-9a-f]{64}$/) };
       // SEN-C-752: the first write stores the old save by parcel: everything on the ground goes to the first parcel, nothing is lost.
       const first = (await pool!.query('SELECT farm_state FROM parcel_claims WHERE parcel_id = $1', [A.parcel_id])).rows[0].farm_state as FarmSave;
       expect(farmFor(first, A.parcel_id)).toEqual(entered);
@@ -1601,7 +1757,9 @@ describe.skipIf(!DSN)('PgStore: dynamic farm parcels across processes and restar
       const results = await Promise.all(Array.from({ length: 10 }, (_, i) => enterAs(i % 2 ? two : one, ada, R6)));
       expect(results.map(r => r.statusCode)).toEqual(Array(10).fill(200));
       const row = await pool!.query('SELECT dataset_version, farm_version, farm_state FROM parcel_claims WHERE parcel_id = $1', [A.parcel_id]);
-      expect(row.rows[0]).toEqual({ dataset_version: R6, farm_version: 5, farm_state: saveFor(null, A.parcel_id, rebased(before) as unknown as ParcelFarmState) });
+      // SEN-C-848: the save keeps the roll key set when it was claimed (the client's view never shows it).
+      const want = { ...saveFor(null, A.parcel_id, rebased(before) as unknown as ParcelFarmState), roll_key: expect.stringMatching(/^[0-9a-f]{64}$/) };
+      expect(row.rows[0]).toEqual({ dataset_version: R6, farm_version: 5, farm_state: want });
     } finally { await one.close(); await two.close(); await other.end(); }
   });
 

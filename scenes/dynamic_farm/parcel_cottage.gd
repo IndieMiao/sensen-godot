@@ -31,6 +31,8 @@ const PhoneKey = preload("res://scenes/dynamic_farm/phone_key.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const BagSeen = preload("res://modules/dynamic_farm/parcel_bag_seen.gd")
 const BagPages = preload("res://modules/dynamic_farm/parcel_bag_pages.gd")
+## SEN-C-816 (design SEN-C-784 v5 §2: the cottage's bag as the farm's): the Items page's Animals page.
+const AnimalsPage = preload("res://scenes/dynamic_farm/bag_animals_page.gd")
 const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
 const Meals = preload("res://modules/dynamic_farm/parcel_meals.gd")
 const Coffee = preload("res://modules/dynamic_farm/parcel_coffee.gd")
@@ -41,6 +43,7 @@ const Outpost = preload("res://scenes/dynamic_farm/parcel_outpost.gd")
 const Book = preload("res://scenes/dynamic_farm/blueprint_book.gd")
 const Thumbs = preload("res://scenes/dynamic_farm/blueprint_thumbs.gd")
 const Building = preload("res://modules/dynamic_farm/farm_building.gd")
+const LockCard = preload("res://scenes/dynamic_farm/lock_card.gd")
 const KIT := "res://assets/dynamic_farm/cottage_kitchen/"
 const STOVE := "use_stove"
 ## SEN-C-225: the warming cabinet's use point (its scene's marker), and the plates it shows.
@@ -92,6 +95,8 @@ var _bars := {}
 var _pots := {}      # stove → its pot node on use_stove_N
 var _bag: UiModalPanel
 var _bag_picked := ""
+## SEN-C-818: the lock card over the bag (lock_card.gd), else null.
+var lock_card: Control
 var _bag_slots := {}
 var _bag_line: Label
 var _eat: UiCommandButton
@@ -106,6 +111,9 @@ var bag_tab := ""
 ## SEN-C-641 (C-640 v3, owner SEN-Q-992; as the farm's bag): the Items page's second row `All · Seeds · Materials · Fish`,
 ## the page it shows ("" while closed), the rules' sorting (BagPages.categories) and whether the page shown is empty.
 var _sub_tabs: UiSubTabs
+## SEN-C-816: the Animals page while it shows (null otherwise) and the scroll holding it in the slots' place.
+var animals_page: Control
+var _animals_box: ScrollContainer
 var bag_page := ""
 var _bag_cats := {}
 var _page_empty := false
@@ -271,6 +279,9 @@ func adopt(result: Dictionary) -> void:
 	sync_pots()
 	sync_stock()
 	if _bag != null: _draw_bag()
+	# SEN-C-816: a new save redraws the Animals page, unless an animal is in hand or its command is out.
+	if animals_page != null and is_instance_valid(animals_page) and animals_page.pending.is_empty() and animals_page.lifted.is_empty():
+		animals_page.refresh(animals_model())
 	if _cabinet != null: _cabinet.refresh(farm)
 	farm_updated.emit(farm, farm_version)
 
@@ -584,9 +595,13 @@ func open_bag(focus := "", tab := TAB_ITEMS, page := "") -> void:
 	_bag.set_tabs(_tabs)
 	# SEN-C-641: the farm's second row on top of the Items page, outside the scrolling slots; All unless asked (a seed: Seeds).
 	if _bag_cats.is_empty(): _bag_cats = BagPages.categories(rules)
-	bag_page = page if BagPages.PAGES.has(page) else BagPages.page_for(_bag_cats, focus)
+	# SEN-C-816: animals new in the bag open it on Animals, as the farm's.
+	var seen := AnimalsPage.seen_counts(farm.get("bag", {}), farm.get("bag_animals", {}))
+	var animals_new := not AnimalsPage.fresh_kinds(BagSeen.peek_fresh(bag_seen_path, parcel_id, seen)).is_empty()
+	bag_page = page if BagPages.PAGES.has(page) else BagPages.page_for(_bag_cats, focus, animals_new)
 	_sub_tabs = UiSubTabs.new(BagPages.PAGES)
 	_sub_tabs.selected = BagPages.PAGES.find(bag_page)
+	_sub_tabs.bleed = UiModalPanel.SCROLL_BLEED   # SEN-C-816 (V-2958): a scrolling row shows to the panel's edges
 	_sub_tabs.tab_selected.connect(func(i: int): show_bag_page(BagPages.PAGES[i]))
 	_bag.body.add_child(_sub_tabs)
 	var grid := GridContainer.new()
@@ -608,12 +623,13 @@ func open_bag(focus := "", tab := TAB_ITEMS, page := "") -> void:
 	_ui.add_child(_bag)
 	_ui.move_child(_toast, -1)
 	_bag_picked = ""
-	bag_fresh = BagSeen.take_fresh(bag_seen_path, parcel_id, farm.get("bag", {}))   # C-358: as the farm's open_bag
+	bag_fresh = BagSeen.take_fresh(bag_seen_path, parcel_id, seen)   # C-358: as the farm's open_bag
 	_draw_bag()
 	show_bag_tab(tab)
 	if focus != "" and bag_tab == TAB_ITEMS: pick_bag_item(focus)
 	_bag.open()
-	_bag.stagger(_bag.scroll_part().get_node("BagSlots").get_children() if bag_tab == TAB_ITEMS else blueprint_page.get("cards"))   # M-06
+	_bag.stagger(((_bag.scroll_part().get_node("BagSlots").get_children() if animals_page == null else [animals_page])
+		if bag_tab == TAB_ITEMS else blueprint_page.get("cards")))   # M-06
 	_bar.visible = false
 
 ## C-353: shows the bag's page `tab` (TAB_ITEMS / TAB_BLUEPRINTS), as the farm's bag does. Items keeps its slots, name
@@ -626,6 +642,7 @@ func show_bag_tab(tab: String) -> void:
 	# the second-row tabs (SEN-C-641), the slots' scroll box and the name line
 	for part: Control in [_sub_tabs, _bag.scroll_box(), _bag_line]: part.visible = items
 	if not items: pick_bag_item("")
+	_show_animals(items and bag_page == BagPages.ANIMALS)
 	if blueprint_page != null:
 		blueprint_page.queue_free()
 		blueprint_page = null
@@ -639,10 +656,80 @@ func show_bag_page(page: String) -> void:
 	if _bag == null or not BagPages.PAGES.has(page): return
 	bag_page = page
 	if _sub_tabs != null: _sub_tabs.selected = BagPages.PAGES.find(page)
+	# SEN-C-816: Animals in the slots' place, as the farm's bag.
+	if page == BagPages.ANIMALS:
+		pick_bag_item("")
+		_show_animals(true)
+		_bag.stagger_items([animals_page])
+		return
+	_show_animals(false)
 	_draw_bag()
 	_bag.scroll_to_top()
 	if _bag_picked != "": _bag.reveal(_bag_slots[_bag_picked])
 	_bag.stagger_items(_bag.scroll_part().get_node("BagSlots").get_children())
+
+# ---------------------------------------------------------------- animals in the bag (SEN-C-816)
+## What the Animals page shows here: the bag's animals and the houses of the parcel the cottage stands on.
+func animals_model() -> Dictionary:
+	return AnimalsPage.model_of(rules, farm.get("bag_animals", {}), ParcelFarm.buildings_of(farm), true, AnimalsPage.fresh_kinds(bag_fresh))
+
+## As the farm's bag (ParcelFarming._show_animals): the page in the slots' place, their box's height.
+func _show_animals(on: bool) -> void:
+	if _bag == null: return
+	if not on:
+		if _animals_box != null: _animals_box.queue_free()
+		_animals_box = null
+		animals_page = null
+		_bag.scroll_box().visible = bag_tab == TAB_ITEMS
+		return
+	if _animals_box == null:
+		var h := _bag.scroll_height()   # All's rows, or less where the panel gives way on a short screen
+		animals_page = AnimalsPage.new(animals_model(), animal_picture, _thumb)
+		animals_page.place_requested.connect(_place_animal)
+		animals_page.stow_requested.connect(_stow_animal)
+		_animals_box = AnimalsPage.holder(animals_page, h)
+		_bag.body.add_child(_animals_box)
+		_bag.body.move_child(_animals_box, _bag.scroll_box().get_index() + 1)
+	_bag.scroll_box().visible = false
+	if _eat != null: _eat.visible = false
+
+## An animal's picture (BlueprintThumbs, as the farm's).
+func animal_picture(look: String) -> Texture2D:
+	if _thumbs == null:
+		_thumbs = Thumbs.new()
+		_thumbs.name = "BlueprintThumbs"
+		add_child(_thumbs)
+	return _thumbs.animal(look, 1.0)
+
+func _place_animal(kind: String, building: int) -> void:
+	await _animal_command({"type": "place_animal", "building": building}, AnimalsPage.placed_line(kind), AnimalsPage.COPY.place_failed)
+
+func _stow_animal(building: int) -> void:
+	var kind := ""
+	for b: Dictionary in ParcelFarm.buildings_of(farm):
+		if int(b.get("id", 0)) == building: kind = str(b.get("type", ""))
+	await _animal_command({"type": "stow_animal", "building": building}, "", AnimalsPage.COPY.move_failed, kind)
+
+## One place_animal / stow_animal, as the farm's bag sends it: the line it ends with (what came along named), or the
+## failed line with the animal back; a refusal from a changed save says nothing.
+func _animal_command(command: Dictionary, done: String, failed: String, stowed := "") -> void:
+	var before: Dictionary = farm.get("bag", {}).duplicate()
+	var result := await send(command)
+	var page := animals_page
+	var stale: bool = str(result.get("code", "")) in AnimalsPage.STALE_CODES
+	if result.get("ok", false):
+		var gains := {}
+		for id: String in farm.get("bag", {}):
+			if int(farm.bag[id]) > int(before.get(id, 0)): gains[id] = int(farm.bag[id]) - int(before.get(id, 0))
+		toast(done if stowed == "" else AnimalsPage.moved_line(stowed, gains, item_name))
+		# C-784 B5: the new-animal dots have been seen once one is placed or taken back.
+		for id: String in bag_fresh.keys():
+			if id.begins_with(AnimalsPage.SEEN_PREFIX): bag_fresh.erase(id)
+	elif not stale:
+		toast(failed)
+	if page != null and is_instance_valid(page):
+		if result.get("ok", false) or stale: page.refresh(animals_model())
+		else: page.fail()
 
 ## C-353: the farm's blueprint book page for the save as it is now (Book.entries_for, the farm's cards and order) as the
 ## cottage shows it: a card that could be placed on the farm has the grey `Place outdoors` key (Book.indoors), so no
@@ -665,6 +752,7 @@ func _thumb(type: String) -> Texture2D:
 
 func close_bag() -> bool:
 	if _bag == null: return false
+	close_lock(true)   # SEN-C-818: nothing saved
 	_bag.close()
 	_bag = null
 	_tabs = null
@@ -674,10 +762,36 @@ func close_bag() -> bool:
 	blueprint_page = null
 	bag_tab = ""
 	_bag_slots = {}
+	animals_page = null
+	_animals_box = null
 	_bar.visible = not kitchen.is_open()
 	return true
 
 func bag_open() -> bool: return _bag != null
+
+## SEN-C-818: the lock card for `id` over the open bag, as the farm's (ParcelFarming.open_lock): saved at once through send(),
+## the answer redraws the pills, a toast says what was saved.
+func open_lock(id: String) -> void:
+	if _bag == null or lock_card != null or busy or not ParcelFarm.lockable(rules, id): return
+	lock_card = LockCard.new(id, item_name(id), KitchenCopy.item_icon(id), int(farm.get("bag", {}).get(id, 0)), ParcelFarm.locked(farm, id),
+		ParcelFarm.lock_max(rules), func(c: Dictionary) -> Dictionary: return await send(c))
+	lock_card.saved.connect(func(item: String, count: int):
+		if _toast == null: return
+		var text: String = LockCard.COPY.locked_toast % [item_name(item), count] if count > 0 else LockCard.COPY.unlocked_toast % item_name(item)
+		_toast.show_toast(text, ToastLayer.Severity.SUCCESS, "", 0.0, KitchenCopy.item_icon(item)))
+	var card := lock_card
+	lock_card.closed.connect(func(): if lock_card == card: lock_card = null)
+	_ui.add_child(lock_card)
+	if _toast != null and _toast.get_parent() == _ui: _ui.move_child(_toast, -1)
+
+## Back: the lock card closes with nothing saved (a save out waits for its answer); `now`, whatever is out. False: none.
+func close_lock(now := false) -> bool:
+	if lock_card == null or not is_instance_valid(lock_card):
+		lock_card = null
+		return false
+	if now: lock_card.close()
+	else: lock_card.back()
+	return true
 
 func _draw_bag() -> void:
 	var grid := _bag.scroll_part().get_node("BagSlots") as GridContainer
@@ -703,6 +817,10 @@ func _draw_bag() -> void:
 			slot.item = {"id": id, "icon": KitchenCopy.item_icon(id), "qty": int(farm.bag[id])}
 			slot.is_new = bag_fresh.has(id)
 			slot.tapped.connect(func(x: String): pick_bag_item("" if x == _bag_picked else x))
+			# SEN-C-818: as the farm's bag, the lock pill and a long press on what Jasmine buys.
+			slot.locked = ParcelFarm.locked(farm, id)
+			slot.holdable = ParcelFarm.lockable(rules, id)
+			slot.held.connect(open_lock)
 			_bag_slots[id] = slot
 		grid.add_child(slot)
 	if not _bag_slots.has(_bag_picked): _bag_picked = ""
@@ -725,6 +843,9 @@ func pick_bag_item(id: String) -> void:
 	var name := KitchenCopy.item_name(_bag_picked)
 	var line := Meals.dish_line(_bag_picked, name)
 	_bag_line.text = "" if _bag_picked == "" else "%s ×%d" % [line if line != "" else name, int(farm.bag.get(_bag_picked, 0))]
+	# SEN-C-818 (T11): `Egg ×12 · 5 locked`, as the farm's bag.
+	if _bag_picked != "" and ParcelFarm.locked(farm, _bag_picked) > 0:
+		_bag_line.text = LockCard.COPY.name_locked % [_bag_line.text, ParcelFarm.locked(farm, _bag_picked)]
 	# SEN-C-641 (C-640 §5): an empty category page says so (`No fish`); an empty All says nothing.
 	if _bag_picked == "" and _page_empty: _bag_line.text = str(BagPages.EMPTY.get(bag_page, ""))
 	var eat := _eat_state(_bag_picked)
@@ -821,6 +942,7 @@ func is_back_navigation_locked() -> bool:
 	if _voice_row != null and bool(_voice_row.call("back")): return true   # SEN-C-542: its Friends page or card first
 	if phone_key != null and phone_key.close_phone(): return true   # SEN-C-598: the phone first, as on the farm
 	if kitchen != null and kitchen.back(): return true
+	if close_lock(): return true   # SEN-C-818
 	if close_bag(): return true
 	if close_cabinet(): return true
 	return super.is_back_navigation_locked()

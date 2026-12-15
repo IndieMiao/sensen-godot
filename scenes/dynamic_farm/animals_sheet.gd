@@ -27,9 +27,13 @@ extends "res://scenes/dynamic_farm/shop_panel.gd"
 ## SEN-C-775 (R15; LOCK-16 reused as it stands): the barn and the pen go down empty, their first animal bought here (`0/4`,
 ## buy.first's price on the tiles); an animal not open yet keeps the row's grey key with the gate in the server's order,
 ## after `full`: `Farm Lv4 needed` (the first one's farm level), then `Ranching Lv3 needed`.
-## SEN-C-795 (R17 per building; LOCK-16 reused as it stands): a row buys for the building of its type on this parcel that is the
-## highest level with room (the first such one; none with room: the highest level), and its `2/6` is that building's count
-## and what its level holds (`7/10` in a Lv2 coop). Until SEN-C-784's animals in the bag (SEN-C-816).
+## SEN-C-816 (design SEN-C-784 v5 §3, owner SEN-Q-1283; LOCK-16 reconsidered, dynamic farm only): a bought animal goes into
+## the bag (`Chicken added to Bag`); the count is every one of the kind the player has (in its houses and in the bag) over
+## the quota (livestock.buy.max), the price by that count; a full house no longer stops a purchase, the quota does
+## (`Max reached`). `Coop needed` stays: some house of the kind must stand.
+## SEN-C-825 (design SEN-C-784 v5 §3, SEN-C-771 rule 4; R15's batches, owner SEN-Q-1201 A / SEN-Q-1283 A): Buy gets the whole
+## next batch (the 2nd–3rd hens …), its tiles the batch's feed and coins; the quota must leave room for all of it: the
+## batch's Ranching level (`Ranching Lv10 needed`), then `Max reached`. The toast counts it: `2 Chickens added to Bag`.
 
 signal buy_requested(building: int)
 ## SEN-C-777 (R37; LOCK-16 reused): the auto feeder's card after the animals' (FarmUpgradeCard); the town sends `buy_farm_upgrade`.
@@ -43,10 +47,12 @@ const FarmUpgradeCard = preload("res://scenes/dynamic_farm/farm_upgrade_card.gd"
 const FARM_UPGRADE := "feeder"
 ## The rows, in the sheet's order: the livestock building type and its animal's name.
 const ROWS := [{"type": "coop", "name": "Chicken"}, {"type": "barn", "name": "Cow"}, {"type": "sheep_pen", "name": "Sheep"}]
+## SEN-C-825 (PM, C-825#13): each row's English plural, for a batch's toast (`2 Chickens added to Bag`; sheep the same).
+const PLURALS := {"Chicken": "Chickens", "Cow": "Cows", "Sheep": "Sheep"}
 ## Player-visible words, as PM finalised them on SEN-C-599#19 (C-45), in English; say() gives the game's language.
-const COPY := {"title": "Animals", "key": "Animals", "buy": "Buy", "count": "%d/%d", "needed": "%s needed", "full": "%s full",
+const COPY := {"title": "Animals", "key": "Animals", "buy": "Buy", "count": "%d/%d", "needed": "%s needed", "full": "Max reached",
 	"farm_level": "Farm Lv%d needed", "ranching": "Ranching Lv%d needed",
-	"coins_tile": "Coins", "added": "%s added",
+	"coins_tile": "Coins", "added": "%s added to Bag", "added_batch": "%%d %s added to Bag", "gifted": "Gift: %s added to Bag",
 	"failed": "Couldn't buy. Try again."}
 ## SEN-C-655: the Journey table's (assets/localization/zh_CN.json) entries for this sheet carry `@animals`, so `Buy`,
 ## `Coins`, `Cow` … read in Chinese here and nowhere else. A whole line is one entry (`Coop needed`, `Chicken added`):
@@ -112,7 +118,8 @@ func _notification(what: int) -> void:
 
 ## What the sheet shows for a farm (pure; tests read it): one entry per row, {type, name (the game's language), en (the
 ## English name, ROWS), house (English), building (id, 0 when not built), animal (the kind its picture shows), built,
-## count, max, tiles: [{id, name, have, need}] (the feed when asked, then Coins; none when not built or full), reason} — `reason`
+## count, max, batch (how many the next Buy gets, SEN-C-825; 0 when none), tiles: [{id, name, have, need}] (the feed when
+## asked, then Coins; none when not built or full), reason} — `reason`
 ## the key's grey words in the server's order (a gate, or `Buy` when only feed or coins are short), "" when it can be
 ## bought. With `translate` (the UI auto-translates) names,
 ## tiles and reasons are in the game's language, else English.
@@ -124,18 +131,23 @@ static func model(rules: Dictionary, farm_: Dictionary, translate := false) -> A
 		var rule: Dictionary = rules.get("buildings", {}).get(type, {}).get("livestock", {})
 		if rule.is_empty(): continue
 		var house := str(Building.kind(type).get("name", type.capitalize()))
-		var b := house_for(rule, farm_, type)
+		var b := {}
+		for x: Dictionary in ParcelFarm.buildings_of(farm_):
+			if str(x.type) == type:
+				b = x
+				break
 		var looks: Array = rule.animals if not (rule.animals as Array).is_empty() else rule.get("buy", {}).get("animals", [type])
 		var entry := {"type": type, "name": say(str(row.name), translate), "en": str(row.name), "house": house, "building": int(b.get("id", 0)), "animal": str(looks[0]),
-			"built": not b.is_empty(), "count": 0, "max": _room(rule, b, looks.size()), "tiles": [], "reason": ""}
+			"built": not b.is_empty(), "count": 0, "max": ParcelFarm.animal_quota(rule), "batch": 0, "tiles": [], "reason": ""}
 		var refusal := ParcelFarm.buy_animal_refusal(rules, farm_, b)
 		if not b.is_empty():
 			var herd: Array = b.get("animals", [])
-			entry.count = herd.size()
+			entry.count = ParcelFarm.owned_animals(farm_, type)
 			if not herd.is_empty(): entry.animal = str(herd[0])
-			# SEN-C-795: full at its level, no price (the next one needs an upgrade).
-			var next := ParcelFarm.next_animal(rule, herd.size()) if herd.size() < int(entry.max) else {}
+			# SEN-C-825 (R15): the tiles are the whole next batch's (`batch` of them).
+			var next := ParcelFarm.next_animals(rule, entry.count)
 			if not next.is_empty():
+				entry.batch = int(next.count)
 				var feed := str(rule.feed)
 				# SEN-C-775 (R15): the first cow or sheep asks no feed, so no `Corn 0/0` tile.
 				if int(next.feed) > 0:
@@ -145,34 +157,13 @@ static func model(rules: Dictionary, farm_: Dictionary, translate := false) -> A
 		out.append(entry)
 	return out
 
-## SEN-C-795: the `type` building a row buys for: the highest level with room (the first such), else the highest level; {} none.
-static func house_for(rule: Dictionary, farm_: Dictionary, type: String) -> Dictionary:
-	var best := {}
-	var best_key := -1
-	for x: Dictionary in ParcelFarm.buildings_of(farm_):
-		if str(x.type) != type: continue
-		var level := ParcelFarm.house_level(rule, x)
-		var room := 1 if (x.get("animals", []) as Array).size() < _room(rule, x, 0) else 0
-		var key := room * 1000 + level
-		if key > best_key:
-			best = x
-			best_key = key
-	return best
-
-## How many building `b` holds at its level (SEN-C-795; at most buy.max); without a building what a Lv1 one holds (`fallback`
-## without buy).
-static func _room(rule: Dictionary, b: Dictionary, fallback: int) -> int:
-	if not rule.has("buy"): return fallback
-	var level := 1 if b.is_empty() else ParcelFarm.house_level(rule, b)
-	return mini(int(rule.buy.max), ParcelFarm.house_capacity(rule, level))
-
-## A refusal in the key's words (LOCK-10; SEN-C-599#19): `Coop needed`, `Coop full`; short of feed or coins the key keeps
+## A refusal in the key's words (LOCK-10; SEN-C-599#19): `Coop needed`, `Max reached` (SEN-C-816: the quota); short of feed or coins the key keeps
 ## its verb, a grey `Buy` (C-704, SEN-Q-1125: the amber tile shows the gap); "" when there is none. `house` is the
 ## building's English name (the table's lines hold it).
 static func reason_of(refusal: Dictionary, house: String, translate := false) -> String:
 	match str(refusal.get("code", "")):
 		"": return ""
-		"ANIMAL_LIMIT": return say(COPY.full % house, translate)
+		"ANIMAL_LIMIT": return say(COPY.full, translate)
 		"CONDITION_NOT_MET": return say(COPY.farm_level, translate) % int(refusal.detail.min_level)
 		"SKILL_LOW": return say(COPY.ranching, translate) % int(refusal.detail.need)
 		"NOT_ENOUGH", "NOT_ENOUGH_COINS": return say(COPY.buy, translate)
@@ -184,9 +175,15 @@ static func reason_of(refusal: Dictionary, house: String, translate := false) ->
 static func say(source: String, translate: bool) -> String:
 	return L10n.scoped(source, CONTEXT) if translate else source
 
-## `Chicken added` for row name `english` (ROWS); with `translate` in the game's language.
-static func added(english: String, translate := false) -> String:
-	return say(COPY.added % english, translate)
+## `Chicken added to Bag` for row name `english` (ROWS); with `translate` in the game's language. SEN-C-825 (PM's final copy,
+## C-825#13): a batch of `count` more than one names the plural, `2 Chickens added to Bag` (the table's line keeps `%d`).
+static func added(english: String, translate := false, count := 1) -> String:
+	if count <= 1: return say(COPY.added % english, translate)
+	return say(COPY.added_batch % str(PLURALS.get(english, english)), translate) % count
+
+## SEN-C-816 (design SEN-C-784 §3, G1): `Gift: Chicken added to Bag`, the farm level's animal, for row name `english`.
+static func gifted(english: String, translate := false) -> String:
+	return say(COPY.gifted % english, translate)
 
 ## M-06 on opening: the cards.
 func entering() -> Array: return cards.values()

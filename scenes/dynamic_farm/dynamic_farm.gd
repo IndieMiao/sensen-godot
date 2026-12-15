@@ -900,12 +900,23 @@ func place_from_book(type: String) -> void:
 		_book_scroll = at
 		_book_page = items_page
 
-## The book's picture of a type (BlueprintThumbs), made on first use.
-func _thumb(type: String) -> Texture2D:
+## SEN-C-816: the bag's Animals page's pictures: a house's (the book's) and an animal's (as Scott's Animals sheet draws it).
+func house_picture(type: String) -> Texture2D:
+	return _thumb(type)
+
+func animal_picture(look: String) -> Texture2D:
+	_thumb_node()
+	return _thumbs.animal(look, 1.0)   # framed to its bounds: the scale does not show
+
+func _thumb_node() -> void:
 	if _thumbs == null:
 		_thumbs = Thumbs.new()
 		_thumbs.name = "BlueprintThumbs"
 		add_child(_thumbs)
+
+## The book's picture of a type (BlueprintThumbs), made on first use.
+func _thumb(type: String) -> Texture2D:
+	_thumb_node()
 	return _thumbs.texture(type, Building.base_of(ParcelFarm.rules().buildings[type]), _walk.cell_m)
 
 ## C-181: the first material the type's `materials` (the barn's 20 Timber, 10 Stone) still lacks, as P0's `Need N more
@@ -2678,7 +2689,7 @@ func close_modal() -> bool:
 	if _arrange != null:
 		if not _arrange.back(): end_arrange()
 		return true
-	return _farming != null and (_farming.close_energy() or _farming.close_bag() or _farming.close_phone())
+	return _farming != null and (_farming.close_energy() or _farming.close_lock() or _farming.close_bag() or _farming.close_phone())
 
 ## The profile over the parcel (C-108; C-85 ①: the HUD avatar opens it): the parcel's HUD hides and its touches stop
 ## until it closes; Settings and the dressing room open from it (parcel_profile.gd). The player stops where they are.

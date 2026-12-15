@@ -42,6 +42,7 @@ func _run() -> void:
 	_levels()
 	_bag_and_names()
 	_goods()
+	_own_art()
 	print("PROCESSING_TESTS checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -165,13 +166,14 @@ func _levels() -> void:
 func _bag_and_names() -> void:
 	var rules := ParcelFarm.rules()
 	var cats := BagPages.categories(rules)
-	_check(BagPages.PAGES == ["All", "Seeds", "Materials", "Fish", "Goods"], "bag: All · Seeds · Materials · Fish · Goods")
+	_check(BagPages.PAGES == ["All", "Seeds", "Materials", "Fish", "Goods", "Animals"], "bag: All · Seeds · Materials · Fish · Goods · Animals (SEN-C-816)")
 	# Copy finalised in SEN-C-777#24 and #26: the oven's pie and the kitchen's dish told apart, the tea workshop not the town's Tea House.
 	_check(ParcelItems.name_of("pumpkin_pie") == "Pumpkin Pie" and KitchenCopy.dish_name("pumpkin_pie") == "Pumpkin Pie Slice"
 		and ParcelItems.name_of("blueprint_tea_house") == "Tea Stall Blueprint" and ProcessingCopy.FILL == "Fill Queue"
 		and ProcessingCopy.MADE % [1, "Copper Sickle"] == "+1 Copper Sickle", "copy: Pumpkin Pie / Pumpkin Pie Slice, Tea Stall, Fill Queue, +1")
-	_check((cats.Goods as Array).size() == 37 and (cats.Goods as Array).has("wheat_flour") and (cats.Goods as Array).has("alpaca_blanket"),
-		"bag: the Goods page holds the 37 goods")
+	# SEN-C-780: and the three the workbench makes from rare materials for selling (test_rare.gd).
+	_check((cats.Goods as Array).size() == 40 and (cats.Goods as Array).has("wheat_flour") and (cats.Goods as Array).has("alpaca_blanket"),
+		"bag: the Goods page holds the 37 goods and the 3 rare ones")
 	_check((cats.tools as Array).has("sickle") and (cats.tools as Array).has("fish_trap") and not (cats.tools as Array).has("bait_pea"),
 		"bag: tools and fish traps lead All, bait does not")
 	_check((cats.Materials as Array).has("copper_ingot") and (cats.Materials as Array).has("iron_ingot"), "bag: ingots are materials")
@@ -184,7 +186,58 @@ func _bag_and_names() -> void:
 			"gold_bell_collar", "rod_pearl", "gold_sickle", "bait_pea", "copper_ingot", "iron_ingot", "dish_lettuce_salad"]:
 		_check(not ParcelItems.name_of(id).is_empty(), "names: %s is named" % id)
 	for type: String in rules.processing.buildings:
-		_check(not Building.kind(type).is_empty() and Building.model(type, Vector2i(3, 3), 0.8) != null, "art: %s stands (a stand-in)" % type)
+		_check(not Building.kind(type).is_empty() and Building.model(type, Vector2i(3, 3), 0.8) != null, "art: %s stands" % type)
+
+## SEN-C-852 (SEN-C-832#15): each processing building stands as its own model (assets/dynamic_farm/processing/<id>.tscn, its
+## own size, no stand-in scale), the press and the dairy apart; a missing file stands in; the processed goods, the workbench's
+## makes and the three new dishes show their own item art (icon_item_<id> 128 px, icon_item_dish_<recipe> 256 px).
+func _own_art() -> void:
+	var rules := ParcelFarm.rules()
+	var seen := {}
+	for type: String in rules.processing.buildings:
+		var path: String = Building.PROCESSING_DIR % type
+		_check(Building.scene(type) == path, "art: %s has its own model (%s)" % [type, Building.scene(type)])
+		var model := Building.model(type, Vector2i(3, 3), 0.8)
+		_check(model != null and model.scene_file_path == path and model.transform.is_equal_approx(Transform3D.IDENTITY),
+			"art: %s stands as its scene at its own size" % type)
+		_check(not seen.has(Building.scene(type)), "art: %s shares no model" % type)
+		seen[Building.scene(type)] = type
+		var walls = Building.profile(type)
+		var half := Vector2(rules.buildings[type].width, rules.buildings[type].depth) * 0.8 * 0.5
+		_check(walls == Building.SCENE_PROFILES.get(type) and walls is Dictionary
+			and absf(walls.center_xz_m[0]) + walls.size_xz_m[0] * 0.5 <= half.x and absf(walls.center_xz_m[1]) + walls.size_xz_m[1] * 0.5 <= half.y,
+			"art: %s's walls are its own model's, inside its footprint" % type)
+		if model != null: model.free()
+	_check(Building.scene("press") != Building.scene("dairy"), "art: the press and the dairy apart")
+	_check(Building.scene("cottage") == "" and Building.scene("no_such") == "", "art: other types keep their art")
+	_check(Building.scene_model("res://assets/dynamic_farm/processing/no_such.tscn") == null, "art: a missing file gives no scene")
+	_check(Building.profile("cottage") == Building.KINDS.cottage.profile, "art: the cottage keeps its walls")
+	var ids: Array = rules.processing.recipes.keys()
+	for key: String in rules.processing.crafts:
+		var item := Processing.craft_item(key, rules.processing.crafts[key])
+		if not ids.has(item): ids.append(item)
+	# SEN-C-780's rare makes (amber lamp, bell chime, pearl hairpin) have no item art yet: they keep their ICONS stand-in.
+	var drawn := 0
+	for id: String in ids:
+		var t: Texture2D = ParcelItems.icon_of(id)
+		var own := "res://assets/ui/v3/items/icon_item_%s.png" % id
+		if ResourceLoader.exists(own):
+			drawn += 1
+			_check(t != null and t.resource_path == own and t.get_size() == Vector2(128, 128),
+				"items: %s shows its own item art (%s)" % [id, t.resource_path if t != null else "none"])
+		else:
+			_check(t != null and ParcelItems.ICONS.has(id) and ParcelItems.own_art(id) == null and t.resource_path != own,
+				"items: %s without its own art keeps its stand-in (%s)" % [id, t.resource_path if t != null else "none"])
+		_check(KitchenCopy.item_icon(id) == t, "items: %s the same in the kitchen" % id)
+	_check(drawn == 50, "items: SEN-C-832's 37 goods and 13 makes show their own art (%d of %d)" % [drawn, ids.size()])
+	for recipe in ["lettuce_salad", "pea_soup", "beet_soup"]:
+		var t: Texture2D = KitchenCopy.dish_icon(recipe)
+		_check(t != null and t.resource_path == "res://assets/ui/v3/items/icon_item_dish_%s.png" % recipe and t.get_size() == Vector2(256, 256),
+			"dishes: %s shows its own dish art" % recipe)
+		_check(ParcelItems.icon_of("dish_%s" % recipe) == t and ParcelItems.icon_of("dish_%s@good" % recipe) == t
+			and KitchenCopy.item_icon("dish_%s@good" % recipe) == t, "dishes: %s the same in the bag" % recipe)
+	_check(ParcelItems.own_art("wood") == null and not ParcelItems.processed("crop_wheat") and ParcelItems.processed("fish_trap"),
+		"items: only the processing's makes look for their own art")
 
 func _ints(v: Variant) -> Variant:
 	if v is float and v == floorf(v): return int(v)

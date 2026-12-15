@@ -88,6 +88,13 @@ extends RefCounted
 ## SEN-C-831 (final plan R18, counts and bonus SEN-Q-1349): a template with `goods: true` asks for one processed good the farm can
 ## make now (ParcelProcessing.makeable_goods), picked as it is drawn by hash32(…:g) (in a combo order …:g:<template>); with none
 ## the template is not drawn.
+## SEN-C-844 (final plan R18; owner SEN-Q-1363: one a player day, +200, the rest option A) mirrors the server's daily order (requests.ts
+## settleDailyOrder / drawDailyOrder): `requests.daily_order` puts one order a player day in the board's `daily_order` {day, req} (not a slot),
+## from `min_level`, by how many kinds of processing building can make something now (`sizes`): goods kinds (each `goods_qty`) plus raw kinds
+## (`raw_qty`'s templates the farm may draw). An order not delivered by the day's rollover is gone. It is delivered outside the day's counts
+## and bonus cap, does not count in `requests_done` and cannot be dropped (CANNOT_DROP). Its draw is seeded by the entry time and the day
+## only (not `seq`: a slot refilled after a read leaves it as read) and its id is DAILY_ORDER_ID_BASE + the player day's index, outside
+## the slots' ids (server DAILY_ORDER_ID_BASE).
 ## SEN-C-776 (final plan §9–10, R23–R31) mirrors server blueprints.ts and land.ts: a blueprint is kept for good, not a bag
 ## item. `economy.blueprints.<type>` is `start` (the cottage, well and coop, R23, R25) or claimed free at Scott's from its
 ## `min_level` (`claim_blueprint` writes `blueprints_claimed`); placing takes none. Only the cottage keeps a `max`; wells are
@@ -95,14 +102,13 @@ extends RefCounted
 ## `economy.repeat.mult` (1.25, .5 up; the cottage and wells never rise). Demolishing (owner SEN-Q-1245; SEN-C-800's
 ## `save_layout`) gives back a fifth (`economy.demolish.refund`) of what building it again would cost. An old save's bag
 ## blueprints read as claimed (retire_draft_buildings). The land (ParcelLand): tilled cells and footprints within the
-## parcel's land, NO_LAND past it; `expand_land` buys the next step. A livestock building placed before Ranching opens
-## (Lv2) is empty until then.
+## parcel's land, NO_LAND past it; `expand_land` buys the next step. A livestock building goes down empty (SEN-C-816).
 ## SEN-C-800 (the edit mode, design SEN-C-783 v3, owner SEN-Q-1264 A, SEN-Q-1254 A) mirrors server farm.ts: `store_building`
 ## is gone; the Save sends one `save_layout` {moves: [{building, x, y, rotation}], demolish: [ids]}, judged as the final
 ## layout (every moved building checked against the others where they end up, demolished ones taking no cells; two may
 ## swap), all of it or nothing, a refusal's detail naming the `building`. Demolishing gives back the fifth (`demolish_returns`,
 ## one after another for several of a type), the laid drops into the bag, a drop on its way lost (`demolish_lost`); never the
-## cottage (CANNOT_DEMOLISH), a shed with animals not yet (HAS_ANIMALS, until SEN-C-784). Free; no save field is added.
+## cottage (CANNOT_DEMOLISH); a shed's animals go into the bag (SEN-C-816, C-800's HAS_ANIMALS gone). Free; no save field is added.
 ## SEN-C-777 (final plan §8, §11, R18–R22, R37) mirrors server processing.ts (ParcelProcessing): the processing buildings' queues
 ## (a building's `jobs`), `process`, `collect_goods`, the workbench's `craft`, Scott's `buy_farm_upgrade` (the save's
 ## `farm_upgrades`: the 16-hour queue and the auto feeder's 16-hour trough) and the pier's fish traps; a processing building
@@ -110,18 +116,21 @@ extends RefCounted
 ## Salad) counts in any quality.
 ## SEN-C-779 (ParcelPlots): a bought second or third parcel (`bought`) has its whole land from the start and no expanding,
 ## no cottage, no weeds and no tilled ground taken back; `collect_line` collects its line. The request board looks at the
-## player's other parcels too (`other_buildings`, filled by the server).
+## player's other parcels too (`other_buildings`, filled by the server); so does the animal quota (`other_animals`, SEN-C-816).
+## SEN-C-818 (design SEN-C-799 v4, owner SEN-Q-1290 A, SEN-Q-1284) mirrors the server's locks: `set_lock` {item, count} keeps how
+## many of an item Jasmine buys (economy.sell_prices; else NOT_LOCKABLE) are not for sale, 0 to economy.lock_max (LOCK_RANGE) whatever
+## the bag holds, in the save's `locks` (0 drops it); `sell` past what is held less what is locked is LOCKED. Nothing else reads it.
 const RULES_PATH := "res://assets/farm/data/dynamic_farm.json"
 const STATE_VERSION := 1
 const MAX_COORD := 1024
 const MAX_CELLS := 8192
 const MAX_BATCH := 50
 const COMMANDS := ["place_house", "place_building", "clear_obstacle", "till", "flatten", "sow", "harvest", "sell", "buy", "claim_blueprint",
-	"gather", "feed", "buy_animal", "pick_up", "draw_water", "water", "upgrade_farm", "accept_request", "deliver_request", "drop_request",
+	"gather", "feed", "buy_animal", "place_animal", "stow_animal", "pick_up", "draw_water", "water", "upgrade_farm", "accept_request", "deliver_request", "drop_request",
 	"claim_seed_aid", "move_building", "save_layout", "cook", "cook_inputs", "collect_dish", "eat", "buy_kitchen_upgrade",
 	"cabinet_take", "visit_pier", "cast_line", "reel_line", "cancel_line", "clear_wild", "claim_coffee", "drink_coffee",
 	"expand_land", "fertilize", "pick_fruit", "process", "collect_goods", "craft", "buy_farm_upgrade", "set_trap", "collect_trap",
-	"collect_line", "upgrade_building"]
+	"collect_line", "upgrade_building", "set_lock"]
 ## C-191 request commands: the request id is their one field.
 const REQUEST_COMMANDS := ["accept_request", "deliver_request", "drop_request"]
 ## Most request board slots (server requests.ts MAX_SLOTS).
@@ -132,6 +141,8 @@ const DISH_TIER_PREFIX := "@dish_tier_"
 ## C-696 (server requests.ts MAX_KINDS, COMBO_ITEM): most kinds in a combo order; the item a combo order records.
 const MAX_KINDS := 8
 const COMBO_ITEM := "@combo"
+## SEN-C-844 (server requests.ts DAILY_ORDER_ID_BASE): a daily order's id is this + its player day's index; it takes no `seq`.
+const DAILY_ORDER_ID_BASE := 2000000000
 ## Commands priced by `energy.costs` (sowing is priced on the crop; feeding is P0's feed-an-animal 1, C-154, a meal each
 ## since SEN-C-775; picking a fruit tree 1, SEN-C-775).
 const PRICED := ["clear_obstacle", "till", "gather", "draw_water", "feed", "pick_fruit"]
@@ -164,6 +175,9 @@ const HOUSE_FIELDS := ["model", "x", "y", "width", "depth", "rotation", "built_a
 const MAX_COINS := 1000000000
 const MAX_SELL_COUNT := 999
 const MAX_BUY_COUNT := 999
+## SEN-C-818 (server farm.ts MAX_LOCK_COUNT, rules.ts LOCK_MAX_DEFAULT): a lock's shape bound, and economy.lock_max when unwritten.
+const MAX_LOCK_COUNT := 99999
+const LOCK_MAX_DEFAULT := 999
 const Gather = preload("res://modules/dynamic_farm/parcel_gather.gd")
 const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
@@ -176,6 +190,8 @@ const Skills = preload("res://modules/dynamic_farm/parcel_skills.gd")
 const Land = preload("res://modules/dynamic_farm/parcel_land.gd")
 ## SEN-C-777: processing, the workbench and the two upgrades (server processing.ts).
 const Processing = preload("res://modules/dynamic_farm/parcel_processing.gd")
+## SEN-C-780: rare materials, their rolls and pity (server rare.ts).
+const Rare = preload("res://modules/dynamic_farm/parcel_rare.gd")
 ## SEN-C-779: the second and third parcel (server new_plots.ts).
 const Plots = preload("res://modules/dynamic_farm/parcel_plots.gd")
 ## SEN-C-776: the most coins a first building may ask (server rules.ts MAX_BUILDING_COINS).
@@ -369,6 +385,10 @@ static func parse_rules(raw: Variant) -> Dictionary:
 	var processing = Processing.parse(raw.get("processing"), parsed.buildings, Skills.SKILLS, parsed.economy.sell_prices)
 	if processing == null: return {}
 	parsed["processing"] = processing
+	# SEN-C-780: no `rare`, no rare materials ({}); out of the server's bounds (rare.ts parseRareRules), the rules are refused.
+	var rare = Rare.parse(raw.get("rare"), int(parsed.skills.get("max_level", 99)), parsed.economy.sell_prices)
+	if rare == null: return {}
+	parsed["rare"] = rare
 	return parsed
 
 ## C-197 `seed_aid` with the server's bounds: a crop's seed that Jasmine sells (its price is what "no coins" means),
@@ -456,6 +476,43 @@ static func _parse_requests(raw: Variant, parsed: Dictionary) -> Dictionary:
 		var combo := _parse_combo(raw.combo, out.templates)
 		if combo.is_empty(): return {}
 		out.combo = combo
+	# SEN-C-844: the daily order's rules (server parseDailyOrder).
+	if raw.has("daily_order"):
+		var order := _parse_daily_order(raw.daily_order, out)
+		if order.is_empty(): return {}
+		out.daily_order = order
+	return out
+
+## A [low, high] range of whole numbers in [low_min, high], low not above high, or [] (server isRange).
+static func _range(raw: Variant, low_min: int, high: int) -> Array:
+	if not raw is Array or raw.size() != 2 or not whole_in(raw[0], low_min, high) or not whole_in(raw[1], int(raw[0]) if _number(raw[0]) else low_min, high):
+		return []
+	return [int(raw[0]), int(raw[1])]
+
+## SEN-C-844 `requests.daily_order` with the server's bounds (requests.ts parseDailyOrder): its template an id neither a template nor the
+## combo order has, min_level 1–999, bonus 0–10000; `sizes` from 1 kind of building, rising (to 16), goods 1–8 kinds, goods_qty
+## 1–999, raw 0–8 kinds, goods + raw at most 8; `raw_qty` by item templates, 1–999 low to high; {} when out of them.
+static func _parse_daily_order(raw: Variant, q: Dictionary) -> Dictionary:
+	if not raw is Dictionary or not _is_id(raw.get("template")) or q.templates.has(raw.template) \
+			or raw.template == q.get("combo", {}).get("template") or not whole_in(raw.get("min_level"), 1, 999) \
+			or not whole_in(raw.get("bonus"), 0, 10000) or not raw.get("sizes") is Array \
+			or raw.sizes.is_empty() or not raw.get("raw_qty") is Dictionary:
+		return {}
+	var out := {"template": raw.template, "min_level": int(raw.min_level), "bonus": int(raw.bonus), "sizes": [], "raw_qty": {}}
+	for z in raw.sizes:
+		if not z is Dictionary: return {}
+		var low := 1 if out.sizes.is_empty() else int(out.sizes[-1].buildings) + 1
+		var goods := _range(z.get("goods"), 1, MAX_KINDS)
+		var goods_qty := _range(z.get("goods_qty"), 1, 999)
+		var raws := _range(z.get("raw"), 0, MAX_KINDS)
+		if not whole_in(z.get("buildings"), low, 16) or (out.sizes.is_empty() and int(z.buildings) != 1) or goods.is_empty() \
+				or goods_qty.is_empty() or raws.is_empty() or int(goods[1]) + int(raws[1]) > MAX_KINDS:
+			return {}
+		out.sizes.append({"buildings": int(z.buildings), "goods": goods, "goods_qty": goods_qty, "raw": raws})
+	for id in raw.raw_qty:
+		var r := _range(raw.raw_qty[id], 1, 999)
+		if not q.templates.has(id) or not q.templates[id].has("item") or r.is_empty(): return {}
+		out.raw_qty[id] = r
 	return out
 
 ## C-696 `requests.combo` with the server's bounds (requests.ts parseCombo): its template an id no template has, min_level
@@ -626,22 +683,26 @@ static func upgrade_refusal(rule_set: Dictionary, state: Dictionary, building: D
 	return {"code": "", "detail": {}}
 
 ## SEN-C-601: a livestock rule's `buy` with the server's bounds (rules.ts parseLivestock, SEN-C-600): `max` from the
-## animals a new building brings to MAX_ANIMALS, exactly max − 1 `prices` of {coins 0–100000, feed 0–999}, optional
-## `animals` (1–MAX_ANIMALS ids, the bought ones' looks). {} when out of them (the rules are refused, as the server's).
-## SEN-C-775: a price's optional `ranching` (1–99), and `first` {coins, feed} for an empty building's first animal.
+## animals a new building brings to MAX_ANIMALS, optional `animals` (1–MAX_ANIMALS ids, the bought ones' looks). {} when out
+## of them (the rules are refused, as the server's).
+## SEN-C-775: `first` {coins, feed} for an empty building's first animal.
+## SEN-C-825 (R15): `batches` from the 2nd animal on, each {to, coins 0–100000, feed 0–999, optional ranching 1–99}, `to`
+## growing from 2, the last at `max` (none when max is 1); SEN-C-795's per-head `prices` are gone.
 static func _parse_animal_buy(raw: Variant, brought: int) -> Dictionary:
-	if not raw is Dictionary or not whole_in(raw.get("max"), maxi(1, brought), MAX_ANIMALS) or not raw.get("prices") is Array \
-			or (raw.prices as Array).size() != int(raw.max) - 1:
+	if not raw is Dictionary or not whole_in(raw.get("max"), maxi(1, brought), MAX_ANIMALS) or not raw.get("batches") is Array:
 		return {}
-	var prices := []
-	for p in raw.prices:
-		if not p is Dictionary or not whole_in(p.get("coins"), 0, 100000) or not whole_in(p.get("feed"), 0, 999) \
-				or (p.has("ranching") and not whole_in(p.ranching, 1, 99)):
+	var batches := []
+	var after := 1
+	for p in raw.batches:
+		if not p is Dictionary or not whole_in(p.get("to"), after + 1, int(raw.max)) or not whole_in(p.get("coins"), 0, 100000) \
+				or not whole_in(p.get("feed"), 0, 999) or (p.has("ranching") and not whole_in(p.ranching, 1, 99)):
 			return {}
-		var price := {"coins": int(p.coins), "feed": int(p.feed)}
-		if p.has("ranching"): price.ranching = int(p.ranching)
-		prices.append(price)
-	var out := {"max": int(raw.max), "prices": prices}
+		var batch := {"to": int(p.to), "coins": int(p.coins), "feed": int(p.feed)}
+		if p.has("ranching"): batch.ranching = int(p.ranching)
+		batches.append(batch)
+		after = int(p.to)
+	if after != int(raw.max): return {}
+	var out := {"max": int(raw.max), "batches": batches}
 	if raw.has("first"):
 		var f = raw.first
 		if not f is Dictionary or not whole_in(f.get("coins"), 0, 100000) or not whole_in(f.get("feed"), 0, 999) or f.has("ranching"): return {}
@@ -653,21 +714,66 @@ static func _parse_animal_buy(raw: Variant, brought: int) -> Dictionary:
 		out.animals = raw.animals.duplicate()
 	return out
 
-## SEN-C-601: buying one more animal for a livestock building that has `have` (the server's rules.ts nextAnimal):
-## {coins, feed, animal, ranching} (the price and the new one's look, the `n`-th from the 2nd taking buy.animals[(n − 2) % size],
-## else the rule's animals; the Ranching level it asks, 0 for none), {} when the rule sells none or the building is full.
-## SEN-C-775: an empty building's first at `buy.first`, looking like buy.animals' first, asking `open.ranching`; {} without `first`.
-static func next_animal(rule: Dictionary, have: int) -> Dictionary:
+## SEN-C-825 (R15; the server's rules.ts nextAnimals): the batch the player buys next when they have `have` of the kind:
+## {count, coins, feed (the whole batch's), animals (the looks, the `n`-th from the 2nd taking buy.animals[(n − 2) % size], else
+## the rule's animals), ranching (the level it asks, 0 for none)}; {} when the rule sells none or the quota is reached.
+## - `have` 0: the first (buy.first, a batch of one), looking like buy.animals' first, asking `open.ranching`; {} without `first`.
+## - else the batch the (have + 1)-th is in. Only an old save bought one at a time stands inside one: the rest of it, its coins
+##   and feed by the share of it left (rounded half up), the batch's sum kept.
+static func next_animals(rule: Dictionary, have: int) -> Dictionary:
 	var buy: Dictionary = rule.get("buy", {})
 	if buy.is_empty() or have >= int(buy.max): return {}
 	var looks: Array = buy.get("animals", rule.get("animals", []))
 	if have < 1:
 		if not buy.has("first"): return {}
-		return {"coins": int(buy.first.coins), "feed": int(buy.first.feed), "animal": str(looks[0]),
+		return {"count": 1, "coins": int(buy.first.coins), "feed": int(buy.first.feed), "animals": [str(looks[0])],
 			"ranching": int(rule.get("open", {}).get("ranching", 0))}
-	var price: Dictionary = buy.prices[have - 1]
-	return {"coins": int(price.coins), "feed": int(price.feed), "animal": str(looks[(have - 1) % looks.size()]),
-		"ranching": int(price.get("ranching", 0))}
+	var after := 1
+	for batch: Dictionary in buy.batches:
+		if int(batch.to) > have:
+			var size := int(batch.to) - after
+			var count := int(batch.to) - have
+			var animals: Array = []
+			for i in count: animals.append(str(looks[(have + i - 1) % looks.size()]))
+			return {"count": count, "coins": _share(int(batch.coins), count, size), "feed": _share(int(batch.feed), count, size),
+				"animals": animals, "ranching": int(batch.get("ranching", 0))}
+		after = int(batch.to)
+	return {}
+
+## SEN-C-825: `part` of `whole` animals' `n` (coins or feed), rounded half up (the server's share in nextAnimals).
+static func _share(n: int, part: int, whole: int) -> int:
+	return n if part == whole else int(floor(float(n) * part / whole + 0.5 + 1e-9))
+
+## SEN-C-816: how many animals of house type `type` the player has: in this parcel's houses of that type, in the other
+## parcels' (`other_animals`, filled by the server) and in the bag (the quota counts them all; the server's ownedAnimals).
+static func owned_animals(state: Dictionary, type: String) -> int:
+	var n := (state.get("bag_animals", {}).get(type, []) as Array).size() + int(state.get("other_animals", {}).get(type, 0))
+	for b: Dictionary in buildings_of(state):
+		if str(b.get("type", "")) == type and b.get("animals") is Array: n += (b.animals as Array).size()
+	return n
+
+## SEN-C-816: the player's quota of a kind of livestock rule `rule` (buy.max, else what it starts with; the server's
+## animalQuota). One house holds what its own level allows (SEN-C-795 house_capacity).
+static func animal_quota(rule: Dictionary) -> int:
+	return int(rule.get("buy", {}).get("max", (rule.get("animals", []) as Array).size()))
+
+## SEN-C-816: why `place_animal` into `building` is refused, in the server's order: {code, detail}, code "" when it can.
+static func place_animal_refusal(rule_set: Dictionary, state: Dictionary, building: Dictionary, id := 0) -> Dictionary:
+	if building.is_empty(): return {"code": "NO_BUILDING", "detail": {"building": id}}
+	var rule := livestock_of(rule_set, building)
+	if rule.is_empty() or not building.get("animals") is Array: return {"code": "NOT_LIVESTOCK", "detail": {"building": int(building.id)}}
+	if (state.get("bag_animals", {}).get(str(building.type), []) as Array).is_empty():
+		return {"code": "NO_ANIMAL", "detail": {"building": int(building.id), "animal": str(building.type)}}
+	# SEN-C-795 (rule 3): a house holds what its own level allows.
+	var cap := house_capacity(rule, house_level(rule, building))
+	if (building.animals as Array).size() >= cap: return {"code": "HOUSE_FULL", "detail": {"building": int(building.id), "max": cap}}
+	return {"code": "", "detail": {}}
+
+## SEN-C-816: animals of house type `type` into the bag, after those already there.
+static func _to_bag(next: Dictionary, type: String, looks: Array) -> void:
+	if looks.is_empty(): return
+	if not next.get("bag_animals") is Dictionary: next.bag_animals = {}
+	next.bag_animals[type] = (next.bag_animals.get(type, []) as Array) + looks
 
 ## SEN-C-601: why `buy_animal` at `building` is refused now, in the server's order (farm.ts, SEN-C-599#19: no building →
 ## full → feed → coins): {code, detail}, code "" when it can be bought. `building` {} is a building the save lacks.
@@ -680,13 +786,13 @@ static func buy_animal_refusal(rule_set: Dictionary, state: Dictionary, building
 	if rule.is_empty() or not building.get("animals") is Array:
 		return {"code": "NOT_LIVESTOCK", "detail": {"building": at}}
 	if not rule.has("buy"): return {"code": "NOT_FOR_SALE", "detail": {"building": at}}
-	var herd: Array = building.animals if building.get("animals") is Array else []
-	# SEN-C-795 (rule 3): a building holds what its own level allows.
-	var room := mini(int(rule.buy.max), house_capacity(rule, house_level(rule, building)))
-	if herd.size() >= room: return {"code": "ANIMAL_LIMIT", "detail": {"building": at, "max": room}}
-	var next := next_animal(rule, herd.size())
+	# SEN-C-816: the limit is the kind's quota (every one in its houses here and in the bag), the price by that count.
+	var owned := owned_animals(state, str(building.type))
+	if owned >= int(rule.buy.max): return {"code": "ANIMAL_LIMIT", "detail": {"building": at, "max": int(rule.buy.max)}}
+	# SEN-C-825 (R15): a whole batch; its Ranching level is how many the player can have (SKILL_LOW below).
+	var next := next_animals(rule, owned)
 	if next.is_empty(): return {"code": "NOT_FOR_SALE", "detail": {"building": at}}
-	if herd.is_empty() and rule.has("open") and farm_level(state) < int(rule.open.level):
+	if owned == 0 and rule.has("open") and farm_level(state) < int(rule.open.level):
 		return {"code": "CONDITION_NOT_MET", "detail": {"level": farm_level(state), "min_level": int(rule.open.level), "skill": "ranching"}}
 	if int(next.ranching) > 1:
 		var ranching := Skills.level(rule_set, state, "ranching")
@@ -812,6 +918,10 @@ static func _parse_economy(raw: Variant) -> Dictionary:
 		if not d is Dictionary or not share.call(d.get("refund")) or (d.has("sapling") and not share.call(d.sapling)): return {}
 		out["demolish"] = {"refund": float(d.refund)}
 		if d.has("sapling"): out.demolish["sapling"] = float(d.sapling)   # SEN-C-800 (owner SEN-Q-1296 A): a fruit tree's share
+	# SEN-C-818: the most one item may be locked (server rules.ts: 1–99999).
+	if raw.has("lock_max"):
+		if not whole_in(raw.lock_max, 1, MAX_LOCK_COUNT): return {}
+		out["lock_max"] = int(raw.lock_max)
 	return out
 
 ## C-148 `energy` with the server's bounds (energy.ts parseEnergyRules), integers made ints; {} when out of them.
@@ -962,8 +1072,18 @@ static func normalize(raw: Variant) -> Dictionary:
 	if not bought.is_empty(): state.bought = bought
 	if raw.get("other_buildings") is Array:
 		state.other_buildings = (raw.other_buildings as Array).filter(func(t): return _is_id(t))
+	# SEN-C-816: how many animals of each kind live on the player's other parcels (the quota is per player; the server
+	# fills it, never saved); malformed entries are dropped.
+	if raw.get("other_animals") is Dictionary:
+		var elsewhere := {}
+		for type in raw.other_animals:
+			if _is_id(type) and whole_in(raw.other_animals[type], 1, MAX_ID): elsewhere[type] = int(raw.other_animals[type])
+		if not elsewhere.is_empty(): state.other_animals = elsewhere
 	# C-232: the pier's fishing, kept only when the save has it (as the server reads it, fishingOf).
 	if raw.has("fishing") and raw.fishing != null: state.fishing = Fishing.fishing_of(raw.fishing)
+	# SEN-C-818: the locks, kept only when some are well formed (as the server's locksOf).
+	var locks := locks_of(raw.get("locks"))
+	if not locks.is_empty(): state.locks = locks
 	# SEN-C-778: the day's stall purchases, kept only when well formed (as the server's shopBoughtOf); bad counts dropped.
 	var shop = raw.get("shop_bought")
 	if shop is Dictionary and _is_day(shop.get("day")):
@@ -974,6 +1094,8 @@ static func normalize(raw: Variant) -> Dictionary:
 		state.shop_bought = {"day": shop.day, "counts": counts}
 	# SEN-C-754: the skills' experience, kept only when the save has it (as the server reads it, skillsOf).
 	if raw.has("skills"): state.skills = Skills.skills_of(raw.skills)
+	# SEN-C-780: the rare materials' counts, kept only when the save has them (as the server reads them, rareOf).
+	if raw.has("rare"): state.rare = Rare.rare_of(raw.rare)
 	# C-290: the drops yard clearing has given, per role, kept only when the save has them; malformed entries are dropped.
 	if raw.get("cleared_drops") is Dictionary:
 		state.cleared_drops = {}
@@ -981,18 +1103,53 @@ static func normalize(raw: Variant) -> Dictionary:
 			if role is String and whole_in(raw.cleared_drops[role], 0, 1 << 30): state.cleared_drops[role] = int(raw.cleared_drops[role])
 	# C-307: the yard map, what refreshed, the refresh's progress and empty tilled soil's start, as the server reads them.
 	Regrow.fields_of(raw, state)
-	# SEN-C-600: a taken-down livestock building's bought animals, per type, for its next placement (the server's
-	# stored_animals), kept only when the save has them; malformed herds are dropped, an empty result is left out.
+	# SEN-C-816: the bag's animals per house type, first in first out (the server's bag_animals), kept only when the save
+	# has some; malformed entries are dropped. SEN-C-600's stored_animals (a taken-down house's herds kept for its type's
+	# next placement) join them in the order kept and are not kept themselves (the server's withEconomy).
+	var in_bag := bag_animals_of(raw)
 	if raw.get("stored_animals") is Dictionary:
-		var kept := {}
 		for type in raw.stored_animals:
-			var herds := []
-			if type is String and raw.stored_animals[type] is Array:
-				for herd in raw.stored_animals[type]:
-					if herd is Array and not herd.is_empty() and herd.all(func(a): return a is String): herds.append(herd.duplicate())
-			if not herds.is_empty(): kept[type] = herds
-		if not kept.is_empty(): state.stored_animals = kept
+			if not type is String or not raw.stored_animals[type] is Array: continue
+			for herd in raw.stored_animals[type]:
+				if herd is Array and herd.all(func(a): return a is String): in_bag[type] = (in_bag.get(type, []) as Array) + herd
+	for type: String in in_bag.keys():
+		if (in_bag[type] as Array).is_empty(): in_bag.erase(type)
+	if not in_bag.is_empty(): state.bag_animals = in_bag
 	return state
+
+## SEN-C-818: a save's locks as the server reads them (locksOf): item -> 1..MAX_LOCK_COUNT, the rest left out.
+static func locks_of(raw: Variant) -> Dictionary:
+	var out := {}
+	if not raw is Dictionary: return out
+	for id in raw:
+		if id is String and str(id).length() >= 1 and str(id).length() <= 64 and whole_in(raw[id], 1, MAX_LOCK_COUNT): out[id] = int(raw[id])
+	return out
+
+## SEN-C-818: how many of `id` the player has locked (0: none).
+static func locked(state: Dictionary, id: String) -> int:
+	return int(state.get("locks", {}).get(id, 0))
+
+## SEN-C-818: how many of `id` Jasmine may buy: what is held less what is locked, never under 0.
+static func unlocked(state: Dictionary, id: String) -> int:
+	return maxi(0, int(state.get("bag", {}).get(id, 0)) - locked(state, id))
+
+## SEN-C-818: whether `id` can be locked: Jasmine buys it (economy.sell_prices). A long press on anything else does nothing.
+static func lockable(rule_set: Dictionary, id: String) -> bool:
+	return rule_set.get("economy", {}).get("sell_prices", {}).has(id)
+
+## SEN-C-818: the most one item may be locked (economy.lock_max).
+static func lock_max(rule_set: Dictionary) -> int:
+	return int(rule_set.get("economy", {}).get("lock_max", LOCK_MAX_DEFAULT))
+
+## SEN-C-816: a save's bag_animals as the server reads it (type -> non-empty list of looks); {} none.
+static func bag_animals_of(raw: Variant) -> Dictionary:
+	var out := {}
+	var given = raw.get("bag_animals") if raw is Dictionary else null
+	if not given is Dictionary: return out
+	for type in given:
+		if type is String and given[type] is Array and not given[type].is_empty() and given[type].all(func(a): return a is String):
+			out[type] = (given[type] as Array).duplicate()
+	return out
 
 ## The save's request board read as the server reads it (requests.ts boardOf): malformed slots and requests left out,
 ## `seq` at least the highest id on the board, the day's counts only with a day.
@@ -1019,6 +1176,11 @@ static func _board(raw: Variant) -> Dictionary:
 	if _is_day(raw.get("combo_day")) and whole_in(raw.get("combo_today"), 1, 10000):
 		out.combo_day = raw.combo_day
 		out.combo_today = int(raw.combo_today)
+	# SEN-C-844: the player day's daily order; malformed, it is left out whole.
+	var o = raw.get("daily_order")
+	if o is Dictionary and _is_day(o.get("day")) and o.has("req"):
+		var r = null if o.req == null else _request(o.req)
+		if r == null or not (r as Dictionary).is_empty(): out.daily_order = {"day": o.day, "req": r}
 	return out
 
 ## One request with whole numbers, or {} when malformed (server requests.ts isRequest).
@@ -1381,6 +1543,13 @@ static func energy_cost(rule_set: Dictionary, command: Dictionary, bag: Dictiona
 	if command.get("type") == "feed": return Processing.feed_energy(rule_set, int(command.get("count", 1)), bag)
 	return int(rule_set.energy.costs.get(command.get("type", ""), 0))
 
+## SEN-C-780 (server farm.ts sow): the Farming level sowing `crop` takes — its graph level when its seed is a rare material (the
+## golden pumpkin's gold seed, 11), else 0 (C-231: a seed in the bag sows at any level; the level only gates buying it).
+static func sow_need(rule_set: Dictionary, crop: String) -> int:
+	var rule = rule_set.get("crops", {}).get(crop)
+	if not rule is Dictionary or not Rare.is_rare(rule_set, str(rule.seed)): return 0
+	return int(rule_set.get("skills", {}).get("farming", {}).get(crop, 0))
+
 ## C-290: what clearing a yard obstacle of `role` gives ({item, amount, energy, max_objects}), {} when the role is not
 ## given or has no drop (the server's clearDropOf).
 static func clear_drop(rule_set: Dictionary, role: Variant) -> Dictionary:
@@ -1639,6 +1808,74 @@ static func settle_board(rule_set: Dictionary, state: Dictionary, now: int) -> v
 	for i in b.slots.size():
 		if i < int(q.slots) or b.slots[i].req != null: kept.append(b.slots[i])
 	b.slots = kept
+	_settle_daily_order(rule_set, state, now)
+
+## SEN-C-844 (server settleDailyOrder): the board's daily order brought to `now` in place: the day before's (undelivered) gone at the
+## rollover; the day's drawn once the farm qualifies, dated the day's start, id DAILY_ORDER_ID_BASE + the day's index.
+static func _settle_daily_order(rule_set: Dictionary, state: Dictionary, now: int) -> void:
+	var w: Dictionary = rule_set.requests.get("daily_order", {})
+	var b: Dictionary = state.board
+	if w.is_empty():
+		b.erase("daily_order")
+		return
+	var day := day_key(rule_set, now)
+	if b.has("daily_order") and b.daily_order.day != day: b.erase("daily_order")
+	if b.has("daily_order") or farm_level(state) < int(w.min_level): return
+	var r = _draw_daily_order(rule_set, state, day, next_rollover(rule_set, now) - DAY_MS, DAILY_ORDER_ID_BASE + day_index(rule_set, now))
+	if r != null: b.daily_order = {"day": day, "req": r}
+
+## SEN-C-844 (server goodsBuildings): how many kinds of processing building can make something now.
+static func goods_buildings(rule_set: Dictionary, state: Dictionary) -> int:
+	var kinds := {}
+	for id: String in Processing.makeable_goods(rule_set, state): kinds[str(rule_set.processing.recipes[id].building)] = true
+	return kinds.size()
+
+## SEN-C-844 (server drawDailyOrder): `pool`'s first n (n = low + hash32(…:<tag>) % span, at most the pool), ranked by hash32(…:<tag>:<id>)
+## (ties in the pool's order), as a set.
+static func _order_pick(pool: Array, span: Array, seed: String, tag: String) -> Dictionary:
+	var n := mini(pool.size(), int(span[0]) + hash32(seed + ":" + tag) % (int(span[1]) - int(span[0]) + 1))
+	var rank := {}
+	for id: String in pool: rank[id] = hash32(seed + ":" + tag + ":" + id)
+	var order := pool.duplicate()
+	order.sort_custom(func(x: String, y: String) -> bool:
+		if int(rank[x]) != int(rank[y]): return int(rank[x]) < int(rank[y])
+		return pool.find(x) < pool.find(y))
+	var out := {}
+	for id in order.slice(0, n): out[id] = true
+	return out
+
+## SEN-C-844 (server drawDailyOrder): the order of `day` (starting at `start`): by the sizes' last tier the farm's kinds of building
+## reach, goods (in the recipes' order) then raw kinds (in `raw_qty`'s); a combo-shaped order from 2 kinds, id `order_id`; null when none can
+## be made. `seq` is not touched.
+static func _draw_daily_order(rule_set: Dictionary, state: Dictionary, day: String, start: int, order_id: int) -> Variant:
+	var q: Dictionary = rule_set.requests
+	var w: Dictionary = q.daily_order
+	var goods := Processing.makeable_goods(rule_set, state)
+	var kinds := goods_buildings(rule_set, state)
+	if kinds == 0: return null
+	var size: Dictionary = w.sizes[0]
+	for z: Dictionary in w.sizes:
+		if kinds >= int(z.buildings): size = z
+	var seed := "%d:o:%s" % [int(state.welcomed_at), day]
+	var qty_of := func(r: Array, id: String) -> int: return int(r[0]) + hash32(seed + ":q:" + id) % (int(r[1]) - int(r[0]) + 1)
+	var chosen_goods := _order_pick(goods, size.goods, seed, "g")
+	var open := eligible_templates(rule_set, state, start)
+	var raws := (w.raw_qty.keys() as Array).filter(func(id): return open.has(id))
+	var chosen_raw := _order_pick(raws, size.raw, seed, "r")
+	var parts := []
+	for id: String in goods:
+		if chosen_goods.has(id): parts.append({"template": w.template, "item": id, "qty": qty_of.call(size.goods_qty, id)})
+	for id: String in raws:
+		if chosen_raw.has(id): parts.append({"template": id, "item": str(q.templates[id].item), "qty": qty_of.call(w.raw_qty[id], id)})
+	if parts.is_empty(): return null
+	var total := 0
+	for p: Dictionary in parts: total += int(p.qty)
+	var r := {"id": order_id, "template": w.template, "item": str(parts[0].item), "qty": total, "bonus": int(w.bonus), "drawn_at": start,
+		"status": "open"}
+	if parts.size() >= 2:
+		r.item = COMBO_ITEM
+		r.parts = parts
+	return r
 
 ## The farm as the server reads it out (routes farmView): a copy with the board settled to `now` and a building from
 ## before its type's cutouts taken down (C-209).
@@ -1660,23 +1897,44 @@ static func request_slot(state: Dictionary, id: int) -> Dictionary:
 		if sl.req != null and int(sl.req.id) == id: return sl
 	return {}
 
+## SEN-C-844: the board's daily order {day, req} when `id` is its order, else {}.
+static func daily_order_holding(state: Dictionary, id: int) -> Dictionary:
+	var o = state.get("board", {}).get("daily_order")
+	if o is Dictionary and o.get("req") != null and int(o.req.id) == id: return o
+	return {}
+
+## Request `id` on the state's board, in a slot or the daily order (SEN-C-844), or {}.
+static func find_request(state: Dictionary, id: int) -> Dictionary:
+	var sl := request_slot(state, id)
+	if not sl.is_empty(): return sl.req
+	var o := daily_order_holding(state, id)
+	return {} if o.is_empty() else o.req
+
+## Whether request `id` is the board's daily order (SEN-C-844).
+static func is_daily_order(state: Dictionary, id: int) -> bool:
+	return not daily_order_holding(state, id).is_empty()
+
 ## accept / deliver / drop on `next` (server requests.ts requestCommand), changed only on success: {code, detail}.
 static func _request_command(rule_set: Dictionary, next: Dictionary, command: Dictionary, now: int) -> Dictionary:
 	var q: Dictionary = rule_set.get("requests", {})
 	var id := int(command.request)
 	var sl := request_slot(next, id) if not q.is_empty() else {}
-	if sl.is_empty(): return {"code": "NO_REQUEST", "detail": {"request": id}}
-	var r: Dictionary = sl.req
+	# SEN-C-844: the daily order is not in a slot.
+	var od := daily_order_holding(next, id) if sl.is_empty() and not q.is_empty() else {}
+	if sl.is_empty() and od.is_empty(): return {"code": "NO_REQUEST", "detail": {"request": id}}
+	var is_order := sl.is_empty()
+	var r: Dictionary = od.req if is_order else sl.req
 	match str(command.type):
 		"accept_request":
 			if r.status == "accepted": return {"code": "ALREADY_ACCEPTED", "detail": {"request": int(r.id)}}
 			r.status = "accepted"
 		"drop_request":
+			if is_order: return {"code": "CANNOT_DROP", "detail": {"request": int(r.id)}}
 			sl.req = null
 			sl.refill_at = now + int(q.drop_refill_seconds) * 1000
 		"deliver_request":
 			var done := board_today(rule_set, next, now)
-			if int(done.done) >= int(q.daily_max):
+			if not is_order and int(done.done) >= int(q.daily_max):
 				return {"code": "DAILY_LIMIT", "detail": {"max": int(q.daily_max), "resets_at": next_rollover(rule_set, now)}}
 			# C-696: every kind at once (a combo order is delivered whole); the first kind short is refused.
 			var left: Dictionary = next.bag.duplicate()
@@ -1687,12 +1945,16 @@ static func _request_command(rule_set: Dictionary, next: Dictionary, command: Di
 					return {"code": "NOT_ENOUGH", "detail": {"item": p.item, "have": have_for(rule_set, left, str(p.item)), "need": int(p.qty)}}
 				for pair: Array in t: left[pair[0]] = int(left[pair[0]]) - int(pair[1])
 				take.append_array(t)
-			var bonus := maxi(0, mini(int(r.bonus), int(q.daily_bonus_max) - int(done.bonus)))
+			# The daily order's bonus is outside the day's cap (SEN-C-844).
+			var bonus := int(r.bonus) if is_order else maxi(0, mini(int(r.bonus), int(q.daily_bonus_max) - int(done.bonus)))
 			var coins := bonus
 			for pair: Array in take: coins += floor_price(rule_set, pair[0]) * int(pair[1])
 			if int(next.coins) + coins > MAX_COINS: return {"code": "COINS_CAP", "detail": {"coins": int(next.coins), "max": MAX_COINS}}
 			for pair: Array in take: _take(next.bag, pair[0], int(pair[1]))
 			next.coins = int(next.coins) + coins
+			if is_order:
+				od.req = null
+				return {"code": "", "detail": {}}
 			next.board.day = day_key(rule_set, now)
 			next.board.done_today = int(done.done) + 1
 			next.board.bonus_today = int(done.bonus) + bonus
@@ -1926,19 +2188,15 @@ static func bag_blueprints_to_claimed(rule_set: Dictionary, state: Dictionary) -
 		changed = true
 	return changed
 
-## SEN-C-776 (R25): empty livestock buildings get their starting animals (a type's kept herd first; server settleEmptyHouses).
-## SEN-C-775 (R15): only a type whose animals are open (animals_open); the barn and pen bring none, only a kept herd.
-static func _settle_empty_houses(rule_set: Dictionary, next: Dictionary) -> void:
-	for b: Dictionary in next.buildings:
-		var rule := livestock_of(rule_set, b)
-		if not rule.is_empty() and b.get("animals") is Array and (b.animals as Array).is_empty() and animals_open(rule_set, next, rule):
-			var kept = _unstash_animals(next, str(b.type), _room_of(rule, house_level(rule, b)))
-			b.animals = kept if kept != null else (rule.animals as Array).duplicate()
-
-## SEN-C-795: how many a building of `rule` at `level` holds, at most buy.max (the server's min(buy.max, houseCapacity)).
-static func _room_of(rule: Dictionary, level: int) -> int:
-	var room := house_capacity(rule, level)
-	return mini(room, int(rule.buy.max)) if rule.has("buy") else room
+## SEN-C-816 (design SEN-C-784 v5 §3, owner SEN-Q-1283 A; SEN-C-771 rule 5): the farm level that opens a kind
+## (livestock.open.level, the chickens' Lv2) gives its starting animals (livestock.animals; the barn and pen have none) into
+## the bag, not into a house; a house goes down empty. No more than the quota leaves. The server's giftAnimals.
+static func _gift_animals(rule_set: Dictionary, next: Dictionary) -> void:
+	for type: String in rule_set.get("buildings", {}):
+		var rule: Dictionary = rule_set.buildings[type].get("livestock", {})
+		if rule.is_empty() or not rule.get("open") is Dictionary or int(rule.open.level) != int(next.level): continue
+		var room := maxi(0, animal_quota(rule) - owned_animals(next, type))
+		_to_bag(next, type, (rule.animals as Array).slice(0, room))
 
 ## Prices and refunds into the save (server farm.ts refundPrice), coins capped.
 static func _refund(next: Dictionary, price: Dictionary) -> void:
@@ -2001,8 +2259,8 @@ static func seed_level(rule_set: Dictionary, item: String) -> int:
 
 ## C-209 (server farm.ts retireDraftBuildings): a building placed before its type had `cutouts` (C-192's 8×6 barn) would
 ## show the new model over its neighbours, so it is taken down when the save is read and the player places it anew: its
-## blueprint and the rules' materials (what placing it again takes) go back into the bag, its animals go with it (a new
-## one has the rules'), and its drops, laid or not, go into the bag as their product. `drop_seq` stays. Changes `state`
+## blueprint and the rules' materials (what placing it again takes) go back into the bag, its animals into the bag's
+## animals (SEN-C-816), and its drops, laid or not, go into the bag as their product. `drop_seq` stays. Changes `state`
 ## in place (a copy with `buildings` and `drops`); true when one was taken down.
 ## SEN-C-776: the bag's blueprints are read as claimed here too (bag_blueprints_to_claimed); a taken-down building gives back
 ## its first one's coins and materials and its blueprint stays claimed.
@@ -2019,10 +2277,9 @@ static func retire_draft_buildings(rule_set: Dictionary, state: Dictionary) -> b
 		if offers.has(gone[id]) and not bool(offers[gone[id]].get("start", false)):
 			if not state.get("blueprints_claimed") is Dictionary: state.blueprints_claimed = {}
 			if not state.blueprints_claimed.has(gone[id]): state.blueprints_claimed[gone[id]] = 0
-	# SEN-C-775: animals beyond what the rules bring (the barn brings none now) are kept for the new one.
+	# SEN-C-816: its animals into the bag.
 	for b: Dictionary in buildings_of(state):
-		if gone.has(int(b.id)):
-			_stash_animals(state, b, (rule_set.buildings[gone[int(b.id)]].get("livestock", {}).get("animals", []) as Array).size())
+		if gone.has(int(b.id)) and b.get("animals") is Array: _to_bag(state, str(b.type), b.animals)
 	for d: Dictionary in state.get("drops", []):
 		if gone.has(int(d.building)): state.bag[d.item] = int(state.bag.get(d.item, 0)) + int(d.amount)
 	state.drops = state.get("drops", []).filter(func(d: Dictionary): return not gone.has(int(d.building)))
@@ -2120,6 +2377,10 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 			var most := MAX_SELL_COUNT if command.type == "sell" else MAX_BUY_COUNT
 			if not command.get("item") is String or str(command.item).length() > 64 or not whole_in(command.get("count"), 1, most):
 				return {"ok": false, "index": index, "code": "SCHEMA"}
+		elif command.type == "set_lock":
+			if not command.get("item") is String or str(command.item).length() < 1 or str(command.item).length() > 64 \
+					or not whole_in(command.get("count"), 0, MAX_LOCK_COUNT):
+				return {"ok": false, "index": index, "code": "SCHEMA"}
 		elif command.type == "claim_blueprint":
 			if not command.get("blueprint") is String or str(command.blueprint).length() > 64:
 				return {"ok": false, "index": index, "code": "SCHEMA"}
@@ -2128,7 +2389,7 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 				return {"ok": false, "index": index, "code": "SCHEMA"}
 		elif command.type in ["upgrade_farm", "claim_seed_aid", "claim_coffee", "drink_coffee", "expand_land", "collect_line"]:
 			pass
-		elif command.type in ["feed", "buy_animal", "pick_up", "pick_fruit", "upgrade_building"]:
+		elif command.type in ["feed", "buy_animal", "pick_up", "pick_fruit", "place_animal", "stow_animal", "upgrade_building"]:
 			if not whole_in(command.get("drop" if command.type == "pick_up" else "building"), 1, MAX_ID) \
 					or (command.type == "feed" and command.has("count") and not whole_in(command.count, 1, MAX_FEED_COUNT)):
 				return {"ok": false, "index": index, "code": "SCHEMA"}
@@ -2195,7 +2456,7 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 					_spend(rule_set, next, now, cost)
 					next.cleared.append(cell)
 					# SEN-C-754: a point a point of Energy, weeds, bushes and trees Foraging, stones Mining (no kind, none).
-					Skills.on_clear(rule_set, next, command.get("role"), cost)
+					Skills.on_clear(rule_set, next, command.get("role"), cost, parcel_id)
 					if not drop.is_empty():
 						var given: Dictionary = next.get("cleared_drops", {})
 						if int(given.get(command.role, 0)) < int(drop.max_objects):
@@ -2217,7 +2478,7 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 				else:
 					_spend(rule_set, next, now, cost)
 					next.wild.erase(cell)
-					Skills.on_clear(rule_set, next, kind.clear if kind is Dictionary else null, cost)
+					Skills.on_clear(rule_set, next, kind.clear if kind is Dictionary else null, cost, parcel_id)
 					if not drop.is_empty(): next.bag[drop.item] = int(next.bag.get(drop.item, 0)) + int(drop.amount)
 			"till":
 				if int(next.bag.get(rule_set.till_tool, 0)) <= 0:
@@ -2264,6 +2525,10 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 				elif int(next.bag.get(crop_rule.seed, 0)) <= 0:
 					failure = "NO_SEED"
 					detail = {"item": crop_rule.seed}
+				elif sow_need(rule_set, crop) > Skills.level(rule_set, next, "farming"):
+					# SEN-C-780: a rare material as the seed (the golden pumpkin's gold seed) wants the crop's Farming level.
+					failure = "SKILL_LOW"
+					detail = {"skill": "farming", "level": Skills.level(rule_set, next, "farming"), "need": sow_need(rule_set, crop)}
 				elif short: failure = "NO_ENERGY"
 				else:
 					_spend(rule_set, next, now, cost)
@@ -2321,7 +2586,7 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 					amount += fertilizer_bonus(rule_set, cell, planted)
 					next.bag[planted.crop] = int(next.bag.get(planted.crop, 0)) + amount
 					# SEN-C-754: the crop's sowing Energy as Farming experience; the first of a crop 10 more.
-					Skills.on_harvest(rule_set, next, planted.crop)
+					Skills.on_harvest(rule_set, next, planted.crop, parcel_id)
 			"sell":
 				# The price is the rules' only (the server ignores any price in a request).
 				var item: String = command.item
@@ -2336,6 +2601,10 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 				elif have < count:
 					failure = "NOT_ENOUGH"
 					detail = {"item": item, "have": have, "need": count}
+				elif have - locked(next, item) < count:
+					# SEN-C-818: what is locked is not for sale.
+					failure = "LOCKED"
+					detail = {"item": item, "have": have, "locked": locked(next, item), "need": count}
 				elif int(next.coins) + price * count > MAX_COINS:
 					failure = "COINS_CAP"
 					detail = {"coins": next.coins, "max": MAX_COINS}
@@ -2343,6 +2612,23 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 					_take(next.bag, item, count)
 					next.coins = int(next.coins) + price * count
 					next.sales = int(next.sales) + 1
+			"set_lock":
+				# SEN-C-818: only what Jasmine buys; any count to the rules' top, whatever the bag holds (SEN-Q-1284).
+				var item: String = command.item
+				var count := int(command.count)
+				if not lockable(rule_set, item):
+					failure = "NOT_LOCKABLE"
+					detail = {"item": item}
+				elif count > lock_max(rule_set):
+					failure = "LOCK_RANGE"
+					detail = {"count": count, "max": lock_max(rule_set)}
+				elif count > 0:
+					var locks: Dictionary = next.get("locks", {}).duplicate()
+					locks[item] = count
+					next.locks = locks
+				elif next.get("locks", {}).has(item):
+					next.locks.erase(item)
+					if (next.locks as Dictionary).is_empty(): next.erase("locks")
 			"buy":
 				# The price is the rules' only (the server ignores any price in a request).
 				var item: String = command.item
@@ -2440,7 +2726,7 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 				if failure.is_empty():
 					_spend(rule_set, next, now, cost)
 					# SEN-C-754: trees and flowers Foraging, rocks Mining, a point a point of Energy.
-					Skills.on_gather(rule_set, next, str(Gather.rules().get("kind_of", {}).get(o.model, "")), cost)
+					Skills.on_gather(rule_set, next, str(Gather.rules().get("kind_of", {}).get(o.model, "")), cost, parcel_id)
 			"feed":
 				# SEN-C-775 (R16): `count` meals (1 when not given) into the trough, each queued for the animal free soonest.
 				var n := int(command.get("count", 1))
@@ -2506,7 +2792,7 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 					var got := fruits_hanging(rule_set, b, now) * int(fruit.amount)
 					next.bag[fruit.item] = int(next.bag.get(fruit.item, 0)) + got
 					b.fruit_day = fruit_day_after_pick(rule_set, b, now)
-					Skills.on_fruit(rule_set, next, str(b.type), got)
+					Skills.on_fruit(rule_set, next, str(b.type), got, parcel_id)
 			"upgrade_building":
 				# SEN-C-795 (server farm.ts upgrade_building; R17 per building, SEN-Q-1254 A): this one building one level up at the
 				# rules' price, not ×1.25, no land, no Energy; materials then coins taken. Refused in the server's order, nothing taken.
@@ -2526,6 +2812,7 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 			"buy_animal":
 				# SEN-C-601 (the server's SEN-C-600): one more animal at Scott's for a built livestock building, its coins and
 				# feed taken; no energy, feeding and drops untouched. Refused in the server's order, nothing taken.
+				# SEN-C-825: a whole batch of R15's (next_animals).
 				var b := {}
 				for x: Dictionary in next.buildings:
 					if int(x.id) == int(command.building): b = x
@@ -2533,12 +2820,58 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 				failure = refusal.code
 				detail = refusal.detail
 				if failure.is_empty():
+					# SEN-C-816: bought animals go into the bag, priced by how many of the kind the player has.
+					# SEN-C-825: the whole batch at once.
 					var rule := livestock_of(rule_set, b)
-					var herd: Array = b.animals if b.get("animals") is Array else []
-					var bought := next_animal(rule, herd.size())
+					var bought := next_animals(rule, owned_animals(next, str(b.type)))
 					if int(bought.feed) > 0: _take(next.bag, rule.feed, int(bought.feed))
 					next.coins = int(next.coins) - int(bought.coins)
-					b.animals = herd + [bought.animal]
+					_to_bag(next, str(b.type), bought.animals)
+			"place_animal":
+				# SEN-C-816 (C-784 §4): the kind's first in the bag into this house, after its animals; no Energy.
+				var b := {}
+				for x: Dictionary in next.buildings:
+					if int(x.id) == int(command.building): b = x
+				var refusal := place_animal_refusal(rule_set, next, b, int(command.building))
+				failure = refusal.code
+				detail = refusal.detail
+				if failure.is_empty():
+					var waiting: Array = next.bag_animals[str(b.type)]
+					var look = waiting.pop_front()
+					if waiting.is_empty(): next.bag_animals.erase(str(b.type))
+					if (next.bag_animals as Dictionary).is_empty(): next.erase("bag_animals")
+					b.animals = (b.animals as Array) + [look]
+			"stow_animal":
+				# SEN-C-816 (C-784 §5): the house's last one in back into the bag; what it laid comes along (Ranching as a pickup),
+				# its meal in progress is lost, the trough's later meals go to the others (or back to the bag as feed).
+				var b := {}
+				for x: Dictionary in next.buildings:
+					if int(x.id) == int(command.building): b = x
+				var rule := livestock_of(rule_set, b) if not b.is_empty() else {}
+				if b.is_empty():
+					failure = "NO_BUILDING"
+					detail = {"building": int(command.building)}
+				elif rule.is_empty() or not b.get("animals") is Array:
+					failure = "NOT_LIVESTOCK"
+					detail = {"building": int(command.building)}
+				elif (b.animals as Array).is_empty():
+					failure = "NO_ANIMALS"
+					detail = {"building": int(command.building)}
+				else:
+					var last := (b.animals as Array).size() - 1
+					var coming := 0
+					for d: Dictionary in drops_in(next, int(b.id)):
+						if int(d.animal) != last: continue
+						if int(d.ready_at) <= now:
+							next.bag[d.item] = int(next.bag.get(d.item, 0)) + int(d.amount)
+							Skills.on_pick_up(rule_set, next, str(d.item))
+						else: coming += 1
+					var queued := maxi(0, coming - 1)
+					next.drops = next.drops.filter(func(d: Dictionary): return not (int(d.building) == int(b.id) and int(d.animal) == last))
+					_to_bag(next, str(b.type), [b.animals[last]])
+					b.animals = (b.animals as Array).slice(0, last)
+					if queued > 0 and not (b.animals as Array).is_empty(): _queue_meals(next, b, rule, drops_in(next, int(b.id)), queued, now)
+					elif queued > 0: next.bag[rule.feed] = int(next.bag.get(rule.feed, 0)) + queued * int(rule.get("feed_amount", 1))
 			"pick_up":
 				var at := -1
 				for i in (next.drops as Array).size():
@@ -2553,7 +2886,7 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 					var d: Dictionary = next.drops[at]
 					next.drops.remove_at(at)
 					next.bag[d.item] = int(next.bag.get(d.item, 0)) + int(d.amount)
-					Skills.on_pick_up(rule_set, next, str(d.item))   # SEN-C-754: egg 3, milk 6, wool 6 Ranching
+					Skills.on_pick_up(rule_set, next, str(d.item), parcel_id)   # SEN-C-754: egg 3, milk 6, wool 6 Ranching
 			"upgrade_farm":
 				# At Scott's (the town keeps the key there): materials in the rules' order, then coins; no Energy.
 				var up := next_level(rule_set, int(next.level))
@@ -2587,8 +2920,8 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 						for item: String in up.get("gift", {}): next.bag[item] = int(next.bag.get(item, 0)) + int(up.gift[item])
 						# Energy was settled to now above, so the higher top fills from the upgrade on.
 						next.level = int(up.level)
-						# SEN-C-776 (R25), SEN-C-775 (R15): houses built before their animals opened get their starting animals.
-						_settle_empty_houses(rule_set, next)
+						# SEN-C-816: the level that opens a kind gives its starting animals into the bag.
+						_gift_animals(rule_set, next)
 			"accept_request", "deliver_request", "drop_request":
 				# At the Travel Post's board (the room keeps the drawer there); the server cannot tell where the player is.
 				var outcome := _request_command(rule_set, next, command, now)
@@ -2699,13 +3032,8 @@ static func _place(rule_set: Dictionary, next: Dictionary, command: Dictionary, 
 	for item: String in price.materials: _take(next.bag, item, int(price.materials[item]))
 	next.coins = int(next.coins) - int(price.coins)
 	if rule.has("sapling"): _take(next.bag, rule.blueprint, 1)
-	if rule.has("livestock"):
-		# SEN-C-600: a type taken down with bought animals gets them back (the server's unstashAnimals), open or not (SEN-C-775).
-		# SEN-C-795 (V-2873): a new one is Lv1, so at most what a Lv1 one holds comes back.
-		var kept = _unstash_animals(next, type, _room_of(rule.livestock, 1))
-		# SEN-C-776 (R25), SEN-C-775 (R15): else before its animals open (farm and Ranching level) the house goes down empty.
-		var starter: Array = (rule.livestock.animals as Array).duplicate() if animals_open(rule_set, next, rule.livestock) else []
-		building.animals = kept if kept != null else starter
+	# SEN-C-816 (SEN-C-771 rule 5): a house goes down empty; its animals come from the bag (farm Lv2's hen is there).
+	if rule.has("livestock"): building.animals = []
 	next.buildings.append(building)
 	next.house = home_of(next.buildings)
 	return {"code": "", "detail": {}}
@@ -2760,14 +3088,12 @@ static func _move(next: Dictionary, command: Dictionary) -> Dictionary:
 	return {"code": "", "detail": {}}
 
 ## SEN-C-800 why building `b` (a saved building) cannot be demolished ({code, detail}, code "" when it can), as the server's
-## demolishRefusal: never the cottage (CANNOT_DEMOLISH); a type the rules no longer have (UNKNOWN_BUILDING); a shed with
-## animals not yet (HAS_ANIMALS {building, animals}, until SEN-C-784 brings them into the bag). The scene reads it for the
-## card's Demolish key too.
+## demolishRefusal: never the cottage (CANNOT_DEMOLISH); a type the rules no longer have (UNKNOWN_BUILDING). SEN-C-816: a
+## shed with animals can go, its animals into the bag (C-800's HAS_ANIMALS gone). The scene reads it for the card's Demolish
+## key too.
 static func demolish_refusal(rule_set: Dictionary, b: Dictionary) -> Dictionary:
 	if str(b.type) == HOME_BUILDING: return {"code": "CANNOT_DEMOLISH", "detail": {"building": int(b.id)}}
 	if not rule_set.get("buildings", {}).get(str(b.type)) is Dictionary: return {"code": "UNKNOWN_BUILDING", "detail": {"building": str(b.type)}}
-	var animals: Array = b.get("animals", []) if b.get("animals") is Array else []
-	if not animals.is_empty(): return {"code": "HAS_ANIMALS", "detail": {"building": int(b.id), "animals": animals.size()}}
 	return {"code": "", "detail": {}}
 
 ## What demolishing building `id` gives back (SEN-C-776, owner SEN-Q-1245 rule 8): a fifth of what building it again would
@@ -2834,8 +3160,9 @@ static func layout_shape(command: Dictionary) -> bool:
 	return true
 
 ## SEN-C-800 `save_layout` on `next` (the server's): every building there, the demolished ones demolishable; they go (their
-## fifth and laid drops into the save, one after another), the moved ones stand at their final spots, and then each moved
-## one is checked against that final layout. {code, detail}, code "" when done; `next` is thrown away on a refusal.
+## fifth and laid drops into the save, one after another; SEN-C-816: their animals into the bag, even one), the moved ones
+## stand at their final spots, and then each moved one is checked against that final layout. {code, detail}, code "" when
+## done; `next` is thrown away on a refusal.
 static func _save_layout(rule_set: Dictionary, next: Dictionary, command: Dictionary, now: int) -> Dictionary:
 	var ids: Array = command.moves.map(func(m): return int(m.building)) + command.demolish.map(func(id): return int(id))
 	for id: int in ids:
@@ -2851,6 +3178,8 @@ static func _save_layout(rule_set: Dictionary, next: Dictionary, command: Dictio
 		for item: String in back:
 			if item == COINS: next.coins = mini(MAX_COINS, int(next.coins) + int(back[item]))
 			else: next.bag[item] = int(next.bag.get(item, 0)) + int(back[item])
+		var gone: Dictionary = next.buildings[_building_at(next, int(id))]
+		if gone.get("animals") is Array: _to_bag(next, str(gone.type), gone.animals)
 		next.drops = next.get("drops", []).filter(func(d: Dictionary): return int(d.building) != int(id))
 		next.buildings = next.buildings.filter(func(b: Dictionary): return int(b.id) != int(id))
 	for m: Dictionary in command.moves:
@@ -2884,30 +3213,6 @@ static func layout_draft(state: Dictionary, moves: Dictionary, demolished: Array
 	out.house = home_of(buildings)
 	out.drops = state.get("drops", []).filter(func(d: Dictionary): return not demolished.has(int(d.building)))
 	return out
-
-## SEN-C-600: a taken-down livestock building's animals, when more than the rules bring (`starter`; SEN-C-775: none for the
-## barn and the pen), kept for its type (the server's stashAnimals). SEN-C-800: demolishing no longer takes a shed with
-## animals; a building retired on reading still does.
-static func _stash_animals(next: Dictionary, building: Dictionary, starter: int) -> void:
-	if not building.get("animals") is Array or (building.animals as Array).size() <= starter: return
-	var stored: Dictionary = next.get("stored_animals", {})
-	var herds: Array = stored.get(building.type, [])
-	herds.append((building.animals as Array).duplicate())
-	stored[building.type] = herds
-	next.stored_animals = stored
-
-## SEN-C-600: the first herd kept for `type`, taken out of `stored_animals`; null when none (the server's unstashAnimals).
-## SEN-C-795 (V-2873): at most `room` of it (what the building's level holds); the rest stays first in the type's herds.
-static func _unstash_animals(next: Dictionary, type: String, room: int) -> Variant:
-	var stored: Dictionary = next.get("stored_animals", {})
-	var herds: Array = stored.get(type, [])
-	if herds.is_empty(): return null
-	var whole: Array = herds.pop_front()
-	var first := whole.slice(0, maxi(0, room))
-	if whole.size() > first.size(): herds.push_front(whole.slice(first.size()))
-	if herds.is_empty(): stored.erase(type)
-	if stored.is_empty(): next.erase("stored_animals")
-	return first
 
 ## C-307: tilled cell `cell` counts as empty from `now` (the server's markIdle).
 static func _mark_idle(state: Dictionary, cell: String, now: int) -> void:

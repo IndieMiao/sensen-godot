@@ -47,9 +47,18 @@ extends "res://scenes/dynamic_farm/shop_panel.gd"
 ## used-up day is the grey `Sold out today`.
 ## SEN-C-831 (final plan R18: flour, yarn and the like are kept as inputs, Sell All skips them): a processed good another recipe takes
 ## (ParcelProcessing.is_material: wheat and corn flour, beet sugar, cotton cloth, yarn) has only Sell on its card, one at a time.
+## SEN-C-818 (design SEN-C-799 v4 §2, owner SEN-Q-1290 A; LOCK-15 reconsidered, dynamic farm only): what is locked is not for
+## sale. A locked stack keeps its cell with the lock pill at its top left; its card says `5 locked` under the price (the lock
+## itself, `24 locked` with 12 held) and Sell / Sell All take only the unlocked part (`Sell All · 140 coins` for 7 of 12).
+## Nothing unlocked: the keys are `Unlock` (unlocks at once, as the lock card's) and the grey `All locked` (a tap only shakes
+## it, MS-02; the coins do not flash). Holding a cell 450 ms (GestureArbiter CELL `lift`, not the release's long_press)
+## asks for the lock card (`lock_requested`); the town opens it over the panel and sends.
 
 signal sell_requested(item_id: String, count: int)
 signal buy_requested(item_id: String, count: int)
+## SEN-C-818: a long press on a cell (`lock_requested`) and the card's Unlock (`unlock_requested`); the town sends.
+signal lock_requested(item_id: String)
+signal unlock_requested(item_id: String)
 
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
@@ -57,6 +66,7 @@ const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const Skills = preload("res://modules/dynamic_farm/parcel_skills.gd")
 const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
 const Processing = preload("res://modules/dynamic_farm/parcel_processing.gd")
+const LockCard = preload("res://scenes/dynamic_farm/lock_card.gd")
 const ROW_H := 58.0
 ## C-232: up to this many shelf rows stand open; more scroll in a shelf ROWS_SHOWN rows high (the half row says it scrolls).
 const SHELF_ROWS := 3
@@ -159,14 +169,25 @@ func _init(farm_: Dictionary, prices_: Dictionary, npc: Dictionary, portrait: Te
 	grid.can_sell = func(_it: Dictionary) -> bool: return true
 	grid.on_select = func(it: Dictionary): select(str(it.id))
 	grid.selection_cleared.connect(func(): if _fold == null: sheet.close())
+	grid.cell_gesture.connect(func(it: Dictionary, o: Dictionary):
+		if o.get("kind") == &"lift" and ParcelFarm.lockable(ParcelFarm.rules(), str(it.id)):
+			if OS.has_feature("mobile"): Input.vibrate_handheld(UiBagSlot.HOLD_BUZZ_MS)
+			lock_requested.emit(str(it.id)))
 	grid.visible = buys
 	scrolling(grid)
 	scroll_box().visible = buys   # SEN-C-778: a stall's panel ends at its shelf
 	sheet = UiInfoSheet.new()
 	sheet.rules = func(id: String, _c: StringName, _o: Dictionary) -> Dictionary: return spec(id)
 	sheet.action_requested.connect(func(a: StringName, id: String, p: Dictionary):
+		if a == &"unlock":
+			unlock_requested.emit(id)
+			return
 		sell_point = _key_point(a)
 		sell_requested.emit(id, int(p.get("count", 1))))
+	# SEN-C-818: the grey `All locked` only shakes (MS-02), the coins stay as they are.
+	sheet.unavailable_requested.connect(func(_a: StringName, _id: String, reason: String):
+		var key := _key_named(reason)
+		if key != null: refuse(key, false))
 	sheet.visible = false
 	body.add_child(sheet)
 	resized.connect(_fit_shelf)
@@ -200,7 +221,7 @@ func refresh(farm_: Dictionary) -> void:
 	coins.value = str(int(farm.get("coins", 0)))
 	if _rolling or UiMotion.rolling(coins_label()): coins_label().text = drawn
 	var items := sellable().map(func(id): return {id = id, icon = ParcelItems.icon_of(id),
-		qty = int(farm.bag[id]), rarity = 0, kind = "", tab = &""})
+		qty = int(farm.bag[id]), rarity = 0, kind = "", tab = &"", locked = ParcelFarm.locked(farm, id)})
 	# The stacks leaving the grid (sold out): their icons fade where they were (MS-15).
 	var leaving := []
 	for id in grid.shown_items().map(func(it): return str(it.id)):
@@ -331,16 +352,31 @@ func select(id: String) -> void:
 	sheet.open(id, &"counter_sell")
 
 ## The selected stack's card, as P0's counter_sell: `12 each`, Sell (one) and Sell All · N coins; SEN-C-831: an input good only Sell.
+## SEN-C-818: a lock adds `N locked` under the price, the keys count the unlocked part only; nothing unlocked, Unlock · `All locked`.
 func spec(id: String) -> Dictionary:
 	var count := int(farm.get("bag", {}).get(id, 0))
 	var each := sell_each(id)
+	var locked := ParcelFarm.locked(farm, id)
+	var free := ParcelFarm.unlocked(farm, id)
+	var facts := ["%d each" % each]
+	if locked > 0: facts.append(LockCard.COPY.counter_locked % locked)
 	var out := {id = id, title = ParcelItems.name_of(id), icon = ParcelItems.icon_of(id), quantity = count,
-		info = false, facts = ["%d each" % each], buttons = []}
-	if count > 0 and each > 0:
+		info = false, facts = facts, buttons = []}
+	if count > 0 and each > 0 and free <= 0:
+		out.buttons = [{id = &"unlock", label = LockCard.COPY.unlock, kind = &"secondary", sends = true, payload = {}},
+			{id = &"sell_all", label = LockCard.COPY.all_locked, kind = &"unavailable", payload = {}}]
+	elif count > 0 and each > 0:
 		out.buttons = [{id = &"sell", label = "Sell", kind = &"secondary", sends = true, payload = {count = 1}},
-			{id = &"sell_all", label = "Sell All · %d coins" % (count * each), kind = &"primary", sends = true, payload = {count = count}}]
+			{id = &"sell_all", label = "Sell All · %d coins" % (free * each), kind = &"primary", sends = true, payload = {count = free}}]
 		if Processing.is_material(ParcelFarm.rules(), id): out.buttons.resize(1)
 	return out
+
+## The card's key reading `text` on screen (its label or its grey reason), else null.
+func _key_named(text: String) -> UiCommandButton:
+	for b in sheet.find_children("*", "UiCommandButton", true, false):
+		var key := b as UiCommandButton
+		if key.is_visible_in_tree() and (key.label == text or key.reason == text): return key
+	return null
 
 ## Coins Jasmine pays for one `id`: the price list's, SEN-C-830 with the rise of a price-raising tool in the bag (the gold bell
 ## collar's Milk +15%, the server's sellPrice); 0 when she does not buy it.

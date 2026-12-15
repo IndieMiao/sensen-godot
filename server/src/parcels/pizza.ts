@@ -36,10 +36,11 @@
  * 订单过了 order_ttl_ms 没交（按顾客到柜台算），下一批命令开头（settlePizza）这一组按过期收店，体力不退。
  * 改版前存档里还在做的单（没有 shift、订单带 bake）：照旧交或放走，按旧的烤几次和调料规则判分，不扣也不退体力，交完回到开店。
  *
- * 防刷（方案 4.6）：订单种子和结算时的掷数都取服务端随机来源（routes.ts 传 node:crypto randomInt，经 FarmContext.pizza_seed），
+ * 防刷（方案 4.6）：订单种子和结算时的掷数都按存档里服务端定的钥匙算（SEN-C-848，rolls.ts：keyedRoll(钥匙, pizza:<call|serve>:<单号>)，
+ * 客户端看不到钥匙，事先算不出；同一份存档重发同一批结果相同，不能靠整批失败重掷），
  * 小费、回体力在结算时才掷，玩家不能先看到这单的奖励再决定放走；客户端报的分数、档位、金币一律不收；单号只增不减，
  * 结算后订单换成下一位，再交旧单号是 ORDER_MISMATCH（没有下一位时 NO_ORDER）；客户端报的时刻只用来查顺序和每次烤的时长，
- * 最短用时只信服务端时钟。没有随机来源（本地替身、单元测试）时按地块、时间、单号算可预测的种子。
+ * 最短用时只信服务端时钟。没有钥匙（本地替身、单元测试）时按地块、时间、单号算可预测的种子。
  *
  * 饼面格（给客户端，SEN-C-439）：酱和芝士各 36 格，第 i 格是第 floor(i / 12) 圈（0 最里）的第 i % 12 个扇区；第 k 个扇区是
  * 从 +x 轴逆时针 [30k°, 30k+30°)。左半（x < 0）是扇区 3–8，右半是 9–11、0–2。配料坐标在单位圆里，|x| < 0.06 算压线、两半各算一次。
@@ -50,6 +51,7 @@
 import { dayKey, maxEnergy, nextTickIn, settleEnergy } from './energy.js';
 import type { ParcelFarmState } from './farm.js';
 import { hash32 } from './requests.js';
+import { keyedRoll } from './rolls.js';
 import type { ParcelRules } from './rules.js';
 import { afterOf, crustOf, decayOf, fixedCount, isLine, itemLevel, judgeKinds, knows, levelOfXp, moreClue, parseSkillRules, pickVariant,
   placementOf, recipeHalf, shiftSizeAt, strokeMid, strokePlacement, wholeOnly, type LookRule, type OrderKind, type OrderMix, type Piece,
@@ -674,7 +676,7 @@ export function pizzaOf(raw: unknown): PizzaState {
 
 // ───────────────────────────── 随机 ─────────────────────────────
 
-/** 没有服务端随机来源时的种子（本地替身、单元测试）：按地块、时间、第几单算。 */
+/** 没有钥匙时的种子（本地替身、单元测试）：按地块、时间、第几单算。 */
 export const pizzaSeed = (parcel: string, now: number, seq: number, what: string): number => hash32(`${parcel}:pizza:${what}:${now}:${seq}`);
 
 /** 一个种子派生出的一串 [0, 1) 随机数（按序号哈希，客户端不用复算）。 */
@@ -1762,17 +1764,19 @@ function countUses(p: PizzaRules, ps: PizzaState, pz: PizzaSubmission): void {
 
 /**
  * 一条披萨店命令（farm.ts applyFarmCommands 里调用，体力已结算到 now）。成功返回 null 并改 s.pizza，拒绝返回原因、不改存档
- * （整批失败时调用方丢掉副本）。randomSeed 是服务端随机来源（0 到 2^32-1）；不传时按 pizzaSeed 算。maxCoins 是金币余额上限。
+ * （整批失败时调用方丢掉副本）。key 是存档里服务端定的钥匙（SEN-C-848，rolls.ts）：种子 = keyedRoll(key, pizza:<call|serve>:<单号>)，
+ * 单号是掷的时候的 ps.seq（来下一位用上一单的单号，交单用这一单的；单号只增不减，每个标签只掷一次）；不传时按 pizzaSeed 算。
+ * maxCoins 是金币余额上限。
  */
 export function pizzaCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: PizzaCommand, now: number, parcel: string, fail: Fail<R>,
-  maxCoins: number, randomSeed?: () => number): R | null {
+  maxCoins: number, key?: string): R | null {
   const p = rules.pizza;
   if (!p) return fail('NO_PIZZA');
   const ps = pizzaOf(s.pizza);
   // 农场等级只管能不能开店（min_level；LOCK-19 复议 SEN-Q-1231 后规则表为 1，开局就开）；订单、料格、食谱看披萨自己的等级（SEN-C-753）。
   const farmLevel = Number.isInteger(s.level) && s.level >= 1 ? s.level : 1;
   const level = pizzaLevel(p, ps);
-  const seed = (what: string) => (randomSeed ? randomSeed() >>> 0 : pizzaSeed(parcel, now, ps.seq, what));
+  const seed = (what: string) => (key ? keyedRoll(key, `pizza:${what}:${ps.seq}`) : pizzaSeed(parcel, now, ps.seq, what));
   if (c.type === 'pizza_open') {
     if (farmLevel < p.min_level) return fail('CONDITION_NOT_MET', { level: farmLevel, min_level: p.min_level });
     // 防重复开店、重复扣点：开着一组（连点、另一台设备）或还有改版前的单都不再开。

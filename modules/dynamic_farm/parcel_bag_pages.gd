@@ -14,6 +14,11 @@ extends RefCounted
 ## SEN-C-777 (LOCK-12 re-review SEN-Q-1231: a page for processed goods): a fifth tab, `Goods`, every processing recipe's item
 ## (rules.processing.recipes' keys); the workbench's tools and fish traps (crafts with an `nth`) join the tools on All; what the
 ## workbench takes that Jasmine sells (the copper and iron ingots) is Materials; pea bait stays on All only, as the baits.
+## SEN-C-780 (batch 7, LOCK-12 scope on SEN-C-780#5): the rare materials (rules.rare.items) are Materials, but the gold seed,
+## the golden pumpkin's seed, stays on Seeds (first match); what the workbench makes again and again for selling (a craft
+## with a sell price and no `nth`: the amber lamp, bell chime, pearl hairpin) is Goods.
+## SEN-C-816 (design SEN-C-784 v5, owner SEN-Q-1283: LOCK-12 reconsidered): a sixth page after Goods, `Animals`, not a filter
+## of the items but the bag's animals and this parcel's houses (bag_animals_page.gd); the item slots hide while it shows.
 const Gather = preload("res://modules/dynamic_farm/parcel_gather.gd")
 
 ## The pages' words (copy per SEN-C-45, C-641#2: just these four words) and each category page's empty line (C-640 §5).
@@ -22,7 +27,8 @@ const SEEDS := "Seeds"
 const MATERIALS := "Materials"
 const FISH := "Fish"
 const GOODS := "Goods"
-const PAGES := [ALL, SEEDS, MATERIALS, FISH, GOODS]
+const ANIMALS := "Animals"
+const PAGES := [ALL, SEEDS, MATERIALS, FISH, GOODS, ANIMALS]
 const EMPTY := {SEEDS: "No seeds", MATERIALS: "No materials", FISH: "No fish", GOODS: "No goods"}
 
 ## {tools: [ids], Seeds: [ids], Materials: [ids], Fish: [ids], Goods: [ids]} from `rules` (ParcelFarm.rules()) and `gather`
@@ -55,10 +61,15 @@ static func categories(rules: Dictionary, gather: Variant = null) -> Dictionary:
 	var shelf: Dictionary = rules.get("economy", {}).get("buy_prices", {})
 	for c in crafts.values():
 		for id in c.get("items", {}): if shelf.has(id): add.call(id)
+	for id in rules.get("rare", {}).get("items", {}).values(): add.call(id)
 	var fish := []
 	for id in fishing.get("fish", {}): if id is String: fish.append(id)
 	var goods := []
 	for id in processing.get("recipes", {}): if id is String: goods.append(id)
+	var prices: Dictionary = rules.get("economy", {}).get("sell_prices", {})
+	for id: String in crafts:
+		var item := str(crafts[id].get("item", id))
+		if not crafts[id].has("nth") and prices.has(item) and not goods.has(item): goods.append(item)
 	return {"tools": tools, SEEDS: seeds, MATERIALS: materials.filter(func(id): return not seeds.has(id)),
 		FISH: fish.filter(func(id): return not seeds.has(id) and not materials.has(id)),
 		GOODS: goods.filter(func(id): return not seeds.has(id) and not materials.has(id) and not fish.has(id))}
@@ -78,6 +89,8 @@ static func page_ids(cats: Dictionary, ids: Array, page: String) -> Array:
 static func slot_count(all_count: int, columns: int, min_slots: int) -> int:
 	return maxi(min_slots, ceili(float(all_count) / columns) * columns)
 
-## The page the bag opens on (C-640 §4): Seeds from the quick bar's Seeds end (`focus` a seed), else All.
-static func page_for(cats: Dictionary, focus: String) -> String:
+## The page the bag opens on (C-640 §4): Seeds from the quick bar's Seeds end (`focus` a seed), else All. SEN-C-816
+## (C-784 §2): with nothing to focus and animals new in the bag (`animals_new`), Animals.
+static func page_for(cats: Dictionary, focus: String, animals_new := false) -> String:
+	if focus.is_empty() and animals_new: return ANIMALS
 	return SEEDS if not focus.is_empty() and (cats.get(SEEDS, []) as Array).has(focus) else ALL

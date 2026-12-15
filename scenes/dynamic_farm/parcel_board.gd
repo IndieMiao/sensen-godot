@@ -39,6 +39,10 @@ extends UiDrawer
 ## C-704 (SEN-C-701 design v2, owner SEN-Q-1125): the row is the kit's HAND-IN row (UiHandInRow), drawn as before; a tile's
 ## `Name have/need` folds when it leaves less than 4 of its column (UiNeedTile.FIT_ROOM), on the sheet's 84 as on the
 ## list's 78 (V-2538); a grey key's tap flashes the short tile amber, as Scott's sheets do.
+## SEN-C-844 (final plan R18, owner SEN-Q-1363: one a player day, +200; LOCK-10 scope reused, SEN-C-844#8): the day's daily order (`Daily
+## Order`, the board's `daily_order`) is one more row of the same kind under the slots' rows: its Reward is its kinds' prices plus its bonus,
+## whatever the day's bonus left, then `· Ends in 5h` (to the day's rollover); its key is never greyed by the day's cap; its sheet has no
+## `Drop request ›` (it cannot be dropped) and no other slot's wait. Delivered, it folds away as a Done row and nothing refills it.
 
 signal command_requested(command: Dictionary)
 ## A slot's refill time came while the drawer is open: the town reads the save again (the server draws the request).
@@ -61,9 +65,11 @@ const COPY := {"title": "Request Board", "loading": "Loading requests…", "unre
 	"effect": "Bring the required %s to the Request Board.", "delivery": "Delivery", "slot": "%s board slot",
 	"available": "Available in", "drop": "Drop request", "back": "Back", "drop_effect": "Dropping removes tracking and delays the next request.",
 	"after_drop": "Next request after drop", "stay": "Your %s stay in your bag.", "keep": "Keep tracking", "dropped": "Dropped",
-	"remain": "Your %s remain in your bag.", "close": "Close", "float": "+%d coins", "done": "Done"}
+	"remain": "Your %s remain in your bag.", "close": "Close", "float": "+%d coins", "done": "Done",
+	"coins_ends": "%d coins · Ends in %s"}   # SEN-C-844: the daily order's Reward (PM per C-45, SEN-C-844#6)
 const TITLES := {"fresh_greens": "Fresh Greens", "timber_run": "Timber Run", "stone_order": "Stone Order", "egg_basket": "Egg Basket", "fresh_milk": "Fresh Milk",
-	"wool_bundle": "Wool Bundle", "fresh_catch": "Fresh Catch", "home_cooking": "Home Cooking", "combo_order": "Combo Order"}
+	"wool_bundle": "Wool Bundle", "fresh_catch": "Fresh Catch", "home_cooking": "Home Cooking", "combo_order": "Combo Order",
+	"daily_order": "Daily Order"}   # SEN-C-844 (owner SEN-Q-1363: was Weekly Order); PM finalises per C-45
 ## C-237: what a fish or dish request asks for (any of its group), named on its row, tile and sheet; PM finalises per C-45.
 const GROUP_NAMES := {"@common_fish": "Common Fish", "@dish_tier_1": "Simple Dish"}
 const GROUP_PLURALS := {"Common Fish": "Common Fish"}
@@ -146,6 +152,9 @@ static func model(rules: Dictionary, farm_: Dictionary, now: int) -> Dictionary:
 	var out: Array = []
 	for sl: Dictionary in board.get("slots", []):
 		if sl.req != null: out.append(card(rules, farm_, sl.req, now))
+	# SEN-C-844: the day's daily order, under the slots' rows.
+	var w = board.get("daily_order")
+	if w is Dictionary and w.get("req") != null: out.append(card(rules, farm_, w.req, now))
 	return {"facts": facts, "cards": out, "due": due}
 
 ## One request as UiBoardCard data, plus `cmd` (the command its key sends, {} when it cannot go now) and `slot`-free
@@ -167,7 +176,9 @@ static func card(rules: Dictionary, farm_: Dictionary, r: Dictionary, now: int) 
 		"facts": [], "reward": reward_line(rules, farm_, r, now), "needs": needs,
 		"command": COPY.deliver if ready or tracked else COPY.track, "reason": "", "cmd": {}, "done": false}
 	var today := ParcelFarm.board_today(rules, farm_, now)
-	if ready and int(today.done) >= int(q.daily_max): d.reason = COPY.deliver
+	# SEN-C-844: the daily order is outside the day's cap.
+	var capped := int(today.done) >= int(q.daily_max) and not ParcelFarm.is_daily_order(farm_, int(r.id))
+	if ready and capped: d.reason = COPY.deliver
 	elif ready: d.cmd = {"type": "deliver_request", "request": int(r.id)}
 	elif tracked: d.reason = COPY.deliver
 	else: d.cmd = {"type": "accept_request", "request": int(r.id)}
@@ -179,9 +190,19 @@ static func reward_line(rules: Dictionary, farm_: Dictionary, r: Dictionary, now
 	var q: Dictionary = rules.requests
 	var base := base_pay(rules, farm_, r)
 	var bonus := int(r.bonus)
+	# SEN-C-844: the daily order pays its whole bonus (outside the day's cap) and ends at the day's rollover.
+	if ParcelFarm.is_daily_order(farm_, int(r.id)):
+		var ends := ParcelFarm.next_rollover(rules, now)
+		return COPY.coins_ends % [base + bonus, ends_span(ends - now)]
 	var left := maxi(0, int(q.daily_bonus_max) - int(ParcelFarm.board_today(rules, farm_, now).bonus))
 	if left >= bonus: return COPY.coins % (base + bonus)
 	return COPY.coins_later % [base + left, P0Logic.span(float(ParcelFarm.next_rollover(rules, now) - now))]
+
+## SEN-C-844 (copy finalised by PM per C-45, SEN-C-844#6): how long the daily order has left, one unit — whole days from a day
+## (`3d`), else hours rounded up (`5h`, `1h` in its last hour). A daily order always has less than a day: hours.
+static func ends_span(ms: int) -> String:
+	if ms >= 24 * 3600000: return "%dd" % (ms / (24 * 3600000))
+	return "%dh" % maxi(1, ceili(float(ms) / 3600000.0))
 
 ## What delivering pays before the bonus: the floor price × count; for a fish or dish request (C-237) what the bag would
 ## hand in now, each at its own price, and the cheapest match for any it is short of; a combo order (C-696) its kinds'.
@@ -246,7 +267,7 @@ func refresh(farm_: Dictionary) -> void:
 	coins.value = str(int(farm.get("coins", 0)))
 	if _coins_rolling or UiMotion.rolling(coins._value): coins._value.text = drawn
 	if hold: return
-	if page in ["request", "drop"] and ParcelFarm.request_slot(farm, int(focus.get("id", 0))).is_empty(): page = "list"
+	if page in ["request", "drop"] and ParcelFarm.find_request(farm, int(focus.get("id", 0))).is_empty(): page = "list"
 	_draw_page(true)
 
 ## The page's line while the farm is being read or could not be (`COPY.loading`, or the failure with Retry). Before any
@@ -554,13 +575,16 @@ func _row_for(shown: Dictionary) -> PanelContainer:
 	return row
 
 func _request_page(rules: Dictionary, now: int) -> void:
-	var sl := ParcelFarm.request_slot(farm, int(focus.get("id", 0)))
-	if sl.is_empty():
+	var id := int(focus.get("id", 0))
+	var r := ParcelFarm.find_request(farm, id)
+	if r.is_empty():
 		back_to_list()
 		return
-	var d := card(rules, farm, sl.req, now)
+	var sl := ParcelFarm.request_slot(farm, id)
+	var is_order := sl.is_empty()   # SEN-C-844: the daily order is in no slot
+	var d := card(rules, farm, r, now)
 	# Which board slot it sits in: back on the list after a drop, its row folds away from there (C-211).
-	d["slot"] = (farm.board.slots as Array).find(sl)
+	d["slot"] = (farm.board.slots as Array).find(sl) if not is_order else -1
 	focus = d
 	_clear()
 	page_box.add_child(UiObjectHeader.new({title = d.title, state = d.status, effect = COPY.effect % str(d.noun)}))
@@ -570,7 +594,7 @@ func _request_page(rules: Dictionary, now: int) -> void:
 	grid.name = "Needs"
 	page_box.add_child(grid)
 	page_box.add_child(UiFactRow.new(COPY.delivery, str(d.reward)))
-	var slots: Array = farm.board.slots
+	var slots: Array = [] if is_order else farm.board.slots
 	for j in slots.size():
 		var other: Dictionary = slots[j]
 		if other.req == null and int(other.refill_at) > now:
@@ -578,7 +602,7 @@ func _request_page(rules: Dictionary, now: int) -> void:
 				effect = COPY.slot % SLOT_NAMES[mini(j, SLOT_NAMES.size() - 1)]}))
 			page_box.add_child(UiFactRow.new(COPY.available, P0Logic.span(float(int(other.refill_at) - now))))
 			break
-	if str(sl.req.status) == "accepted":
+	if not is_order and str(r.status) == "accepted":
 		var drop := UiNavButton.new(COPY.drop)
 		drop.name = "DropRequest"
 		drop.pressed.connect(confirm_drop)
