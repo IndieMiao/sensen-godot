@@ -21,6 +21,8 @@ extends SceneTree
 ## ambience (C-729's version B) a loop in ambient/. The table and the files one to one: each row's file there, and
 ## each sound file under assets/audio/ (but music/, Music's) a row of the table by its own name and folder.
 ## The farm playing the ambience is test_away_summary's (own parcel open, another page over it, back).
+## SEN-C-813: the fishing, cooking and pizzeria sounds are ElevenLabs' files under the same names; the four loops are
+## OGG imported to loop (audio/spec §2), the rest WAV.
 ## The pier (test_parcel_pier_splash) and the pizza shift (test_pizza_shift) check their own moments in place.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_play_sfx.gd
 ## Loaded at run time: ToastLayer and the kit use autoloads, which a preload here would compile before.
@@ -237,15 +239,23 @@ func _c692_table() -> void:
 	var loops: Array = []
 	for name: String in mine:
 		var e: Dictionary = rows[name]
-		var s := Sfx.stream(StringName(name)) as AudioStreamWAV
 		var prefix: String = C692_FOLDERS.keys().filter(func(p): return name.begins_with(p))[0]
 		var loop := bool(e.get("loop", false))
-		if s == null or str(e.path) != "res://assets/audio/%s/%s.wav" % [C692_FOLDERS[prefix], name] \
-				or (s.loop_mode == AudioStreamWAV.LOOP_FORWARD) != loop or s.get_length() <= 0.0 or s.get_length() > 2.05 \
-				or not float(e.pitch_jitter) in [0.0, 0.06] or float(e.volume_db) <= -30.0 or float(e.volume_db) >= 0.0:
+		# SEN-C-813 (audio/spec §2): a short sound a mono WAV of at most 2 s, a loop an OGG imported to loop, up to 4 s.
+		var s := Sfx.stream(StringName(name))
+		var ok := false
+		if loop:
+			var ogg := s as AudioStreamOggVorbis
+			ok = ogg != null and ogg.loop and ogg.get_length() > 0.0 and ogg.get_length() <= 4.0 \
+				and str(e.path) == "res://assets/audio/%s/%s.ogg" % [C692_FOLDERS[prefix], name]
+		else:
+			var wav := s as AudioStreamWAV
+			ok = wav != null and wav.loop_mode != AudioStreamWAV.LOOP_FORWARD and wav.get_length() > 0.0 \
+				and wav.get_length() <= 2.05 and str(e.path) == "res://assets/audio/%s/%s.wav" % [C692_FOLDERS[prefix], name]
+		if not ok or not float(e.pitch_jitter) in [0.0, 0.06] or float(e.volume_db) <= -30.0 or float(e.volume_db) >= 0.0:
 			bad.append(name)
 		if loop: loops.append(name)
-	verify(bad.is_empty(), "each loads from its category's folder, loops only if a loop, at most 2 s, jitter 0 or ±6 %%, under 0 dB (off: %s)" % [bad])
+	verify(bad.is_empty(), "each loads from its category's folder, a WAV of at most 2 s or a looping OGG, jitter 0 or ±6 %%, under 0 dB (off: %s)" % [bad])
 	loops.sort()
 	verify(loops == C692_LOOPS, "the four loops (C-690: flame, sizzle, reel, oven): %s" % [loops])
 	var cook: Dictionary = Glyphs.fx().get("sfx", {})

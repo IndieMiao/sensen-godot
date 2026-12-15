@@ -592,8 +592,9 @@ func _landed() -> void:
 	for moment: String in pier.SPLASH_SOUNDS:
 		_check(Sfx.stream(str(pier.SPLASH_SOUNDS[moment])) != null,
 			"the %s sound is one of the game's own files (%s, C-692)" % [moment, pier.SPLASH_SOUNDS[moment]])
-	_check(pier.SPLASH_SOUNDS.keys() == ["bite", "lift", "breach", "escape", "reel"]
-		and (Sfx.stream(str(pier.SPLASH_SOUNDS.reel)) as AudioStreamWAV).loop_mode == AudioStreamWAV.LOOP_FORWARD,
+	# SEN-C-813: the reel is an OGG now (audio/spec §2), imported to loop.
+	var reel := Sfx.stream(str(pier.SPLASH_SOUNDS.reel)) as AudioStreamOggVorbis
+	_check(pier.SPLASH_SOUNDS.keys() == ["bite", "lift", "breach", "escape", "reel"] and reel != null and reel.loop,
 		"C-692: each of the four moments has its own sound, and the reel a loop")
 	# A phone's portrait; the tap on the bay below the island, a third of the way across (test_parcel_pier's island front),
 	# so the float lands where the gauge has room beside it.
