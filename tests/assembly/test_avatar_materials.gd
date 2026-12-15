@@ -199,3 +199,23 @@ func test_factory_builds_fx_crystal_and_particle_materials() -> void:
 	assert_bool(p.get_shader_parameter("color_from_texture")).is_false()
 	assert_int(p.get_shader_parameter("vertex_color_power")).is_equal(2)
 	assert_str(AvatarMaterialFactory.particle({}).shader.resource_path).is_equal(AvatarMaterialFactory.PARTICLE_SHADERS["add"])
+
+## SEN-C-856：平涂映射表（avatar_finish.FLAT）覆盖每个 avatar_toon* 变体和水晶，单面的 fx_alpha、fx_clip 也在内，远端包用到
+## 哪一种都换成平涂，不退回标准光照；平涂版的正反面、混合方式和原着色器一样，只多 AVATAR_FLAT。
+func test_flat_finish_maps_every_toon_variant() -> void:
+	var flat: Dictionary = load("res://modules/avatar/shaders/avatar_finish.gd").FLAT
+	var dir := "res://modules/avatar/shaders"
+	var toon := Array(DirAccess.get_files_at(dir)).filter(func(f: String) -> bool:
+		return f.get_extension() == "gdshader" and (f.begins_with("avatar_toon") or f == "avatar_crystal.gdshader"))
+	assert_int(toon.size()).is_equal(13)
+	for f in toon:
+		var path: String = dir.path_join(f)
+		assert_bool(flat.has(path)).override_failure_message(path).is_true()
+		var painted := (flat[path] as Shader).code
+		var source := FileAccess.get_file_as_string(path)
+		assert_str(painted).contains("#define AVATAR_FLAT")
+		assert_str(painted.get_slice("render_mode", 1).get_slice(";", 0)).override_failure_message(path) \
+			.is_equal(source.get_slice("render_mode", 1).get_slice(";", 0))
+		for define in ["AVATAR_ALPHA", "AVATAR_CLIP", "AVATAR_FX"]:
+			assert_bool(painted.contains("#define " + define)).override_failure_message("%s %s" % [path, define]) \
+				.is_equal(source.contains("#define " + define))

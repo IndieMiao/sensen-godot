@@ -20,6 +20,7 @@ import { DEFAULT_CONTENT_DIR, contentVersion, loadContent } from '../../src/doma
 import { loadParcelRules } from '../../src/parcels/rules.js';
 import { MemoryParcelStore } from '../../src/parcels/store.js';
 import { firstInvite, runSmoke } from '../../src/ops/dynamicfarm_smoke.js';
+import { ParcelVersionGate } from '../../src/parcels/version_gate.js';
 import { makeKeys, signToken } from '../fixtures/firebase_tokens.js';
 import { sha256Hex } from '../../src/accounts/apple_token.js';
 import { DEFAULT_GOOGLE_CLIENT_IDS, googleClientIdsFromEnv, verifyGoogleIdToken } from '../../src/accounts/google_token.js';
@@ -36,7 +37,7 @@ describe('dynamic farm smoke', () => {
   let app: FastifyInstance | undefined;
   afterEach(async () => { await app?.close(); app = undefined; });
 
-  async function serve(opts: { signupClosed: boolean; reselect: boolean; google?: boolean; guestsOpen?: boolean }) {
+  async function serve(opts: { signupClosed: boolean; reselect: boolean; google?: boolean; guestsOpen?: boolean; minVersion?: number }) {
     const now = () => Date.UTC(2026, 10, 24, 4);
     const store = new MemoryStore({ content, timezone: 'America/Los_Angeles', plot: plotFor(content), now, contentVersion: CV });
     const created = await store.createEmailUser('df-abcdefgh@invite.example.org', await hashPassword('k3mq-7hxa-pt2d-wz9e'), now());
@@ -45,7 +46,9 @@ describe('dynamic farm smoke', () => {
       regionsFile: path.join(DEFAULT_CONTENT_DIR, 'regions.json'), pepper: 'test-pepper', now, realtimeEnabled: false,
       gitSha: 'a'.repeat(40), signupClosed: opts.signupClosed, guestAccountsClosed: !opts.guestsOpen,
       google: opts.google === false ? undefined : { audiences: ['web-client.apps.googleusercontent.com'], keys: makeKeys('smoke').keys },
-      parcels: { store: new MemoryParcelStore(id => store.displayNameOf(id)), rules: loadParcelRules(DEFAULT_CONTENT_DIR), reselect: opts.reselect } });
+      parcels: { store: new MemoryParcelStore(id => store.displayNameOf(id)), rules: loadParcelRules(DEFAULT_CONTENT_DIR), reselect: opts.reselect },
+      ...(opts.minVersion === undefined ? {} : {
+        parcelGate: new ParcelVersionGate(undefined, { DF_MIN_VERSION: String(opts.minVersion), DF_UPDATE_URL: 'https://example.org/app.apk' }) }) });
     const address = await app.listen({ port: 0, host: '127.0.0.1' });
     return { base: `${address}/v1`, store };
   }
@@ -91,6 +94,29 @@ describe('dynamic farm smoke', () => {
       '✓ 游客入口已关', '✓ 不登录不能认领', '✓ 不登录不能存档', '✓ 邀请账号登录', '✓ “放弃并重选”关闭']);
     // Without the configuration the default still expects Google on, as before (C-101).
     expect((await runSmoke({ base })).failures).toEqual(['Google 登录已开启']);
+  });
+
+  // SEN-C-863：0.4.14 起正式服的最低版本门一直开着；冒烟先核对门挡住不带版本号的请求，再带上最低版本照旧核对各项。
+  it('with the minimum version gate on, checks the gate refuses a request with no version and passes the rest with one', async () => {
+    const { base } = await serve({ signupClosed: false, reselect: false, google: false, minVersion: 2026112908 });
+    const lines: string[] = [];
+    const sent: (string | null)[] = [];
+    const watched: typeof fetch = async (url, init) => {
+      if (String(url).includes('/parcels/')) sent.push(new Headers(init?.headers).get('x-df-version'));
+      return fetch(url, init);
+    };
+    const result = await runSmoke({ base, gitSha: 'a'.repeat(40), invite, google: false, log: l => { lines.push(l); }, fetch: watched });
+    expect(result.failures).toEqual([]);
+    expect(lines).toEqual(['✓ 健康检查', `✓ 运行的是 ${'a'.repeat(40)}`, '✓ 邮箱注册已开放', '✓ Google 登录已关闭（按配置）',
+      '✓ 游客入口已关', '✓ 最低版本门开着（2026112908）：不带版本号的地块请求回 426', '✓ 不登录不能认领', '✓ 不登录不能存档',
+      '✓ 邀请账号登录', '✓ “放弃并重选”关闭']);
+    expect(sent).toEqual([null, '2026112908', '2026112908', '2026112908']);
+    // The gate off (as before 0.4.14): no version sent, no gate line.
+    const { base: open } = await (async () => { await app?.close(); return serve({ signupClosed: false, reselect: false, google: false, minVersion: 0 }); })();
+    sent.length = 0;
+    const plain = await runSmoke({ base: open, google: false, fetch: watched });
+    expect(plain.failures).toEqual([]);
+    expect(sent).toEqual([null, null]);
   });
 
   it('fails when the configuration says Google is off but the server still accepts Google sign-in', async () => {

@@ -129,6 +129,8 @@ const AgeApi := preload("res://modules/dynamic_farm/parcel_age_api.gd")
 const AGE_LAYER := 71
 ## C-376: the pier's fishing kit, drawn on the map after FarmWarmup (pier_kit_warmup.gd).
 const PierKitWarmup := preload("res://scenes/dynamic_farm/pier_kit_warmup.gd")
+## SEN-C-856: then an outfit's looks (avatar_fx_warmup.gd), built only while the map is quiet (_kit_warm_idle).
+const AvatarFxWarmup := preload("res://modules/avatar/avatar_fx_warmup.gd")
 ## SEN-C-598: the farm's phone button, here and in the spaces the map opens (its save handed under PhoneKey.ARG).
 const PhoneKey := preload("res://scenes/dynamic_farm/phone_key.gd")
 const LOCAL_SAVE_SETTING := "sensen/dynamic_farm/local_farm_save"
@@ -432,6 +434,9 @@ func _ready() -> void:
 	if _own_farm_entry():
 		var kit_warm := PierKitWarmup.start(self, _kit_warm_idle)
 		if kit_warm != null: _camera.camera_changed.connect(kit_warm.touched)
+	# SEN-C-856: then an outfit's effects, after the kit, also only while the map is quiet.
+	var fx_warm := AvatarFxWarmup.start(self, _kit_warm_idle)
+	if fx_warm != null: _camera.camera_changed.connect(fx_warm.touched)
 
 ## C-376: the pier's kit warm-up may draw (under GLES3 a step builds its program in its own frame): the map shows with
 ## nothing opening, travelling or over it.

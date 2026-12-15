@@ -3,6 +3,8 @@
  * 默认只读、不建号：健康检查、邮箱注册和 Google 登录已开放（C-101）、游客入口已关（C-146）、不登录不能认领。
  * Google 登录按实际配置核对（C-259）：google=false 时确认它关着（503 GOOGLE_UNAVAILABLE），不当成失败。
  * 给了邀请账号再核对登录和“放弃并重选”被拒。
+ * 最低版本门（SEN-C-749）开着时（健康检查的 df_min_version 大于 0），先核对不带版本号的地块请求回 426 update_required，
+ * 之后的地块请求带上 x-df-version（就用这个最低版本），照旧核对其余各项（SEN-C-863：0.4.14 部署后门一直开着，冒烟要能跑）。
  * 只有隔离环境（演练）才给 write：用这个账号认领一块地、首次进入、放房开垦播种，再读回存档。正式服不要用，地块会被永久占用。
  */
 import { randomBytes } from 'node:crypto';
@@ -38,10 +40,13 @@ export async function runSmoke(o: SmokeOptions): Promise<SmokeResult> {
     if (!ok) failures.push(what);
     return ok;
   };
+  // 地块请求带的版本号（x-df-version）：门关着为 0，不带。
+  let version = 0;
   const call = async (method: string, path: string, body?: unknown, token?: string) => {
     const res = await http(base + path, { method, headers: {
       ...(body === undefined ? {} : { 'content-type': 'application/json' }),
       ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...(version > 0 && path.startsWith('/parcels') ? { 'x-df-version': String(version) } : {}),
     }, body: body === undefined ? undefined : JSON.stringify(body) });
     const text = await res.text();
     let json: Record<string, unknown> = {};
@@ -66,6 +71,12 @@ export async function runSmoke(o: SmokeOptions): Promise<SmokeResult> {
   // 游客入口已关（C-146）：一个从没见过的安装密钥也拿不到 token，服务器不建号；开着时这里会建出一个游客。
   const anon = await call('POST', '/auth/anonymous', { install_key: randomBytes(16).toString('hex') });
   check(anon.status === 403 && anon.json.code === 'GUEST_CLOSED' && anon.json.token === undefined, '游客入口已关', said(anon));
+  const gate = health.json.df_min_version;
+  if (Number.isSafeInteger(gate) && (gate as number) > 0) {
+    const old = await call('POST', '/parcels/claim', { dataset_version: 'smoke', parcel_id: 'p-smoke', center: [0, 0] });
+    check(old.status === 426 && old.json.code === 'update_required', `最低版本门开着（${gate as number}）：不带版本号的地块请求回 426`, said(old));
+    version = gate as number;
+  }
   const claim = await call('POST', '/parcels/claim', { dataset_version: o.write?.dataset_version ?? 'smoke', parcel_id: 'p-smoke', center: [0, 0] });
   check(claim.status === 401 && claim.json.code === 'UNAUTHENTICATED', '不登录不能认领', said(claim));
   const cmd = await call('POST', '/parcels/mine/commands', { base_version: 0, commands: [{ type: 'till', cell: '1,1' }] });

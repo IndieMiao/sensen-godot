@@ -5,9 +5,8 @@ extends SceneTree
 ## NOT Mapbox and not a phone. What it shows is where each part lands and how it turns against the farm's cells.
 ##   01_tilted.png  the parcel at a tilted map-like view, tier 3 base, cottage, coop, barn (turned), sheep pen
 ##   02_top.png     straight down, north up: the farm's core cells (thin green) and each building's footprint (red) under
-##                  the parts; the parts must sit on their footprints (C-355: grown up to building_scale) and the base on
-##                  core cells only (tools/dev/dynamic_farm/map_miniature_plan.gd draws the bases on irregular parcels)
-##   03_tiers.png   the same parcel's three bases side by side (tier 1, 2, 3), no buildings
+##                  the parts; since C-850 the buildings fill the base in their farm order rather than sit on their own
+##                  cells, and the base is not drawn (tools/dev/dynamic_farm/map_miniature_fill.gd compares C-355 and C-850)
 ##   parts.json     the parts as sent (model, lng, lat, yaw, scale, lift)
 ##   curl -o farm.json https://oss2.sensenjoy.cn/sensen/dynamicfarm/data/r8-ce232c99c9c8/farms/p-0132028.json
 ##   xvfb-run -a godot --path <project> --rendering-driver opengl3 --resolution 1080x1080 \
@@ -44,7 +43,7 @@ func _run() -> void:
 	var sun := DirectionalLight3D.new(); sun.light_energy = 0.65; sun.rotation_degrees = Vector3(-50, 210, 0); world.add_child(sun)
 	camera = Camera3D.new(); world.add_child(camera)
 	var origin: Array = parts[0]
-	var group := _assemble(parts, origin)
+	_assemble(parts, origin)
 	_cells(farm, frame, origin)
 	_footprints(frame, origin, parts[parts.size() - YARD.size()][5])
 	camera.position = Vector3(-30, 38, 48); camera.look_at(Vector3(0, 0, 0)); camera.fov = 40
@@ -52,15 +51,6 @@ func _run() -> void:
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL; camera.size = 62
 	camera.position = Vector3(0, 80, 0); camera.rotation_degrees = Vector3(-90, 0, 0)
 	await _shot("02_top.png")
-	group.queue_free()
-	for n in world.get_children(): if n.name.begins_with("Cells") or n.name.begins_with("Foot"): n.queue_free()
-	for tier in 3:
-		var base := Minis.parts({"tier": tier + 1, "buildings": []}, frame)
-		var moved: Array = base[0].duplicate(); moved[1] = origin[1] + (tier - 1) * 0.0007
-		_assemble([moved], origin)
-	camera.projection = Camera3D.PROJECTION_PERSPECTIVE
-	camera.position = Vector3(0, 150, 165); camera.look_at(Vector3(0, 0, 0)); camera.fov = 45
-	await _shot("03_tiers.png")
 	print("MAP_MINIATURE_SHOTS ", out)
 	quit(0)
 
@@ -71,6 +61,7 @@ static func _local(origin: Array, lng: float, lat: float) -> Vector3:
 func _assemble(parts: Array, origin: Array) -> Node3D:
 	var group := Node3D.new(); group.name = "Parts"; world.add_child(group)
 	for part in parts:
+		if part[0] in Minis.BASES: continue # C-850: native no longer draws the bases.
 		var model: Node3D = (load(KIT % part[0]) as PackedScene).instantiate()
 		var holder := Node3D.new(); holder.add_child(model); group.add_child(holder)
 		holder.position = _local(origin, part[1], part[2]) + Vector3(0, part[5], 0)
@@ -91,7 +82,7 @@ func _cells(farm: Dictionary, frame: Dictionary, origin: Array) -> void:
 	mesh.surface_end()
 	var node := MeshInstance3D.new(); node.name = "Cells"; node.mesh = mesh; world.add_child(node)
 
-## Each sample building's footprint on the grid, raised to the deck: the part must stand on it.
+## Each sample building's footprint on the grid, at the buildings' lift (the ground since C-850): where the farm has it.
 func _footprints(frame: Dictionary, origin: Array, deck: float) -> void:
 	var mesh := ImmediateMesh.new()
 	var mat := StandardMaterial3D.new(); mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; mat.albedo_color = Color("#D2493F")

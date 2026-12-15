@@ -91,7 +91,7 @@ def seam(chans: list) -> dict:
 
 def chop_in_game() -> float:
     """chop_hit's loudest 50 ms in the game, on the stereo output (LUFS' scale)."""
-    return play_sfx.loudness_db(play_sfx.read(play_sfx.REFERENCE)) - 0.691 + 3.01 + play_sfx.REFERENCE_DB
+    return play_sfx.CHOP_HIT_LOUDNESS_DB - 0.691 + 3.01 + play_sfx.REFERENCE_DB   # the synthesised chop_hit's (SEN-C-812)
 
 
 def import_loops(path: str) -> bool:

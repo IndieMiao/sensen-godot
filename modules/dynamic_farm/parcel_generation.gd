@@ -9,7 +9,9 @@ extends RefCounted
 ##   - the phone's task last seen and rows counted done (parcel_phone_seen.gd), so the guide and its tasks start over;
 ##   - the keepers met (Jasmine's coins introduction; parcel_town.gd MET_PATH);
 ##   - the bag's and the Blueprints page's seen counts (parcel_bag_seen.gd, parcel_farming.gd), so new items get their dot;
-##   - this parcel's pizza shift kept on the device (pizza_shift.gd SNAPSHOT_DIR), whose order the wiped save no longer has;
+##   - this parcel's pizza shift kept on the device (pizza_shift.gd SNAPSHOT_DIR: the pizza, the shift and the moment its
+##     customer started ordering, `.talk.json`), whose order the wiped save no longer has: the new save numbers its orders
+##     from 1 again, so a kept moment would land on a new order with the same number (C-751 review V-2767, SEN-C-863);
 ##   - the first-time cooking hand (cottage_kitchen_ui.gd SEEN_PATH, one record for the device).
 ## The same generation as last seen (and every save before a wipe: 0 and none recorded) changes nothing and writes nothing.
 ## Local only, never in the save.
@@ -64,7 +66,7 @@ static func clear(block_id: String) -> void:
 			(raw as Dictionary).erase(block_id)
 			_write(path, raw)
 	var name := block_id.validate_filename()
-	for file in [name + ".json", name + ".shift.json"]:
+	for file in [name + ".json", name + ".shift.json", name + ".talk.json"]:
 		var path := pizza_dir.path_join(file)
 		if FileAccess.file_exists(path): DirAccess.remove_absolute(path)
 	if FileAccess.file_exists(cook_seen): DirAccess.remove_absolute(cook_seen)
