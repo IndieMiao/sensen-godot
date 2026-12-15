@@ -171,14 +171,14 @@ func _open_view() -> void:
 		# C-352: the shaders its layout uses made first (a few frames, the loading layer up), their compile under way.
 		# C-401: and the system's font list read (Localization.cjk_warming): the parcel's controls lay Chinese out in
 		# UiKit's Nunito as they are built, reading that list on this thread otherwise, beside the warm-up's read.
-		# SEN-C-856: the warm-up's yards are not read for this wait (Warmup.opening).
+		# SEN-C-856: only what the parcel opens with (Warmup.parcel_pending, not the figures' shaders), and while it opens
+		# (until ready, an error or leaving) the warm-up neither reads its yards nor makes the figures' (Warmup.opening).
 		Warmup.opening=true
-		while Warmup.pending() or _cjk_warming():
+		while Warmup.parcel_pending() or _cjk_warming():
 			await get_tree().process_frame
 			if epoch!=_epoch or _leaving:
 				Warmup.opening=false
 				return
-		Warmup.opening=false
 		if packed!=null:candidate=packed.instantiate()
 	if not candidate is Node3D or not candidate.has_method("setup"):
 		if is_instance_valid(candidate):candidate.free()
@@ -204,12 +204,12 @@ func _ready_result(summary:Dictionary,epoch:int) -> void:
 	if epoch!=_epoch or _leaving or _state!="loading":return
 	if summary.get("dataset")!=_args.dataset or summary.get("block_id")!=_args.block_id:
 		_failed("This preview does not match the selected parcel.",epoch);return
-	_state="ready";_panel.hide();preview_ready.emit(summary.duplicate(true))
+	_state="ready";_panel.hide();Warmup.opening=false;preview_ready.emit(summary.duplicate(true))
 	if not _view_loading():_show_loading(false)
 	elif _loading!=null:_save_wait_started_ms=Time.get_ticks_msec()
 func _failed(message:String,epoch:int) -> void:
 	if epoch!=_epoch or _leaving:return
-	_state="error"
+	_state="error";Warmup.opening=false
 	_show_loading(false)
 	if is_instance_valid(_view):
 		_view.process_mode=Node.PROCESS_MODE_DISABLED
@@ -258,7 +258,7 @@ func presentation_state() -> Dictionary:
 				result["background_rgba"]=child.environment.background_color.to_html(true)
 	return result
 func _exit_tree() -> void:
-	_leaving=true;_epoch+=1;_view_after_warm=false
+	_leaving=true;_epoch+=1;_view_after_warm=false;Warmup.opening=false
 	# C-300: a layout started for the parcel and never taken (Back before its scene was up) is freed once done.
 	if _args.get("farm") is Dictionary:LayoutJob.drop(_args.farm)
 	LayoutJob.release()

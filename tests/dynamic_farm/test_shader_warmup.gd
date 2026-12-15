@@ -126,7 +126,10 @@ func _run() -> void:
 	var warmed := {}
 	for kind in warmup.KINDS: warmed[_key(warmup.material(kind))] = kind
 	_check(warmed.size() == warmup.KINDS.size(), "each warm-up material has a set-up of its own")
-	_check(warmup.SHADERS.all(func(path: String) -> bool: return shader_files.has(path)),
+	# SEN-C-856: the parcel's (SHADERS) and the figures' (FIGURES), made after them.
+	var all_shaders: Array = warmup.SHADERS + warmup.FIGURES
+	_check(all_shaders.all(func(path: String) -> bool: return shader_files.has(path))
+			and warmup.FIGURES.all(func(path: String) -> bool: return not warmup.SHADERS.has(path)),
 		"each warm-up shader is a .gdshader file")
 	# The parcel's .gdshader files: loaded by its scripts and scenes, or as a parcel comes up.
 	var parcel_shaders := {}
@@ -187,12 +190,18 @@ func _run() -> void:
 	var aimed := []
 	var read_early := false
 	var yards_while_opening := false
-	while warmup.pending() and made.size() < 600:
+	# SEN-C-856: the figures' shaders made while the host opens the parcel (Warmup.opening), and whether it was still
+	# opening once the parcel's were made and their pipelines started.
+	var figures_while_opening := false
+	var opened_waiting := false
+	while warmup.pending() and made.size() < 3000:
 		await process_frame
 		made.append(warmup._made.size())
-		if warmup.pending() and is_instance_valid(host._view): built_early = true
+		if warmup.parcel_pending() and is_instance_valid(host._view): built_early = true
+		if warmup.opening and made[-1] > made[-2] and made[-1] > warmup.parcel_count(): figures_while_opening = true
+		if not warmup.parcel_pending() and warmup.opening: opened_waiting = true
 		if warmup._msaa_was != null: aimed.append(ProjectSettings.get_setting(warmup.MSAA_SETTING))
-		if warmup._read != 0 and warmup._made.size() < warmup.count(): read_early = true
+		if warmup._read != 0 and warmup._made.size() < warmup.parcel_count(): read_early = true
 		if warmup._yards_read == 1 or is_instance_valid(warmup._yard_view): yards_while_opening = true
 	var steps := range(1, made.size()).map(func(i: int) -> int: return made[i] - made[i - 1])
 	_check(made.back() == warmup.count() and steps.all(func(step: int) -> bool: return step == 0 or step == 1),
@@ -216,8 +225,10 @@ func _run() -> void:
 		"the yards not read ahead while the host opens the parcel")
 	_check(warmup._piped and ProjectSettings.get_setting(warmup.MSAA_SETTING) == msaa_setting,
 		"then the first looks' pipelines started, the MSAA setting its own again")
-	_check(not read_early and warmup._read == 2, "the botanicals' model read ahead once the shaders were made, not before")
-	_check(not built_early, "the host builds the parcel only once all are made")
+	_check(not read_early and warmup._read == 2, "the botanicals' model read ahead once the parcel's shaders were made, not before")
+	_check(not built_early, "the host builds the parcel only once the parcel's are made and their first pipelines started")
+	_check(opened_waiting and not figures_while_opening and warmup.parcel_count() + warmup.FIGURES.size() == warmup.count(),
+		"not waiting for the figures' (%d), which are made only once the parcel is up" % warmup.FIGURES.size())
 	# C-400: then sealed, one a frame, each SEAL_AFTER_MS after its compiles were taken up (the gate after it done); the
 	# made file only once all are.
 	_check(warmup.sealing() and not warmup.made_before(), "then sealing, not yet said to have made them all")
@@ -233,8 +244,8 @@ func _run() -> void:
 		"sealed one a frame (%d)" % warmup._seal)
 	_check(sealed_at.all(func(ms: int) -> bool: return ms >= warmup.seal_after_ms),
 		"each %d ms or more after its compiles were taken up (%s)" % [warmup.seal_after_ms, str(sealed_at.slice(0, 5))])
-	_check(warmup._sealed.size() == warmup.SHADERS.size() and range(warmup._sealed.size()).all(func(i: int) -> bool:
-			return (warmup._sealed[i] as ShaderMaterial).shader == warmup._made[warmup.order().find(warmup.SHADERS[i])]),
+	_check(warmup._sealed.size() == all_shaders.size() and range(warmup._sealed.size()).all(func(i: int) -> bool:
+			return (warmup._sealed[i] as ShaderMaterial).shader == warmup._made[warmup.order().find(all_shaders[i])]),
 		"each .gdshader file sealed by a material of its own, kept")
 	_check(not warmup.sealing() and warmup.made_before(), "then said to have made them all")
 	var deadline := Time.get_ticks_msec() + 30000
@@ -273,7 +284,7 @@ func _run() -> void:
 		"the meadow's looks are the third one's (%d batches)" % meadow.size())
 	# Each .gdshader made its RenderingServer shader as it was made (a Shader read only makes none, V-1318), the very one
 	# the parcel's .gdshader materials draw with.
-	_check(warmup._rids.size() == warmup.SHADERS.size() and warmup._rids.all(func(rid: RID) -> bool: return rid.is_valid()),
+	_check(warmup._rids.size() == all_shaders.size() and warmup._rids.all(func(rid: RID) -> bool: return rid.is_valid()),
 		"each warm-up shader made its RenderingServer shader")
 	var shader_rids := {}
 	for found: Node in host._view.find_children("*", "GeometryInstance3D", true, false):
@@ -286,7 +297,7 @@ func _run() -> void:
 		"the parcel draws with the shaders the warm-up made (%s)" % str(shader_rids.keys()))
 	# Those its warm-up made are loaded whatever the parcel loads: the ones it did not make must not be loaded now.
 	var unwarmed: Array = cached.call().filter(func(shader: String) -> bool: return not before.has(shader) \
-		and not warmup.SHADERS.has(shader))
+		and not all_shaders.has(shader))
 	host.free()
 	await process_frame
 	for name in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(name))
@@ -327,7 +338,7 @@ func _run() -> void:
 	# SEN-C-856: and the figures' (the matte finish's and an outfit's particles' draw passes): the parcel and its rooms draw
 	# the player and others with them, loaded with the avatar's scripts before the parcel (or with a pack's emitters).
 	var figures: Array[String] = load("res://modules/avatar/avatar_fx_warmup.gd").figure_shaders()
-	var shaders_unused: Array = warmup.SHADERS.filter(func(shader: String) -> bool:
+	var shaders_unused: Array = all_shaders.filter(func(shader: String) -> bool:
 		return not parcel_shaders.has(shader) and not figures.has(shader) and not _shader_users.has(shader))
 	_check(not parcel_shaders.is_empty() and shaders_unused.is_empty(),
 		"and every warm-up shader is one the parcel loads, its art's materials draw with or a figure's (%d; unused %s)"
@@ -337,15 +348,15 @@ func _run() -> void:
 	# animal yards', SEN-C-839) is warmed too; the fishing splash's are the pier's own warm-up's (C-376, PIER_OWN).
 	var drawn_shaders: Array = _shader_users.keys().filter(func(shader: String) -> bool:
 		return not PIER_OWN.any(func(dir: String) -> bool: return shader.begins_with(dir)))
-	var drawn_unwarmed: Array = drawn_shaders.filter(func(shader: String) -> bool: return not warmup.SHADERS.has(shader))
+	var drawn_unwarmed: Array = drawn_shaders.filter(func(shader: String) -> bool: return not all_shaders.has(shader))
 	var in_yards := drawn_shaders.filter(func(shader: String) -> bool:
 		return YARDS.any(func(yard: String) -> bool: return _shader_users[shader].begins_with(yard)))
 	_check(in_yards.size() >= 3 and drawn_shaders.has(POST_PAINT) and drawn_unwarmed.is_empty(),
 		"every .gdshader the parcel preloads or its art draws with is warmed (%d, %d of the yards; missing %s)"
 			% [drawn_shaders.size(), in_yards.size(), str(drawn_unwarmed.map(func(shader: String) -> String:
 				return "%s (%s)" % [shader, _shader_users[shader]]))])
-	var figures_missing: Array = figures.filter(func(shader: String) -> bool: return not warmup.SHADERS.has(shader))
-	_check(figures.size() == 15 and figures_missing.is_empty(),
+	var figures_missing: Array = figures.filter(func(shader: String) -> bool: return not warmup.FIGURES.has(shader))
+	_check(figures.size() == 15 and figures_missing.is_empty() and warmup.FIGURES.size() == figures.size(),
 		"every figure shader (matte finish, particles' draw passes) is warmed (%d; missing %s)" % [figures.size(),
 			str(figures_missing)])
 
@@ -443,13 +454,21 @@ func _run() -> void:
 	warmup.opening = true
 	dropped_frames = 0
 	var placed := false
-	while warmup.pending() and dropped_frames < 600:
+	while warmup.parcel_pending() and dropped_frames < 600:
 		await process_frame
 		dropped_frames += 1
 		if is_instance_valid(warmup._yard_view): placed = true
+	var parcel_made: int = warmup._made.size()
+	for i in 20: await process_frame
+	var figures_held: bool = warmup._made.size() == parcel_made and warmup.pending()
 	warmup.opening = false
-	_check(reading and not warmup.pending() and not placed and warmup._yards.is_empty(),
-		"a host opening while the yards are read: not waited for, not put in a world")
+	_check(reading and not warmup.parcel_pending() and not placed and warmup._yards.is_empty()
+			and parcel_made == warmup.parcel_count() and figures_held,
+		"a host opening while the yards are read: not waited for, not put in a world, the figures' held")
+	while warmup.pending() and dropped_frames < 3000:
+		await process_frame
+		dropped_frames += 1
+	_check(warmup._made.size() == warmup.count() and not warmup.pending(), "then, the parcel up, the figures' made")
 	while warmup.sealing() and dropped_frames < 3000:
 		await process_frame
 		dropped_frames += 1

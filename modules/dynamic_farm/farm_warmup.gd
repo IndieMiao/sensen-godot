@@ -91,10 +91,15 @@ const SHADERS: Array[String] = [
 	"res://assets/dynamic_farm/chicken_yard/stock.gdshader",
 	"res://assets/dynamic_farm/chicken_yard/yard_paint.gdshader",
 	"res://assets/dynamic_farm/chicken_yard/tracks.gdshader",
-	# SEN-C-856: the figures' matte finish (avatar_finish.FLAT, SEN-C-833 / SEN-C-851): the player and every figure the
-	# parcel, its rooms and the dressing room draw, any outfit (a pack's effects, alpha, cutout, crystal), and the draw
-	# passes of an outfit's particles (AvatarMaterialFactory.PARTICLE_SHADERS). Loaded with the avatar's scripts before
-	# the parcel, not compiled until drawn. Their looks are drawn ahead after this (avatar_fx_warmup.gd).
+]
+
+## SEN-C-856: the figures' matte finish (avatar_finish.FLAT, SEN-C-833 / SEN-C-851): the player and every figure the
+## parcel, its rooms and the dressing room draw, any outfit (a pack's effects, alpha, cutout, crystal), and the draw passes
+## of an outfit's particles (AvatarMaterialFactory.PARTICLE_SHADERS). Loaded with the avatar's scripts before the parcel,
+## not compiled until drawn. Made after SHADERS, KINDS and the first looks' pipelines: the host opening a parcel waits for
+## those only (parcel_pending(); V-3115: waiting for these too, a tap 3 s into a first run stood 6.4 s against 2.7 s), and
+## none is made while it opens (opening). Their looks are built ahead after this (avatar_fx_warmup.gd).
+const FIGURES: Array[String] = [
 	"res://modules/avatar/shaders/avatar_flat.gdshader",
 	"res://modules/avatar/shaders/avatar_flat_double.gdshader",
 	"res://modules/avatar/shaders/avatar_flat_clip.gdshader",
@@ -207,9 +212,9 @@ static var _msaa_was = null
 static var _yards_read := 0
 static var _yards: Array[String] = []
 static var _yard_view: SubViewport
-## SEN-C-856: set by the host while it waits to open a parcel (pending()): the yards are not read then, nor waited for
-## (the parcel reads its own as it opens), so they add nothing to its load; those still being read are dropped once read
-## (_dropping, while sealing).
+## SEN-C-856: set by the host while it waits to open a parcel (parcel_pending()) and builds it: the yards are not read
+## then, nor waited for (the parcel reads its own as it opens), so they add nothing to its load; those still being read
+## are dropped once read (_dropping, while sealing). Nor are FIGURES made meanwhile.
 static var opening := false
 static var _dropping: Array[String] = []
 ## C-377: where a start that made them all says so (a test's own file), and whether this one waits for the gate.
@@ -229,6 +234,7 @@ static func order() -> Array[String]:
 	var out: Array[String] = [SHADERS[0]]
 	out.append_array(KINDS.keys())
 	out.append_array(SHADERS.slice(1))
+	out.append_array(FIGURES)
 	return out
 
 ## Makes them one at a time from the next frame on, on the main thread, each once the worker pool has taken up the
@@ -257,6 +263,7 @@ static func made_key(code = null) -> String:
 static func shader_code() -> Dictionary:
 	var code := {}
 	var queue: Array[String] = SHADERS.duplicate()
+	queue.append_array(FIGURES)
 	while not queue.is_empty():
 		var path: String = queue.pop_front()
 		if code.has(path): continue
@@ -284,6 +291,10 @@ static func made_before() -> bool:
 	return config.load(made_file) == OK and config.get_value("warmup", "made", "") == made_key()
 
 static func count() -> int:
+	return parcel_count() + FIGURES.size()
+
+## SEN-C-856: what the parcel opens with (SHADERS and KINDS), made before the first looks' pipelines.
+static func parcel_count() -> int:
 	return SHADERS.size() + KINDS.size()
 
 static func done() -> bool:
@@ -293,13 +304,24 @@ static func done() -> bool:
 static func pending() -> bool:
 	return _step.is_valid()
 
+## SEN-C-856: started, and what the parcel opens with (parcel_count(), the first looks' pipelines) not done yet: what the
+## host opening a parcel waits for. FIGURES come after.
+static func parcel_pending() -> bool:
+	return _step.is_valid() and (_made.size() < parcel_count() or not _piped)
+
 static func _make_next() -> void:
 	if _gate >= 0:
 		if not WorkerThreadPool.is_task_completed(_gate): return
 		WorkerThreadPool.wait_for_task_completion(_gate)
 		_gate = -1
 		_taken.append(Time.get_ticks_msec())
-	if _made.size() < count():
+	# SEN-C-856: the parcel's, then the first looks' pipelines, then FIGURES (none while the host opens a parcel).
+	var made_to := parcel_count() if not _piped else count()
+	if _made.size() == parcel_count() and not _piped:
+		if not _pipe(): return
+		return
+	if _made.size() < made_to and _piped and opening: return
+	if _made.size() < made_to:
 		var next: String = order()[_made.size()]
 		if next.begins_with("res://"):
 			var shader: Shader = load(next)
@@ -311,7 +333,6 @@ static func _make_next() -> void:
 			made.inspect_native_shader_code() # its shader, made once per set-up while a material with it exists
 		if _gated: _gate = WorkerThreadPool.add_task(Callable(load("res://modules/dynamic_farm/farm_warmup.gd"), &"_queued"), true)
 		return
-	if not _piped and not _pipe(): return
 	var tree := Engine.get_main_loop() as SceneTree
 	if tree != null and tree.process_frame.is_connected(_step): tree.process_frame.disconnect(_step)
 	_step = Callable()

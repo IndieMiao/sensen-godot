@@ -4,29 +4,31 @@ extends Node
 ## stood 2.0–3.9 s (skin29, skin30, skin67; skin45, effects without particles, 0.7–0.9 s), the next one 0.3–0.4 s
 ## (merging the outfit's meshes, not this). That frame builds what the outfit is drawn with: each emitter's
 ## ParticleProcessMaterial set-up's compute shader and pipeline, and the pipelines of each new look (a figure shader in a
-## vertex layout, an emitter's draw pass) for the way the room draws: its environment's canvas background takes the
-## renderer off its one-pass post-processing (RenderForwardMobile: use_separate_post_pass), which no other scene uses.
-## So each look an outfit has (LOOKS: the matte finish's shaders, avatar_finish.FLAT, in the vertex layouts the avatar's
-## parts have; PARTICLES: the set-ups the packs' emitters have; DRAW_BLENDS: their draw passes; checked by
-## tests/dynamic_farm/test_avatar_fx_warmup.gd against assets/avatar) is built ahead, one step at a time, and its
-## materials are kept for the process: the room finds them built.
-## V-3109 (vivo S10, first run): drawn as specks, one a frame, each build held the map's frame for it (a set-up with
-## turbulence 1.7–2.2 s, a figure look 0.7–0.85 s; 24 frames over 100 ms in 36 s). So nothing is drawn now; the engine
-## builds them on its worker threads. A set-up's material made (its RenderingServer material asked for) compiles its
-## shader there and then (on the main thread) and starts its compute pipeline on the worker pool, which the first
-## emitter with it waits for only if it is not done. A look put in a world as a mesh starts its pipelines on the worker
-## pool when the renderer first takes it up (the next drawing of any world), for the ways of drawing it has seen; so
-## once the set-ups are made, a SubViewport of its own in the room's environment (ROOM_ENVIRONMENT) is drawn once with
-## nothing in sight, and then each look is put in it, unseen (FarmWarmup.UNSEEN_LAYER, not in its camera's cull mask), the
-## view drawn once more, and taken out the step after. Before them the figures' .gdshader files (figure_shaders(), which
-## FarmWarmup makes too) are asked for their shaders one at a time, as FarmWarmup's are, so a room opened before the map
-## got to them starts their compiles on the worker threads.
-## A step hands the worker pool builds that take a phone's driver a second or two, so one is taken only GAP_MS after
-## the last and only while the owner is quiet: FarmWarmup over (its yards built before the room's way of drawing is first
-## used, which from then on builds each new look's pipelines for it too), no warm-up of the owner's drawing before it
-## (PierKitWarmup), nothing touched for IDLE_MS and the owner's own `idle` says so. Started by the map once it shows and by
-## the dressing room; the steps are the process's, so whichever runs goes on from where the other stopped. Put away with
-## its owner, it waits. The engine keeps the builds in its caches, so a later start builds them again quickly.
+## vertex layout, an emitter's draw pass). So each look an outfit has (LOOKS: the matte finish's shaders,
+## avatar_finish.FLAT, in the vertex layouts the avatar's parts have; PARTICLES: the set-ups the packs' emitters have;
+## DRAW_BLENDS: their draw passes; checked by tests/dynamic_farm/test_avatar_fx_warmup.gd against assets/avatar) is built
+## ahead, one step at a time, and its materials are kept for the process.
+## Nothing is drawn (V-3109, vivo S10: drawn, each build held the map's frame, up to 2.2 s): the engine builds them on its
+## worker threads. A set-up's material made (its RenderingServer material asked for) compiles its shader there and then
+## and starts its compute pipeline on the worker pool. A look put in a world as a mesh starts its pipelines there when the
+## renderer next takes it up, for the ways of drawing it has seen; so each look is put unseen (FarmWarmup.UNSEEN_LAYER,
+## not in its camera's cull mask) in a SubViewport of the warm-up's own, the view drawn once, and taken out the step after.
+## The dressing room draws another way: its canvas background takes the renderer off its one-pass post-processing
+## (RenderForwardMobile use_separate_post_pass), and from the first time anything draws so, the renderer builds every new
+## look's pipelines for both ways, those for the room's first. Done on the map (D-2462, an empty frame in the room's
+## environment), every model a farm then loaded waited for both: entering the farm took 11 % longer (V-3115, 15.4 s
+## against 17.1 s). So the map never draws the room's way: there the set-ups are made and the looks built for the way
+## the map and the farm draw (their shadows too, the room's as well); the room part, each look built once more for the
+## room's way, is taken in the dressing room (start(..., true)) once it has drawn a few frames, ROOM_GAP_MS apart.
+## Before them the figures' .gdshader files (figure_shaders(), which FarmWarmup makes too) are asked for their shaders
+## one at a time, as FarmWarmup's are, so a room opened before the map got to them starts their compiles on the worker
+## threads.
+## On the map a step is taken only GAP_MS after the last (about what a phone's driver takes to build what one step hands
+## it, so the builds do not pile up ahead of what opens next) and only while it is quiet: FarmWarmup over, no warm-up of
+## the map's drawing before it (PierKitWarmup), nothing touched for IDLE_MS and the map's own `idle` says so. In the room,
+## which nothing loads behind, only the gap. The steps are the process's, so whichever runs goes on from where the other
+## stopped; put away with its owner, it waits. The engine keeps the builds in its caches, so a later start builds them
+## again quickly.
 
 const FarmWarmup := preload("res://modules/dynamic_farm/farm_warmup.gd")
 const Finish := preload("res://modules/avatar/shaders/avatar_finish.gd")
@@ -35,24 +37,13 @@ const FACTORY := "res://modules/avatar/shaders/material_factory.gd"
 ## The owner counts as quiet this long after its last touch (PierKitWarmup's).
 const IDLE_MS := 1500
 ## The least time between two steps (ms): about what a phone's driver takes to build what one step hands it (V-3109), so
-## the builds do not pile up ahead of what the owner opens next.
+## the builds do not pile up ahead of what the owner opens next. In the room a step builds one pipeline a look, not three.
 const GAP_MS := 1500
+const ROOM_GAP_MS := 750
+## Frames the room has drawn before its part starts: it has then drawn its way, so a look put in is built for it.
+const ROOM_AFTER_FRAMES := 5
 ## A warm-up of the owner's that draws first (the map's fishing kit).
 const BEFORE := ["PierKitWarmup"]
-## The dressing room's environment (dressing_room.tscn's, as the properties set on a new Environment;
-## tests/dynamic_farm/test_avatar_fx_warmup.gd checks they are the room's): its background (the room's picture under the
-## 3D) and tonemapping make what the room draws to, so the stand-in world has it (built without it, a look built nothing
-## the room's outfits could use: a desktop's lavapipe, skin67 4.6–6.7 s; with it, 0.4 s).
-const ROOM_ENVIRONMENT := {
-	"background_mode": Environment.BG_CANVAS,
-	"background_canvas_max_layer": -1,
-	"background_color": Color(0.94902, 0.960784, 0.956863, 1),
-	"ambient_light_source": Environment.AMBIENT_SOURCE_COLOR,
-	"ambient_light_color": Color(1, 1, 1, 1),
-	"ambient_light_energy": 0.3,
-	"tonemap_mode": Environment.TONE_MAPPER_FILMIC,
-	"tonemap_exposure": 1.0,
-}
 ## The stand-in world's render size (nothing in it is seen) and where a look stands in front of its camera.
 const VIEW_SIZE := Vector2i(16, 16)
 const AT := Vector3(0, 0, -2.0)
@@ -116,8 +107,9 @@ const DRAW_BLENDS := ["add", "mix"]
 ## Kept for the process: the figures' Shaders asked for so far (figure_shaders()' order), and each step's materials.
 static var _shaders: Array[Shader] = []
 static var _kept: Array[Resource] = []
-## Steps taken so far, in steps() order (the name stays from when the looks were drawn).
+## The map part's steps taken so far, in steps() order (set-ups, then looks), and the room part's (looks(), in order).
 static var drawn := 0
+static var room_drawn := 0
 ## The worker pool's task queued after the last figure shader's compile (-1: none), as FarmWarmup's: the next is asked
 ## for only once the pool has taken up the compiles before it, so they do not pile up ahead of a material's first draw.
 static var _gate := -1
@@ -125,26 +117,36 @@ static var _gate := -1
 static var _drawer: Node
 static var _drawer_frame := -10
 static var _step_ms := -1000000000
-## GAP_MS (tests: their own).
+## GAP_MS and ROOM_GAP_MS (tests: their own).
 static var gap_ms := GAP_MS
+static var room_gap_ms := ROOM_GAP_MS
 
-## The owner's: true while nothing is opening, travelling or open over it.
+## The owner's: true while nothing is opening, travelling or open over it (the map's).
 var idle := Callable()
-## The stand-in world and its camera (null until the first step that needs them).
+## Started by the dressing room: takes the room part too.
+var in_room := false
+## The stand-in world and its camera (null until the first look).
 var view: SubViewport
 var camera: Camera3D
-## The look put in the world by the last step, taken out at the next (null: none).
+## The look put in the world by the last step, taken out at the next (null: none), the frame it was put in and which
+## counter it was ("map", "room").
 var _look: Node3D
+var _look_frame := -1
+var _look_part := ""
 var _closing := false
 var _touched_ms := -IDLE_MS
+var _frames := 0
 
-## A warm-up under `parent` (the map, the dressing room), building while `owner_idle` says so; null when all are built.
-## Not under the Compatibility renderer, which builds a look as it first draws it anyway (FarmWarmup.start).
-static func start(parent: Node, owner_idle := Callable()) -> Node:
-	if done() or RenderingServer.get_current_rendering_method() == "gl_compatibility": return null
+## A warm-up under `parent` (the map; the dressing room with `room`), building while `owner_idle` says so (on the map);
+## null when its part is built. Not under the Compatibility renderer, which builds a look as it first draws it anyway
+## (FarmWarmup.start).
+static func start(parent: Node, owner_idle := Callable(), room := false) -> Node:
+	if (room_done() if room else map_done()) or RenderingServer.get_current_rendering_method() == "gl_compatibility":
+		return null
 	var node: Node = load("res://modules/avatar/avatar_fx_warmup.gd").new()
 	node.name = "AvatarFxWarmup"
 	node.idle = owner_idle
+	node.in_room = room
 	parent.add_child(node)
 	return node
 
@@ -157,25 +159,30 @@ static func figure_shaders() -> Array[String]:
 		if not out.has(path): out.append(path)
 	return out
 
-## The steps, in order: ["particles", set-up] for each of PARTICLES (no view), ["room"] (the view drawn once with
-## nothing in it: the renderer has seen the room's way of drawing), then the looks put in it: ["draw", blend] for each of
-## DRAW_BLENDS and ["mesh", shader, layout] for each of LOOKS.
-static func steps() -> Array:
+## The looks, in order: ["draw", blend] for each of DRAW_BLENDS, ["mesh", shader, layout] for each of LOOKS.
+static func looks() -> Array:
 	var out := []
-	for i in PARTICLES.size(): out.append(["particles", i])
-	out.append(["room"])
 	for blend: String in DRAW_BLENDS: out.append(["draw", blend])
 	for look: Array in LOOKS: out.append(["mesh", look[0], look[1]])
 	return out
 
-static func done() -> bool:
+## The map part's steps, in order: ["particles", set-up] for each of PARTICLES, then the looks.
+static func steps() -> Array:
+	var out := []
+	for i in PARTICLES.size(): out.append(["particles", i])
+	out.append_array(looks())
+	return out
+
+## The map part taken (the room part needs the room).
+static func map_done() -> bool:
 	return drawn >= steps().size()
 
-## The dressing room's environment (ROOM_ENVIRONMENT).
-static func room_environment() -> Environment:
-	var environment := Environment.new()
-	for property: String in ROOM_ENVIRONMENT: environment.set(property, ROOM_ENVIRONMENT[property])
-	return environment
+## Both parts taken.
+static func room_done() -> bool:
+	return map_done() and room_drawn >= looks().size()
+
+static func done() -> bool:
+	return room_done()
 
 ## A new ParticleProcessMaterial with set-up `i` (PARTICLES).
 static func particles(i: int) -> ParticleProcessMaterial:
@@ -199,8 +206,8 @@ static func triangle(format: int) -> ArrayMesh:
 	tool.index()
 	return tool.commit()
 
-## The look of step `step` ("draw" or "mesh", steps()) as a mesh, unseen (FarmWarmup.UNSEEN_LAYER), its material kept for
-## the process. A draw pass is the particles' shader on a quad, the layout an emitter's draw pass has.
+## The look `step` (looks()) as a mesh, unseen (FarmWarmup.UNSEEN_LAYER), its material kept for the process. A draw pass
+## is the particles' shader on a quad, the layout an emitter's draw pass has.
 static func look(step: Array) -> MeshInstance3D:
 	var mesh := MeshInstance3D.new()
 	var material: Material
@@ -234,6 +241,7 @@ static func forget() -> void:
 	_shaders.clear()
 	_kept.clear()
 	drawn = 0
+	room_drawn = 0
 	_drawer = null
 	_drawer_frame = -10
 	_step_ms = -1000000000
@@ -251,14 +259,30 @@ func _input(event: InputEvent) -> void:
 func touched() -> void:
 	_touched_ms = Time.get_ticks_msec()
 
+## On the map: FarmWarmup over, nothing touched lately, no warm-up of the map's drawing before it, the map idle. In the
+## room: FarmWarmup over.
 func quiet() -> bool:
 	if FarmWarmup.pending(): return false
+	if in_room: return true
 	if Time.get_ticks_msec() - _touched_ms < IDLE_MS: return false
 	var parent := get_parent()
 	if parent != null and BEFORE.any(func(name: String) -> bool: return parent.has_node(name)): return false
 	return not idle.is_valid() or bool(idle.call())
 
+## The step this warm-up takes next: ["particles", i], ["map", i] or ["room", i] (i into looks()); [] when its part is
+## all taken. A look the room built (both ways) is not built again on the map.
+func _next() -> Array:
+	var set_ups := PARTICLES.size()
+	if drawn < set_ups: return ["particles", drawn]
+	if in_room:
+		if room_drawn < looks().size(): return ["room", room_drawn]
+		return []
+	while drawn < steps().size() and drawn - set_ups < room_drawn: drawn += 1
+	if drawn < steps().size(): return ["map", drawn - set_ups]
+	return []
+
 func _process(_dt: float) -> void:
+	_frames += 1
 	if _closing:
 		_finish()
 		return
@@ -279,37 +303,48 @@ func _process(_dt: float) -> void:
 	if is_instance_valid(_look):
 		_look.queue_free()
 		_look = null
-	if done():
+	var step := _next()
+	if step.is_empty():
 		_closing = true
 		return
 	if not quiet(): return
+	if step[0] == "room" and _frames <= ROOM_AFTER_FRAMES: return
 	# Another one took a step lately (the map's and the room's both up): it goes on.
 	var frame := Engine.get_process_frames()
 	var mine := is_instance_valid(_drawer) and _drawer == self
 	if not mine and is_instance_valid(_drawer) and frame - _drawer_frame <= 2: return
 	var now := Time.get_ticks_msec()
-	if now - _step_ms < gap_ms: return
+	if now - _step_ms < (room_gap_ms if step[0] == "room" else gap_ms): return
 	_drawer = self
 	_drawer_frame = frame
 	_step_ms = now
-	var step: Array = steps()[drawn]
-	drawn += 1
 	if step[0] == "particles":
+		drawn += 1
 		make_particles(step[1])
 		return
+	if step[0] == "room": room_drawn += 1
+	else: drawn += 1
 	if view == null: _build_view()
-	if step[0] != "room":
-		_look = look(step)
-		camera.add_child(_look)
+	_look = look(looks()[step[1]])
+	_look_frame = frame
+	_look_part = step[0]
+	camera.add_child(_look)
 	view.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+## A look put in this frame goes undrawn with its owner: not counted (V-3112).
+func _exit_tree() -> void:
+	if is_instance_valid(_look) and _look_frame == Engine.get_process_frames():
+		if _look_part == "room": room_drawn -= 1
+		else: drawn -= 1
+		_look = null
 
 func _finish() -> void:
 	set_process(false)
 	set_process_input(false)
 	queue_free()
 
-## The stand-in world, set up as the dressing room's: the root viewport's 3D settings (the framebuffer's formats), the
-## room's environment, a camera that sees nothing put in it (FarmWarmup.UNSEEN_LAYER).
+## The stand-in world: the root viewport's 3D settings (what it draws to, as the map's), no environment (so it draws the
+## map's way, never the room's), a camera that sees nothing put in it (FarmWarmup.UNSEEN_LAYER).
 func _build_view() -> void:
 	view = SubViewport.new()
 	view.name = "AvatarFxView"
@@ -330,9 +365,6 @@ func _build_view() -> void:
 		view.scaling_3d_scale = root.scaling_3d_scale
 	view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(view)
-	var environment := WorldEnvironment.new()
-	environment.environment = room_environment()
-	view.add_child(environment)
 	camera = Camera3D.new()
 	camera.name = "AvatarFxCamera"
 	camera.cull_mask = ~FarmWarmup.UNSEEN_LAYER & 0xFFFFF

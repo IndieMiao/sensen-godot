@@ -7,10 +7,12 @@ extends SceneTree
 ## particles shader on a quad's layout. Under its owner (a stand-in map) it waits for FarmWarmup, then asks for the
 ## figures' shaders one at a time (the very ones FarmWarmup made), then takes one step at a time, gap_ms apart and only
 ## while the owner is quiet (its idle callable, IDLE_MS after a touch, no PierKitWarmup under it): each particle set-up's
-## material made and kept (no view), then a SubViewport of its own in the dressing room's environment drawn once, then
-## each look put in it unseen (a layer its camera does not see) for one drawing and taken out; nothing is ever drawn in
-## sight. All taken, it goes with its view; started again, nothing. A room opened first (FarmWarmup not started) asks for
-## the figures' shaders itself. Put away mid-way, it goes on later where it stopped.
+## material made and kept (no view), then each look put unseen (a layer its camera does not see) in a SubViewport of its
+## own without an environment (never the dressing room's way of drawing, V-3115) for one drawing and taken out; nothing is
+## ever drawn in sight. The room part (started by the room) puts each look in once more after the room has drawn a few
+## frames. Each part taken, its warm-up goes with its view; started again, nothing. A room opened first asks for the
+## figures' shaders itself. Put away mid-way, it goes on later where it stopped; a look put in as its owner goes does not
+## count (V-3112).
 const AVATAR := "res://assets/avatar"
 const WARM := "res://modules/avatar/avatar_fx_warmup.gd"
 const FarmWarmup := preload("res://modules/dynamic_farm/farm_warmup.gd")
@@ -173,8 +175,8 @@ func _run() -> void:
 	_check(warm.drawn == 0 and warm._kept.is_empty(), "nor while the map's fishing kit is still drawn")
 	pier.free()
 	# The particle set-ups first, one a step, each material made (its shader asked for) and kept, without a view.
-	var total: int = warm.steps().size()
 	var set_ups: int = warm.PARTICLES.size()
+	var look_count: int = warm.looks().size()
 	var seen: Array = await _frames(warm, func() -> bool: return warm.drawn >= set_ups)
 	deltas = range(1, seen.size()).map(func(i: int) -> int: return seen[i] - seen[i - 1])
 	var processes: Array = warm._kept.filter(func(r: Resource) -> bool: return r is ParticleProcessMaterial)
@@ -194,67 +196,53 @@ func _run() -> void:
 	_check(made_rids.size() == set_ups and made_distinct.size() == set_ups
 			and made_rids.all(func(rid: RID) -> bool: return rid.is_valid()),
 		"each with its set-up's shader made (%d)" % made_distinct.size())
-	# Then the room's way of drawing: a view of its own in the dressing room's environment, drawn once with nothing in it.
+	# Then each look put unseen in a view of its own for one drawing, taken out the step after; the view never draws the
+	# room's way (no environment: V-3115).
 	await _frames(warm, func() -> bool: return warm.drawn > set_ups)
 	var view: SubViewport = node.view
+	var camera: Camera3D = node.camera
 	_check(view != null and view.msaa_3d == root.msaa_3d and view.own_world_3d
 			and view.render_target_update_mode == SubViewport.UPDATE_ONCE
-			and view.find_children("*", "VisualInstance3D", true, false).is_empty(),
-		"then a stand-in world of its own, as the root viewport's, drawn once with nothing in it")
-	var room_state: SceneState = (load("res://scenes/dressing_room/dressing_room.tscn") as PackedScene).get_state()
-	var room_environment: Environment = null
-	for i in room_state.get_node_count():
-		if str(room_state.get_node_name(i)) != "WorldEnvironment": continue
-		for j in room_state.get_node_property_count(i):
-			if room_state.get_node_property_name(i, j) == &"environment": room_environment = room_state.get_node_property_value(i, j)
-	var stand_in := view.find_children("*", "WorldEnvironment", true, false)
-	var differ := []
-	if stand_in.size() == 1 and room_environment != null:
-		var environment := (stand_in[0] as WorldEnvironment).environment
-		for property in room_environment.get_property_list():
-			if not property.usage & PROPERTY_USAGE_STORAGE or String(property.name).begins_with("resource_"): continue
-			if room_environment.get(property.name) != environment.get(property.name): differ.append(property.name)
-	_check(stand_in.size() == 1 and room_environment != null and differ.is_empty()
-			and room_environment.background_mode == Environment.BG_CANVAS,
-		"in the dressing room's environment, its canvas background (differing %s)" % str(differ))
-	var camera: Camera3D = node.camera
+			and view.find_children("*", "WorldEnvironment", true, false).is_empty() and view.find_world_3d().environment == null,
+		"then a stand-in world of its own, as the root viewport's, without an environment")
 	_check(camera != null and camera.current and camera.cull_mask & FarmWarmup.UNSEEN_LAYER == 0,
 		"its camera does not see the unseen layer")
-	# Then each look put in it, unseen, for one drawing, and taken out the step after: never two at once.
-	var looks_seen := []
-	var most := 0
-	var shown := false
-	var taken := []
-	frames = 0
-	while not warm.done() and frames < 600:
-		await process_frame
-		frames += 1
-		var in_view := view.find_children("*", "VisualInstance3D", true, false) if is_instance_valid(view) else []
-		most = maxi(most, in_view.size())
-		for shape: VisualInstance3D in in_view:
-			if shape.layers != FarmWarmup.UNSEEN_LAYER or camera.cull_mask & shape.layers: shown = true
-			if looks_seen.any(func(seen_one: Array) -> bool: return seen_one[0] == shape.get_instance_id()): continue
-			var mesh_instance := shape as MeshInstance3D
-			looks_seen.append([shape.get_instance_id(), mesh_instance != null and mesh_instance.material_override is ShaderMaterial,
-				mesh_instance != null and mesh_instance.mesh is QuadMesh])
-		taken.append(warm.drawn)
-	deltas = range(1, taken.size()).map(func(i: int) -> int: return taken[i] - taken[i - 1])
-	_check(warm.done() and looks_seen.size() == total - set_ups - 1 and most == 1 and not shown
-			and deltas.all(func(d: int) -> bool: return d == 0 or d == 1),
-		"then each look put in it unseen, one a step, one at a time (%d looks)" % looks_seen.size())
-	var meshes: Array = looks_seen.filter(func(seen_one: Array) -> bool: return seen_one[1])
-	var draws: Array = meshes.filter(func(seen_one: Array) -> bool: return seen_one[2])
-	_check(meshes.size() == looks_seen.size() and draws.size() == warm.DRAW_BLENDS.size(),
+	var looked: Array = await _looks(view, camera, func() -> bool: return warm.map_done())
+	_check(warm.map_done() and looked[0].size() == look_count and looked[1] == 1 and not looked[2] and looked[3],
+		"then each look put in it unseen, one a step, one at a time (%d looks)" % looked[0].size())
+	var meshes: Array = looked[0].filter(func(one: Array) -> bool: return one[1])
+	var draws: Array = meshes.filter(func(one: Array) -> bool: return one[2])
+	_check(meshes.size() == look_count and draws.size() == warm.DRAW_BLENDS.size(),
 		"a figure shader on a triangle each, the draw passes' on a quad (%d)" % draws.size())
-	await process_frame
-	await process_frame
-	await process_frame
-	_check(warm.done() and not is_instance_valid(node) and not is_instance_valid(view),
-		"then it goes with its view (%d frames)" % frames)
-	_check(warm._kept.size() == set_ups + warm.DRAW_BLENDS.size() + warm.LOOKS.size(),
-		"every step's materials kept (%d)" % warm._kept.size())
-	_check(warm.start(map) == null, "started again, nothing")
+	for i in 3: await process_frame
+	_check(warm.map_done() and not warm.done() and warm.room_drawn == 0 and not is_instance_valid(node)
+			and not is_instance_valid(view), "the map's part taken, it goes with its view; the room's part is left (%d frames)"
+			% frames)
+	_check(warm._kept.size() == set_ups + look_count, "every step's materials kept (%d)" % warm._kept.size())
+	_check(warm.start(map) == null, "started again on the map, nothing")
+
+	# The room's part: started by the room, each look put in once more after the room has drawn a few frames, room_gap_ms
+	# apart, whether or not anything is touched.
+	warm.room_gap_ms = 0
+	var room := Node.new()
+	root.add_child(room)
+	node = warm.start(room, Callable(), true)
+	_check(node != null and node.in_room, "the room starts its part")
+	var waited := 0
+	while warm.room_drawn == 0 and waited < 100:
+		await process_frame
+		waited += 1
+	_check(waited > warm.ROOM_AFTER_FRAMES, "after the room has drawn %d frames (%d)" % [warm.ROOM_AFTER_FRAMES, waited])
+	view = node.view
+	looked = await _looks(view, node.camera, func() -> bool: return warm.done())
+	_check(warm.done() and looked[0].size() == look_count and looked[1] == 1 and not looked[2] and looked[3]
+			and view.find_children("*", "WorldEnvironment", true, false).is_empty(),
+		"each look once more, unseen, one at a time (%d)" % looked[0].size())
+	for i in 3: await process_frame
+	_check(not is_instance_valid(node) and warm.start(room, Callable(), true) == null and warm.start(map) == null,
+		"then it goes; started again, nothing")
 	map.free()
+	room.free()
 
 	# gap_ms apart.
 	warm.forget()
@@ -283,37 +271,64 @@ func _run() -> void:
 	paced.free()
 	warm.gap_ms = 0
 
-	# A room opened first (FarmWarmup not running): it asks for the figures' shaders itself, then builds once quiet; gone
-	# mid-way, the next one goes on from there.
+	# A look put in the frame its owner goes is not counted (it is never drawn; V-3112): its step taken by hand, the owner
+	# freed in that frame.
 	warm.forget()
-	var room := Node.new()
+	warm.drawn = set_ups
+	warm.gap_ms = 1000000
+	warm._step_ms = Time.get_ticks_msec()
+	var going := Node.new()
+	root.add_child(going)
+	node = warm.start(going)
+	node._touched_ms = Time.get_ticks_msec() - warm.IDLE_MS
+	frames = 0
+	while (warm._shaders.size() < figures.size() or warm._gate >= 0) and frames < 600:
+		await process_frame
+		frames += 1
+	warm.gap_ms = 0
+	node._process(0.0)
+	var counted: int = warm.drawn
+	going.free()
+	_check(counted == set_ups + 1 and warm.drawn == set_ups, "a look put in as its owner goes is not counted (%d, %d)" % [
+		counted, warm.drawn])
+
+	# A room opened first (FarmWarmup not running): it asks for the figures' shaders itself, makes the set-ups, then its
+	# part; gone mid-way, the next one goes on from there. The map then skips the looks the room built.
+	warm.forget()
+	room = Node.new()
 	room.name = "StandInRoom"
 	root.add_child(room)
-	node = warm.start(room)
-	node._touched_ms = Time.get_ticks_msec() - warm.IDLE_MS
-	await _frames(warm, func() -> bool: return warm.drawn >= set_ups + 3)
-	stopped = warm.drawn
+	node = warm.start(room, Callable(), true)
+	await _frames(warm, func() -> bool: return warm.room_drawn >= 3)
+	stopped = warm.room_drawn
 	room.free()
 	room = Node.new()
 	root.add_child(room)
-	node = warm.start(room)
-	node._touched_ms = Time.get_ticks_msec() - warm.IDLE_MS
-	seen = await _frames(warm, func() -> bool: return warm.done(), 900)
+	node = warm.start(room, Callable(), true)
+	seen = await _frames(warm, func() -> bool: return warm.room_drawn >= look_count, 900)
 	var shaded: bool = warm._shaders.size() == figures.size() \
 		and warm._shaders.all(func(shader: Shader) -> bool: return shader.get_rid().is_valid())
-	_check(stopped == set_ups + 3 and seen[0] == stopped and warm.done() and shaded,
-		"a room opened first builds them all too, the next one from where it stopped (%d frames)" % seen.size())
-	await process_frame
-	await process_frame
+	_check(stopped == 3 and warm.drawn == set_ups and warm.room_drawn == look_count and shaded,
+		"a room opened first makes the set-ups and its part, the next one from where it stopped")
+	for i in 3: await process_frame
 	room.free()
+	var later_map := Node.new()
+	root.add_child(later_map)
+	var kept_before: int = warm._kept.size()
+	node = warm.start(later_map)
+	node._touched_ms = Time.get_ticks_msec() - warm.IDLE_MS
+	for i in 5: await process_frame
+	_check(warm.done() and not is_instance_valid(node) and warm._kept.size() == kept_before,
+		"the map then skips the looks the room built (%d, %d)" % [warm.drawn, warm.room_drawn])
+	later_map.free()
 
 	# Two up at once (the map's and the room's): one takes the steps, the other waits, every step still taken in order.
 	warm.forget()
 	var owners: Array[Node] = [Node.new(), Node.new()]
 	var nodes := []
-	for owner in owners:
-		root.add_child(owner)
-		nodes.append(warm.start(owner))
+	for k in owners.size():
+		root.add_child(owners[k])
+		nodes.append(warm.start(owners[k], Callable(), k == 1))
 		nodes.back()._touched_ms = Time.get_ticks_msec() - warm.IDLE_MS
 	seen = await _frames(warm, func() -> bool: return warm.done(), 900)
 	for i in 3: await process_frame
@@ -323,9 +338,42 @@ func _run() -> void:
 		"two up at once: one step a frame, both go once all are taken (%d frames)" % seen.size())
 	for owner in owners: owner.free()
 	warm.gap_ms = warm.GAP_MS
+	warm.room_gap_ms = warm.ROOM_GAP_MS
 	DirAccess.remove_absolute(FarmWarmup.made_file)
 	print("AVATAR_FX_WARMUP checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
+
+## The looks put in `view` until `until` says so: [each look seen ([id, a mesh with a ShaderMaterial, on a quad]), the most
+## in it at once, whether one was seen (a layer `camera` sees), whether each step added one at most].
+func _looks(view: SubViewport, camera: Camera3D, until: Callable) -> Array:
+	var seen_looks := []
+	var most := 0
+	var shown := false
+	var steady := true
+	var frames := 0
+	var last: int = warm_count()
+	while frames < 900:
+		if frames > 0:
+			if until.call(): break
+			await process_frame
+		frames += 1
+		var in_view := view.find_children("*", "VisualInstance3D", true, false) if is_instance_valid(view) else []
+		most = maxi(most, in_view.size())
+		for shape: VisualInstance3D in in_view:
+			if shape.layers != FarmWarmup.UNSEEN_LAYER or camera.cull_mask & shape.layers: shown = true
+			if seen_looks.any(func(one: Array) -> bool: return one[0] == shape.get_instance_id()): continue
+			var mesh_instance := shape as MeshInstance3D
+			seen_looks.append([shape.get_instance_id(), mesh_instance != null and mesh_instance.material_override is ShaderMaterial,
+				mesh_instance != null and mesh_instance.mesh is QuadMesh])
+		var now: int = warm_count()
+		if now - last > 1: steady = false
+		last = now
+	return [seen_looks, most, shown, steady]
+
+## The steps taken so far, both parts.
+func warm_count() -> int:
+	var warm: GDScript = load(WARM)
+	return warm.drawn + warm.room_drawn
 
 ## An emitter's draw pass: [file, its first surface's vertex layout, its material's shader].
 static func _draw_pass(path: String, emitter: GPUParticles3D) -> Array:
