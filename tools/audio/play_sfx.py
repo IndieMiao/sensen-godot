@@ -37,6 +37,11 @@ RATE = g.RATE
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 REFERENCE = os.path.join(ROOT, "assets", "audio", "gather", "chop_hit.wav")
 REFERENCE_DB = -6.0   # chop_hit plays at -6 dB (gather_presentation.json common.sfx_volume_db): the list's 0 dB
+# SEN-C-812 replaced chop_hit itself (ElevenLabs, matched to these to 0.1 dB), so the measure is the synthesised
+# chop_hit's as it was (integration/dynamicfarm f572f7b2), kept here: its loudest 50 ms K-weighted (loudness_db) and its
+# loudest 100 ms over 80 Hz (loudness). Every level below stays where it was whatever the new file measures.
+CHOP_HIT_LOUDNESS_DB = -9.64   # measured -9.6397 (the same name and value as SEN-C-813#9)
+CHOP_HIT_LOUDNESS_100_DB = -13.48858982273147
 
 
 def tri(n: int, freq, phase: float = 0.0) -> list:
@@ -187,8 +192,37 @@ SOUNDS = {
     "sfx_farm_harvest": ("farm", sfx_farm_harvest, -4.0, 0.06),
     "sfx_levelup": ("reward", sfx_levelup, 2.0, 0.0),
 }
-## R1 (§2.3): the gathering's item_pickup as it is (-6 dB), now also where any gain lands on the bar; no jitter (melodic).
-KEPT = {"item_pickup": ("res://assets/audio/gather/item_pickup.wav", REFERENCE_DB, 0.0)}
+## R1 (§2.3): the gathering's item_pickup (-6 dB, also where any gain lands on the bar; no jitter, melodic) was kept
+## here as it was; SEN-C-812 replaced it, so its row is ELEVENLABS's now.
+KEPT = {}
+# SEN-C-812 (owner SEN-C-809: every sound made with ElevenLabs; inventory SEN-C-810): the first batch, replaced under
+# their old names by tools/audio/replace_sfx.py — name: (path, volume_db, pitch jitter). These rows are what that
+# script measures (its --check and --report compare); build() no longer writes these files, though the synthesised
+# makers above stay until the owner has kept each new one (audio/spec §零). The gathering set (chop_hit … pluck_pop) is
+# new to this table (SEN-C-810 §三.1): gather_presentation.json still plays them, at the same -6 dB and ±6 %.
+ELEVENLABS = {
+    "sfx_ui_tap": ("res://assets/audio/ui/sfx_ui_tap.wav", -9.9, 0.02),
+    "sfx_ui_confirm": ("res://assets/audio/ui/sfx_ui_confirm.wav", -13.9, 0.02),
+    "sfx_ui_error": ("res://assets/audio/ui/sfx_ui_error.wav", -15.1, 0.02),
+    "sfx_farm_dig": ("res://assets/audio/farm/sfx_farm_dig.wav", -9.8, 0.06),
+    "sfx_farm_sow": ("res://assets/audio/farm/sfx_farm_sow.wav", -5.7, 0.06),
+    "sfx_farm_water": ("res://assets/audio/farm/sfx_farm_water.wav", -9.1, 0.06),
+    "sfx_farm_well": ("res://assets/audio/farm/sfx_farm_well.wav", -11.3, 0.06),
+    "sfx_farm_harvest": ("res://assets/audio/farm/sfx_farm_harvest.wav", -8.0, 0.06),
+    "sfx_levelup": ("res://assets/audio/reward/sfx_levelup.wav", -3.4, 0.0),
+    "sfx_coin": ("res://assets/audio/reward/sfx_coin.wav", -14.6, 0.0),
+    "item_pickup": ("res://assets/audio/gather/item_pickup.wav", REFERENCE_DB, 0.0),
+    "chop_hit": ("res://assets/audio/gather/chop_hit.wav", REFERENCE_DB, 0.06),
+    "tree_crack": ("res://assets/audio/gather/tree_crack.wav", REFERENCE_DB, 0.06),
+    "tree_thud": ("res://assets/audio/gather/tree_thud.wav", REFERENCE_DB, 0.06),
+    "stone_hit": ("res://assets/audio/gather/stone_hit.wav", REFERENCE_DB, 0.06),
+    "stone_crumble": ("res://assets/audio/gather/stone_crumble.wav", REFERENCE_DB, 0.06),
+    "rustle": ("res://assets/audio/gather/rustle.wav", REFERENCE_DB, 0.06),
+    "pluck_pop": ("res://assets/audio/gather/pluck_pop.wav", REFERENCE_DB, 0.06),
+}
+# SEN-C-729 (owner's choice SEN-Q-1182, version B), brought in by SEN-C-812: the farm's daytime ambience, an ElevenLabs
+# loop made by tools/audio/ambient_sfx.py (OGG, imported to loop), 12 dB under chop_hit; that script checks the level.
+AMBIENT = {"amb_farm_day_loop": ("res://assets/audio/ambient/amb_farm_day_loop.ogg", -5.3)}
 # SEN-C-814: background tracks, made with ElevenLabs (SEN-C-811) and kept as they are (OGG, imported to loop); Music
 # (modules/audio/music.gd) plays a set's rows <set>_01, _02… in turn on the Music bus. volume_db is what
 # tools/audio/music_check.py works out for the file (it checks the two agree); a new track is a file and a line here.
@@ -916,9 +950,12 @@ def loudness_db(x: list) -> float:
 
 def build(out_root: str) -> dict:
     """Writes every WAV under out_root/assets/audio/... and returns play_sfx.json's content."""
-    ref = loudness_db(read(REFERENCE))
+    ref = CHOP_HIT_LOUDNESS_DB
     table = {}
     for i, (name, (folder, make, level, jitter)) in enumerate(SOUNDS.items()):
+        if name in ELEVENLABS:
+            table[name] = elevenlabs_row(name)
+            continue
         folder_path = os.path.join(out_root, "assets", "audio", folder)
         os.makedirs(folder_path, exist_ok=True)
         path = os.path.join(folder_path, name + ".wav")
@@ -931,6 +968,9 @@ def build(out_root: str) -> dict:
     for name, (path, volume) in MUSIC.items():
         table[name] = {"path": path, "volume_db": volume, "pitch_jitter": 0.0, "loop": True, "music": True}
     for name, (folder, x) in render_baked().items():
+        if name in ELEVENLABS:
+            table[name] = elevenlabs_row(name)
+            continue
         level, jitter, loop = BAKED[name][2:]
         folder_path = os.path.join(out_root, "assets", "audio", folder)
         os.makedirs(folder_path, exist_ok=True)
@@ -940,13 +980,22 @@ def build(out_root: str) -> dict:
         row = {"path": "res://assets/audio/%s/%s.wav" % (folder, name), "volume_db": round(volume, 1), "pitch_jitter": jitter}
         if loop: row["loop"] = True
         table[name] = row
-    return {"source": "tools/audio/play_sfx.py (SEN-C-691, SEN-C-692, SEN-C-814); levels relative to chop_hit at -6 dB, SEN-C-690 §2",
+    for name in ELEVENLABS:
+        if name not in table: table[name] = elevenlabs_row(name)
+    for name, (path, volume) in AMBIENT.items():
+        table[name] = {"path": path, "volume_db": volume, "pitch_jitter": 0.0, "loop": True}
+    return {"source": "tools/audio/play_sfx.py (SEN-C-691, SEN-C-692, SEN-C-814, SEN-C-812); levels relative to chop_hit at -6 dB, SEN-C-690 §2",
             "sounds": table}
+
+
+def elevenlabs_row(name: str) -> dict:
+    path, volume, jitter = ELEVENLABS[name]
+    return {"path": path, "volume_db": volume, "pitch_jitter": jitter}
 
 
 def render_baked() -> dict:
     """C-692's sounds, each finished at its level: name -> (folder, samples)."""
-    reference = loudness(read(REFERENCE))
+    reference = CHOP_HIT_LOUDNESS_100_DB
     return {name: (folder, finish(name, make(random.Random(692_000 + i)), level, loop, reference))
             for i, (name, (folder, make, level, jitter, loop)) in enumerate(BAKED.items())}
 
@@ -965,7 +1014,8 @@ def check() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         write_table(tmp, build(tmp))
         bad = []
-        files = [os.path.join("assets", "audio", f, n + ".wav") for n, (f, *_rest) in list(SOUNDS.items()) + list(BAKED.items())]
+        files = [os.path.join("assets", "audio", f, n + ".wav") for n, (f, *_rest) in list(SOUNDS.items()) + list(BAKED.items())
+                 if n not in ELEVENLABS]   # those are replace_sfx.py's (its --check)
         files.append(os.path.join("assets", "farm", "data", "play_sfx.json"))
         for rel in files:
             with open(os.path.join(tmp, rel), "rb") as a:
@@ -992,7 +1042,7 @@ def main() -> int:
         for i, (name, make) in enumerate(AUDITION.items()):
             g.write(os.path.join(args[1], name + ".wav"), make(random.Random(691_100 + i)))
             print(os.path.join(args[1], name + ".wav"))
-        reference = loudness(read(REFERENCE))
+        reference = CHOP_HIT_LOUDNESS_100_DB
         for i, (name, make) in enumerate(FANFARES.items()):   # K17's versions at its +2 dB (SEN-C-690 §3)
             write_baked(os.path.join(args[1], name + ".wav"), finish(name, make(random.Random(692_900 + i)), 2, False, reference))
             print(os.path.join(args[1], name + ".wav"))

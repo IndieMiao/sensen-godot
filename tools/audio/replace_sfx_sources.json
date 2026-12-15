@@ -1,0 +1,630 @@
+{
+ "card": "SEN-C-812",
+ "generation_cap": 60,
+ "generations": {
+  "sfx_ui_tap_a.raw.wav": {
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "params": {
+    "text": "A single soft fingertip tap on a small smooth wooden block, very short dry woody click, close-up, no reverb, no metal",
+    "prompt_influence": 0.5,
+    "model_id": "eleven_text_to_sound_v2",
+    "loop": false,
+    "duration_seconds": 0.5
+   },
+   "generated_at": "2026-12-15T13:30:16Z",
+   "estimated_credits": 20,
+   "content_type": "audio/wav",
+   "reported_cost": "5",
+   "bytes": 84750,
+   "sha256": "7d4f4ab6489b594d79e9bbd956e728e5be2cb237c60f9bad185bfde4009e71eb"
+  },
+  "sfx_ui_confirm_a.raw.wav": {
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "params": {
+    "text": "Two quick soft marimba notes rising a fifth, gentle warm confirmation chime for a cozy mobile game menu, dry, short",
+    "prompt_influence": 0.5,
+    "model_id": "eleven_text_to_sound_v2",
+    "loop": false,
+    "duration_seconds": 0.5
+   },
+   "generated_at": "2026-12-15T13:30:18Z",
+   "estimated_credits": 20,
+   "content_type": "audio/wav",
+   "reported_cost": "5",
+   "bytes": 84750,
+   "sha256": "1a6571e09f2668f9f175293822804b3a21850face2a757c5c4fd7befe6594c88"
+  },
+  "sfx_ui_error_a.raw.wav": {
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "params": {
+    "text": "Two soft low descending notes on a muted wooden xylophone, gentle 'nope' sound for a cozy game menu, not harsh, no buzzer, dry, short",
+    "prompt_influence": 0.5,
+    "model_id": "eleven_text_to_sound_v2",
+    "loop": false,
+    "duration_seconds": 0.5
+   },
+   "generated_at": "2026-12-15T13:30:21Z",
+   "estimated_credits": 20,
+   "content_type": "audio/wav",
+   "reported_cost": "5",
+   "bytes": 84750,
+   "sha256": "7c32ebe25d201370fe139c2c58daf079e0f2fe7d903a41df77705b9da6c77b12"
+  },
+  "sfx_farm_dig_a.raw.wav": {
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "params": {
+    "text": "A garden spade pushed into soft moist soil, one dull earthy thud with loose dirt crumbling, close-up, dry, no metal clang",
+    "prompt_influence": 0.5,
+    "model_id": "eleven_text_to_sound_v2",
+    "loop": false,
+    "duration_seconds": 0.7
+   },
+   "generated_at": "2026-12-15T13:30:23Z",
+   "estimated_credits": 28,
+   "content_type": "audio/wav",
+   "reported_cost": "7",
+   "bytes": 120030,
+   "sha256": "ab048a4164064ec3bad9882ef0a6411b01747340f1c9d03fea47a4ebe7c9b7c9"
+  },
+  "sfx_farm_sow_a.raw.wav": {
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "params": {
+    "text": "A small pinch of seeds sprinkled onto soft garden soil, delicate light patter, very close and quiet, short",
+    "prompt_influence": 0.5,
+    "model_id": "eleven_text_to_sound_v2",
+    "loop": false,
+    "duration_seconds": 0.5
+   },
+   "generated_at": "2026-12-15T13:30:25Z",
+   "estimated_credits": 20,
+   "content_type": "audio/wav",
+   "reported_cost": "5",
+   "bytes": 84750,
+   "sha256": "2aab35e7768249b7e1411212292a08a8bd996a580ef62fc1621b34c5ce08d384"
+  },
+  "sfx_farm_water_a.raw.wav": {
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "params": {
+    "text": "Three small water droplets splashing onto soil one after another, cute bubbly plip plip plip, light and clear, no running water",
+    "prompt_influence": 0.5,
+    "model_id": "eleven_text_to_sound_v2",
+    "loop": false,
+    "duration_seconds": 0.6
+   },
+   "generated_at": "2026-12-15T13:30:28Z",
+   "estimated_credits": 24,
+   "content_type": "audio/wav",
+   "reported_cost": "6",
+   "bytes": 105918,
+   "sha256": "6b97b6da4998de7d543db479ff836c0450f87978115994579c77e239020656a2"
+  },
+  "sfx_farm_well_a.raw.wav": {
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "params": {
+    "text": "A wooden bucket filled with water at a well, one deep water gulp followed by a short slosh inside the pail, close-up",
+    "prompt_influence": 0.5,
+    "model_id": "eleven_text_to_sound_v2",
+    "loop": false,
+    "duration_seconds": 0.8
+   },
+   "generated_at": "2026-12-15T13:30:30Z",
+   "estimated_credits": 32,
+   "content_type": "audio/wav",
+   "reported_cost": "8",
+   "bytes": 141198,
+   "sha256": "77c94f4358fcf85d1c3c0569a06b03f76878015a5cc16c2efc752a8259c75043"
+  },
+  "sfx_farm_harvest_a.raw.wav": {
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "params": {
+    "text": "A ripe carrot pulled out of soft soil, satisfying short low pop with a quick leafy rustle and soil crumbling",
+    "prompt_influence": 0.5,
+    "model_id": "eleven_text_to_sound_v2",
+    "loop": false,
+    "duration_seconds": 0.6
+   },
+   "generated_at": "2026-12-15T13:30:32Z",
+   "estimated_credits": 24,
+   "content_type": "audio/wav",
+   "reported_cost": "6",
+   "bytes": 105918,
+   "sha256": "0db58b7642b179b13bebbfd9e838f4a7f010bd1b6c963dd6c15dda46db9cec92"
+  },
+  "sfx_levelup_a.raw.wav": {
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "params": {
+    "text": "Warm short level-up jingle, four quick rising notes of a major arpeggio on soft bells and marimba, last note ringing with a gentle shimmer, cozy farming game reward, no voice",
+    "prompt_influence": 0.5,
+    "model_id": "eleven_text_to_sound_v2",
+    "loop": false,
+    "duration_seconds": 1.2
+   },
+   "generated_at": "2026-12-15T13:30:35Z",
+   "estimated_credits": 48,
+   "content_type": "audio/wav",
+   "reported_cost": "12",
+   "bytes": 211758,
+   "sha256": "f240fe761a1e102e1ae12360e2af58dd133090ed7ca3f6c542059d16f5b17b5b"
+  },
+  "sfx_coin_a.raw.wav": {
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "params": {
+    "text": "A single small coin dropped into a tip jar, one bright short metallic ting, clean, close, dry",
+    "prompt_influence": 0.5,
+    "model_id": "eleven_text_to_sound_v2",
+    "loop": false,
+    "duration_seconds": 0.5
+   },
+   "generated_at": "2026-12-15T13:30:40Z",
+   "estimated_credits": 20,
+   "content_type": "audio/wav",
+   "reported_cost": "5",
+   "bytes": 84750,
+   "sha256": "28085fc8873b6630c507a5e8cb484e1f996b4f658d9a2c951eb5ac8fc1071b2b"
+  },
+  "chop_hit_a.raw.wav": {
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "params": {
+    "text": "A single axe chop into a wooden log, dry crisp wood impact with a short low body thump, close-up, no reverb",
+    "prompt_influence": 0.5,
+    "model_id": "eleven_text_to_sound_v2",
+    "loop": false,
+    "duration_seconds": 0.6
+   },
+   "generated_at": "2026-12-15T13:30:42Z",
+   "estimated_credits": 24,
+   "content_type": "audio/wav",
+   "reported_cost": "6",
+   "bytes": 105918,
+   "sha256": "64089fa2611dd54f3186ce436fcf49bc394b54baa79dd3be5f901ec3b48d49c3"
+  },
+  "tree_crack_a.raw.wav": {
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "params": {
+    "text": "A small tree trunk splintering and giving way, rapid dense wood cracking that speeds up over a short creak",
+    "prompt_influence": 0.5,
+    "model_id": "eleven_text_to_sound_v2",
+    "loop": false,
+    "duration_seconds": 0.8
+   },
+   "generated_at": "2026-12-15T13:30:44Z",
+   "estimated_credits": 32,
+   "content_type": "audio/wav",
+   "reported_cost": "8",
+   "bytes": 141198,
+   "sha256": "968c0943d1d4882b6e87590ef3aa47adc65f67723fbf4847c986af7a33f2c506"
+  },
+  "tree_thud_a.raw.wav": {
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "params": {
+    "text": "A small tree falling onto grass, heavy low thud with dirt impact and a brief rustle of leaves and branches",
+    "prompt_influence": 0.5,
+    "model_id": "eleven_text_to_sound_v2",
+    "loop": false,
+    "duration_seconds": 1.0
+   },
+   "generated_at": "2026-12-15T13:30:46Z",
+   "estimated_credits": 40,
+   "content_type": "audio/wav",
+   "reported_cost": "10",
+   "bytes": 176478,
+   "sha256": "c34994fc6db8233c6fad3d6ffdd83350ec4d09eb8cfe189c2b8389410cadd4f1"
+  },
+  "stone_hit_a.raw.wav": {
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "params": {
+    "text": "A pickaxe striking a rock, bright short stony clink with a sharp click, close-up, dry, no long ring",
+    "prompt_influence": 0.5,
+    "model_id": "eleven_text_to_sound_v2",
+    "loop": false,
+    "duration_seconds": 0.5
+   },
+   "generated_at": "2026-12-15T13:30:49Z",
+   "estimated_credits": 20,
+   "content_type": "audio/wav",
+   "reported_cost": "5",
+   "bytes": 84750,
+   "sha256": "efa60207b4992efc4ccd54fa618f1e46c488855abb9082413de52d802ebbbbe6"
+  },
+  "stone_crumble_a.raw.wav": {
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "params": {
+    "text": "A small rock breaking apart, stone pieces and gravel crumbling and tumbling onto dirt, low gravelly rumble, short",
+    "prompt_influence": 0.5,
+    "model_id": "eleven_text_to_sound_v2",
+    "loop": false,
+    "duration_seconds": 0.8
+   },
+   "generated_at": "2026-12-15T13:30:51Z",
+   "estimated_credits": 32,
+   "content_type": "audio/wav",
+   "reported_cost": "8",
+   "bytes": 141198,
+   "sha256": "6ac5368d4bf0dd7d5cf88dd5efd8e1f7ca624b6c3c17d9bcbc7005cb24a2092a"
+  },
+  "rustle_a.raw.wav": {
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "params": {
+    "text": "A hand gripping and tugging leafy plant stems, soft short foliage rustle, close-up, outdoors",
+    "prompt_influence": 0.5,
+    "model_id": "eleven_text_to_sound_v2",
+    "loop": false,
+    "duration_seconds": 0.6
+   },
+   "generated_at": "2026-12-15T13:30:54Z",
+   "estimated_credits": 24,
+   "content_type": "audio/wav",
+   "reported_cost": "6",
+   "bytes": 105918,
+   "sha256": "89fe95b7f8f621e280ee1e22abfbadcc80caeeb752c0d45435f117d4a7b879df"
+  },
+  "pluck_pop_a.raw.wav": {
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "params": {
+    "text": "A small weed plucked out of the ground, cute short pop with a tiny puff of soil, close-up",
+    "prompt_influence": 0.5,
+    "model_id": "eleven_text_to_sound_v2",
+    "loop": false,
+    "duration_seconds": 0.5
+   },
+   "generated_at": "2026-12-15T13:30:56Z",
+   "estimated_credits": 20,
+   "content_type": "audio/wav",
+   "reported_cost": "5",
+   "bytes": 84750,
+   "sha256": "dc8d310528fb3029991966002e1c670357aad5e48d0f7f575fb3967d46c3e090"
+  },
+  "item_pickup_a.raw.wav": {
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "params": {
+    "text": "Two quick bright bell notes rising a fifth, sparkly cute item pickup sound for a cozy game, very short",
+    "prompt_influence": 0.5,
+    "model_id": "eleven_text_to_sound_v2",
+    "loop": false,
+    "duration_seconds": 0.5
+   },
+   "generated_at": "2026-12-15T13:30:58Z",
+   "estimated_credits": 20,
+   "content_type": "audio/wav",
+   "reported_cost": "5",
+   "bytes": 84750,
+   "sha256": "f7b39d54111338fd1c6e9420f00d0a8a787e7330efbea4f77457ae0ef74a47a8"
+  },
+  "chop_hit_b.raw.wav": {
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "params": {
+    "text": "Close-up axe chop: a single sharp hard impact of an axe blade biting into a dry wooden log, punchy crisp wood crack with a short low thump, nothing after, dry, no reverb",
+    "prompt_influence": 0.5,
+    "model_id": "eleven_text_to_sound_v2",
+    "loop": false,
+    "duration_seconds": 1.0
+   },
+   "generated_at": "2026-12-15T13:34:30Z",
+   "estimated_credits": 40,
+   "content_type": "audio/wav",
+   "reported_cost": "10",
+   "bytes": 176478,
+   "sha256": "bde637e11ff35fa88e2b318560fd848c87f05f0d978c7624f3664d4ec0b5aa9c"
+  },
+  "sfx_ui_error_b.raw.wav": {
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "params": {
+    "text": "Gentle game menu error sound: two short soft wooden marimba notes, the second note lower than the first, mellow and calm, dry, no buzzer",
+    "prompt_influence": 0.5,
+    "model_id": "eleven_text_to_sound_v2",
+    "loop": false,
+    "duration_seconds": 1.0
+   },
+   "generated_at": "2026-12-15T13:34:33Z",
+   "estimated_credits": 40,
+   "content_type": "audio/wav",
+   "reported_cost": "10",
+   "bytes": 176478,
+   "sha256": "8b78d603cf0d3361bb85b7c9014e7dfa1b6bceff41237e0b0f0fdcc9f29c5755"
+  },
+  "sfx_farm_water_b.raw.wav": {
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "params": {
+    "text": "Three distinct water drop plops in quick succession, each a clear bubbly bloop, cute cartoon water droplets falling on wet soil, close-up, dry, nothing else",
+    "prompt_influence": 0.5,
+    "model_id": "eleven_text_to_sound_v2",
+    "loop": false,
+    "duration_seconds": 1.0
+   },
+   "generated_at": "2026-12-15T13:34:38Z",
+   "estimated_credits": 40,
+   "content_type": "audio/wav",
+   "reported_cost": "10",
+   "bytes": 176478,
+   "sha256": "bf2cbfb4370f3702857d96d56369f13d7ef0bb8ceb27856d83d84adca3cd26e5"
+  },
+  "sfx_farm_harvest_b.raw.wav": {
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "params": {
+    "text": "A vegetable pulled out of the ground: one short juicy cork-like pop followed by a brief rustle of leaves, playful, close-up, dry",
+    "prompt_influence": 0.5,
+    "model_id": "eleven_text_to_sound_v2",
+    "loop": false,
+    "duration_seconds": 1.0
+   },
+   "generated_at": "2026-12-15T13:34:42Z",
+   "estimated_credits": 40,
+   "content_type": "audio/wav",
+   "reported_cost": "10",
+   "bytes": 176478,
+   "sha256": "01d437531aecf936acae0c3f242544b149fc67e499b72db41cdc5563c7cfbfc5"
+  },
+  "sfx_levelup_b.raw.wav": {
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "params": {
+    "text": "Cozy video game level up jingle: a quick rising four-note major arpeggio played on celesta and soft bells, the final high note rings out with a little sparkle, bright and warm, no drums, no voice",
+    "prompt_influence": 0.5,
+    "model_id": "eleven_text_to_sound_v2",
+    "loop": false,
+    "duration_seconds": 1.5
+   },
+   "generated_at": "2026-12-15T13:34:46Z",
+   "estimated_credits": 60,
+   "content_type": "audio/wav",
+   "reported_cost": "15",
+   "bytes": 261150,
+   "sha256": "bfff4eb093f6407dafeb3ce3275c23f79afb707f0a8e9f5e4b368e5ca84bec8e"
+  },
+  "item_pickup_b.raw.wav": {
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "params": {
+    "text": "Cute video game item collect sound: two quick bright glockenspiel notes, the second a fifth higher than the first, sparkly, very short, dry",
+    "prompt_influence": 0.5,
+    "model_id": "eleven_text_to_sound_v2",
+    "loop": false,
+    "duration_seconds": 1.0
+   },
+   "generated_at": "2026-12-15T13:34:48Z",
+   "estimated_credits": 40,
+   "content_type": "audio/wav",
+   "reported_cost": "10",
+   "bytes": 176478,
+   "sha256": "279bab825991c4b692a258b6d0566cff113f53fc18f1d3da4631ced5b417cc5a"
+  },
+  "pluck_pop_b.raw.wav": {
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "params": {
+    "text": "A small plant yanked out of soft soil, a single cute short pop like a cork, with a tiny crumble of dirt, close-up, dry",
+    "prompt_influence": 0.5,
+    "model_id": "eleven_text_to_sound_v2",
+    "loop": false,
+    "duration_seconds": 0.8
+   },
+   "generated_at": "2026-12-15T13:34:51Z",
+   "estimated_credits": 32,
+   "content_type": "audio/wav",
+   "reported_cost": "8",
+   "bytes": 141198,
+   "sha256": "733ef8257ce4d364856ab4c1a7a35148c5807c3129814375e8cff4b5695170d2"
+  },
+  "sfx_farm_dig_b.raw.wav": {
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "params": {
+    "text": "A shovel blade pushed into soft garden dirt, one solid muffled crunchy thud of soil, close-up, dry, no metal ring",
+    "prompt_influence": 0.5,
+    "model_id": "eleven_text_to_sound_v2",
+    "loop": false,
+    "duration_seconds": 1.0
+   },
+   "generated_at": "2026-12-15T13:34:57Z",
+   "estimated_credits": 40,
+   "content_type": "audio/wav",
+   "reported_cost": "10",
+   "bytes": 176478,
+   "sha256": "2565e56c6954f21b76da42a5a411ff1b8c79107c8390180ac6998e5d6f01fb6c"
+  },
+  "sfx_levelup_c.raw.wav": {
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "params": {
+    "text": "Short cheerful level-up jingle for a cozy farming video game: four separate rising notes played one after another on a glockenspiel, ding ding ding ding going up, then the last note rings, warm and bright, no drums, no voice",
+    "prompt_influence": 0.6,
+    "model_id": "eleven_text_to_sound_v3",
+    "loop": false,
+    "duration_seconds": 1.5
+   },
+   "generated_at": "2026-12-15T13:35:38Z",
+   "estimated_credits": 60,
+   "content_type": "audio/wav",
+   "reported_cost": "15",
+   "bytes": 261150,
+   "sha256": "734e97048ab325ce722c5a77f36f60fcdd6ba9714cafdbbac36cffc8e8780058"
+  },
+  "item_pickup_c.raw.wav": {
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "params": {
+    "text": "Video game item pickup chime: two separate quick notes, a low note then a higher note, bling-bling on a glockenspiel, bright and cute, very short",
+    "prompt_influence": 0.6,
+    "model_id": "eleven_text_to_sound_v3",
+    "loop": false,
+    "duration_seconds": 0.8
+   },
+   "generated_at": "2026-12-15T13:35:44Z",
+   "estimated_credits": 32,
+   "content_type": "audio/wav",
+   "reported_cost": "8",
+   "bytes": 141198,
+   "sha256": "c9b3e58963697363e1b5bf694c43241ee5413b9bca5c8e96e47581262f997a87"
+  },
+  "sfx_ui_error_c.raw.wav": {
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "params": {
+    "text": "Soft two-note descending uh-oh on a wooden marimba, a higher note then a lower note, gentle cozy game error sound, dry",
+    "prompt_influence": 0.6,
+    "model_id": "eleven_text_to_sound_v3",
+    "loop": false,
+    "duration_seconds": 0.8
+   },
+   "generated_at": "2026-12-15T13:35:46Z",
+   "estimated_credits": 32,
+   "content_type": "audio/wav",
+   "reported_cost": "8",
+   "bytes": 141198,
+   "sha256": "af407fed9792ef35511167ca84dbf977008a9444afd4b7e0edb21bc0cdac94fa"
+  },
+  "sfx_ui_confirm_b.raw.wav": {
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "params": {
+    "text": "Positive confirmation chime for a cozy mobile game: two quick soft marimba notes going up, a lower note then a higher note, warm and round, short and quiet, dry",
+    "prompt_influence": 0.6,
+    "model_id": "eleven_text_to_sound_v3",
+    "loop": false,
+    "duration_seconds": 0.8
+   },
+   "generated_at": "2026-12-15T13:36:33Z",
+   "estimated_credits": 32,
+   "content_type": "audio/wav",
+   "reported_cost": "8",
+   "bytes": 141198,
+   "sha256": "a51d959775797f26bbf35f2170deb693a8748be99b22876b60fe7f6d24570b1e"
+  },
+  "sfx_ui_confirm_c.raw.wav": {
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "params": {
+    "text": "Rising two-tone ding-ding on soft wooden mallets, low note first then high note, gentle success sound for a game menu, short, dry",
+    "prompt_influence": 0.6,
+    "model_id": "eleven_text_to_sound_v2",
+    "loop": false,
+    "duration_seconds": 0.8
+   },
+   "generated_at": "2026-12-15T13:36:37Z",
+   "estimated_credits": 32,
+   "content_type": "audio/wav",
+   "reported_cost": "8",
+   "bytes": 141198,
+   "sha256": "1ce198e47e096a79889effc4d4e36dc674013f30ada250140294ee3f7211a6ee"
+  }
+ },
+ "sounds": {
+  "sfx_ui_tap": {
+   "raw": "sfx_ui_tap_a.raw.wav",
+   "start": 0.136,
+   "seconds": 0.05,
+   "fade": 0.02,
+   "highpass": 60
+  },
+  "sfx_ui_confirm": {
+   "raw": "sfx_ui_confirm_b.raw.wav",
+   "start": 0.0,
+   "seconds": 0.19,
+   "fade": 0.05,
+   "highpass": 60
+  },
+  "sfx_ui_error": {
+   "raw": "sfx_ui_error_c.raw.wav",
+   "start": 0.0,
+   "seconds": 0.22,
+   "fade": 0.08,
+   "highpass": 60
+  },
+  "sfx_farm_dig": {
+   "raw": "sfx_farm_dig_b.raw.wav",
+   "start": 0.545,
+   "seconds": 0.24,
+   "fade": 0.07,
+   "highpass": 60
+  },
+  "sfx_farm_sow": {
+   "raw": "sfx_farm_sow_a.raw.wav",
+   "start": 0.128,
+   "seconds": 0.16,
+   "fade": 0.04,
+   "highpass": 60
+  },
+  "sfx_farm_water": {
+   "raw": "sfx_farm_water_a.raw.wav",
+   "start": 0.06,
+   "seconds": 0.3,
+   "fade": 0.07,
+   "highpass": 60
+  },
+  "sfx_farm_well": {
+   "raw": "sfx_farm_well_a.raw.wav",
+   "start": 0.04,
+   "seconds": 0.35,
+   "fade": 0.1,
+   "highpass": 60
+  },
+  "sfx_farm_harvest": {
+   "raw": "sfx_farm_harvest_b.raw.wav",
+   "start": 0.03,
+   "seconds": 0.2,
+   "fade": 0.06,
+   "highpass": 60
+  },
+  "sfx_levelup": {
+   "raw": "sfx_levelup_c.raw.wav",
+   "start": 0.0,
+   "seconds": 0.9,
+   "fade": 0.3,
+   "highpass": 60
+  },
+  "sfx_coin": {
+   "raw": "sfx_coin_a.raw.wav",
+   "start": 0.0,
+   "seconds": 0.09,
+   "fade": 0.04,
+   "highpass": 60
+  },
+  "chop_hit": {
+   "raw": "chop_hit_b.raw.wav",
+   "start": 0.0,
+   "seconds": 0.22,
+   "fade": 0.08,
+   "highpass": 60
+  },
+  "tree_crack": {
+   "raw": "tree_crack_a.raw.wav",
+   "start": 0.045,
+   "seconds": 0.42,
+   "fade": 0.1,
+   "highpass": 60
+  },
+  "tree_thud": {
+   "raw": "tree_thud_a.raw.wav",
+   "start": 0.0,
+   "seconds": 0.55,
+   "fade": 0.2,
+   "highpass": 60
+  },
+  "stone_hit": {
+   "raw": "stone_hit_a.raw.wav",
+   "start": 0.0,
+   "seconds": 0.26,
+   "fade": 0.1,
+   "highpass": 60
+  },
+  "stone_crumble": {
+   "raw": "stone_crumble_a.raw.wav",
+   "start": 0.03,
+   "seconds": 0.5,
+   "fade": 0.15,
+   "highpass": 60
+  },
+  "rustle": {
+   "raw": "rustle_a.raw.wav",
+   "start": 0.0,
+   "seconds": 0.36,
+   "fade": 0.1,
+   "highpass": 60
+  },
+  "pluck_pop": {
+   "raw": "pluck_pop_b.raw.wav",
+   "start": 0.04,
+   "seconds": 0.16,
+   "fade": 0.06,
+   "highpass": 60
+  },
+  "item_pickup": {
+   "raw": "item_pickup_c.raw.wav",
+   "start": 0.0,
+   "seconds": 0.3,
+   "fade": 0.12,
+   "highpass": 60
+  }
+ }
+}
