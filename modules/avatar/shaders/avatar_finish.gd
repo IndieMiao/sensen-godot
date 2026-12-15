@@ -8,6 +8,11 @@ const FLAT := {
 	"res://modules/avatar/shaders/avatar_toon_clip_double.gdshader": preload("res://modules/avatar/shaders/avatar_flat_clip_double.gdshader"),
 	"res://modules/avatar/shaders/avatar_toon_alpha.gdshader": preload("res://modules/avatar/shaders/avatar_flat_alpha.gdshader"),
 	"res://modules/avatar/shaders/avatar_toon_alpha_double.gdshader": preload("res://modules/avatar/shaders/avatar_flat_alpha_double.gdshader"),
+	"res://modules/avatar/shaders/avatar_toon_fx.gdshader": preload("res://modules/avatar/shaders/avatar_flat_fx.gdshader"),
+	"res://modules/avatar/shaders/avatar_toon_fx_double.gdshader": preload("res://modules/avatar/shaders/avatar_flat_fx_double.gdshader"),
+	"res://modules/avatar/shaders/avatar_toon_fx_alpha_double.gdshader": preload("res://modules/avatar/shaders/avatar_flat_fx_alpha_double.gdshader"),
+	"res://modules/avatar/shaders/avatar_toon_fx_clip_double.gdshader": preload("res://modules/avatar/shaders/avatar_flat_fx_clip_double.gdshader"),
+	"res://modules/avatar/shaders/avatar_crystal.gdshader": preload("res://modules/avatar/shaders/avatar_flat_crystal.gdshader"),
 }
 
 static func finish(node: Node) -> StringName:
