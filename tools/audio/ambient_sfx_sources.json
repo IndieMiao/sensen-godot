@@ -1,0 +1,44 @@
+{
+ "card": "SEN-C-812 (from SEN-C-729)",
+ "ambience": {
+  "tool": "ElevenLabs Sound Effects API",
+  "chosen": "amb_farm_day_b.raw.wav",
+  "chosen_by": "owner, SEN-Q-1182 (option amb_b, 2026-12-11)",
+  "processing": "tools/audio/ambient_sfx.py make_ambience: highpass 70 Hz, lowpass 14 kHz, 2 s equal-power loop crossfade, gain to -23 LUFS, circular alimiter ceiling -2 dBFS, libvorbis q5 bitexact"
+ },
+ "generations": {
+  "amb_farm_day_a.raw.wav": {
+   "params": {
+    "text": "Peaceful countryside farm on a sunny summer afternoon, outdoor ambience: soft distant birdsong, gentle breeze through grass and leaves, faint insects humming, very occasional faraway hen clucking, calm and even, no music, no voices, no vehicles, seamless loop",
+    "prompt_influence": 0.45,
+    "model_id": "eleven_text_to_sound_v2",
+    "loop": true,
+    "duration_seconds": 20.0
+   },
+   "generated_at": "2026-12-11T06:13:07Z",
+   "bytes": 3528078,
+   "sha256": "d44003689ea221851d43110e90051b9872985dab2f96342d6ea455de75130704",
+   "reported_cost": "200",
+   "estimated_credits": 800,
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "use": "version A: audition alternative; was in the repository until the owner chose B (SEN-Q-1182)"
+  },
+  "amb_farm_day_b.raw.wav": {
+   "params": {
+    "text": "Quiet farmyard on a warm sunny morning, outdoor ambience: light wind in trees, cheerful songbirds near and far, a distant rooster once, soft chicken murmurs, faint bees, relaxed cozy countryside, no music, no voices, no vehicles, seamless loop",
+    "prompt_influence": 0.45,
+    "model_id": "eleven_text_to_sound_v2",
+    "loop": true,
+    "duration_seconds": 20.0
+   },
+   "generated_at": "2026-12-11T06:20:58Z",
+   "bytes": 3528078,
+   "sha256": "a181e3d28993271506618c72ce39cf75cd83c123ed56f76b67e6132a68876867",
+   "reported_cost": "200",
+   "estimated_credits": 800,
+   "endpoint": "https://api.elevenlabs.io/v1/sound-generation?output_format=wav_44100",
+   "use": "version B: in the repository as amb_farm_day_loop.ogg (owner's choice, SEN-Q-1182)"
+  }
+ },
+ "generations_note": "both made on SEN-C-729 (2 of its 10); SEN-C-812 made no new ambience generation"
+}
