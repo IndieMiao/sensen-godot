@@ -16,7 +16,8 @@
  *   一次一件，只做一次、经验只给一次。SEN-C-830（V-2898 第 2 条）：做没做过看首次制作记录（skills.firsts 里的 craft:编号），不看背包件数，
  *   工具以后离开背包也不能再做；第 n 件要先做过第 n − 1 件。C-830 以前的存档背包里有的也算做过。
  * - 工具的效果（R20，SEN-C-830）：镰刀、撒种袋、洒水器一按几格见 tools；大水壶、洒水器一桶几格、水泵水管不用桶里的水见 rules.ts watering；
- *   喂料桶见 feeding（energy.ts feedEnergy）；金铃项圈见 sell_bonus（kitchen.ts sellPrice）。
+ *   喂料桶见 feeding（energy.ts feedEnergy）；金铃项圈见 sell_bonus（kitchen.ts sellPrice）；珍珠钓竿见 fishing.coin_bonus
+ *   （SEN-C-846，fishing.ts castCoins）。
  * - 自动喂料器（R37）：upgrades.feeder 买了以后，写了 trough_hours 的饲料槽按 feeder.hours（16）小时算（rules.ts troughCap）。
  * - 码头鱼笼（R20、R37，最终版第 8 节“鱼笼最多 3 个，放码头，装 1 个鱼饵，8 小时收 3 条鱼”）：背包里有几个鱼笼（traps.item）就有几格，
  *   在码头 set_trap 一格：扣 1 个鱼饵（traps.bait），这一刻就定下它的 fish 条鱼（钓鱼等级到了、不要竿饵的鱼里，每条按服务端随机数
