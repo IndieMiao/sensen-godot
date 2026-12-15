@@ -256,6 +256,18 @@ func _shapes() -> void:
 	var hp := Minis.parts(hanging, l)
 	check(_bases(hanging, l) == [[0.0, 0.0, 50.0, 30.0]] and hp.size() == 3 and is_zero_approx(hp[2][5]) and hp[2][4] == [0.5, 0.5, 0.5],
 		"a coop hanging off the core's edge is on no base (the larger arm would cut through it): it stands on the ground at its true size")
+	# V-3067, C-850#113: a building on no base but cut by one (the L's corner) stays clear of those filling that base.
+	for layout in [[["cottage", 10.5, 10.5, 0], ["coop", 25.5, 29.5, 0], ["sheep_pen", 10.0, 60.0, 0]],
+			[["cottage", 40.5, 10.5, 0], ["coop", 10.5, 29.5, 0]], [["cottage", 40.5, 10.5, 0], ["sheep_pen", 13.0, 30.0, 0], ["barn", 40.0, 22.0, 0]]]:
+		var feet := Minis.footprints({"buildings": layout})
+		var on := Minis.base_rects(l, feet)
+		var got := Minis.fill(feet, on, Minis.FILL, 0.0, Minis.MAX_SCALE / 0.5)
+		var clear := true
+		for i in got.size():
+			for j in range(i + 1, got.size()): if Minis._overlap(got[i][0], got[j][0]): clear = false
+		check(clear and got.any(func(g): return g[2] < 0 and g[1] == 1.0) and got.all(func(g): return g[2] < 0 or (Minis._inside(g[0], on[g[2]]) and g[1] >= 1.0))
+			and got.any(func(g): return g[2] >= 0 and g[1] > 2.0),
+			"one on no base at the L's corner: the rest still fill their base and none covers it (scales %s)" % [got.map(func(g): return snappedf(g[1], 0.01))])
 	# p-0132028 (1300 GRANT, r8) in short: the long arm holds three buildings but cuts the coop on the bottom; the bottom
 	# holds the cottage and the coop whole, the arm left over takes the barn and the sheep pen.
 	var yard := {"tier": 3, "buildings": [["cottage", 20.5, 10.5, 0], ["coop", 25.5, 20.5, 0], ["barn", 10.0, 50.5, 1], ["sheep_pen", 12.0, 80.0, 2]]}
@@ -344,6 +356,16 @@ func _filling() -> void:
 	var apart := true
 	for i in range(1, lined.size()): if lined[i][0][1] < lined[i - 1][0][3] - Minis.EPS: apart = false
 	check(lined.all(func(g): return Minis._inside(g[0], [0.0, 0.0, 12.0, 80.0])) and apart, "past %d buildings they stand in a row along the long side" % Minis.MAX_FILLED)
+	var crowd := [["cottage", 2.5, 2.5, 0], ["coop", 9.5, 3.5, 0], ["sheep_pen", 3.0, 9.0, 0], ["barn", 11.5, 9.0, 0], ["cottage", 2.5, 14.5, 0]]
+	# C-850#114: a full yard on a small base. None stands under its true size; one that would keeps its farm place.
+	var crowded := Minis.footprints({"buildings": crowd})
+	var packed := Minis.fill(crowded, [[0.0, 0.0, 18.0, 16.0]])
+	var spread := true
+	for i in packed.size():
+		for j in range(i + 1, packed.size()): if Minis._overlap(packed[i][0], packed[j][0]): spread = false
+	var kept: Array = range(packed.size()).filter(func(i): return packed[i][0] == crowded[i][1] and packed[i][1] == 1.0)
+	check(spread and not kept.is_empty() and packed.all(func(g): return g[2] == 0 and g[1] >= Minis.MIN_SCALE and Minis._inside(g[0], [0.0, 0.0, 18.0, 16.0])),
+		"a full yard on a small base: none under its true size, %d kept in place, none over another (scales %s)" % [kept.size(), packed.map(func(g): return snappedf(g[1], 0.01))])
 	var off := Minis.fill(Minis.footprints({"buildings": [["cottage", 70.5, 10.5, 1]]}), [[0.0, 0.0, 60.0, 40.0]])
 	check(off[0] == [[69.0, 9.0, 72.0, 12.0], 1.0, -1, 1], "one on no base keeps its place, turn and true size")
 	var capped := Minis.fill(Minis.footprints({"buildings": [["cottage", 10.5, 10.5, 0]]}), [[0.0, 0.0, 60.0, 60.0]], Minis.FILL, 0.0, 4.0)

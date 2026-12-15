@@ -49,6 +49,9 @@ const SHRINK := 0.95
 ## C-850: the main house shares its base out as if this many times larger, so it stands that much larger than the yards
 ## around it (C-355 grew it first: at zoom 18 a cottage at the yards' scale is hard to tell).
 const HOUSE := 2.0
+## C-850#114: a building filling its share never stands smaller than this (its true size); one that would keeps its farm
+## place at true size instead.
+const MIN_SCALE := 1.0
 ## More buildings on one base than this are put in one row along its long side (the server sends at most 5, map_mini).
 const MAX_FILLED := 6
 ## The main buildings' footprints [width, depth] in cells (dynamic_farm.json buildings; a test keeps them the same).
@@ -374,14 +377,18 @@ static func _best(rects: Array, feet: Array, holding: bool) -> Array:
 ## in the room's middle (a lone house on a 1 : 3 parcel fills the short side and leaves both ends open, C-850#64: never
 ## stretched). A long building may turn a quarter to lie along a long base (TURN_GAIN); one hiding another at the steepest
 ## tilt gives way (_unhide()). Nothing leaves its base or covers another; no building over `most` (native's bound in
-## cells). One on no base keeps its footprint, turn and true size.
+## cells). One on no base keeps its footprint, turn and true size, and (V-3067) the rooms beside it give way to it
+## (_clear()). None stands under MIN_SCALE (C-850#114): while one would, the smallest keeps its farm place at true size,
+## the rooms give way to it too and the rest share the base again.
 static func fill(feet: Array, bases: Array, share := FILL, rotation := 0.0, most := INF) -> Array:
 	var out: Array = []
+	var fixed: Array = [] # Footprints the rooms give way to: those on no base, then those kept in place.
 	for f in feet:
 		var on := -1
 		for k in bases.size():
 			if _inside(f[1], bases[k]): on = k; break
 		out.append([f[1], 1.0, on, f[2]])
+		if on < 0: fixed.append(f[1])
 	for k in bases.size():
 		var items: Array = []
 		for i in feet.size():
@@ -392,20 +399,28 @@ static func fill(feet: Array, bases: Array, share := FILL, rotation := 0.0, most
 			var weight := HOUSE if feet[i][0] == "cottage" else 1.0
 			items.append({"i": i, "at": [(foot[0] + foot[2]) * 0.5, (foot[1] + foot[3]) * 0.5], "foot": foot, "turn": int(feet[i][2]),
 				"height": b[2], "size": size, "need": [size[0] * weight, size[1] * weight]})
-		if items.is_empty(): continue
 		var base: Array = bases[k]
 		var room := [base[2] - base[0], base[3] - base[1]]
-		var best := _choose(_plans(items, false, {}, room), room)
-		if items.size() <= MAX_FILLED:
-			var turned := _choose(_plans(items, true, {}, room), room)
-			if turned[0] > best[0] * TURN_GAIN: best = turned
-		var placed: Array = []
-		_lay(best[1], base, placed)
-		for p in placed:
-			p.scale = minf(share * minf((p.room[2] - p.room[0]) / p.size[0], (p.room[3] - p.room[1]) / p.size[1]), most)
-			p.shift = 0
-		_unhide(placed, rotation)
-		for p in placed: out[p.i] = [_box(p, rotation), p.scale, k, p.turn]
+		while not items.is_empty():
+			var best := _choose(_plans(items, false, {}, room), room)
+			if items.size() <= MAX_FILLED:
+				var turned := _choose(_plans(items, true, {}, room), room)
+				if turned[0] > best[0] * TURN_GAIN: best = turned
+			var placed: Array = []
+			_lay(best[1], base, placed)
+			var least: Dictionary = {}
+			for p in placed:
+				p.room = _clear(p.room, p.size, fixed)
+				p.scale = minf(share * _fit(p.room, p.size), most)
+				p.shift = 0
+				if p.scale < MIN_SCALE - EPS and (least.is_empty() or p.scale < least.scale): least = p
+			if least.is_empty():
+				_unhide(placed, rotation)
+				for p in placed: out[p.i] = [_box(p, rotation), p.scale, k, p.turn]
+				break
+			# out[least.i] already holds its farm place at true size.
+			fixed.append(least.foot)
+			items = items.filter(func(it): return it.i != least.i)
 	return out
 
 ## Every way to cut a room for `items` straight through, again and again, keeping their order along each cut (and, `turns`,
@@ -464,6 +479,24 @@ static func _choose(plans: Array, room: Array) -> Array:
 		if s > best[0] + EPS: best = [s, p[2]]
 	return best
 
+## How many times larger than `size` fits in `room`.
+static func _fit(room: Array, size: Array) -> float:
+	return maxf(0.0, minf((room[2] - room[0]) / size[0], (room[3] - room[1]) / size[1]))
+
+## V-3067: `room` less each of `fixed` it overlaps (a building on no base, cut by the base: an L's corner): of the parts
+## beside it (west, east, south, north), the one a building `size` stands largest in.
+static func _clear(room: Array, size: Array, fixed: Array) -> Array:
+	var out := room
+	for f in fixed:
+		if not _overlap(out, f): continue
+		var best: Array = []
+		var top := -INF
+		for side in [[out[0], out[1], f[0], out[3]], [f[2], out[1], out[2], out[3]], [out[0], out[1], out[2], f[1]], [out[0], f[3], out[2], out[3]]]:
+			var s := _fit(side, size)
+			if s > top + EPS: top = s; best = side
+		out = best
+	return out
+
 ## `plan` laid on `rect`: each building's item with its room, cut by each share.
 static func _lay(plan: Dictionary, rect: Array, placed: Array) -> void:
 	if plan.has("i"):
@@ -490,7 +523,7 @@ static func _box(p: Dictionary, rotation: float) -> Array:
 
 ## C-850#63: the map tilts only towards the north (geo_native_camera.gd has no bearing). While a building in front hides
 ## all but SHOW of one behind at VIEW_PITCH, the one in front moves south in its room, else the one behind moves north in
-## its own, else the one in front stands smaller (down to its true size).
+## its own, else the one in front stands smaller (down to MIN_SCALE).
 static func _unhide(placed: Array, rotation: float) -> void:
 	var tilt := tan(deg_to_rad(VIEW_PITCH))
 	for step in 1000:
@@ -500,7 +533,7 @@ static func _unhide(placed: Array, rotation: float) -> void:
 		var back: Dictionary = placed[pair[1]]
 		if front.shift == 0: front.shift = -1
 		elif back.shift == 0: back.shift = 1
-		elif front.scale > 1.0 + EPS: front.scale = maxf(1.0, front.scale * SHRINK)
+		elif front.scale > MIN_SCALE + EPS: front.scale = maxf(MIN_SCALE, front.scale * SHRINK)
 		else: return
 
 ## The first [front, back] of `boxes` (cells, on a grid turned `rotation`) where, looking north at a tilt whose tangent is
