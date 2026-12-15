@@ -113,8 +113,16 @@ func _run() -> void:
 	await process_frame
 	var unmatched: Array = range(emitters.size()).filter(func(i: int) -> bool:
 		return i >= inspected.size() or not warm_rids.has(inspected[i])).map(func(i: int) -> String: return where[i])
-	_check(emitters.size() >= 49 and unmatched.is_empty(),
-		"every pack emitter draws with a warm-up set-up's shader (%d emitters; not %s)" % [emitters.size(), str(unmatched)])
+	# SEN-C-868: how many were inspected and how many shaders they draw with tell a short read from shaders of their own.
+	# Linux x64 (Godot 4.7.2): 49 emitters, 49 inspected, 15 shaders, all the set-ups'. macOS arm64 (mac-mini, V-3142):
+	# 49 inspected, 21 shaders: most emitters loaded with their scenes draw with a second shader for their set-up, not
+	# the warm-up material's, so on arm64 the warm-up may build shaders the outfit then does not draw with. A real
+	# failure, not the test's: kept strict (Q-1450); a phone's first outfit is measured on the device (SEN-C-864).
+	var emitter_shaders := {}
+	for rid in inspected: emitter_shaders[rid] = true
+	_check(emitters.size() >= 49 and inspected.size() == emitters.size() and unmatched.is_empty(),
+		"every pack emitter draws with a warm-up set-up's shader (%d emitters, %d inspected, %d shaders; not %s)" % [
+			emitters.size(), inspected.size(), emitter_shaders.size(), str(unmatched)])
 	var unused: Array = range(warm_rids.size()).filter(func(i: int) -> bool: return not inspected.has(warm_rids[i]))
 	_check(unused.is_empty(), "and every set-up is one an emitter has (unused %s)" % str(unused.map(func(i: int):
 		return warm.PARTICLES[i])))
