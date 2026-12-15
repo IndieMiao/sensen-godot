@@ -66,8 +66,16 @@
  *   没交结果、下次投竿时收掉的线，都算自己收竿：新手期内外一律退 0（鱼饵照用、咬钩照记）。真正失败只有 reel_line：
  *   重放判定脱钩、提竿晚过窗口（客户端错过咬钩时交 hook_ms 大过窗口的一条）、过了最晚时刻才交，新手期退 cast_energy、
  *   过了退 refund_fail。声称提竿晚过窗口时，服务端时钟也要真的过了窗口（REEL_INPUT），不然一咬钩就能报晚拿全退。
+ *
+ * 稀有材料（SEN-C-780，R41，见 rare.ts）：在钓点咬钩后结算的一竿（上鱼、脱钩、自己收竿都算，咬钩前收线不算）按钓点等级掷珍珠，
+ *   夜钓（9 级）起才掉；掷数按存档里服务端定的钥匙（FarmContext.keyed_rolls、rolls.ts，客户端看不到钥匙），所以投竿时客户端看不出这一竿掉不掉。
+ *
+ * 珍珠钓竿（SEN-C-846，R20“每竿金币 +30%”，所有者 SEN-Q-1401 选 A）：背包里有 coin_bonus 的那件东西（rod_pearl）时，钓上一条的
+ *   每竿金币倍率是钓点倍率 × (1 + percent%)（码头 ×1.3、夜钓 ×1.56、三文鱼钓点 ×1.885），照上面另给 售价 × (倍率 − 1)、零头攒着；
+ *   没有钓点的规则表按 ×1 算。它不是抛的那根竿（不在 rods 里），脱钩、收竿、鱼笼不给。
  */
 import { onLanded, skillLevel } from './skills.js';
+import { rollRare, type RareRoll } from './rare.js';
 import { blessed, dayKey, maxEnergy, nextTickIn, settleEnergy } from './energy.js';
 import { MAX_COINS } from './farm.js';
 import { hash32 } from './requests.js';
@@ -126,6 +134,8 @@ export interface FishingRules {
   pier?: PierRules;
   /** SEN-C-796 独立钓点；没有这一项时整个码头一个钓点（C-775）。 */
   spots?: SpotRule[];
+  /** SEN-C-846（R20 珍珠钓竿“每竿金币 +30%”）：背包里有 item 时钓上一条的每竿金币倍率再乘 (1 + percent%)（castCoins）。 */
+  coin_bonus?: { item: string; percent: number }[];
 }
 
 /**
@@ -224,6 +234,8 @@ export function parseFishingRules(r: ParcelRules, fail: (what: string) => never)
       || (g.max_owned !== undefined && !count(g.max_owned, 1, 999)) || (g.daily !== undefined && !count(g.daily, 1, 999))
       || (g.min_level !== undefined && !count(g.min_level, 1, 99)) || (g.fishing !== undefined && !count(g.fishing, 1, 99)))
       fail(`fishing.goods.${id} 不对`);
+  if (f.coin_bonus !== undefined && (!Array.isArray(f.coin_bonus)
+    || !f.coin_bonus.every(b => isMap(b) && isId(b.item) && !rods.has(b.item) && count(b.percent, 1, 1000)))) fail('fishing.coin_bonus 不对');
   const q = f.reel;
   if (!isMap(q) || !count(q.step_ms, 10, 1000) || !count(q.max_steps, 1, 10_000) || !real(q.bar_acceleration, 0, 100)
     || !real(q.bar_max_speed, 0, 100) || !real(q.initial_progress, 0.01, 0.99) || !real(q.max_band, 0.01, 1) || !real(q.min_loss, 0, 100)
@@ -530,7 +542,7 @@ function refund(rules: ParcelRules, s: ParcelFarmState, now: number, n: number):
  * （C-260），按脱钩记、体力不退。咬钩后结算的用掉鱼饵、记一次咬钩（bites）。
  */
 function settle(rules: ParcelRules, s: ParcelFarmState, fs: FishingState, now: number, result: CastResult, fish: string | null,
-  gaveUp = false): void {
+  gaveUp = false, rare?: RareRoll): void {
   const f = rules.fishing!, c = fs.cast!;
   fs.cast = null;
   let back = 0, coins = 0;
@@ -538,17 +550,31 @@ function settle(rules: ParcelRules, s: ParcelFarmState, fs: FishingState, now: n
     s.bag[fish] = (s.bag[fish] ?? 0) + 1;
     fs.caught[fish] = (fs.caught[fish] ?? 0) + 1;
     fs.landed_at = now;
-    // SEN-C-754：钓上一条给钓鱼经验；SEN-C-796：在钓点钓的按钓点的等级给，再按钓点的每竿金币倍率另给金币。
+    // SEN-C-754：钓上一条给钓鱼经验；SEN-C-796：在钓点钓的按钓点的等级给，再按钓点的每竿金币倍率另给金币；SEN-C-846：珍珠钓竿再乘。
     const sp = c.site === undefined ? undefined : f.spots?.find(x => x.id === c.site);
     onLanded(rules, s, fish, sp?.fishing);
-    if (sp && sp.coins > 1) coins = spotCoins(rules, s, fs, fish, sp.coins);
+    const mult = castCoins(f, s.bag, sp?.coins ?? 1);
+    if (mult > 1) coins = spotCoins(rules, s, fs, fish, mult);
   } else back = refund(rules, s, now, result === 'cancelled' ? f.cast_energy : gaveUp ? 0 : blessed(rules, s, now) ? f.cast_energy : f.refund_fail);
   if (result !== 'cancelled') fs.bites += 1;
+  // SEN-C-780（R41）：在钓点咬钩后结算的一竿（上鱼、脱钩、自己收竿）是“抛一竿”，按钓点等级掷珍珠；咬钩前收线全退体力，不算。
+  const site = c.site === undefined ? undefined : f.spots?.find(x => x.id === c.site);
+  if (result !== 'cancelled' && site) rollRare(rules, s, 'fishing', site.fishing, 1, rare);
   if (result !== 'cancelled' && c.bait && (s.bag[c.bait] ?? 0) > 0) {
     s.bag[c.bait] -= 1;
     if (s.bag[c.bait] <= 0) delete s.bag[c.bait];
   }
   fs.last = { result, at: now, fish: result === 'landed' ? fish : null, refund: back, ...(coins > 0 ? { coins } : {}) };
+}
+
+/**
+ * SEN-C-846：钓上一条的每竿金币倍率：钓点倍率 spot 乘上背包里有的 coin_bonus 东西的 (1 + percent%)（几样都有时百分比加起来）；
+ * 都没有时就是 spot。客户端 parcel_fishing.gd cast_coins 一字不差（同样先乘后除，浮点结果逐位相同）。
+ */
+export function castCoins(f: FishingRules, bag: Record<string, number>, spot: number): number {
+  let percent = 0;
+  for (const b of f.coin_bonus ?? []) if ((bag[b.item] ?? 0) > 0) percent += b.percent;
+  return percent > 0 ? spot * (100 + percent) / 100 : spot;
 }
 
 /**
@@ -570,7 +596,7 @@ function spotCoins(rules: ParcelRules, s: ParcelFarmState, fs: FishingState, fis
  * randomSeed 是服务端的随机种子来源（C-241，0 到 2^32-1）；不传时按 castSeed 算（客户端本地替身、共用用例）。
  */
 export function fishingCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: FishingCommand, now: number, parcel: string, fail: Fail<R>,
-  randomSeed?: () => number): R | null {
+  randomSeed?: () => number, rare?: RareRoll): R | null {
   const f = rules.fishing;
   if (!f) return fail('NO_FISHING');
   const fs = fishingOf(s.fishing);
@@ -601,7 +627,7 @@ export function fishingCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: Fis
       }
       if (c.bait !== null && (!Object.hasOwn(f.baits, c.bait) || !((s.bag[c.bait] ?? 0) > 0))) return fail('NO_BAIT', { item: c.bait });
       // 上一竿放过了最晚交结果的时刻还没交：算自己收竿（C-260，退 0、用掉它的饵），再看体力够不够这一竿。
-      if (active) settle(rules, s, fs, now, 'escaped', null, true);
+      if (active) settle(rules, s, fs, now, 'escaped', null, true, rare);
       if (c.bait !== null && !((s.bag[c.bait] ?? 0) > 0)) return fail('NO_BAIT', { item: c.bait });
       const e = s.energy!;
       if (e.value < f.cast_energy) return fail('NO_ENERGY', { need: f.cast_energy, have: e.value, next_in: nextTickIn(rules, s, now) });
@@ -622,17 +648,17 @@ export function fishingCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: Fis
       // 前两口必上钩（P0 q(219)）：提竿窗口不过期，按键不重放，收上来就是这一档里按种子挑的鱼；只挡快过服务端时钟的记录。
       if (sureBite(f, fs)) {
         if (active.bite_at + c.hook_ms + c.inputs.length * f.reel.step_ms > now + REPLAY_SLACK_MS) return fail('REEL_INPUT', { reason: 'too_fast' });
-        settle(rules, s, fs, now, 'landed', pickFish(f, active.seed, active.rarity, active.rod, active.bait, fishGate(rules, s, active.site)));
+        settle(rules, s, fs, now, 'landed', pickFish(f, active.seed, active.rarity, active.rod, active.bait, fishGate(rules, s, active.site)), false, rare);
         break;
       }
       // 过了最晚交结果的时刻，或提竿晚过窗口：没钩上，按脱钩算。报提竿晚过窗口时，服务端时钟也要过了那一刻（C-260）。
       if (now > castDeadline(f, active)) {
-        settle(rules, s, fs, now, 'escaped', null);
+        settle(rules, s, fs, now, 'escaped', null, false, rare);
         break;
       }
       if (c.hook_ms > active.hook_ms) {
         if (active.bite_at + c.hook_ms > now + REPLAY_SLACK_MS) return fail('REEL_INPUT', { reason: 'too_fast' });
-        settle(rules, s, fs, now, 'escaped', null);
+        settle(rules, s, fs, now, 'escaped', null, false, rare);
         break;
       }
       // 记录的时长不能长过服务端从咬钩到现在的时间：客户端的咬钩时刻只会比服务端晚（收到回复才开始数）。
@@ -641,12 +667,12 @@ export function fishingCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: Fis
       const rod = f.rods.find(r => r.id === active.rod) ?? f.rods[0];
       const sim = replayReel(f, active.seed, reelTier(f, active.rarity, rod), c.inputs);
       if (!sim) return fail('REEL_INPUT', { reason: 'unfinished' });
-      settle(rules, s, fs, now, sim.outcome === 'caught' ? 'landed' : 'escaped', sim.outcome === 'caught' ? pickFish(f, active.seed, active.rarity, active.rod, active.bait, fishGate(rules, s, active.site)) : null);
+      settle(rules, s, fs, now, sim.outcome === 'caught' ? 'landed' : 'escaped', sim.outcome === 'caught' ? pickFish(f, active.seed, active.rarity, active.rod, active.bait, fishGate(rules, s, active.site)) : null, false, rare);
       break;
     }
     case 'cancel_line': {
       if (!active) return fail('NO_CAST');
-      settle(rules, s, fs, now, now < active.bite_at ? 'cancelled' : 'escaped', null, now >= active.bite_at);
+      settle(rules, s, fs, now, now < active.bite_at ? 'cancelled' : 'escaped', null, now >= active.bite_at, rare);
       break;
     }
   }

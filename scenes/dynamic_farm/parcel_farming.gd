@@ -92,6 +92,7 @@ const Processing = preload("res://modules/dynamic_farm/parcel_processing.gd")
 ## and phone buttons (`badge/notify`) until it is seen. SEN-C-598: the phone button away from the farm keeps it too.
 const PhoneSeen = preload("res://modules/dynamic_farm/parcel_phone_seen.gd")
 const Away = preload("res://modules/dynamic_farm/parcel_away.gd")
+const LockCard = preload("res://scenes/dynamic_farm/lock_card.gd")
 const PHONE_SEEN_PATH := PhoneSeen.PATH
 ## The phone's bottom sits this far above its button (C-L5), its right edge this far in from the screen's (C-L5), and the
 ## phone button this far above the action key (C-L3's column spacing).
@@ -313,6 +314,8 @@ var _slots: GridContainer
 var _bag_slots := {}
 ## The selected item in the bag ("" none) and the line naming it under the slots.
 var bag_selected := ""
+## SEN-C-818: the lock card over the bag (lock_card.gd), else null.
+var lock_card: Control
 ## C-231: the seed the player picked in the bag; the key sows it (and the Seeds end shows it) while the bag holds it.
 var sow_seed := ""
 ## C-302: the second action on the target ({} none; Space.second_action) and its capsule left of the main key.
@@ -801,6 +804,7 @@ func gather_stands(index: int) -> Dictionary:
 func refusal_line(action: Dictionary) -> String:
 	if action.refusal == REGROWING: return "%s · %s" % ["Regrowing", P0Logic.key_ready(float(action.ready_in_ms))]
 	if action.refusal == Space.NOT_RIPE: return "%s · %s" % ["Growing", P0Logic.key_ready(float(action.ripe_in_ms))]
+	if action.refusal == Space.FARMING_LOW: return ProcessingCopy.SKILL_NEEDED % [Skills.NAMES.farming, int(action.need)]
 	return str(action.get("refusal_text", REFUSALS.get(action.refusal, "That didn't work.")))
 
 ## The gatherable whose bounds the ray meets first, or -1.
@@ -950,7 +954,8 @@ func _refresh_key() -> void:
 		_key.cost = str(current.key_text) if refused else _price()
 	else:
 		_key.verb = verb_label(current)
-		_key.cost = REFUSALS.get(current.refusal, _price())
+		# SEN-C-780: a gold seed below the golden pumpkin's level says the level (`Farming Lv11 needed`).
+		_key.cost = ProcessingCopy.SKILL_NEEDED % [Skills.NAMES.farming, int(current.need)] if current.refusal == Space.FARMING_LOW else REFUSALS.get(current.refusal, _price())
 	var badge := _key_badge()
 	if _keys.tool_icon != badge: _keys.tool_icon = badge
 	_key.state = UiSceneAction.State.UNAVAILABLE if refused else UiSceneAction.State.INSUFFICIENT if key_short \
@@ -2270,6 +2275,7 @@ func _draw_bag_slots(ids: Array) -> void:
 	while _slots.get_child_count() < count:
 		var slot := UiBagSlot.new()
 		slot.tapped.connect(_on_bag_slot)
+		slot.held.connect(open_lock)   # SEN-C-818: a long press on what Jasmine buys
 		_slots.add_child(slot)
 	while _slots.get_child_count() > count:
 		var extra := _slots.get_child(_slots.get_child_count() - 1)
@@ -2283,11 +2289,16 @@ func _draw_bag_slots(ids: Array) -> void:
 			slot.name = "Slot_" + id
 			slot.item = {"id": id, "icon": item_icon(id), "qty": int(shown_bag()[id])}
 			slot.is_new = bag_fresh.has(id)
+			# SEN-C-818: the lock pill, and a long press where the item can be locked (the owner's own farm).
+			slot.locked = ParcelFarm.locked(farm, id)
+			slot.holdable = not visiting and ParcelFarm.lockable(rules, id)
 			_bag_slots[id] = slot
 		else:
 			slot.name = "Slot_%d" % i
 			slot.item = {}
 			slot.is_new = false
+			slot.locked = 0
+			slot.holdable = false
 			# C-640 §8 ⑥ (V-2230): the ring follows the item; a slot left empty (another page, an item used up) drops it.
 			slot.state = UiBagSlot.State.EMPTY
 	if not _bag_slots.has(bag_selected): bag_selected = ""
@@ -2316,6 +2327,9 @@ func _show_selected() -> void:
 		var line := Meals.dish_line(bag_selected, name)
 		_picked_name.text = "" if bag_selected == "" else "%s ×%d" % [line if line != "" else name,
 			int(farm.get("bag", {}).get(bag_selected, 0))]
+		# SEN-C-818 (T11): a locked item says so after its count (`Egg ×12 · 5 locked`).
+		if bag_selected != "" and ParcelFarm.locked(farm, bag_selected) > 0:
+			_picked_name.text = LockCard.COPY.name_locked % [_picked_name.text, ParcelFarm.locked(farm, bag_selected)]
 		# SEN-C-775 (R3): a seed or a crop says how much Farming its harvest gives now (`Carrot Seeds ×3 · Mid XP`).
 		var tag := Skills.xp_tag(rules, farm, Space.sow_crop(rules, farm, bag_selected) if not rules.get("crops", {}).has(bag_selected) else bag_selected)
 		if bag_selected != "" and tag != "": _picked_name.text += " · " + tag
@@ -2559,6 +2573,7 @@ func _has_blueprint_page() -> bool:
 ## or the arrange mode) fades it out in BAG_FADE_MS instead, the scene taking the screen.
 func close_bag(fade := false) -> bool:
 	if _bag == null: return false
+	close_lock(true)   # SEN-C-818: nothing saved
 	var bag := _bag
 	if fade and not UiMotion.reduced and bag.is_inside_tree():
 		bag.closing = true
@@ -2596,6 +2611,34 @@ func close_bag(fade := false) -> bool:
 	return true
 
 func bag_open() -> bool: return _bag != null
+
+# ------------------------------------------------------------------ SEN-C-818 locks
+## The lock card for `id` over the open bag (design SEN-C-799 v4 §1): the bag stays open under it, at its page and scroll.
+## Lock / Save / Unlock save at once (send_silent); the answer redraws the slots' pills, a toast says what was saved.
+func open_lock(id: String) -> void:
+	if _bag == null or lock_card != null or visiting or busy or not ParcelFarm.lockable(rules, id): return
+	lock_card = LockCard.new(id, item_name(id), item_icon(id), int(farm.get("bag", {}).get(id, 0)), ParcelFarm.locked(farm, id),
+		ParcelFarm.lock_max(rules), func(c: Dictionary) -> Dictionary: return await send_silent(c))
+	lock_card.saved.connect(func(item: String, count: int): _toast.show_toast(lock_toast(item, count), ToastLayer.Severity.SUCCESS, "",
+		0.0, item_icon(item)))
+	var card := lock_card
+	lock_card.closed.connect(func(): if lock_card == card: lock_card = null)
+	_ui.add_child(lock_card)
+	_ui.move_child(_toast, -1)
+
+## A saved lock's toast: `Egg ×5 locked`, or `Egg unlocked` for 0 (T9, T10).
+func lock_toast(id: String, count: int) -> String:
+	return LockCard.COPY.locked_toast % [item_name(id), count] if count > 0 else LockCard.COPY.unlocked_toast % item_name(id)
+
+## Back: the lock card closes with nothing saved (a save out waits for its answer); false when there is none. `now` (the
+## bag closing) closes it whatever is out.
+func close_lock(now := false) -> bool:
+	if lock_card == null or not is_instance_valid(lock_card):
+		lock_card = null
+		return false
+	if now: lock_card.close()
+	else: lock_card.back()
+	return true
 
 # ------------------------------------------------------------------ SEN-C-777 processing buildings
 ## A processing building's panel (WorkshopPanel) over the farm, as the bag is: one overlay at a time (the bag, the phone and

@@ -207,6 +207,19 @@ describe('SEN-C-830 a tool is made once, by the first-make record (V-2898 point 
     expect([s.bag.fish_trap, ['fish_trap', 'fish_trap_2', 'fish_trap_3'].every(id => s.skills!.firsts.includes(`craft:${id}`))]).toEqual([2, true]);
     expect(craftRefusal(rules, s, b(s), 'fish_trap_3', 1)?.code).toBe('ALREADY_OWNED');
   });
+
+  it('SEN-C-846: the pearl rod is made once at Crafting 12 (350 experience once); gone from the bag it stays made', () => {
+    const low = bench(veteran(8, { crafting: 11 }, { wood: 20, pearl: 4 }));
+    expect(craftRefusal(rules, low, b(low), 'rod_pearl', 1)?.code).toBe('SKILL_LOW');
+    const start = bench(veteran(8, { crafting: 12 }, { wood: 40, pearl: 8 }));
+    const s = run(start, [{ type: 'craft', building: 9, craft: 'rod_pearl', count: 1 }]);
+    expect([s.bag.rod_pearl, s.bag.pearl, s.bag.wood, s.skills!.firsts.includes('craft:rod_pearl')]).toEqual([1, 4, 20, true]);
+    expect((s.skills!.xp.crafting ?? 0) - (start.skills!.xp.crafting ?? 0)).toBe(350 + rules.skills!.first_xp);
+    expect(tryRun(s, [{ type: 'craft', building: 9, craft: 'rod_pearl', count: 1 }])).toMatchObject({ ok: false, code: 'ALREADY_OWNED' });
+    const gone = { ...s, bag: { ...s.bag } };
+    delete gone.bag.rod_pearl;
+    expect(craftRefusal(rules, gone, b(gone), 'rod_pearl', 1)).toEqual({ code: 'ALREADY_OWNED', detail: { item: 'rod_pearl' } });
+  });
 });
 
 describe('SEN-C-830 the client runs the same tool cases (shared fixture)', () => {

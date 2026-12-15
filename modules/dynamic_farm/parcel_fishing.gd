@@ -35,8 +35,12 @@ extends RefCounted
 ## Dock outside them all); below its level or without its rod a cast is refused SPOT_LOCKED, no Energy taken. A spot bites its own fish
 ## and the lower spots' (the gate's top is the spot's level), gives its level's experience, and each catch pays the fish's price ×
 ## (coins − 1) on top, the fraction kept in `fishing.carry` (thousandths) until it makes a coin (`last.coins`). spot_at, spot_lack.
+## SEN-C-846 (R20 the pearl rod's “每竿金币 +30%”, the owner chose A in SEN-Q-1401): with the `coin_bonus` item (rod_pearl) in the bag a catch's
+## coins per cast are the spot's × (1 + percent %) (the Dock ×1.3, the night rail ×1.56, Salmon Point ×1.885; ×1 without spots), paid
+## as above (cast_coins). It is not the rod cast with (not in `rods`); a fish that gets away, a line given up and the traps get nothing.
 const Skills = preload("res://modules/dynamic_farm/parcel_skills.gd")
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
+const Rare = preload("res://modules/dynamic_farm/parcel_rare.gd")
 const COMMANDS := ["visit_pier", "cast_line", "reel_line", "cancel_line"]
 ## A trace may last this much longer than the server counts since the bite (server REPLAY_SLACK_MS).
 const REPLAY_SLACK_MS := 250
@@ -132,6 +136,13 @@ static func parse_rules(raw: Variant, parsed: Dictionary) -> Variant:
 				if not w.call(g[field], 1, 99): return null
 				rule[field] = int(g[field])
 		out.goods[id] = rule
+	# SEN-C-846: what multiplies a catch's coins per cast while in the bag (the pearl rod; server parseFishingRules).
+	if raw.has("coin_bonus"):
+		if not raw.coin_bonus is Array: return null
+		out.coin_bonus = []
+		for b in raw.coin_bonus:
+			if not b is Dictionary or not ParcelFarm._is_id(b.get("item")) or ids.has(b.item) or not w.call(b.get("percent"), 1, 1000): return null
+			out.coin_bonus.append({"item": str(b.item), "percent": int(b.percent)})
 	var q = raw.get("reel")
 	if not q is Dictionary or not w.call(q.get("step_ms"), 10, 1000) or not w.call(q.get("max_steps"), 1, 10000) \
 			or not _real(q.get("bar_acceleration"), 0.0, 100.0) or not _real(q.get("bar_max_speed"), 0.0, 100.0) \
@@ -473,7 +484,10 @@ static func _refund(rule_set: Dictionary, next: Dictionary, now: int, n: int) ->
 	return back
 
 ## `gave_up`: the line came in after the bite or was left past its deadline (C-260) — it got away, nothing back.
-static func _settle(rule_set: Dictionary, next: Dictionary, fs: Dictionary, now: int, result: String, fish: Variant, gave_up := false) -> void:
+## SEN-C-780 (R41): a cast settled after the bite (landed, got away, given up) at a spot is a try for a pearl at the spot's level
+## (ParcelRare; from the night rail, Lv9); one reeled in before the bite is not. `parcel`: the roll's hash.
+static func _settle(rule_set: Dictionary, next: Dictionary, fs: Dictionary, now: int, result: String, fish: Variant, gave_up := false,
+		parcel := "") -> void:
 	var f: Dictionary = rule_set.fishing
 	var c: Dictionary = fs.cast
 	fs.cast = null
@@ -483,10 +497,12 @@ static func _settle(rule_set: Dictionary, next: Dictionary, fs: Dictionary, now:
 		next.bag[fish] = int(next.bag.get(fish, 0)) + 1
 		fs.caught[fish] = int(fs.caught.get(fish, 0)) + 1
 		fs.landed_at = now
-		# SEN-C-754: a landed fish is Fishing experience; SEN-C-796: at a spot, its level's, and its coins per cast on top.
+		# SEN-C-754: a landed fish is Fishing experience; SEN-C-796: at a spot, its level's, and its coins per cast on top;
+		# SEN-C-846: times the pearl rod's.
 		var sp := spot_of(f, c.get("site")) if c.get("site") is String else {}
 		Skills.on_landed(rule_set, next, fish, int(sp.get("fishing", 0)))
-		if not sp.is_empty() and float(sp.coins) > 1.0: coins = _spot_coins(rule_set, next, fs, fish, float(sp.coins))
+		var mult := cast_coins(f, next.bag, float(sp.coins) if not sp.is_empty() else 1.0)
+		if mult > 1.0: coins = _spot_coins(rule_set, next, fs, fish, mult)
 	else:
 		var n := int(f.refund_fail)
 		if result == "cancelled": n = int(f.cast_energy)
@@ -494,9 +510,19 @@ static func _settle(rule_set: Dictionary, next: Dictionary, fs: Dictionary, now:
 		elif ParcelFarm.blessed(rule_set, next, now): n = int(f.cast_energy)
 		back = _refund(rule_set, next, now, n)
 	if result != "cancelled": fs.bites = int(fs.bites) + 1
+	var site := spot_of(f, c.get("site")) if c.get("site") is String else {}
+	if result != "cancelled" and not site.is_empty(): Rare.roll(rule_set, next, "fishing", int(site.fishing), 1, parcel)
 	if result != "cancelled" and c.bait is String and int(next.bag.get(c.bait, 0)) > 0: ParcelFarm._take(next.bag, c.bait)
 	fs.last = {"result": result, "at": now, "fish": fish if result == "landed" else null, "refund": back}
 	if coins > 0: fs.last.coins = coins
+
+## SEN-C-846: a catch's coins per cast (server castCoins): the spot's `spot` times (1 + percent %) of each `coin_bonus` item in the bag
+## (their percents added), `spot` with none; multiplied before divided as the server does, so the float is the same to the bit.
+static func cast_coins(f: Dictionary, bag: Dictionary, spot: float) -> float:
+	var percent := 0
+	for b: Dictionary in f.get("coin_bonus", []):
+		if int(bag.get(b.item, 0)) > 0: percent += int(b.percent)
+	return spot * float(100 + percent) / 100.0 if percent > 0 else spot
 
 ## SEN-C-796 coins per cast (server spotCoins): the price × (coins − 1) plus the fraction carried, in thousandths; the whole coins
 ## paid (up to the coin cap), the rest carried. Returns what was paid.
@@ -544,7 +570,7 @@ static func command(rule_set: Dictionary, next: Dictionary, cmd: Dictionary, now
 					detail.merge(lack, true)
 					return {"code": "SPOT_LOCKED", "detail": detail}
 			if bait != null and (not f.baits.has(bait) or int(next.bag.get(bait, 0)) <= 0): return {"code": "NO_BAIT", "detail": {"item": bait}}
-			if active != null: _settle(rule_set, next, fs, now, "escaped", null, true)
+			if active != null: _settle(rule_set, next, fs, now, "escaped", null, true, parcel_id)
 			if bait != null and int(next.bag.get(bait, 0)) <= 0: return {"code": "NO_BAIT", "detail": {"item": bait}}
 			var e: Dictionary = next.energy
 			if int(e.value) < int(f.cast_energy):
@@ -568,13 +594,13 @@ static func command(rule_set: Dictionary, next: Dictionary, cmd: Dictionary, now
 				# P0 q(219): the window stays open and the trace is not replayed; only a trace faster than the clock is refused.
 				if int(active.bite_at) + int(cmd.hook_ms) + inputs.length() * int(f.reel.step_ms) > now + REPLAY_SLACK_MS:
 					return {"code": "REEL_INPUT", "detail": {"reason": "too_fast"}}
-				_settle(rule_set, next, fs, now, "landed", pick_fish(f, int(active.seed), int(active.rarity), str(active.rod), active.bait, fish_gate(rule_set, next, active.get("site"))))
+				_settle(rule_set, next, fs, now, "landed", pick_fish(f, int(active.seed), int(active.rarity), str(active.rod), active.bait, fish_gate(rule_set, next, active.get("site"))), false, parcel_id)
 			elif now > deadline(f, active):
-				_settle(rule_set, next, fs, now, "escaped", null)
+				_settle(rule_set, next, fs, now, "escaped", null, false, parcel_id)
 			elif int(cmd.hook_ms) > int(active.hook_ms):
 				if int(active.bite_at) + int(cmd.hook_ms) > now + REPLAY_SLACK_MS:
 					return {"code": "REEL_INPUT", "detail": {"reason": "too_fast"}}
-				_settle(rule_set, next, fs, now, "escaped", null)
+				_settle(rule_set, next, fs, now, "escaped", null, false, parcel_id)
 			elif int(active.bite_at) + int(cmd.hook_ms) + inputs.length() * int(f.reel.step_ms) > now + REPLAY_SLACK_MS:
 				return {"code": "REEL_INPUT", "detail": {"reason": "too_fast"}}
 			else:
@@ -582,10 +608,11 @@ static func command(rule_set: Dictionary, next: Dictionary, cmd: Dictionary, now
 				if sim.is_empty(): return {"code": "REEL_INPUT", "detail": {"reason": "unfinished"}}
 				var caught: bool = sim.outcome == "caught"
 				_settle(rule_set, next, fs, now, "landed" if caught else "escaped",
-					pick_fish(f, int(active.seed), int(active.rarity), str(active.rod), active.bait, fish_gate(rule_set, next, active.get("site"))) if caught else null)
+					pick_fish(f, int(active.seed), int(active.rarity), str(active.rod), active.bait, fish_gate(rule_set, next, active.get("site"))) if caught else null,
+					false, parcel_id)
 		"cancel_line":
 			if active == null: return {"code": "NO_CAST", "detail": {}}
-			_settle(rule_set, next, fs, now, "cancelled" if now < int(active.bite_at) else "escaped", null, now >= int(active.bite_at))
+			_settle(rule_set, next, fs, now, "cancelled" if now < int(active.bite_at) else "escaped", null, now >= int(active.bite_at), parcel_id)
 	next.fishing = fs
 	return {"code": "", "detail": {}}
 

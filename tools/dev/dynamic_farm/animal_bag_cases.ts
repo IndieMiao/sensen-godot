@@ -3,6 +3,7 @@
  * (design SEN-C-784 v5, owner SEN-Q-1283 A, SEN-Q-1254 A): buy_animal into the bag (the quota, buy.max, counts the houses on
  * every parcel and the bag), place_animal (a house holds what its level allows, SEN-C-795), stow_animal, a demolished house's animals into the bag (even one), and SEN-C-600's stored_animals
  * read into the bag, and farm Lv2's gift hen into the bag (a house is built empty; design SEN-C-784 §3, SEN-C-771 rule 5).
+ * SEN-C-825: a buy is a whole batch (R15).
  * Every `expect` is the server's (server/src/parcels/farm.ts on the shipped rules);
  * server/test/parcels/livestock_bag.test.ts and tests/dynamic_farm/test_bag_animals_page.gd (the client's
  * modules/dynamic_farm/parcel_farm.gd) both check them. Rerun after the rules change and review the diff.
@@ -47,10 +48,10 @@ const stow = (building: number): FarmCommand => ({ type: 'stow_animal', building
 const putCoop: FarmCommand = { type: 'place_building', building: 'coop', x: 20, y: 30, rotation: 1 };
 
 const cases: { name: string; farm: ParcelFarmState; commands: FarmCommand[] }[] = [
-  { name: 'a bought hen goes into the bag, the coop as it was; the 2nd chicken\'s price',
-    farm: farm([coop(1, hens(1))], { bag: { crop_carrot: 5 }, coins: 60 }), commands: [buy(1)] },
-  { name: 'the price counts the bag too: 2 in the coop and 1 in the bag buy the 4th (100 coins)',
-    farm: farm([coop(1, hens(2))], { bag: { crop_carrot: 5 }, coins: 100, bag_animals: { coop: ['hen_brown'] } }), commands: [buy(1)] },
+  { name: 'the bought batch goes into the bag, the coop as it was; the 2nd–3rd chickens\' price (SEN-C-825: 140 coins, 10 carrots)',
+    farm: farm([coop(1, hens(1))], { bag: { crop_carrot: 10 }, coins: 140 }), commands: [buy(1)] },
+  { name: 'the price counts the bag too: 2 in the coop and 1 in the bag buy the 4th–6th (360 coins)',
+    farm: farm([coop(1, hens(2))], { bag: { crop_carrot: 15 }, coins: 360, bag_animals: { coop: ['hen_brown'] } }), commands: [buy(1)] },
   { name: 'the quota (buy.max) counts the bag: 6 in the coop and 8 in the bag, ANIMAL_LIMIT',
     farm: farm([coop(1, hens(6))], { bag: { crop_carrot: 50 }, coins: 5000, bag_animals: { coop: hens(8) } }), commands: [buy(1)] },
   { name: 'the quota counts every coop of the parcel',
@@ -58,7 +59,9 @@ const cases: { name: string; farm: ParcelFarmState; commands: FarmCommand[] }[] 
   { name: 'the quota counts the player\'s other parcels (other_animals, filled by the server)',
     farm: farm([coop(1, hens(4))], { bag: { crop_carrot: 50 }, coins: 5000, bag_animals: { coop: hens(2) }, other_animals: { coop: 8 } }),
     commands: [buy(1)] },
-  { name: 'one short of the quota with other parcels: the 14th hen at its price',
+  { name: 'four short of the quota with other parcels: the 11th–14th hens at their batch price',
+    farm: farm([coop(1, hens(4))], { bag: { crop_carrot: 50 }, coins: 5000, other_animals: { coop: 6, barn: 2 } }), commands: [buy(1)] },
+  { name: 'an old save one short of the quota (bought one at a time): the one left of its batch at its share',
     farm: farm([coop(1, hens(4))], { bag: { crop_carrot: 50 }, coins: 5000, other_animals: { coop: 9, barn: 2 } }), commands: [buy(1)] },
   { name: 'a barn\'s first cow, bought into the bag, then placed',
     farm: farm([barn(2, [])], { coins: 200 }), commands: [buy(2), place(2)] },

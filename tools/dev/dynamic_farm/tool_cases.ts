@@ -2,8 +2,9 @@
  * SEN-C-830 (R20, C-748 final §6 and §8; PM decision Q-1346): writes tests/dynamic_farm/fixtures/tool_cases.json, the cases both sides run
  * for the workbench tools' effects (server test/parcels/tools.test.ts, client tests/dynamic_farm/test_tools.gd): the sprinkler's pail of 12
  * and its 3×3 press (the client's batch of water commands), the water pump's watering without the pail's water, the feed bucket's meals at a
- * third of the Energy, the gold bell collar's Milk +15 %, and a tool made once by the first-make record (V-2898 point 2). Each `expect`
- * is what the server rules (assets/farm/data/dynamic_farm.json) give; rerun after changing those numbers and review the diff.
+ * third of the Energy, the gold bell collar's Milk +15 %, and a tool made once by the first-make record (V-2898 point 2; SEN-C-846 adds the
+ * pearl rod's). Each `expect` is what the server rules (assets/farm/data/dynamic_farm.json) give; rerun after changing those numbers and
+ * review the diff.
  *
  *   cd server && npx tsx ../tools/dev/dynamic_farm/tool_cases.ts
  */
@@ -74,6 +75,9 @@ const cases: [string, Farm, FarmCommand[], number][] = [
   ['the first fish trap made (none in the bag): the second can be made', base(5, { stone: 6, wood: 14 }, made('fish_trap')), [craft('fish_trap_2')], T0],
   ['only the first made: the third waits (NEED_PREVIOUS, 1 of 2 made)', base(7, { stone: 8, wood: 18 }, made('fish_trap')), [craft('fish_trap_3')], T0],
   ['the sprinkler made and gone: not made again', base(8, { stone: 30, copper_ingot: 10 }, made('sprinkler')), [craft('sprinkler')], T0],
+  // SEN-C-846: the pearl rod (R20, Crafting 12, Timber 20 and 4 pearls), made once by the same record.
+  ['the pearl rod made: 4 pearls and 20 Timber, its record kept', base(8, { wood: 20, pearl: 4 }), [craft('rod_pearl')], T0],
+  ['the pearl rod made and gone: not made again', base(8, { wood: 20, pearl: 4 }, made('rod_pearl')), [craft('rod_pearl')], T0],
 ];
 
 const out = {

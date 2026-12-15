@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONTENT_DIR } from '../../src/domain/content.js';
 import { applyFarmCommands, emptyFarm, parseFarmCommands, welcome, withEconomy, type FarmCommand, type ParcelFarmState } from '../../src/parcels/farm.js';
-import { castDeadline, castSeed, castView, catchable, edgeDistance, fishableSpot, initialReel, insidePolygon, pickFish, reelTier, replayReel,
+import { castCoins, castDeadline, castSeed, castView, catchable, edgeDistance, fishableSpot, initialReel, insidePolygon, pickFish, reelTier, replayReel,
   rollRarity, stepReel, REPLAY_SLACK_MS, type FishingRules, type ReelTier } from '../../src/parcels/fishing.js';
 import { hash32 as hash } from '../../src/parcels/requests.js';
 import { loadParcelRules, parseParcelRules } from '../../src/parcels/rules.js';
@@ -990,6 +990,51 @@ describe('SEN-C-796 fishing spots by Fishing level and their coins per cast', ()
     expect(dl.ok && dl.state.fishing!.last).not.toHaveProperty('coins');
     expect(dl.ok && dl.state.fishing).not.toHaveProperty('carry');
     expect(dl.ok && dl.state.skills!.xp.fishing).toBe(8);
+  });
+
+  it('SEN-C-846 the pearl rod (R20 “每竿金币 +30%”, SEN-Q-1401 A): in the bag, each spot’s coins per cast × 1.3; not a rod to cast with', () => {
+    expect(g.coin_bonus).toEqual([{ item: 'rod_pearl', percent: 30 }]);
+    expect(g.rods.map(r => r.id)).not.toContain('rod_pearl');
+    expect(spots.map(sp => castCoins(g, { rod_pearl: 1 }, sp.coins))).toEqual(spots.map(sp => sp.coins * 130 / 100));
+    expect([castCoins(g, { rod_pearl: 1 }, 1), castCoins(g, { rod_pearl: 1 }, 1.2), castCoins(g, { rod_pearl: 1 }, 1.45)].map(x => Math.round(x * 1000)))
+      .toEqual([1300, 1560, 1885]);
+    // Without it the spot's own multiplier, to the bit; two such items would add their percents.
+    for (const sp of spots) expect(castCoins(g, { rod_carbon: 1 }, sp.coins)).toBe(sp.coins);
+    expect(castCoins({ ...g, coin_bonus: [{ item: 'rod_pearl', percent: 30 }, { item: 'x', percent: 20 }] }, { rod_pearl: 1, x: 1 }, 1)).toBe(1.5);
+    // A catch at each spot (a sure bite, no fraction carried): the price × (coins × 1.3 − 1) whole, the rest carried.
+    for (const sp of spots) {
+      const bag: Record<string, number> = { rod_starter: 1, rod_carbon: 1, rod_pearl: 1 };
+      const cast = castAt(angler(sp.fishing, bag, true), sp.id);
+      if (!cast.ok) throw new Error(cast.code);
+      expect(cast.state.fishing!.cast!.rod).toBe('rod_carbon');
+      const landed = applyFarmCommands(shipped, cast.state, [{ type: 'reel_line', hook_ms: 0, inputs: '0' }], cast.state.fishing!.cast!.bite_at + 50,
+        { parcel_id: PARCEL });
+      if (!landed.ok) throw new Error(landed.code);
+      const fish = landed.state.fishing!.last!.fish!;
+      const milli = Math.round(shipped.economy.sell_prices[fish] * (sp.coins * 1.3 - 1) * 1000);
+      expect(landed.state.coins - cast.state.coins).toBe(Math.floor(milli / 1000));
+      expect(landed.state.fishing!.carry ?? 0).toBe((milli % 1000) / 1000);
+    }
+    // A fish that gets away or a line given up pays nothing, pearl rod or not.
+    const c = castAt(angler(19, { rod_starter: 1, rod_carbon: 1, rod_pearl: 1 }), 'salmon_point');
+    if (!c.ok) throw new Error(c.code);
+    const given = applyFarmCommands(shipped, c.state, [{ type: 'cancel_line' }], c.state.fishing!.cast!.bite_at + 50, { parcel_id: PARCEL });
+    expect(given.ok && [given.state.coins, given.state.fishing!.last, given.state.fishing!.carry]).toEqual([c.state.coins,
+      { result: 'escaped', at: c.state.fishing!.cast!.bite_at + 50, fish: null, refund: 0 }, undefined]);
+  });
+
+  it('SEN-C-846 refuses a malformed coin_bonus at load time', () => {
+    const bad = (coin_bonus: unknown) => () => {
+      const r = structuredClone(shipped) as unknown as { fishing: { coin_bonus: unknown } };
+      r.fishing.coin_bonus = coin_bonus;
+      return parseParcelRules(r);
+    };
+    expect(bad([{ item: 'rod_pearl', percent: 30 }])).not.toThrow();
+    expect(bad({ item: 'rod_pearl', percent: 30 })).toThrow(/coin_bonus/);
+    expect(bad([{ item: 'rod_pearl', percent: 0 }])).toThrow(/coin_bonus/);
+    expect(bad([{ item: 'rod_pearl', percent: 1.5 }])).toThrow(/coin_bonus/);
+    expect(bad([{ item: 'BAD ID', percent: 30 }])).toThrow(/coin_bonus/);
+    expect(bad([{ item: 'rod_carbon', percent: 30 }])).toThrow(/coin_bonus/);   // a rod cast with is not a bonus item
   });
 
   it('the decay counts from the highest spot one can go to now: without a Carbon Rod in reach that is Spinner Point', async () => {

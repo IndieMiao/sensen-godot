@@ -16,16 +16,20 @@
  *   一次一件，只做一次、经验只给一次。SEN-C-830（V-2898 第 2 条）：做没做过看首次制作记录（skills.firsts 里的 craft:编号），不看背包件数，
  *   工具以后离开背包也不能再做；第 n 件要先做过第 n − 1 件。C-830 以前的存档背包里有的也算做过。
  * - 工具的效果（R20，SEN-C-830）：镰刀、撒种袋、洒水器一按几格见 tools；大水壶、洒水器一桶几格、水泵水管不用桶里的水见 rules.ts watering；
- *   喂料桶见 feeding（energy.ts feedEnergy）；金铃项圈见 sell_bonus（kitchen.ts sellPrice）。
+ *   喂料桶见 feeding（energy.ts feedEnergy）；金铃项圈见 sell_bonus（kitchen.ts sellPrice）；珍珠钓竿见 fishing.coin_bonus
+ *   （SEN-C-846，fishing.ts castCoins）。
  * - 自动喂料器（R37）：upgrades.feeder 买了以后，写了 trough_hours 的饲料槽按 feeder.hours（16）小时算（rules.ts troughCap）。
  * - 码头鱼笼（R20、R37，最终版第 8 节“鱼笼最多 3 个，放码头，装 1 个鱼饵，8 小时收 3 条鱼”）：背包里有几个鱼笼（traps.item）就有几格，
  *   在码头 set_trap 一格：扣 1 个鱼饵（traps.bait），这一刻就定下它的 fish 条鱼（钓鱼等级到了、不要竿饵的鱼里，每条按服务端随机数
  *   均匀挑），seconds（8 小时）后 collect_trap 收进背包；每条给钓鱼 traps.xp（4），内容等级按能挑到的鱼里最高的（R3“鱼笼按你现在能去的
  *   最高钓点”）。钓鱼农场 2 级开。存档 traps（跟人走，鱼笼在码头）：每格一项 {set_at, fish}，空格为 null。
+ *   SEN-C-857：正式服的“服务端随机数”是存档钥匙的掷数 trap:<第几次放鱼笼>:<第几条>（farm.ts、rolls.ts，存档 trap_sets 数第几次），
+ *   整批失败后重发同一批得到同样的鱼。
  * 客户端 modules/dynamic_farm/parcel_processing.gd 照同一套算；共用用例 tests/dynamic_farm/fixtures/processing_cases.json。
  */
 import type { BuildingState, ParcelFarmState } from './farm.js';
 import { earn, openRefusal, skillLevel, skillShort, skillsOf, SKILLS, type SkillId } from './skills.js';
+import { isRare } from './rare.js';
 import type { ParcelRules } from './rules.js';
 
 /** 加工记哪个技能（R1：食品加工归烹饪，织布、工作台归制造）。 */
@@ -248,7 +252,8 @@ export function makeableGoods(rules: ParcelRules, s: ParcelFarmState): string[] 
   const memo = new Map<string, boolean>();
   const sourced = (item: string, depth: number): boolean => {
     if (Object.hasOwn(p.recipes, item)) return depth < 8 && can(item, depth + 1);
-    if (Object.hasOwn(rules.crops, item)) return skillLevel(rules, s, 'farming') >= (rules.skills?.farming[item] ?? 1);
+    // SEN-C-780：拿稀有材料当种子的作物（金南瓜）不算有来源：金种子只靠低概率掉，委托不能指望它。
+    if (Object.hasOwn(rules.crops, item)) return !isRare(rules, rules.crops[item].seed) && skillLevel(rules, s, 'farming') >= (rules.skills?.farming[item] ?? 1);
     return Object.entries(rules.buildings).some(([type, b]) => (b.fruit?.item === item || b.livestock?.product === item) && builtAnywhere(s, type));
   };
   const can = (id: string, depth: number): boolean => {
@@ -442,7 +447,7 @@ const take = (bag: Record<string, number>, item: string, n: number): void => {
 };
 
 /**
- * 码头鱼笼的一条命令（就地改 s）。seed 给第 i 条鱼掷 0 到 2^32-1 的数（服务端的随机来源，见 farm.ts）。“人在码头”由客户端限定。
+ * 码头鱼笼的一条命令（就地改 s）。seed 给第 i 条鱼掷 0 到 2^32-1 的数（正式服是存档钥匙的掷数，见 farm.ts）。“人在码头”由客户端限定。
  * set_trap：钓鱼没开 CONDITION_NOT_MET、没有这一格 NO_TRAP {trap, owned}、这格放着 TRAP_SET {ready_at}、没鱼饵 NO_BAIT {item}、没鱼可捕
  * NO_FISH；collect_trap：TRAP_EMPTY、NOT_READY {ready_at}。客户端 parcel_processing.gd trap_command 同序。
  */

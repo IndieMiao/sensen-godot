@@ -45,6 +45,7 @@ func _run() -> void:
 	await _turned(false)
 	await _drop()
 	await _combo()
+	await _daily_order()
 	_clean()
 	DirAccess.remove_absolute(DIR)
 	print("PARCEL_BOARD checks=%d failures=%d" % [checks, failures])
@@ -133,6 +134,7 @@ func _rules() -> void:
 	milk.economy.sell_prices["milk"] = 45
 	milk.requests.templates = {"fresh_milk": {"item": "milk"}}
 	milk.requests.erase("combo")   # its counts name the templates replaced here (C-696)
+	milk.requests.erase("daily_order")   # so do the daily order's raw kinds (SEN-C-844)
 	var milk_rules := ParcelFarm.parse_rules(milk)
 	_check(ParcelFarm.tier_for(milk_rules, 3, "fresh_milk") == {"level": 1, "qty": [1, 2], "bonus": 20}
 		and ParcelFarm.tier_for(milk_rules, 4, "fresh_milk") == {"level": 4, "qty": [2, 3], "bonus": 20}, "rules: milk 1–2 / 2–3 for +20 by its item")
@@ -560,6 +562,115 @@ func _combo() -> void:
 	probe.fit_width(wide + UiNeedTile.FIT_ROOM)
 	_check(at_width and not probe.stacked(), "a tile exactly as wide as its column folds; with 4 to spare it stays one line (%.0f)" % wide)
 	probe.free()
+	town.close()
+	host.queue_free()
+	await process_frame
+	_clean()
+
+## SEN-C-844 (final plan R18, owner SEN-Q-1363: one a player day, +200): the daily order's rules as the server's, its row under the slots'
+## rows (title, Reward with `Ends in`, never greyed by the day's cap), its sheet without `Drop request ›`, a delivery that folds it away.
+func _daily_order() -> void:
+	UiMotion.reduced = true
+	var rules := ParcelFarm.rules()
+	var w: Dictionary = rules.requests.daily_order
+	_check(w == {"template": "daily_order", "min_level": 6, "bonus": 200,
+		"sizes": [{"buildings": 1, "goods": [1, 1], "goods_qty": [1, 1], "raw": [2, 3]}, {"buildings": 3, "goods": [3, 5], "goods_qty": [1, 2], "raw": [0, 0]}],
+		"raw_qty": {"fresh_greens": [5, 6], "timber_run": [6, 8], "stone_order": [6, 8], "egg_basket": [3, 4], "fresh_milk": [2, 2], "wool_bundle": [2, 2]}},
+		"daily order rules: Lv6, +200 (SEN-Q-1363), 1 good + 2–3 raw kinds below 3 kinds of building, 3–5 goods from 3 (%s)" % [w])
+	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(ParcelFarm.RULES_PATH))
+	var bad := func(change: Callable) -> bool:
+		var r: Dictionary = raw.duplicate(true)
+		change.call(r.requests.daily_order)
+		return ParcelFarm.parse_rules(r).is_empty()
+	_check(not bad.call(func(_w): pass), "daily order rules: the shipped ones read")
+	_check(bad.call(func(x): x.template = "combo_order") and bad.call(func(x): x.template = "fresh_greens"), "daily order rules: a template another has refused")
+	_check(bad.call(func(x): x.min_level = 0) and bad.call(func(x): x.bonus = 10001), "daily order rules: Lv1 up, bonus to 10000")
+	_check(bad.call(func(x): x.sizes = []) and bad.call(func(x): x.sizes = [x.sizes[1]]) and bad.call(func(x): x.sizes[1].buildings = 1),
+		"daily order rules: sizes from 1 kind of building, rising")
+	_check(bad.call(func(x): x.sizes[0].goods = [2, 1]) and bad.call(func(x): x.sizes[0].raw = [0, 8]), "daily order rules: ranges low to high, 8 kinds at most")
+	_check(bad.call(func(x): x.raw_qty = {"workshop_goods": [1, 2]}) and bad.call(func(x): x.raw_qty = {"fresh_greens": [3, 2]}),
+		"daily order rules: raw kinds are item templates, counts low to high")
+	# The day: T0 is the 11-22 player day; it rolls over 8 hours after T0.
+	var day_end := ParcelFarm.next_rollover(rules, T0)
+	_check(day_end == T0 + 8 * H and ParcelFarm.day_key(rules, T0) == "2026-11-22", "daily order: the 11-22 player day ends at T0 + 8 h")
+	_check(Board.ends_span(3 * 24 * H + 4 * H) == "3d" and Board.ends_span(24 * H - 1) == "24h"
+		and Board.ends_span(4 * H + 20 * 60000) == "5h" and Board.ends_span(60000) == "1h",
+		"daily order: one unit (C-844#6): hours rounded up `5h` under a day")
+	# Drawn on the farm's own read: Lv6 with a mill.
+	var farm := _board_farm({})
+	farm.level = 6
+	farm.buildings.append({"id": 5, "type": "mill", "model": "mill", "x": 30, "y": 20, "width": 3, "depth": 3, "rotation": 0, "built_at": T0})
+	var v := ParcelFarm.view(rules, farm, T0 + H)
+	var r: Dictionary = v.board.daily_order.req
+	_check(v.board.daily_order.day == "2026-11-22" and r.template == "daily_order" and r.bonus == 200 and r.parts[0].item == "wheat_flour"
+		and r.parts[0].qty == 1 and r.parts.size() in [3, 4] and int(r.drawn_at) == day_end - 24 * H,
+		"daily order: Lv6 with a mill draws 1 wheat flour + 2–3 raw kinds, dated the day's start (%s)" % [r])
+	_check(not ParcelFarm.view(rules, _board_farm({}), T0 + H).board.has("daily_order"), "daily order: none at Lv1")
+	# Its id is DAILY_ORDER_ID_BASE + the player day's index and takes no `seq`; a slot refilled between a read and the first command
+	# leaves it as read (V-2974, C-844#27).
+	_check(int(r.id) == ParcelFarm.DAILY_ORDER_ID_BASE + ParcelFarm.day_index(rules, T0) and int(v.board.seq) == 2,
+		"daily order: id outside the slots' seq (%d, seq %d)" % [int(r.id), int(v.board.seq)])
+	var unsaved := farm.duplicate(true)
+	unsaved.board.slots[1] = {"req": null, "refill_at": T0 + 2 * H}
+	var read := ParcelFarm.view(rules, unsaved, T0 + H)
+	var tracked := ParcelFarm.apply(rules, unsaved, [{"type": "accept_request", "request": int(read.board.daily_order.req.id)}], T0 + 3 * H)
+	var after: Dictionary = tracked.state.board.daily_order.req.duplicate(true) if tracked.ok else {}
+	after["status"] = "open"
+	_check(read.board.slots[1].req == null and tracked.ok and tracked.state.board.slots[1].req != null
+		and int(tracked.state.board.slots[1].req.id) != int(read.board.daily_order.req.id) and after == read.board.daily_order.req
+		and tracked.state.board.daily_order.req.status == "accepted", "daily order: a slot refilled after the read leaves it (kinds, id) as read")
+	# The list: the slots' rows, then the daily order.
+	for p: Dictionary in r.parts: v.bag[p.item] = int(v.bag.get(p.item, 0)) + int(p.qty)
+	v.bag["crop_carrot"] = int(v.bag.get("crop_carrot", 0)) + 3   # both slots ready too: the cap greys their keys
+	v.bag["egg"] = int(v.bag.get("egg", 0)) + 2
+	v.board.merge({"day": ParcelFarm.day_key(rules, T0 + H), "done_today": 6, "bonus_today": 100}, true)
+	var m: Dictionary = Board.model(rules, v, T0 + H)
+	var base := 0
+	for p: Dictionary in r.parts: base += ParcelFarm.floor_price(rules, p.item) * int(p.qty)
+	var c: Dictionary = m.cards[2]
+	_check(m.cards.size() == 3 and c.title == "Daily Order" and c.id == int(r.id) and c.noun == "items" and c.needs.size() == r.parts.size(),
+		"daily order row: the third row, `Daily Order`, one tile per kind (%s)" % [c])
+	_check(c.reward == "%d coins · Ends in 7h" % (base + 200), "daily order row: Reward is its kinds' prices + 200 whatever the day's bonus, then `Ends in` (%s)" % c.reward)
+	_check(c.status == "Ready to deliver" and c.reason == "" and c.cmd == {"type": "deliver_request", "request": int(r.id)} and m.cards[0].cmd.is_empty() and m.cards[1].cmd.is_empty(),
+		"daily order row: at the day's cap the slots' keys are grey, the daily order's still goes")
+	var paid := ParcelFarm.apply(rules, v, [{"type": "deliver_request", "request": int(r.id)}], T0 + H)
+	_check(paid.ok and int(paid.state.coins) - int(v.coins) == base + 200 and paid.state.board.daily_order.req == null and int(paid.state.board.done_today) == 6
+		and int(paid.state.requests_done) == int(v.requests_done), "daily order: delivered at the cap, paid in full (+200), outside the day's counts")
+	var dropped := ParcelFarm.apply(rules, v, [{"type": "drop_request", "request": int(r.id)}], T0 + H)
+	_check(not dropped.ok and dropped.code == "CANNOT_DROP", "daily order: it cannot be dropped (%s)" % [dropped.get("code")])
+	_check(Board.model(rules, paid.state, T0 + H).cards.size() == 2 and Board.model(rules, ParcelFarm.view(rules, paid.state, day_end + H), day_end + H).cards.size() == 3,
+		"daily order: delivered, no row until the rollover; then the next day's")
+	# The drawer: three rows, the daily order's sheet without Drop, a delivery folding the row away.
+	v.board.merge({"done_today": 0, "bonus_today": 0}, true)
+	v.board.daily_order.req.status = "accepted"
+	var store := LocalStore.new(PARCEL, DIR)
+	store.now_ms = func() -> int: return T0 + H
+	store._save(v, 4)
+	var host := Control.new()
+	host.size = Vector2(360, 800)
+	root.add_child(host)
+	var town: Control = Town.open(host, Town.BOARD, store, PARCEL, DIR.path_join("met.json"))
+	await _settle(town)
+	for i in 4: await process_frame
+	var board = town.board
+	board.now_ms = func() -> int: return T0 + H
+	var rows: Array = board.page_box.get_children().filter(func(n): return str(n.name).begins_with("Row_"))
+	_check(rows.size() == 3 and rows[2].name == "Row_%d" % int(r.id) and (board.cards[int(r.id)] as UiBoardCard).compact,
+		"daily order drawer: the daily order is the third compact row (%s)" % [rows.map(func(n): return n.name)])
+	board.open_request(int(r.id))
+	await process_frame
+	await process_frame
+	var header: UiObjectHeader = board.find_children("*", "UiObjectHeader", true, false)[0]
+	_check(header.title == "Daily Order" and board.find_child("DropRequest", true, false) == null and board.find_child("Needs", true, false) != null,
+		"daily order sheet: `Daily Order`, its tiles, no `Drop request ›` though tracked")
+	board.back_to_list()
+	await process_frame
+	var coins_before := int(town.farm.coins)
+	await town.board_command({"type": "deliver_request", "request": int(r.id)})
+	await _settle(town)
+	for i in 4: await process_frame
+	_check(int(town.farm.coins) - coins_before == base + 200 and town.farm.board.daily_order.req == null and not board.cards.has(int(r.id))
+		and board.cards.size() == 2, "daily order drawer: delivered, +%d, its row gone, the two slots' rows stay" % (base + 200))
 	town.close()
 	host.queue_free()
 	await process_frame

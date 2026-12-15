@@ -10,6 +10,8 @@ extends SceneTree
 ## per rod and bait as the server's, and a cast never biting a fish it cannot catch.
 ## SEN-C-796 (R40 / R50, C-748 final §12): the ten spots' table, where one stands deciding the spot, what a locked spot lacks, and
 ## malformed spots refused as the server refuses them (the casts, catches and coins per cast are in the shared cases).
+## SEN-C-846 (R20, SEN-Q-1401 A): the pearl rod's coin_bonus, each spot's coins per cast × 1.3 as the server's (the catches with it
+## are in the shared cases), and a malformed coin_bonus refused as the server refuses it.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_parcel_fishing.gd
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
@@ -45,6 +47,7 @@ func _run() -> void:
 	_hidden_line()
 	_pier()
 	_spots()
+	_pearl_rod()
 	print("PARCEL_FISHING checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -340,6 +343,25 @@ func _spots() -> void:
 		var bad: Dictionary = raw.duplicate(true)
 		patches[i].call(bad.fishing.spots)
 		_check(ParcelFarm.parse_rules(bad).is_empty(), "malformed spots (%d) are refused, as the server refuses them" % i)
+
+## SEN-C-846: the pearl rod multiplies each spot's coins per cast by 1.3 while in the bag; it is not a rod one casts with.
+func _pearl_rod() -> void:
+	var f: Dictionary = ParcelFarm.rules().fishing
+	_check(f.get("coin_bonus") == [{"item": "rod_pearl", "percent": 30}] and Fishing._rod_index(f, "rod_pearl") < 0,
+		"the pearl rod: coins per cast +30 %, not in the rods")
+	var same := true
+	for sp: Dictionary in f.spots:
+		same = same and Fishing.cast_coins(f, {"rod_pearl": 1}, float(sp.coins)) == float(sp.coins) * 130.0 / 100.0 \
+			and Fishing.cast_coins(f, {"rod_carbon": 1}, float(sp.coins)) == float(sp.coins)
+	_check(same, "each spot's coins per cast × 1.3 with it, the spot's own without (the server's castCoins, to the bit)")
+	_check([1.0, 1.2, 1.45].map(func(x): return roundi(Fishing.cast_coins(f, {"rod_pearl": 1}, x) * 1000.0)) == [1300, 1560, 1885],
+		"the Dock ×1.3, the night rail ×1.56, Salmon Point ×1.885")
+	var raw = JSON.parse_string(FileAccess.get_file_as_string(ParcelFarm.RULES_PATH))
+	for bonus in [{"item": "rod_pearl", "percent": 30}, [{"item": "rod_pearl", "percent": 0}], [{"item": "rod_pearl", "percent": 1.5}],
+			[{"item": "BAD ID", "percent": 30}], [{"item": "rod_carbon", "percent": 30}]]:
+		var bad: Dictionary = raw.duplicate(true)
+		bad.fishing.coin_bonus = bonus
+		_check(ParcelFarm.parse_rules(bad).is_empty(), "a malformed coin_bonus %s is refused, as the server refuses it" % JSON.stringify(bonus))
 
 func _ints(v: Variant) -> Variant:
 	if v is float and v == floorf(v) and absf(v) < 9.0e15: return int(v)

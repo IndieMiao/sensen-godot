@@ -19,7 +19,8 @@ extends RefCounted
 ##   n-th wants the (n − 1)-th made first. Before C-830 a save's bag holding them counts as made too (crafted).
 ## - The tools' effects (R20, SEN-C-830): sickles, the seed bag and the sprinkler work `tools` cells a press; the big can's and the
 ##   sprinkler's pail and the pump's water are the farm's `watering`; the feed bucket is `feeding` (feed_energy); the gold bell
-##   collar is `sell_bonus` (Kitchen.sell_price with the bag).
+##   collar is `sell_bonus` (Kitchen.sell_price with the bag); the pearl rod is the fishing rules' `coin_bonus` (SEN-C-846,
+##   ParcelFishing.cast_coins).
 ## - The auto feeder (R37, `upgrades.feeder`): a trough with `trough_hours` holds its `hours` (16) once bought.
 ## - The pier's fish traps (R20, R37; `traps`): as many slots as fish traps in the bag. `set_trap` {trap} takes a pea bait and fixes
 ##   its `fish` fish at once (each picked evenly from the fish the Fishing level reaches that need no rod or bait, by the server's
@@ -28,6 +29,7 @@ extends RefCounted
 ##   (with the person): {set_at, fish} or null a slot.
 ## Shared cases: tests/dynamic_farm/fixtures/processing_cases.json.
 const Skills = preload("res://modules/dynamic_farm/parcel_skills.gd")
+const Rare = preload("res://modules/dynamic_farm/parcel_rare.gd")
 ## hash32 (the server's) without loading the farm.
 const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
 const SKILLS := ["cooking", "crafting"]
@@ -296,6 +298,8 @@ static func _can_make(rules: Dictionary, state: Dictionary, id: String, depth: i
 static func _sourced(rules: Dictionary, state: Dictionary, item: String, depth: int, memo: Dictionary) -> bool:
 	if rules.processing.recipes.has(item): return depth < 8 and _can_make(rules, state, item, depth + 1, memo)
 	if rules.get("crops", {}).has(item):
+		# SEN-C-780: a crop sown with a rare material (the golden pumpkin's gold seed) is no source: the seed only drops now and then.
+		if Rare.is_rare(rules, str(rules.crops[item].seed)): return false
 		return Skills.level(rules, state, "farming") >= int(rules.get("skills", {}).get("farming", {}).get(item, 1))
 	for type: String in rules.get("buildings", {}):
 		var b: Dictionary = rules.buildings[type]

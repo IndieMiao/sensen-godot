@@ -7,7 +7,8 @@
  *   一个技能可以另有更低的上限（挖矿在矿洞上线前 5 级，list.mining.max_level）。经验到顶照攒，等级不再涨。
  * - R3 统一衰减：拿到的经验 = 基础经验 × 1 ÷ (1 + (差 ÷ decay)²)，差 = min(技能等级, 这个技能现在能做的最高内容) − 内容等级，
  *   小于 0 按 0。“现在能做的最高内容”是这个技能的来源里内容等级不超过技能等级、规则表里真有、这个农场现在拿得到的那些里最高的
- *   一档（新内容还没做、被农场等级、建筑、钓竿、厨房升级挡着的不算，最新那档不打折，见 contentLevels）。
+ *   一档（新内容还没做、被农场等级、建筑、钓竿、厨房升级挡着的不算，最新那档不打折，见 contentLevels；SEN-C-853：要用的稀有材料现在
+ *   没有来源的配方也不算，见 raresSourced）。
  * - R4：技能低于下一级农场升级要的等级（farm_levels[].skills）时按差 0 算，再 × stuck_mult（3），一样东西最多给基础的 3 倍。
  * - R2：第一次收某种作物、第一次做某道菜另给 first_xp（10），不衰减、不乘 3；记在 firsts（作物编号、cook:菜谱）。
  * - 经验带小数：存档里直接记小数（保留 3 位），显示取整（本卡对“按概率取整”的落法，期望值相同、没有随机，见 SEN-C-754#22）。
@@ -29,6 +30,8 @@
  * skills.fishing.xp_by_level；竿饵按钓鱼等级卖（goods.fishing），“现在能做”跟着看钓鱼等级。R2 升级礼物：level_gifts["技能:级"] 是升到
  * 这一级时放进背包的东西（攒经验跨过几级就给几份），没写的级不给；级数不超过这个技能的上限。
  * SEN-C-797：规则表里的礼物只放在第 5 节图谱上“什么都不开”的等级（清单见 SEN-C-797#6，所有者批在 SEN-Q-1300）。
+ * SEN-C-780（R41）：onHarvest、onFruit（每个果子）、onPickUp、onGather、onClear 也是稀有材料的“一次”，按同一个内容等级掷（rare.ts rollRare）；
+ * 钓鱼的那一次在 fishing.ts settle（咬钩后结算的一竿）。
  * 存档 skills = { xp: {技能: 累计经验}, firsts: [...], cook_day?, cooked_today? }，是在 v1 上追加的可选字段：没有时按都没攒过读。
  * 动态农场第 1 批按清档后的新档设计，不给旧存档迁移。客户端 modules/dynamic_farm/parcel_skills.gd 照同一套算。
  */
@@ -36,6 +39,7 @@ import { dayKey } from './energy.js';
 import type { ParcelFarmState } from './farm.js';
 import { blueprintLevel } from './blueprints.js';
 import type { ParcelRules } from './rules.js';
+import { basisPoints, isRare, rollRare, type RareRoll } from './rare.js';
 
 export const SKILLS = ['farming', 'ranching', 'foraging', 'fishing', 'cooking', 'pizza', 'crafting', 'mining', 'smelting'] as const;
 export type SkillId = typeof SKILLS[number];
@@ -239,7 +243,8 @@ function contentLevels(rules: ParcelRules, s: ParcelFarmState, id: SkillId): num
       const p = rules.processing;
       const bench = p?.crafts_at !== undefined && workshopOpen(rules, s, p.crafts_at);
       return [...workshopLevels(rules, s, 'crafting'),
-        ...Object.values(bench ? p!.crafts ?? {} : {}).filter(c => farmLevelOf(s) >= c.min_level).map(c => c.crafting)];
+        ...Object.values(bench ? p!.crafts ?? {} : {}).filter(c => farmLevelOf(s) >= c.min_level && raresSourced(rules, s, c.items))
+          .map(c => c.crafting)];
     }
     default: return [];
   }
@@ -254,7 +259,23 @@ function workshopOpen(rules: ParcelRules, s: ParcelFarmState, type: string): boo
 function workshopLevels(rules: ParcelRules, s: ParcelFarmState, skill: SkillId): number[] {
   const p = rules.processing;
   if (!p) return [];
-  return Object.values(p.recipes).filter(r => p.buildings[r.building] === skill && workshopOpen(rules, s, r.building)).map(r => r.level);
+  return Object.values(p.recipes).filter(r => p.buildings[r.building] === skill && workshopOpen(rules, s, r.building)
+    && raresSourced(rules, s, r.items)).map(r => r.level);
+}
+
+/**
+ * SEN-C-853（R3，口径同 SEN-C-831 makeableGoods 的“原料有来源”、SEN-C-780 对金南瓜的处理）：配方原料里的稀有材料现在都有来源。
+ * 一种稀有材料有来源 = 掉它的那个技能（rare.items）在这个农场现在能做的来源里，有内容等级会掉它的（到了 rare.min_content）。
+ * 没有来源的（琥珀、幸运铃铛、宝石原石：采集、养殖、挖矿现在最高的内容都不到 8 级）只靠它们的配方不算“现在能做”；
+ * 以后这些技能有了 8 级以上的内容，自动算回。不是稀有材料的原料照旧不看。
+ */
+function raresSourced(rules: ParcelRules, s: ParcelFarmState, items: Record<string, number>): boolean {
+  const q = rules.rare, k = rules.skills;
+  return Object.keys(items).every(item => {
+    if (!q || !k || !isRare(rules, item)) return true;
+    const skill = (Object.keys(q.items) as SkillId[]).find(id => q.items[id] === item)!;
+    return contentLevels(rules, s, skill).some(n => basisPoints(q, k.max_level, n) > 0);
+  });
 }
 
 /** R3：差 = min(技能等级, 这个农场现在能做的最高内容) − 内容等级（不到 0 按 0）。 */
@@ -305,35 +326,47 @@ export function earn(rules: ParcelRules, s: ParcelFarmState, id: SkillId, base: 
   add(rules, s, id, amount);
 }
 
-/** 收一格作物（种植）。 */
-export function onHarvest(rules: ParcelRules, s: ParcelFarmState, crop: string): void {
+/**
+ * 收一格作物（种植）。SEN-C-780（R41）：下面这些钩子也是稀有材料的“一次”（rare.ts rollRare，内容等级同衰减）；roll 是掷数的来源
+ * （地块编号、服务端随机数），不传按空地块编号算哈希。
+ */
+export function onHarvest(rules: ParcelRules, s: ParcelFarmState, crop: string, roll?: RareRoll): void {
   const k = rules.skills;
   if (!k || !Object.hasOwn(rules.crops, crop)) return;
   earn(rules, s, 'farming', rules.crops[crop].energy, k.farming[crop] ?? 1, crop);
+  rollRare(rules, s, 'farming', k.farming[crop] ?? 1, 1, roll);
 }
 
-/** SEN-C-775：收一棵果树的 fruits 个果子（种植，每个 fruit.xp）；第一次收这种果子另给。 */
-export function onFruit(rules: ParcelRules, s: ParcelFarmState, type: string, fruits: number): void {
+/** SEN-C-775：收一棵果树的 fruits 个果子（种植，每个 fruit.xp）；第一次收这种果子另给。SEN-C-780：每个果子掷一次。 */
+export function onFruit(rules: ParcelRules, s: ParcelFarmState, type: string, fruits: number, roll?: RareRoll): void {
   const f = rules.buildings[type]?.fruit;
-  if (rules.skills && f) earn(rules, s, 'farming', f.xp * fruits, f.farming, f.item);
+  if (!rules.skills || !f) return;
+  earn(rules, s, 'farming', f.xp * fruits, f.farming, f.item);
+  rollRare(rules, s, 'farming', f.farming, fruits, roll);
 }
 
 /** 捡起一份动物产物（养殖；一份不论几个）。 */
-export function onPickUp(rules: ParcelRules, s: ParcelFarmState, item: string): void {
+export function onPickUp(rules: ParcelRules, s: ParcelFarmState, item: string, roll?: RareRoll): void {
   const p = rules.skills?.products[item];
-  if (p) earn(rules, s, 'ranching', p[1], p[0]);
+  if (!p) return;
+  earn(rules, s, 'ranching', p[1], p[0]);
+  rollRare(rules, s, 'ranching', p[0], 1, roll);
 }
 
 /** 外围采集一个物件（树、花归采集，石堆归挖矿），花了 energy 点体力。 */
-export function onGather(rules: ParcelRules, s: ParcelFarmState, kind: string, energy: number): void {
+export function onGather(rules: ParcelRules, s: ParcelFarmState, kind: string, energy: number, roll?: RareRoll): void {
   const g = rules.skills?.gather[kind];
-  if (g) earn(rules, s, g[0], energy, g[1]);
+  if (!g) return;
+  earn(rules, s, g[0], energy, g[1]);
+  rollRare(rules, s, g[0], g[1], 1, roll);
 }
 
 /** 清掉一件院子杂物或刷出来的东西（按清理类别），花了 energy 点体力。 */
-export function onClear(rules: ParcelRules, s: ParcelFarmState, role: string | undefined, energy: number): void {
+export function onClear(rules: ParcelRules, s: ParcelFarmState, role: string | undefined, energy: number, roll?: RareRoll): void {
   const c = role === undefined ? undefined : rules.skills?.clear[role];
-  if (c) earn(rules, s, c[0], energy, c[1]);
+  if (!c) return;
+  earn(rules, s, c[0], energy, c[1]);
+  rollRare(rules, s, c[0], c[1], 1, roll);
 }
 
 /** 钓上一条鱼；SEN-C-796：spot 是在几级的钓点钓的（经验和内容等级都按钓点），没有钓点时按鱼的等级。 */

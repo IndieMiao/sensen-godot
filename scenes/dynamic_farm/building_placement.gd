@@ -107,7 +107,11 @@ func setup(building: String, footprint: Vector2i, data: Dictionary, walk: RefCou
 	_ghost = Node3D.new()
 	_ghost.name = "BuildingPreview"
 	var asset = Building.kind(type).get("asset")
-	if asset is String:
+	if not Building.scene(type).is_empty():
+		# SEN-C-852: a processing building's own model (SEN-C-832), its materials its own: faded mesh by mesh, as the coop's yard.
+		_ghost.add_child(Building.model(type, base, walk.cell_m))
+		Building.Livestock.see_through(_ghost)
+	elif asset is String:
 		var model := Building.model(type, base, walk.cell_m) as MeshInstance3D
 		model.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_ghost.add_child(model)

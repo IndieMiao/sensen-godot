@@ -43,6 +43,7 @@ const Outpost = preload("res://scenes/dynamic_farm/parcel_outpost.gd")
 const Book = preload("res://scenes/dynamic_farm/blueprint_book.gd")
 const Thumbs = preload("res://scenes/dynamic_farm/blueprint_thumbs.gd")
 const Building = preload("res://modules/dynamic_farm/farm_building.gd")
+const LockCard = preload("res://scenes/dynamic_farm/lock_card.gd")
 const KIT := "res://assets/dynamic_farm/cottage_kitchen/"
 const STOVE := "use_stove"
 ## SEN-C-225: the warming cabinet's use point (its scene's marker), and the plates it shows.
@@ -94,6 +95,8 @@ var _bars := {}
 var _pots := {}      # stove → its pot node on use_stove_N
 var _bag: UiModalPanel
 var _bag_picked := ""
+## SEN-C-818: the lock card over the bag (lock_card.gd), else null.
+var lock_card: Control
 var _bag_slots := {}
 var _bag_line: Label
 var _eat: UiCommandButton
@@ -749,6 +752,7 @@ func _thumb(type: String) -> Texture2D:
 
 func close_bag() -> bool:
 	if _bag == null: return false
+	close_lock(true)   # SEN-C-818: nothing saved
 	_bag.close()
 	_bag = null
 	_tabs = null
@@ -764,6 +768,30 @@ func close_bag() -> bool:
 	return true
 
 func bag_open() -> bool: return _bag != null
+
+## SEN-C-818: the lock card for `id` over the open bag, as the farm's (ParcelFarming.open_lock): saved at once through send(),
+## the answer redraws the pills, a toast says what was saved.
+func open_lock(id: String) -> void:
+	if _bag == null or lock_card != null or busy or not ParcelFarm.lockable(rules, id): return
+	lock_card = LockCard.new(id, item_name(id), KitchenCopy.item_icon(id), int(farm.get("bag", {}).get(id, 0)), ParcelFarm.locked(farm, id),
+		ParcelFarm.lock_max(rules), func(c: Dictionary) -> Dictionary: return await send(c))
+	lock_card.saved.connect(func(item: String, count: int):
+		if _toast == null: return
+		var text: String = LockCard.COPY.locked_toast % [item_name(item), count] if count > 0 else LockCard.COPY.unlocked_toast % item_name(item)
+		_toast.show_toast(text, ToastLayer.Severity.SUCCESS, "", 0.0, KitchenCopy.item_icon(item)))
+	var card := lock_card
+	lock_card.closed.connect(func(): if lock_card == card: lock_card = null)
+	_ui.add_child(lock_card)
+	if _toast != null and _toast.get_parent() == _ui: _ui.move_child(_toast, -1)
+
+## Back: the lock card closes with nothing saved (a save out waits for its answer); `now`, whatever is out. False: none.
+func close_lock(now := false) -> bool:
+	if lock_card == null or not is_instance_valid(lock_card):
+		lock_card = null
+		return false
+	if now: lock_card.close()
+	else: lock_card.back()
+	return true
 
 func _draw_bag() -> void:
 	var grid := _bag.scroll_part().get_node("BagSlots") as GridContainer
@@ -789,6 +817,10 @@ func _draw_bag() -> void:
 			slot.item = {"id": id, "icon": KitchenCopy.item_icon(id), "qty": int(farm.bag[id])}
 			slot.is_new = bag_fresh.has(id)
 			slot.tapped.connect(func(x: String): pick_bag_item("" if x == _bag_picked else x))
+			# SEN-C-818: as the farm's bag, the lock pill and a long press on what Jasmine buys.
+			slot.locked = ParcelFarm.locked(farm, id)
+			slot.holdable = ParcelFarm.lockable(rules, id)
+			slot.held.connect(open_lock)
 			_bag_slots[id] = slot
 		grid.add_child(slot)
 	if not _bag_slots.has(_bag_picked): _bag_picked = ""
@@ -811,6 +843,9 @@ func pick_bag_item(id: String) -> void:
 	var name := KitchenCopy.item_name(_bag_picked)
 	var line := Meals.dish_line(_bag_picked, name)
 	_bag_line.text = "" if _bag_picked == "" else "%s ×%d" % [line if line != "" else name, int(farm.bag.get(_bag_picked, 0))]
+	# SEN-C-818 (T11): `Egg ×12 · 5 locked`, as the farm's bag.
+	if _bag_picked != "" and ParcelFarm.locked(farm, _bag_picked) > 0:
+		_bag_line.text = LockCard.COPY.name_locked % [_bag_line.text, ParcelFarm.locked(farm, _bag_picked)]
 	# SEN-C-641 (C-640 §5): an empty category page says so (`No fish`); an empty All says nothing.
 	if _bag_picked == "" and _page_empty: _bag_line.text = str(BagPages.EMPTY.get(bag_page, ""))
 	var eat := _eat_state(_bag_picked)
@@ -907,6 +942,7 @@ func is_back_navigation_locked() -> bool:
 	if _voice_row != null and bool(_voice_row.call("back")): return true   # SEN-C-542: its Friends page or card first
 	if phone_key != null and phone_key.close_phone(): return true   # SEN-C-598: the phone first, as on the farm
 	if kitchen != null and kitchen.back(): return true
+	if close_lock(): return true   # SEN-C-818
 	if close_bag(): return true
 	if close_cabinet(): return true
 	return super.is_back_navigation_locked()

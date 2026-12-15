@@ -1,0 +1,13 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/dynamic_farm/processing/oven.glb" id="1_model"]
+[ext_resource type="Material" path="res://assets/dynamic_farm/processing/enamel.tres" id="2_enamel"]
+[ext_resource type="Material" path="res://assets/dynamic_farm/processing/porcelain.tres" id="3_pottery"]
+
+[node name="Oven" instance=ExtResource("1_model")]
+
+[node name="Joinery" parent="." index="0"]
+material_override = ExtResource("2_enamel")
+
+[node name="Pottery" parent="." index="1"]
+material_override = ExtResource("3_pottery")

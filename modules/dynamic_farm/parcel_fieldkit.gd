@@ -8,7 +8,7 @@ const TYPES := {"wild_pz_tree_20": "Linden", "wild_pz_tree_20_g": "OrchardElm",
 	"wild_pz_rock_13": "Cobble", "wild_pz_softrock_10": "Flint"}
 static var _meshes := {}
 
-enum Finish { MEADOW, COTTAGE, WELL, CONIFER, BROADLEAF, ROCK, CLIFF }
+enum Finish { MEADOW, COTTAGE, WELL, CONIFER, BROADLEAF, ROCK, CLIFF, SAPLING, YOUNG_PINE }
 
 static func paint(finish: Finish, source: Mesh) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
