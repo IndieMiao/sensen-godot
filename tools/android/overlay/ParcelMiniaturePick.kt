@@ -8,15 +8,17 @@ import kotlin.math.sin
 
 /**
  * C-360 (V-1259, C-355 attachment-3548 第 2 行): tilted, a miniature building stands up to five times its size
- * (C-355 building_scale), so its walls and roof cover ground behind it. A tap used to pick only the ground point under
- * the finger (C-311), which there belongs to the parcel behind: tapping Nb097's cottage selected the small parcel behind it.
- * Now the line from the camera through the finger is tested against each shown miniature building's box first; the
- * building it meets nearest the camera picks its own parcel. Taps that meet none stay exactly as before.
+ * (C-355 building_scale; C-850 has them fill the parcel), so its walls and roof cover ground behind it. A tap used to pick
+ * only the ground point under the finger (C-311), which there belongs to the parcel behind: tapping Nb097's cottage
+ * selected the small parcel behind it. Now the line from the camera through the finger is tested against each shown
+ * miniature building's box first; the building it meets nearest the camera picks its own parcel. Taps that meet none stay
+ * exactly as before.
  *
  * The buildings (cottage, coop, barn, sheep pen) of every shown miniature are tested. Q-587 (所有者 2026-12-02, replacing
  * q336 for one's own parcel): a tap anywhere on one's OWN base, its open ground too, selects one's own parcel, so the
- * player's own bases are tested as well. Someone else's base still answers by the ground point (q336: only a building's
- * footprint selects). Pure geometry, no Mapbox: [ParcelMapController.runQuery] gives it the ground point under the finger
+ * player's own bases are tested as well (C-850: no longer drawn but still sent, so the same ground still selects one's
+ * own parcel). Someone else's base still answers by the ground point (q336: only a building's footprint selects). Pure
+ * geometry, no Mapbox: [ParcelMapController.runQuery] gives it the ground point under the finger
  * and the camera, both from Mapbox's own camera.
  */
 internal object ParcelMiniaturePick {
