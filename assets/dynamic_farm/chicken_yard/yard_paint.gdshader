@@ -20,7 +20,9 @@ void fragment() {
 	vec3 plane = facet(VERTEX, VIEW);
 	vec3 day = texture(atlas, UV).rgb;
 	float foot = 1.0 - smoothstep(0.014, 0.036, height);
-	float soft = 0.0;
+	// Three shelters store the face-normal weight in vertex alpha.
+	// Unpainted props default to opaque vertex white.
+	float soft = 1.0 - COLOR.a;
 	if (part == 1) {
 		foot = 0.0;
 	} else if (part == 2) {
