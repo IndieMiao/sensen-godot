@@ -19,7 +19,8 @@ extends RefCounted
 ##   n-th wants the (n − 1)-th made first. Before C-830 a save's bag holding them counts as made too (crafted).
 ## - The tools' effects (R20, SEN-C-830): sickles, the seed bag and the sprinkler work `tools` cells a press; the big can's and the
 ##   sprinkler's pail and the pump's water are the farm's `watering`; the feed bucket is `feeding` (feed_energy); the gold bell
-##   collar is `sell_bonus` (Kitchen.sell_price with the bag).
+##   collar is `sell_bonus` (Kitchen.sell_price with the bag); the pearl rod is the fishing rules' `coin_bonus` (SEN-C-846,
+##   ParcelFishing.cast_coins).
 ## - The auto feeder (R37, `upgrades.feeder`): a trough with `trough_hours` holds its `hours` (16) once bought.
 ## - The pier's fish traps (R20, R37; `traps`): as many slots as fish traps in the bag. `set_trap` {trap} takes a pea bait and fixes
 ##   its `fish` fish at once (each picked evenly from the fish the Fishing level reaches that need no rod or bait, by the server's
