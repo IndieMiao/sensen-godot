@@ -258,10 +258,11 @@ func _test_ahead(raw: Dictionary, whole_summary: Dictionary) -> void:
 	root.add_child(host)
 	var Warmup: GDScript = load("res://modules/dynamic_farm/farm_warmup.gd")
 	frames = 0
-	while (Warmup.pending() or frames < 30) and frames < 600:
+	# SEN-C-856: what the parcel opens with (parcel_pending; the figures' shaders are made once it is up).
+	while (Warmup.parcel_pending() or frames < 30) and frames < 600:
 		await process_frame
 		frames += 1
-	_check(not Warmup.pending() and not is_instance_valid(host._view),
+	_check(not Warmup.parcel_pending() and not is_instance_valid(host._view),
 		"C-401: the shaders made, the host still waits for the font list's read before it builds the parcel")
 	hold.post()
 	# C-352: its scene comes up once the shaders are made (farm_warmup.gd, one at a time), the layout still running.
