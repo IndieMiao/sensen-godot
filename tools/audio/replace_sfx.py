@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """SEN-C-812 (owner SEN-C-809, inventory SEN-C-810 attachment-9287, rules: project memory audio/spec): the first batch of
-synthesised sounds — interface, farm work, rewards and gathering, 18 in all — replaced by ElevenLabs generations under
-their old names, so no code changes.
+synthesised sounds — interface, farm work, rewards and gathering, 18 made, 16 kept by the owner (SEN-Q-1441) —
+replaced by ElevenLabs generations under their old names, so no code changes.
 
     python3 -I tools/audio/replace_sfx.py --raw RAW_DIR              # writes the 18 WAVs (and the table's rows)
     python3 -I tools/audio/replace_sfx.py --raw RAW_DIR --check      # rebuilds into a temporary folder, compares bytes
@@ -51,7 +51,6 @@ PEAK_DBFS = -1.0
 OLD = {
     "sfx_ui_tap": ("ui", 0.05, -27.60, 0.02, "peak"),
     "sfx_ui_confirm": ("ui", 0.16, -22.65, 0.02, "peak"),
-    "sfx_ui_error": ("ui", 0.22, -23.66, 0.02, "peak"),
     "sfx_farm_dig": ("farm", 0.22, -19.63, 0.06, "peak"),
     "sfx_farm_sow": ("farm", 0.16, -23.67, 0.06, "peak"),
     "sfx_farm_water": ("farm", 0.30, -21.64, 0.06, "peak"),
@@ -66,8 +65,9 @@ OLD = {
     "stone_crumble": ("gather", 0.50, -19.17, 0.06, "match"),
     "rustle": ("gather", 0.36, -12.76, 0.06, "match"),
     "pluck_pop": ("gather", 0.16, -15.58, 0.06, "match"),
-    "item_pickup": ("gather", 0.30, -12.88, 0.0, "match"),
 }
+# sfx_ui_error and item_pickup were made too but the owner kept the old ones (SEN-Q-1441); their generations stay in the
+# sources' record, not in its sounds.
 FIXED_DB = -6.0   # the "match" sounds' level outside the file (gather_presentation.json common.sfx_volume_db; item_pickup's row)
 GATHER_JITTER = 0.06   # gather_presentation.json common.sfx_pitch_jitter, which the gathering stage applies
 

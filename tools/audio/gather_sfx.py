@@ -3,7 +3,7 @@
 noise and simple filters. No recorded or third-party material: the WAVs this writes are original and deterministic
 (fixed seeds), so the same script always gives the same bytes.
 
-    python3 -I tools/audio/gather_sfx.py [out_dir]     # default assets/audio/gather
+    python3 -I tools/audio/gather_sfx.py [out_dir]     # default assets/audio/gather (there: item_pickup only, SEN-C-812)
 
 Mono, 16-bit, 22 050 Hz, each well under a second. Loudness is left to the game (gather_presentation.json
 common.sfx_volume_db, -6 dB, and a ±6 % pitch jitter per play); every file peaks at -1 dBFS here.
@@ -170,10 +170,21 @@ def write(path: str, x: list) -> None:
         w.writeframes(b"".join(struct.pack("<h", int(round(v * scale * 32767))) for v in x))
 
 
+# SEN-C-812 (owner SEN-Q-1441): these seven are ElevenLabs files now (tools/audio/replace_sfx.py); item_pickup stays
+# this script's. Writing into the repository skips them so the synthesised ones never overwrite the new files; another
+# out_dir still gets all eight (for comparison).
+REPLACED = ("chop_hit", "tree_crack", "tree_thud", "stone_hit", "stone_crumble", "rustle", "pluck_pop")
+
+
 def main() -> None:
-    out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), "..", "..", "assets", "audio", "gather")
+    repo = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "assets", "audio", "gather"))
+    out = sys.argv[1] if len(sys.argv) > 1 else repo
     os.makedirs(out, exist_ok=True)
+    in_repo = os.path.realpath(out) == repo
     for i, (name, make) in enumerate(SOUNDS.items()):
+        if in_repo and name in REPLACED:
+            print(name + "  (skipped: replace_sfx.py's)")
+            continue
         write(os.path.join(out, name + ".wav"), make(random.Random(236_000 + i)))
         print(name)
 
