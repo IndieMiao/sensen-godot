@@ -118,6 +118,8 @@ vec2 avatar_spin(vec2 uv, vec2 center, float angle) {
 uniform sampler2D orme_tex : hint_default_black, filter_linear_mipmap, repeat_enable;
 uniform vec4 tint : source_color = vec4(1.0);
 uniform vec4 emission_color : source_color = vec4(1.0);
+uniform vec4 fresnel_color : source_color = vec4(0.0, 0.0, 0.0, 1.0);
+uniform float fresnel_power = 1.0;
 uniform float emission_intensity = 1.0;
 uniform float final_intensity = 1.0;
 #endif
@@ -209,7 +211,6 @@ void fragment() {
 #ifdef AVATAR_CRYSTAL
 	vec3 e = src_linear(emission_color.rgb) * a * orm.a * emission_intensity;
 #else
-	// Keep authored luminous masks, not the view-dependent white outlines.
 	vec3 e = src_linear(rim_color.rgb) * (orm.a * mask_emission);
 #endif
 #else
@@ -275,6 +276,24 @@ void fragment() {
 	// Compress HDR stars and flowing highlights together, preserving their hue
 	// and leaving the original coverage to the alpha / clip variant below.
 	e *= 0.46 / (1.0 + max(max(e.r, e.g), e.b));
+	// Keep the pack's silhouette light independent of the animated emission.
+#ifdef AVATAR_CRYSTAL
+	// Crystal has a second, paint-coloured edge even on parts with a black rim.
+	float edge = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+	vec3 facets = src_linear(fresnel_color.rgb) * (0.5 * final_intensity * pow(edge, fresnel_power));
+	// Leave some headroom for the inlay on pale facets.
+	e += (a * edge + facets) * (1.0 - 0.64 * clamp(value, 0.0, 1.0));
+#else
+	if (rim_tex_strength != 0.0 || any(notEqual(rim_color.rgb, vec3(0.0)))) {
+		float edge = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+		// Roll off only HDR colours. Scale all channels together to keep the
+		// ghost's cyan and the authored falloff, leaving texture rims intact.
+		vec3 glow = src_linear(rim_color.rgb);
+		float peak = max(max(glow.r, glow.g), glow.b);
+		glow /= 1.0 + 0.28 * max(peak - 1.0, 0.0);
+		e += (a * rim_tex_strength + glow) * pow(edge, rim_power);
+	}
+#endif
 #endif
 #ifdef AVATAR_ALPHA
 	ALPHA = alb.a;
