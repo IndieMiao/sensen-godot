@@ -120,6 +120,41 @@ class ParcelMiniaturePickTest {
         assertTrue(abs(easts.max() - 15.0) < 0.01 && abs(norths.max() - 10.0) < 0.01, "$easts $norths")
     }
 
+    @Test fun aCoopOffItsLotStillPicksItsParcel() {
+        // C-860 (C-850#197): QaSquare's p-0146017 (627 Vallejo St). Its farm core is the whole OSM building (46 × 46 cells of
+        // 0.5 m); the DataSF lot the parcel fill draws is a 5.6 m strip on its west side (r8 tiles z18/41937/101302, ring
+        // below). The parts are parcel_miniatures.gd parts() on the r8 farm file for a square yard (cottage and coop south,
+        // barn and sheep pen north): the coop fills the core's south-east, entirely off the lot.
+        val lot = listOf(
+            -122.40817129611969 to 37.79838930982542, -122.40820448845625 to 37.798555683096254,
+            -122.40814112126827 to 37.798563630854595, -122.40810792893171 to 37.79839725760165,
+        )
+        fun built(model: String, lng: Double, lat: Double, s: Double) = MiniaturePart(model, lng, lat, 350.514, listOf(s, s, s), 0.0)
+        val coop = built("coop", -122.408024186503, 37.7984226009112, 1.61164274322169)
+        val square = listOf(ParcelMiniature("p-0146017", listOf(
+            MiniaturePart("base_3", -122.408088326822, 37.798468594443, 260.514, listOf(1.4375, 1.34375, 1.34375), 0.0),
+            built("cottage", -122.408142441627, 37.7983958553968, 3.06212121212121), coop,
+            built("barn", -122.408145229697, 37.7985340268859, 1.19515079834417),
+            built("sheep_pen", -122.408020355087, 37.798528065555, 1.19515079834418),
+        )))
+        // Tilted, looking north, the finger on the coop's roof: the ground under it is 6 m north of the coop's middle.
+        val metresEast = perDegree * cos(Math.toRadians(coop.lat))
+        val ground = coop.lng to coop.lat + 6.0 / perDegree
+        val hit = assertNotNull(ParcelMiniaturePick.pick(square, ground.first, ground.second, coop.lng, coop.lat - 300.0 / perDegree, 300.0))
+        assertEquals("p-0146017", hit.id); assertEquals("coop", hit.part.model)
+        // The original problem: the coop's whole footprint lies east of the lot (more than a metre from its east edge), so
+        // the C-360 query of the parcel fill under the building found nothing and the tap fell back to the ground point.
+        val footprint = ParcelMiniaturePick.footprint(hit.part)
+        val gap = (footprint.minOf { it.first } - lot.maxOf { it.first }) * metresEast
+        assertTrue(gap > 1.0, "coop footprint ${"%.2f".format(gap)} m east of the lot")
+        // Now its properties come from the parcel source by its id, wherever its lot lies (ParcelMapController.queryMiniature).
+        val tile = listOf(
+            JsonParser.parseString("""{"block_id":"p-0146016","address":"625 VALLEJO ST"}""").asJsonObject,
+            JsonParser.parseString("""{"block_id":"p-0146017","parcel_id":"0146017","address":"627 VALLEJO ST"}""").asJsonObject,
+        )
+        assertEquals("627 VALLEJO ST", ParcelPayload.parcelProperties(hit.id, tile)?.get("address")?.asString)
+    }
+
     @Test fun lowerFloorsAndLiftCount() {
         // A cottage standing on a 3 m deck: a line passing under its floor misses it.
         val raised = listOf(ParcelMiniature("p-r", listOf(part("cottage", 0.0, 0.0, s = 1.0, lift = 3.0))))
