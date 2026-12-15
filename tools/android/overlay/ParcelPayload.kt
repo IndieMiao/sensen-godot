@@ -473,6 +473,14 @@ internal object ParcelPayload {
     fun buildingFilter(parcelId: String): String = JsonArray().apply {
         add("=="); add(JsonArray().apply { add("get"); add("block_id") }); add(if (validId(parcelId)) parcelId else "")
     }.toString()
+    /**
+     * C-860: parcel [id]'s public properties among [features] (the parcel source's features from its loaded tiles, any piece
+     * of the parcel in any tile), or null if it is not among them. Where its geometry lies does not matter: a farm's core is
+     * its whole building (OSM), wider than the DataSF lot on condo lots (627 Vallejo St: a 5.6 m strip under a 23 m
+     * building), so a building filling the core can stand off the lot's fill entirely.
+     */
+    fun parcelProperties(id: String, features: List<JsonObject>): JsonObject? =
+        features.firstNotNullOfOrNull { properties -> publicProperties(properties)?.takeIf { it.get("block_id").asString == id } }
     /** Copy only our public selection metadata; never geometry, device identity or arbitrary properties. */
     fun publicProperties(properties: JsonObject): JsonObject? {
         val id = properties.get("block_id") ?: return null

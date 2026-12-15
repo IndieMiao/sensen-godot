@@ -105,6 +105,22 @@ class ParcelPayloadTest {
         assertTrue(output.get("address").isJsonNull); assertNotNull(output.get("center"))
         assertFalse(output.has("geometry")); assertFalse(output.has("device_id")); assertFalse(output.has("other"))
     }
+    @Test fun aMiniaturesParcelIsReadFromTheSourceByItsId() {
+        // C-860: the parcel source's features from its loaded tiles, in no particular order; one parcel can come in pieces.
+        val features = listOf(
+            """{"block_id":"p-0146016","address":"625 VALLEJO ST"}""",
+            """{"parcel_id":"0146017"}""", // a bare parcel id never selects
+            """{"block_id":"p-0146017","parcel_id":"0146017","address":"627 VALLEJO ST","device_id":"secret"}""",
+            """{"block_id":"p-0146017","parcel_id":"0146017","address":"627 VALLEJO ST"}""",
+        ).map { JsonParser.parseString(it).asJsonObject }
+        val found = assertNotNull(ParcelPayload.parcelProperties("p-0146017", features))
+        assertEquals("627 VALLEJO ST", found.get("address").asString)
+        assertFalse(found.has("device_id")) // still only the public properties
+        assertNull(ParcelPayload.parcelProperties("p-0146018", features)) // not loaded: the tap falls back to the ground point
+        assertNull(ParcelPayload.parcelProperties("p-0146017", emptyList()))
+        // The source query's filter is the one-parcel filter.
+        assertEquals("""["==",["get","block_id"],"p-0146017"]""", ParcelPayload.buildingFilter("p-0146017"))
+    }
     @Test fun bareParcelIdsCannotBeUsedAsClaimOrSelectionIds() {
         assertNull(ParcelPayload.publicProperties(JsonParser.parseString("""{"parcel_id":"3139010"}""").asJsonObject))
         assertNull(ParcelPayload.publicProperties(JsonParser.parseString("""{"block_id":"3139010"}""").asJsonObject))
