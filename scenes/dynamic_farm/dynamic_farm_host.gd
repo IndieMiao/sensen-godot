@@ -171,9 +171,14 @@ func _open_view() -> void:
 		# C-352: the shaders its layout uses made first (a few frames, the loading layer up), their compile under way.
 		# C-401: and the system's font list read (Localization.cjk_warming): the parcel's controls lay Chinese out in
 		# UiKit's Nunito as they are built, reading that list on this thread otherwise, beside the warm-up's read.
+		# SEN-C-856: the warm-up's yards are not read for this wait (Warmup.opening).
+		Warmup.opening=true
 		while Warmup.pending() or _cjk_warming():
 			await get_tree().process_frame
-			if epoch!=_epoch or _leaving:return
+			if epoch!=_epoch or _leaving:
+				Warmup.opening=false
+				return
+		Warmup.opening=false
 		if packed!=null:candidate=packed.instantiate()
 	if not candidate is Node3D or not candidate.has_method("setup"):
 		if is_instance_valid(candidate):candidate.free()

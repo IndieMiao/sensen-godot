@@ -186,12 +186,14 @@ func _run() -> void:
 	var built_early := false
 	var aimed := []
 	var read_early := false
+	var yards_while_opening := false
 	while warmup.pending() and made.size() < 600:
 		await process_frame
 		made.append(warmup._made.size())
 		if warmup.pending() and is_instance_valid(host._view): built_early = true
 		if warmup._msaa_was != null: aimed.append(ProjectSettings.get_setting(warmup.MSAA_SETTING))
 		if warmup._read != 0 and warmup._made.size() < warmup.count(): read_early = true
+		if warmup._yards_read == 1 or is_instance_valid(warmup._yard_view): yards_while_opening = true
 	var steps := range(1, made.size()).map(func(i: int) -> int: return made[i] - made[i - 1])
 	_check(made.back() == warmup.count() and steps.all(func(step: int) -> bool: return step == 0 or step == 1),
 		"made one at a time (%s)" % str(made))
@@ -209,6 +211,9 @@ func _run() -> void:
 		"each warm-up material made its shader (%d of %d)" % [material_shaders.size(), warmup.KINDS.size()])
 	_check(aimed.size() == 1 and aimed[0] == mini(root_msaa, warmup.PARCEL_MSAA) and aimed[0] != msaa_setting,
 		"the renderer aimed at the parcel's MSAA for a frame (%s)" % str(aimed))
+	# SEN-C-856: the host waiting to open the parcel, the yards are not read (the parcel reads its own).
+	_check(not yards_while_opening and warmup._yards_read == 2 and not warmup.opening,
+		"the yards not read ahead while the host opens the parcel")
 	_check(warmup._piped and ProjectSettings.get_setting(warmup.MSAA_SETTING) == msaa_setting,
 		"then the first looks' pipelines started, the MSAA setting its own again")
 	_check(not read_early and warmup._read == 2, "the botanicals' model read ahead once the shaders were made, not before")
@@ -363,6 +368,7 @@ func _run() -> void:
 	warmup._made.clear()
 	warmup._rids.clear()
 	warmup._read = 0
+	warmup._yards_read = 0
 	warmup._piped = false
 	warmup._taken.clear()
 	warmup._sealed.clear()
@@ -376,17 +382,85 @@ func _run() -> void:
 	for task in busy: hold.post()
 	for task in busy: WorkerThreadPool.wait_for_task_completion(task)
 	var updated_frames := 0
+	# SEN-C-856: no parcel opening this time: the frames the yards' world stood, what was in it, whether it was seen and
+	# the MSAA the renderer aimed at meanwhile.
+	var yard_frames := 0
+	var yard_models := []
+	var yard_seen := false
+	var yard_aimed := true
+	var aimed_again := []
 	while (warmup.pending() or warmup.sealing()) and updated_frames < 3000:
 		await process_frame
 		updated_frames += 1
+		if warmup._msaa_was != null: aimed_again.append(ProjectSettings.get_setting(warmup.MSAA_SETTING))
+		if is_instance_valid(warmup._yard_view):
+			yard_frames += 1
+			var yard_view: SubViewport = warmup._yard_view
+			if warmup._msaa_was == null: yard_aimed = false
+			var camera := yard_view.get_camera_3d()
+			for model: Node in yard_view.get_children():
+				if not model is Camera3D and not yard_models.has(model.scene_file_path): yard_models.append(model.scene_file_path)
+			for shape: Node in yard_view.find_children("*", "VisualInstance3D", true, false):
+				if camera == null or (shape as VisualInstance3D).layers & camera.cull_mask: yard_seen = true
 	_check(warmup.done() and warmup._seal == warmup.count() and warmup.made_before(),
 		"and once it made and sealed them all says so for the new code")
+	# SEN-C-856: the yards' models (the art's livestock buildings, their animals and drops), read ahead, put in a world of
+	# their own for one frame while the renderer aims at the parcel's MSAA, unseen there, then gone.
+	var yard_art = JSON.parse_string(FileAccess.get_file_as_string(warmup.YARD_ART))
+	var expected := []
+	for type: String in yard_art.buildings:
+		if yard_art.buildings[type].has("scene"): expected.append(yard_art.buildings[type].scene)
+	for kind: String in yard_art.animals: expected.append(yard_art.animals[kind].model)
+	for item: String in yard_art.drops: expected.append(yard_art.drops[item].model)
+	var yards: Array[String] = warmup.yard_scenes()
+	_check(expected.size() == 10 and yards.size() == expected.size() and expected.all(func(path: String) -> bool:
+			return yards.has(path)), "the yards' models are every livestock building's, animal's and drop's (%d)" % yards.size())
+	_check(aimed_again.size() == 2 and aimed_again.all(func(msaa: int) -> bool: return msaa == mini(root_msaa, warmup.PARCEL_MSAA)),
+		"no parcel opening, the renderer aimed at the parcel's MSAA for two frames: the first looks', then the yards' (%s)"
+			% str(aimed_again))
+	_check(expected.has("res://assets/dynamic_farm/chicken_yard/chicken_yard.tscn") and yard_frames == 1 and yard_aimed
+			and yard_models.size() == yards.size() and yards.all(func(path: String) -> bool: return yard_models.has(path)),
+		"each yard put in a world of its own for one frame, the renderer aimed at the parcel's MSAA (%d frames, %d models)" % [
+			yard_frames, yard_models.size()])
+	_check(not yard_seen and not is_instance_valid(warmup._yard_view) and warmup._yards_read == 2,
+		"unseen there (a layer its camera does not see), then gone")
+	# A host opening meanwhile: yards being read are dropped, not waited for; let go of once read, before it says so.
+	warmup._made.clear()
+	warmup._rids.clear()
+	warmup._read = 0
+	warmup._yards_read = 0
+	warmup._piped = false
+	warmup._taken.clear()
+	warmup._sealed.clear()
+	warmup._seal = 0
+	DirAccess.remove_absolute(warmup.made_file)
+	warmup.start()
+	var dropped_frames := 0
+	while warmup._yards_read != 1 and warmup.pending() and dropped_frames < 3000:
+		await process_frame
+		dropped_frames += 1
+	var reading: bool = warmup._yards_read == 1
+	warmup.opening = true
+	dropped_frames = 0
+	var placed := false
+	while warmup.pending() and dropped_frames < 600:
+		await process_frame
+		dropped_frames += 1
+		if is_instance_valid(warmup._yard_view): placed = true
+	warmup.opening = false
+	_check(reading and not warmup.pending() and not placed and warmup._yards.is_empty(),
+		"a host opening while the yards are read: not waited for, not put in a world")
+	while warmup.sealing() and dropped_frames < 3000:
+		await process_frame
+		dropped_frames += 1
+	_check(warmup._dropping.is_empty() and warmup.made_before(), "let go of once read, then it says it made them all")
 
 	# C-377: a later start (that one made them all: their compiles come from the shader cache) does not wait for the pool,
 	# one a frame with every thread held, nor reads the botanicals' model ahead.
 	warmup._made.clear()
 	warmup._rids.clear()
 	warmup._read = 0
+	warmup._yards_read = 0
 	warmup._piped = false
 	warmup._taken.clear()
 	warmup._sealed.clear()
@@ -403,9 +477,10 @@ func _run() -> void:
 	while warmup.pending() and frames < 600:
 		await process_frame
 		frames += 1
-		if warmup._read == 1: read_later = true
+		if warmup._read == 1 or warmup._yards_read == 1 or is_instance_valid(warmup._yard_view): read_later = true
 	_check(warmup.done() and ProjectSettings.get_setting(warmup.MSAA_SETTING) == msaa_setting, "and is done")
-	_check(not read_later and warmup._read == 2, "without reading the botanicals' model ahead (the farm's load reads it)")
+	_check(not read_later and warmup._read == 2 and warmup._yards_read == 2,
+		"without reading the botanicals' or the yards' models ahead (the farm's load reads them)")
 	_check(not warmup.sealing() and warmup._seal == 0 and warmup._taken.is_empty(),
 		"nor seals them (their compiles came from the shader cache)")
 	DirAccess.remove_absolute(warmup.made_file)

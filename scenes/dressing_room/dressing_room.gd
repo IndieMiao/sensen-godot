@@ -39,7 +39,7 @@ const PartsPanel = preload("res://scenes/dressing_room/parts_panel.gd")
 const LeaveConfirm = preload("res://scenes/dressing_room/leave_confirm.gd")
 const ShopDialog = preload("res://scenes/dressing_room/shop_dialog.gd")
 const WardrobeShop = preload("res://modules/avatar/wardrobe_shop.gd")
-## SEN-C-856: an outfit's looks drawn ahead while the room is quiet, when the map has not drawn them all yet.
+## SEN-C-856: an outfit's looks built ahead while the room is quiet, when the map has not built them all yet.
 const AvatarFxWarmup = preload("res://modules/avatar/avatar_fx_warmup.gd")
 const RESET_ICON := preload("res://assets/ui/icons/lucide/rotate-ccw.svg")
 
