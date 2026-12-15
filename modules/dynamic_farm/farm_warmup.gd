@@ -82,6 +82,39 @@ const SHADERS: Array[String] = [
 	"res://modules/map/shaders/map_fog.gdshader",
 	"res://scenes/p0/kitchen/p0_wait_pot_layer.gdshader",
 	"res://scenes/p0/panels/p0_city_row_tint.gdshader",
+	# SEN-C-856: the processing buildings' and the outpost's paint (SEN-C-833; their porcelain and enamel), loaded by name
+	# as a building first showed.
+	"res://modules/dynamic_farm/post_paint.gdshader",
+	# SEN-C-856: the animal yards' own (SEN-C-839: the chicken yard's, cow barn's and sheep pen's materials), compiled as a
+	# yard first showed: a phone's first sight of the chicken yard after its shader cache was cleared stood 3.1 s against
+	# 1.3 s before them (C-856#4).
+	"res://assets/dynamic_farm/chicken_yard/stock.gdshader",
+	"res://assets/dynamic_farm/chicken_yard/yard_paint.gdshader",
+	"res://assets/dynamic_farm/chicken_yard/tracks.gdshader",
+]
+
+## SEN-C-856: the figures' matte finish (avatar_finish.FLAT, SEN-C-833 / SEN-C-851): the player and every figure the
+## parcel, its rooms and the dressing room draw, any outfit (a pack's effects, alpha, cutout, crystal), and the draw passes
+## of an outfit's particles (AvatarMaterialFactory.PARTICLE_SHADERS). Loaded with the avatar's scripts before the parcel,
+## not compiled until drawn. Made after SHADERS, KINDS and the first looks' pipelines: the host opening a parcel waits for
+## those only (parcel_pending(); V-3115: waiting for these too, a tap 3 s into a first run stood 6.4 s against 2.7 s), and
+## none is made while it opens (opening). Their looks are built ahead after this (avatar_fx_warmup.gd).
+const FIGURES: Array[String] = [
+	"res://modules/avatar/shaders/avatar_flat.gdshader",
+	"res://modules/avatar/shaders/avatar_flat_double.gdshader",
+	"res://modules/avatar/shaders/avatar_flat_clip.gdshader",
+	"res://modules/avatar/shaders/avatar_flat_clip_double.gdshader",
+	"res://modules/avatar/shaders/avatar_flat_alpha.gdshader",
+	"res://modules/avatar/shaders/avatar_flat_alpha_double.gdshader",
+	"res://modules/avatar/shaders/avatar_flat_fx.gdshader",
+	"res://modules/avatar/shaders/avatar_flat_fx_double.gdshader",
+	"res://modules/avatar/shaders/avatar_flat_fx_alpha.gdshader",
+	"res://modules/avatar/shaders/avatar_flat_fx_alpha_double.gdshader",
+	"res://modules/avatar/shaders/avatar_flat_fx_clip.gdshader",
+	"res://modules/avatar/shaders/avatar_flat_fx_clip_double.gdshader",
+	"res://modules/avatar/shaders/avatar_flat_crystal.gdshader",
+	"res://modules/avatar/shaders/avatar_fx_particle_add.gdshader",
+	"res://modules/avatar/shaders/avatar_fx_particle_mix.gdshader",
 ]
 
 ## Each set-up's material, as far as its shader goes (the engine's material key: modes, flags and features; not colours,
@@ -132,6 +165,19 @@ const LAYOUTS := {
 }
 ## C-377: the model read ahead, before the pipelines (the parcel's meadow and scenery: parcel_fieldkit's botanicals).
 const READ_AHEAD := "res://assets/dynamic_farm/fieldkit/parcel_botanicals.glb"
+## SEN-C-856: the animal yards (SEN-C-839: the chicken yard, cow barn and sheep pen), their animals and their drops,
+## whose pipelines are built ahead with the first looks'. A yard's first sight drew each of its looks with a pipeline built
+## there and then for the parcel's MSAA: a phone's first sight of the chicken yard stood 3.6 s (V-3109, vivo S10), its
+## shaders made ahead or not (3.8 s); on a desktop's lavapipe, 6 pipelines built as it was drawn. Each yard's model, each
+## animal's and each drop's (the art file's `scene` and `model`, yard_scenes()) is read on the loader's threads once the
+## botanicals' is, then, while the renderer aims at the parcel's MSAA, put unseen (UNSEEN_LAYER, not in its camera's
+## cull mask) in a world of its own drawn once: the renderer starts every pipeline of its meshes' looks on its worker
+## pool as it first takes them up, for the buffers it aims at, and the yards go with that world the next frame. Their
+## shaders stay made (SHADERS, KINDS), so do their pipelines.
+## Before the dressing room's way of drawing is first used (AvatarFxWarmup): from then on the renderer starts each new
+## look's pipelines for it too, ahead of the parcel's own (V-3109: the chicken yard's first sight 5.5 s against 3.6 s).
+const YARD_ART := "res://assets/farm/data/dynamic_farm_art.json"
+const UNSEEN_LAYER := 1 << 19
 ## The parcel's MSAA at most (dynamic_farm._take_parcel_aa lowers a view above it to it), and the project setting the
 ## renderer builds pipelines ahead for.
 const PARCEL_MSAA := Viewport.MSAA_2X
@@ -161,6 +207,21 @@ static var seal_after_ms := SEAL_AFTER_MS
 static var _read := 0
 static var _piped := false
 static var _msaa_was = null
+## SEN-C-856: the yards' models not asked for yet (0), being read on the loader's threads (1), read or not read (2); the
+## ones asked for; the world they were put in while the renderer aims at the parcel's MSAA (null: not yet, or gone).
+static var _yards_read := 0
+static var _yards: Array[String] = []
+static var _yard_view: SubViewport
+## SEN-C-856: set by the host while it waits to open a parcel (parcel_pending()) and builds it: the yards are not read
+## then, nor waited for (the parcel reads its own as it opens), so they add nothing to its load; those still being read
+## are dropped once read (_dropping, while sealing). Nor are FIGURES made meanwhile.
+static var opening := false
+## SEN-C-856: set by the dressing room while it is open: what comes after the parcel's shaders and KINDS (the yards read
+## and put in their world, the first looks' pipelines, FIGURES) waits until it closes, then goes on where it stopped. V-3123
+## (vivo S10, first run, the room entered 4 s in and outfits put on at once): built beside an outfit's first showing, they
+## held it longer than before them (skin29 5.9 s against 10.7 s).
+static var dressing := false
+static var _dropping: Array[String] = []
 ## C-377: where a start that made them all says so (a test's own file), and whether this one waits for the gate.
 static var made_file := "user://farm_warmup.cfg"
 static var _gated := true
@@ -178,6 +239,7 @@ static func order() -> Array[String]:
 	var out: Array[String] = [SHADERS[0]]
 	out.append_array(KINDS.keys())
 	out.append_array(SHADERS.slice(1))
+	out.append_array(FIGURES)
 	return out
 
 ## Makes them one at a time from the next frame on, on the main thread, each once the worker pool has taken up the
@@ -206,6 +268,7 @@ static func made_key(code = null) -> String:
 static func shader_code() -> Dictionary:
 	var code := {}
 	var queue: Array[String] = SHADERS.duplicate()
+	queue.append_array(FIGURES)
 	while not queue.is_empty():
 		var path: String = queue.pop_front()
 		if code.has(path): continue
@@ -233,6 +296,10 @@ static func made_before() -> bool:
 	return config.load(made_file) == OK and config.get_value("warmup", "made", "") == made_key()
 
 static func count() -> int:
+	return parcel_count() + FIGURES.size()
+
+## SEN-C-856: what the parcel opens with (SHADERS and KINDS), made before the first looks' pipelines.
+static func parcel_count() -> int:
 	return SHADERS.size() + KINDS.size()
 
 static func done() -> bool:
@@ -242,13 +309,25 @@ static func done() -> bool:
 static func pending() -> bool:
 	return _step.is_valid()
 
+## SEN-C-856: started, and what the parcel opens with (parcel_count(), the first looks' pipelines) not done yet: what the
+## host opening a parcel waits for. FIGURES come after.
+static func parcel_pending() -> bool:
+	return _step.is_valid() and (_made.size() < parcel_count() or not _piped)
+
 static func _make_next() -> void:
 	if _gate >= 0:
 		if not WorkerThreadPool.is_task_completed(_gate): return
 		WorkerThreadPool.wait_for_task_completion(_gate)
 		_gate = -1
 		_taken.append(Time.get_ticks_msec())
-	if _made.size() < count():
+	# SEN-C-856: the parcel's, then the first looks' pipelines, then FIGURES (none while the host opens a parcel, nor while
+	# the dressing room is open).
+	var made_to := parcel_count() if not _piped else count()
+	if _made.size() == parcel_count() and not _piped:
+		if not _pipe(): return
+		return
+	if _made.size() < made_to and _piped and (opening or dressing): return
+	if _made.size() < made_to:
 		var next: String = order()[_made.size()]
 		if next.begins_with("res://"):
 			var shader: Shader = load(next)
@@ -260,7 +339,6 @@ static func _make_next() -> void:
 			made.inspect_native_shader_code() # its shader, made once per set-up while a material with it exists
 		if _gated: _gate = WorkerThreadPool.add_task(Callable(load("res://modules/dynamic_farm/farm_warmup.gd"), &"_queued"), true)
 		return
-	if not _piped and not _pipe(): return
 	var tree := Engine.get_main_loop() as SceneTree
 	if tree != null and tree.process_frame.is_connected(_step): tree.process_frame.disconnect(_step)
 	_step = Callable()
@@ -272,6 +350,7 @@ static func _make_next() -> void:
 ## material with its shader (a set-up's own, or a ShaderMaterial of a .gdshader file's, kept), whose first update at this
 ## frame's end writes the compile to the shader cache. Then writes made_file.
 static func _seal_next() -> void:
+	_drop_yards()
 	if _seal < _made.size():
 		if Time.get_ticks_msec() - _taken[_seal] < seal_after_ms: return
 		var made: Resource = _made[_seal]
@@ -284,6 +363,7 @@ static func _seal_next() -> void:
 			(made as Material).get_rid()
 		_seal += 1
 		return
+	if not _dropping.is_empty(): return
 	var config := ConfigFile.new()
 	config.set_value("warmup", "made", made_key())
 	config.save(made_file)
@@ -316,12 +396,38 @@ static func _pipe() -> bool:
 		if ResourceLoader.load_threaded_get_status(READ_AHEAD) == ResourceLoader.THREAD_LOAD_IN_PROGRESS: return false
 		ResourceLoader.load_threaded_get(READ_AHEAD)
 		_read = 2
+	# SEN-C-856: none of what follows while the dressing room is open (dressing): the setting aimed at the parcel's MSAA
+	# goes back to its own until then. Once the yards are in their world, they go the next frame as ever.
+	if dressing and not opening and not is_instance_valid(_yard_view):
+		if _msaa_was != null: ProjectSettings.set_setting(MSAA_SETTING, _msaa_was)
+		_msaa_was = null
+		return false
+	# SEN-C-856: then the yards, on the loader's threads too.
+	if _yards_read == 0:
+		_yards.clear()
+		if _gated and not opening:
+			for path: String in yard_scenes():
+				if ResourceLoader.load_threaded_request(path) == OK: _yards.append(path)
+		_yards_read = 2 if _yards.is_empty() else 1
+		if _yards_read == 1: return false
+	if _yards_read == 1:
+		if opening:
+			_dropping.append_array(_yards)
+			_yards.clear()
+		for path: String in _yards:
+			if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS: return false
+		_yards_read = 2
 	var tree := Engine.get_main_loop() as SceneTree
 	var msaa: int = mini(tree.root.msaa_3d, PARCEL_MSAA) if tree != null else PARCEL_MSAA
 	if _msaa_was == null and ProjectSettings.get_setting(MSAA_SETTING) != msaa:
 		_msaa_was = ProjectSettings.get_setting(MSAA_SETTING)
 		ProjectSettings.set_setting(MSAA_SETTING, msaa)
 		return false
+	# SEN-C-856: the frame after the yards were put in their world (drawn at its end, the setting still aimed): they go.
+	if is_instance_valid(_yard_view):
+		_yard_view.queue_free()
+		_yard_view = null
+		return _aimed_back()
 	for look: Array in PIPELINES:
 		var made: Resource = _made[order().find(look[0])]
 		var material := made as Material
@@ -332,10 +438,66 @@ static func _pipe() -> bool:
 		var surface := RenderingServer.mesh_get_surface(layout(look[1]).get_rid(), 0)
 		surface["material"] = material.get_rid()
 		RenderingServer.free_rid(RenderingServer.mesh_create_from_surfaces([surface]))
+	_yard_view = _put_yards(tree)
+	if _yard_view != null: return false
+	return _aimed_back()
+
+## The MSAA setting its own again; the pipelines started.
+static func _aimed_back() -> bool:
 	if _msaa_was != null: ProjectSettings.set_setting(MSAA_SETTING, _msaa_was)
 	_msaa_was = null
 	_piped = true
 	return true
+
+## SEN-C-856: the yards dropped while the host opened a parcel, let go of once read.
+static func _drop_yards() -> void:
+	for path: String in _dropping.duplicate():
+		var status := ResourceLoader.load_threaded_get_status(path)
+		if status == ResourceLoader.THREAD_LOAD_IN_PROGRESS: continue
+		if status == ResourceLoader.THREAD_LOAD_LOADED: ResourceLoader.load_threaded_get(path)
+		_dropping.erase(path)
+
+## SEN-C-856: the yards' models, animals' and drops' (YARD_ART's livestock buildings' `scene`, its animals' and drops'
+## `model`), those in the build.
+static func yard_scenes() -> Array[String]:
+	var out: Array[String] = []
+	var raw = JSON.parse_string(FileAccess.get_file_as_string(YARD_ART)) if FileAccess.file_exists(YARD_ART) else null
+	if not raw is Dictionary: return out
+	for group: Array in [["buildings", "scene"], ["animals", "model"], ["drops", "model"]]:
+		var entries = raw.get(group[0])
+		if not entries is Dictionary: continue
+		for name in entries:
+			var entry = entries[name]
+			var path := str(entry.get(group[1], "")) if entry is Dictionary else ""
+			if path.is_empty() or out.has(path) or not ResourceLoader.exists(path): continue
+			out.append(path)
+	return out
+
+## SEN-C-856: each yard read (_yards) put unseen in a world of its own, drawn once this frame; null when none was read.
+static func _put_yards(tree: SceneTree) -> SubViewport:
+	var models: Array[Node] = []
+	for path: String in _yards:
+		if ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_LOADED: continue
+		var packed := ResourceLoader.load_threaded_get(path) as PackedScene
+		if packed != null: models.append(packed.instantiate())
+	_yards.clear()
+	if models.is_empty() or tree == null:
+		for model in models: model.free()
+		return null
+	var view := SubViewport.new()
+	view.name = "FarmWarmupYards"
+	view.size = Vector2i(16, 16)
+	view.own_world_3d = true
+	view.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var camera := Camera3D.new()
+	camera.cull_mask = ~UNSEEN_LAYER & 0xFFFFF
+	view.add_child(camera)
+	for model in models:
+		for shape: Node in [model] + model.find_children("*", "VisualInstance3D", true, false):
+			if shape is VisualInstance3D: (shape as VisualInstance3D).layers = UNSEEN_LAYER
+		view.add_child(model)
+	tree.root.add_child(view)
+	return view
 
 ## A triangle in the vertex layout `kind` (LAYOUTS).
 static func layout(kind: String) -> ArrayMesh:
