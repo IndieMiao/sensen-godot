@@ -16,6 +16,11 @@ extends SceneTree
 ##   sizzle in the band, the flare's crackle and whoosh, the broth at each stage; nothing from the rest of a stopped
 ##   round, both loops silent after), Chop Rhythm (the metronome every beat, the chop and its ding, a slip's thud, the
 ##   piles' plops); the reveal's three tiers; the pizza result card's tiers.
+## SEN-C-812 (first batch of ElevenLabs replacements): the gathering's seven own sounds in the table too, at the
+## gathering's level and jitter (gather_presentation.json, which the gathering plays them by), and the farm's day
+## ambience (C-729's version B) a loop in ambient/. The table and the files one to one: each row's file there, and
+## each sound file under assets/audio/ (but music/, Music's) a row of the table by its own name and folder.
+## The farm playing the ambience is test_away_summary's (own parcel open, another page over it, back).
 ## The pier (test_parcel_pier_splash) and the pizza shift (test_pizza_shift) check their own moments in place.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_play_sfx.gd
 ## Loaded at run time: ToastLayer and the kit use autoloads, which a preload here would compile before.
@@ -23,6 +28,7 @@ var Toasts: GDScript
 const CookGames = preload("res://modules/dynamic_farm/cook_games.gd")
 const Glyphs = preload("res://scenes/dynamic_farm/cook_glyphs.gd")
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
+const Fx = preload("res://modules/dynamic_farm/gather_fx.gd")
 
 ## SEN-C-690 §2.1–2.3, C-691's part: name -> [folder, pitch jitter]. item_pickup (R1) is the gathering's own file.
 const LIST := {"sfx_ui_tap": ["ui", 0.02], "sfx_ui_confirm": ["ui", 0.02], "sfx_ui_error": ["ui", 0.02],
@@ -32,6 +38,12 @@ const LIST := {"sfx_ui_tap": ["ui", 0.02], "sfx_ui_confirm": ["ui", 0.02], "sfx_
 ## C-692's part (§2.4–2.6): its names' prefix -> folder.
 const C692_FOLDERS := {"sfx_fish_": "fish", "sfx_cook_": "cook", "sfx_pizza_": "pizza", "sfx_coin": "reward"}
 const C692_LOOPS := ["sfx_cook_flame_loop", "sfx_cook_sizzle_loop", "sfx_fish_reel_loop", "sfx_pizza_oven_loop"]
+## SEN-C-812: the gathering's own sounds (SEN-C-236; item_pickup is C-691's above), in gather/.
+const GATHER := ["chop_hit", "tree_crack", "tree_thud", "stone_hit", "stone_crumble", "rustle", "pluck_pop"]
+## SEN-C-812: the loops in ambient/ (C-729's farm day ambience, version B).
+const AMBIENT := ["amb_farm_day_loop"]
+const AUDIO := "res://assets/audio"
+const SOUND_EXTENSIONS := ["wav", "ogg"]
 
 var checked := 0
 var failed := 0
@@ -52,6 +64,8 @@ func _run() -> void:
 	await _kit()
 	UiMotion.reduced = reduced_was
 	_c692_table()
+	_c812_table()
+	_files()
 	Sfx.test_now_ms = 100000
 	await _c692_play()
 	await _loops()
@@ -62,6 +76,8 @@ func _run() -> void:
 	_pizza()
 	Sfx.test_now_ms = -1
 	Sfx.reset()
+	for v in Sfx.voices(): v.stop()   # a long tune (the reveal's fanfare) still sounding at exit holds its stream
+	await process_frame
 	print("PLAY_SFX checks=%d failures=%d" % [checked, failed])
 	quit(1 if failed else 0)
 
@@ -74,8 +90,8 @@ func _table() -> void:
 	var rows := {}   # SEN-C-814's music rows are Music's (test_music)
 	for n in all_rows:
 		if not (all_rows[n] is Dictionary and all_rows[n].get("music") == true): rows[n] = all_rows[n]
-	verify(rows.keys().size() == LIST.size() + 39 and LIST.keys().all(func(n): return rows.has(n)),
-		"the table has C-691's ten sounds (U1–U3, F1–F5, R1, R3) and C-692's 39 (%d)" % rows.keys().size())
+	verify(rows.keys().size() == LIST.size() + 39 + GATHER.size() + AMBIENT.size() and LIST.keys().all(func(n): return rows.has(n)),
+		"the table has C-691's ten sounds (U1–U3, F1–F5, R1, R3), C-692's 39, the gathering's 7 and the ambience (%d)" % rows.keys().size())
 	for name: String in LIST:
 		var row: Dictionary = Sfx.row_of(StringName(name))
 		var path := str(row.get("path", ""))
@@ -237,6 +253,64 @@ func _c692_table() -> void:
 		and not rows.has("sfx_fish_plop"), "no kneading or sauce sound (C-690 Z3, Z4), no cast or float plop (C-690#13)")
 	verify(float(rows.sfx_cook_fanfare.pitch_jitter) == 0.0 and float(rows.sfx_cook_chop.pitch_jitter) == 0.06
 		and float(rows.sfx_coin.pitch_jitter) == 0.0, "a tune has no pitch jitter, the chop ±6 %")
+
+## SEN-C-812: the gathering's seven at the level and jitter the gathering plays them at (gather_presentation.json's
+## common), each a short mono file in gather/; the ambience a loop in ambient/, quieter than the bus.
+func _c812_table() -> void:
+	var common := Fx.common()
+	var level := float(common.get("sfx_volume_db", 0.0))
+	var jitter := float(common.get("sfx_pitch_jitter", 0.0))
+	var off: Array = []
+	for name: String in GATHER:
+		var row: Dictionary = Sfx.row_of(StringName(name))
+		var stream := Sfx.stream(StringName(name))
+		if str(row.get("path", "")) != "%s/gather/%s.wav" % [AUDIO, name] or stream != Fx.sound(name) \
+				or not is_equal_approx(float(row.get("volume_db", 99.0)), level) \
+				or not is_equal_approx(float(row.get("pitch_jitter", -1.0)), jitter) or bool(row.get("loop", false)) \
+				or not (stream is AudioStreamWAV and not stream.stereo and stream.get_length() > 0.04 and stream.get_length() < 2.05):
+			off.append(name)
+	verify(GATHER.size() == 7 and off.is_empty(),
+		"the gathering's 7: gather/<name>.wav, the very file the gathering plays, at its %.1f dB and ±%d %% (off: %s)" % [level, roundi(jitter * 100), off])
+	for name: String in AMBIENT:
+		var row: Dictionary = Sfx.row_of(StringName(name))
+		var stream := Sfx.stream(StringName(name))
+		var volume := float(row.get("volume_db", 99.0))
+		verify(str(row.get("path", "")).begins_with("%s/ambient/%s." % [AUDIO, name]) and row.get("loop") == true
+			and row.get("music") != true and float(row.get("pitch_jitter", -1.0)) == 0.0,
+			"%s: in ambient/, a loop, not music, never detuned (%s)" % [name, row.get("path", "")])
+		var loops: bool = (stream is AudioStreamOggVorbis and stream.loop) \
+			or (stream is AudioStreamWAV and stream.loop_mode == AudioStreamWAV.LOOP_FORWARD)
+		verify(loops and stream.get_length() > 10.0, "%s: its file loads and loops (%.1f s)" % [name, stream.get_length() if stream else 0.0])
+		verify(volume > -30.0 and volume < 0.0, "%s: plays at %.1f dB, under the bus's 0" % [name, volume])
+	verify(load("res://scenes/dynamic_farm/dynamic_farm.gd").get_script_constant_map().get("AMBIENCE") == AMBIENT[0],
+		"the farm loops the ambience by that name")
+
+## SEN-C-812: the table and the files one to one. Every row but Music's names a file that is there, under its folder
+## by its own name; every sound file under assets/audio/ but music/ is some row's, and no two rows share a file.
+func _files() -> void:
+	var rows: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(Sfx.TABLE)).sounds
+	var by_path := {}
+	var bad_rows: Array = []
+	for name: String in rows:
+		var row: Dictionary = rows[name]
+		if row.get("music") == true: continue
+		var path := str(row.get("path", ""))
+		if path.get_file().get_basename() != name or not path.get_extension() in SOUND_EXTENSIONS \
+				or path.get_base_dir().get_base_dir() != AUDIO or path.get_base_dir().get_file() == "music" \
+				or not FileAccess.file_exists(path) or Sfx.stream(StringName(name)) == null or by_path.has(path):
+			bad_rows.append(name)
+		by_path[path] = name
+	verify(bad_rows.is_empty() and by_path.size() == rows.keys().filter(func(n): return rows[n].get("music") != true).size(),
+		"each of the table's %d sounds: its own file, assets/audio/<folder>/<name>.wav or .ogg, there and loading (off: %s)" % [by_path.size(), bad_rows])
+	var files: Array = []
+	var dir := DirAccess.open(AUDIO)
+	for folder in (dir.get_directories() if dir else PackedStringArray()):
+		if folder == "music": continue
+		for file in DirAccess.get_files_at("%s/%s" % [AUDIO, folder]):
+			if file.get_extension() in SOUND_EXTENSIONS: files.append("%s/%s/%s" % [AUDIO, folder, file])
+	var stray := files.filter(func(f): return not by_path.has(f))
+	verify(not files.is_empty() and stray.is_empty() and files.size() == by_path.size(),
+		"each of the %d sound files under assets/audio/ (but music/) is a row of the table (stray: %s)" % [files.size(), stray])
 
 ## C-692's additions to Sfx, on the stand-in clock: a given pitch, later while the scene stays, a fade-out.
 func _c692_play() -> void:
