@@ -260,7 +260,8 @@ func touched() -> void:
 	_touched_ms = Time.get_ticks_msec()
 
 ## On the map: FarmWarmup over, nothing touched lately, no warm-up of the map's drawing before it, the map idle. In the
-## room: FarmWarmup over.
+## room: FarmWarmup over (held while the room is open, FarmWarmup.dressing: a room opened before it was done takes its
+## part on a later visit).
 func quiet() -> bool:
 	if FarmWarmup.pending(): return false
 	if in_room: return true
@@ -331,11 +332,13 @@ func _process(_dt: float) -> void:
 	camera.add_child(_look)
 	view.render_target_update_mode = SubViewport.UPDATE_ONCE
 
-## A look put in this frame goes undrawn with its owner: not counted (V-3112).
+## A look put in this frame goes undrawn with its owner: not counted (V-3112), and let go of (V-3118: an owner only taken
+## out of the tree would keep it).
 func _exit_tree() -> void:
 	if is_instance_valid(_look) and _look_frame == Engine.get_process_frames():
 		if _look_part == "room": room_drawn -= 1
 		else: drawn -= 1
+		_look.queue_free()
 		_look = null
 
 func _finish() -> void:

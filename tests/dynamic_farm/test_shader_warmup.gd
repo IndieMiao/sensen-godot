@@ -474,6 +474,58 @@ func _run() -> void:
 		dropped_frames += 1
 	_check(warmup._dropping.is_empty() and warmup.made_before(), "let go of once read, then it says it made them all")
 
+	# SEN-C-856 (V-3123): the dressing room open (Warmup.dressing): the parcel's made, nothing after them (the yards read
+	# or put in a world, the renderer aimed at the parcel's MSAA, the first looks' pipelines, the figures') until it closes;
+	# opened in the frame the renderer was aimed, aimed back at once. Then it goes on where it stopped.
+	warmup._made.clear()
+	warmup._rids.clear()
+	warmup._read = 0
+	warmup._yards_read = 0
+	warmup._piped = false
+	warmup._taken.clear()
+	warmup._sealed.clear()
+	warmup._seal = 0
+	DirAccess.remove_absolute(warmup.made_file)
+	warmup.dressing = true
+	warmup.start()
+	var room_frames := 0
+	var room_built := false
+	while warmup._made.size() < warmup.parcel_count() and room_frames < 3000:
+		await process_frame
+		room_frames += 1
+	for i in 60:
+		await process_frame
+		if warmup._yards_read != 0 or warmup._msaa_was != null or is_instance_valid(warmup._yard_view) or warmup._piped:
+			room_built = true
+	_check(warmup._made.size() == warmup.parcel_count() and warmup.parcel_pending() and not room_built
+			and ProjectSettings.get_setting(warmup.MSAA_SETTING) == msaa_setting,
+		"the dressing room open: the parcel's made, then nothing read, aimed or built (%d made)" % warmup._made.size())
+	warmup.dressing = false
+	room_frames = 0
+	while warmup._msaa_was == null and warmup.pending() and room_frames < 3000:
+		await process_frame
+		room_frames += 1
+	var aimed_then: bool = warmup._msaa_was != null and not is_instance_valid(warmup._yard_view)
+	warmup.dressing = true
+	await process_frame
+	var aimed_back: bool = warmup._msaa_was == null and ProjectSettings.get_setting(warmup.MSAA_SETTING) == msaa_setting
+	var held_yards := false
+	for i in 30:
+		await process_frame
+		if warmup._msaa_was != null or is_instance_valid(warmup._yard_view) or warmup._piped: held_yards = true
+	_check(aimed_then and aimed_back and not held_yards and warmup.pending(),
+		"opened as the renderer was aimed at the parcel's MSAA: aimed back the next frame, and held")
+	warmup.dressing = false
+	room_frames = 0
+	var room_yard_frames := 0
+	while (warmup.pending() or warmup.sealing()) and room_frames < 3000:
+		await process_frame
+		room_frames += 1
+		if is_instance_valid(warmup._yard_view): room_yard_frames += 1
+	_check(warmup.done() and room_yard_frames == 1 and warmup.made_before()
+			and ProjectSettings.get_setting(warmup.MSAA_SETTING) == msaa_setting,
+		"closed: the yards put in their world, the figures' made, all sealed")
+
 	# C-377: a later start (that one made them all: their compiles come from the shader cache) does not wait for the pool,
 	# one a frame with every thread held, nor reads the botanicals' model ahead.
 	warmup._made.clear()

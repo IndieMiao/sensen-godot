@@ -216,6 +216,11 @@ static var _yard_view: SubViewport
 ## then, nor waited for (the parcel reads its own as it opens), so they add nothing to its load; those still being read
 ## are dropped once read (_dropping, while sealing). Nor are FIGURES made meanwhile.
 static var opening := false
+## SEN-C-856: set by the dressing room while it is open: what comes after the parcel's shaders and KINDS (the yards read
+## and put in their world, the first looks' pipelines, FIGURES) waits until it closes, then goes on where it stopped. V-3123
+## (vivo S10, first run, the room entered 4 s in and outfits put on at once): built beside an outfit's first showing, they
+## held it longer than before them (skin29 5.9 s against 10.7 s).
+static var dressing := false
 static var _dropping: Array[String] = []
 ## C-377: where a start that made them all says so (a test's own file), and whether this one waits for the gate.
 static var made_file := "user://farm_warmup.cfg"
@@ -315,12 +320,13 @@ static func _make_next() -> void:
 		WorkerThreadPool.wait_for_task_completion(_gate)
 		_gate = -1
 		_taken.append(Time.get_ticks_msec())
-	# SEN-C-856: the parcel's, then the first looks' pipelines, then FIGURES (none while the host opens a parcel).
+	# SEN-C-856: the parcel's, then the first looks' pipelines, then FIGURES (none while the host opens a parcel, nor while
+	# the dressing room is open).
 	var made_to := parcel_count() if not _piped else count()
 	if _made.size() == parcel_count() and not _piped:
 		if not _pipe(): return
 		return
-	if _made.size() < made_to and _piped and opening: return
+	if _made.size() < made_to and _piped and (opening or dressing): return
 	if _made.size() < made_to:
 		var next: String = order()[_made.size()]
 		if next.begins_with("res://"):
@@ -390,6 +396,12 @@ static func _pipe() -> bool:
 		if ResourceLoader.load_threaded_get_status(READ_AHEAD) == ResourceLoader.THREAD_LOAD_IN_PROGRESS: return false
 		ResourceLoader.load_threaded_get(READ_AHEAD)
 		_read = 2
+	# SEN-C-856: none of what follows while the dressing room is open (dressing): the setting aimed at the parcel's MSAA
+	# goes back to its own until then. Once the yards are in their world, they go the next frame as ever.
+	if dressing and not opening and not is_instance_valid(_yard_view):
+		if _msaa_was != null: ProjectSettings.set_setting(MSAA_SETTING, _msaa_was)
+		_msaa_was = null
+		return false
 	# SEN-C-856: then the yards, on the loader's threads too.
 	if _yards_read == 0:
 		_yards.clear()

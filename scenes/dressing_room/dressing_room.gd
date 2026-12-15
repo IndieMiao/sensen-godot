@@ -42,6 +42,8 @@ const WardrobeShop = preload("res://modules/avatar/wardrobe_shop.gd")
 ## SEN-C-856: an outfit's looks built for the room's way of drawing (avatar_fx_warmup.gd's room part), and what the map
 ## has not built yet.
 const AvatarFxWarmup = preload("res://modules/avatar/avatar_fx_warmup.gd")
+## SEN-C-856: held while the room is open (FarmWarmup.dressing), so the farm's warm-up builds nothing beside an outfit.
+const FarmWarmup = preload("res://modules/dynamic_farm/farm_warmup.gd")
 const RESET_ICON := preload("res://assets/ui/icons/lucide/rotate-ccw.svg")
 
 @onready var anchor: Node3D = $RigAnchor
@@ -111,6 +113,14 @@ var _turn_tween: Tween
 var _safe_margins := Vector4(16.0, 16.0, 16.0, 16.0)
 ## The open slot's framing; after a tap back to the whole figure, the next tap returns to it.
 var _slot_region: int = DressingCamera.Region.FULL
+
+
+func _enter_tree() -> void:
+	FarmWarmup.dressing = true
+
+
+func _exit_tree() -> void:
+	FarmWarmup.dressing = false
 
 
 func _ready() -> void:
