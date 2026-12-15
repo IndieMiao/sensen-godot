@@ -15,6 +15,8 @@ var DIR := "user://test_parcel_generation_%d" % OS.get_process_id()
 const MINE := "p-gen-1"
 const OTHER := "p-gen-2"
 const DATASET := "sf-dynamic-farm-20261118-r4"
+## What the pizza page keeps per parcel (pizza_shift.gd: the pizza, the shift, the moment its customer started ordering).
+const PIZZA_FILES := [".json", ".shift.json", ".talk.json"]
 var checks := 0
 var failures := 0
 
@@ -53,9 +55,9 @@ func _run() -> void:
 		var all: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
 		_check(not all.has(MINE) and all.has(OTHER), "%s: this parcel's entry gone, the other's kept" % path.get_file())
 	_check(PhoneSeen.read(Generation.per_parcel[0], MINE) == {"seen": "", "reached": 0}, "the phone's tasks start over")
-	_check(not FileAccess.file_exists(Generation.pizza_dir.path_join(MINE + ".json"))
-		and not FileAccess.file_exists(Generation.pizza_dir.path_join(MINE + ".shift.json")), "this parcel's pizza shift gone")
-	_check(FileAccess.file_exists(Generation.pizza_dir.path_join(OTHER + ".json")), "the other parcel's pizza shift kept")
+	for suffix in PIZZA_FILES:
+		_check(not FileAccess.file_exists(Generation.pizza_dir.path_join(MINE + suffix)), "this parcel's pizza shift gone: %s" % suffix)
+		_check(FileAccess.file_exists(Generation.pizza_dir.path_join(OTHER + suffix)), "the other parcel's pizza shift kept: %s" % suffix)
 	_check(not FileAccess.file_exists(Generation.cook_seen), "the first-time cooking hand shows again")
 	_check(Generation.known(MINE) == 1 and Generation.known(OTHER) == 0, "the generation is recorded for this parcel")
 
@@ -107,6 +109,7 @@ func _marks() -> void:
 	for id in [MINE, OTHER]:
 		_write(Generation.pizza_dir.path_join(id + ".json"), JSON.stringify({"order_id": 3}))
 		_write(Generation.pizza_dir.path_join(id + ".shift.json"), JSON.stringify({"shift": 1}))
+		_write(Generation.pizza_dir.path_join(id + ".talk.json"), JSON.stringify({"order_id": 3, "at_ms": 8000, "first_ms": 8000}))
 	var cfg := ConfigFile.new()
 	cfg.set_value("seen", "chop", true)
 	cfg.save(Generation.cook_seen)
@@ -116,7 +119,7 @@ func _files() -> Dictionary:
 	for path: String in Generation.per_parcel + [Generation.cook_seen]:
 		out[path] = FileAccess.get_file_as_string(path) if FileAccess.file_exists(path) else null
 	for id in [MINE, OTHER]:
-		for suffix in [".json", ".shift.json"]:
+		for suffix in PIZZA_FILES:
 			var path: String = Generation.pizza_dir.path_join(id + suffix)
 			out[path] = FileAccess.get_file_as_string(path) if FileAccess.file_exists(path) else null
 	return out
