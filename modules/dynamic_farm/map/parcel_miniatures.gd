@@ -2,7 +2,8 @@ extends Node
 ## C-314 (SEN-C-200 3b/3c, owner SEN-C-303#3): every claimed parcel the map has a C-312 `mini` for (own or someone
 ## else's) stands on the tilted map as a miniature put together from the C-313 parts the owner approved (Q-476, Q-484):
 ## the clearing tier's base (tiers set by the server's map_mini.tier_min_tilled, approved in Q-485) and one part per main
-## building (cottage, coop, barn, sheep pen) at its place and turn in the farm. The parcel's own 3D building goes, the
+## building (cottage, coop, barn, sheep pen) at its place and turn in the farm (C-850: the base is no longer drawn and the
+## buildings, in their farm order, fill the parcel, docs/plans/C-850.md). The parcel's own 3D building goes, the
 ## miniature stands where it was; selecting the parcel keeps it a miniature. The camera never moves for it (LOCK-08).
 ## Parcels nobody owns (C-286's offered houses among them) have no farm, so they never get one: their gold 3D house, the
 ## ring on it and the claim celebration stay as they were.
@@ -18,26 +19,47 @@ const RulesSource = preload("res://modules/dynamic_farm/parcel_rules_source.gd")
 ## The C-313 parts (assets/dynamic_farm/map_miniatures/, packaged for Mapbox by tools/android/setup_android_build.sh).
 const BASES := ["base_1", "base_2", "base_3"]
 const BUILDINGS := ["cottage", "coop", "barn", "sheep_pen"]
-## C-313 kit: the base is 16 × 16 units with its deck at 0.5; buildings are authored in cells (one unit a cell).
+## C-313 kit: the base is 16 × 16 units; buildings are authored in cells (one unit a cell). C-850 (owner C-850#55
+## “不花耕地”: a base stretched over a long or wide parcel looked pulled out of shape): the bases are still sent, as the
+## parcel's room and for one's own base's tap (Q-587, ParcelMiniaturePick.kt), but native no longer draws them; the
+## buildings stand on the ground.
 const BASE_UNITS := 16.0
-const BASE_DECK := 0.5
 ## ParcelPayload.miniatures' bounds: a part's scale stays within (0, 100].
 const MAX_SCALE := 100.0
 ## Defaults, config.json `miniatures` overrides: the most parts sent at once (SEN-C-200 §3 budget: about 200 on screen;
-## the nearest to the view first, the selected parcel and the home before them), and how much larger than its true size
-## each building may stand (C-355: at its true size a cottage is about 10 × 15 px at zoom 18; 5 makes it a 7.5 m house)
-## though no longer than max_building_m on its long side (the yards, already 2–4 times a cottage, stop there). Each
-## building grows only as far as it stays on its base and clear of the others (parts()).
+## the nearest to the view first, the selected parcel and the home before them), and (C-850, owner C-850#55 “建筑在地图上
+## 撑满地块”) how much of its share of the base each building takes on its limiting side (C-850#63: 94 %).
 const MAX_PARTS := 200
 const MAX_PARTS_LIMIT := 2000
-const BUILDING_SCALE := 5.0
-const BUILDING_SCALE_LIMITS := [0.5, 8.0]
-const MAX_BUILDING_M := 10.0
-const MAX_BUILDING_M_LIMITS := [2.0, 40.0]
-## A building too close to the base's edge or a neighbour for building_scale tries this much smaller, down to its true size.
-const SCALE_STEP := 0.25
+const FILL := 0.94
+const FILL_LIMITS := [0.5, 1.0]
+## C-850 (“宽扁让宽屋顶占长边”): on a base at least ELONGATED times longer than wide, a building at least ELONGATED times
+## longer than deep that lies across it may turn a quarter from its farm turn (its door then faces the side), only when
+## that makes the yard on its base TURN_GAIN times larger: a barn across a wide parcel lies along it.
+const ELONGATED := 1.2
+const TURN_GAIN := 1.15
+## C-850 (C-850#63 “倾斜时前屋不遮完后屋”): at the map's steepest tilt (geo_native_camera.gd MAX_PITCH, looking north) a
+## building behind another keeps at least SHOW of its own depth in sight over it; the one in front first moves to the south
+## of its share, the one behind to the north of its own, then the one in front stands smaller.
+const VIEW_PITCH := 70.0
+const SHOW := 0.15
+## A building with at least this share of its width clear of the one in front is seen beside it.
+const SIDE := 0.5
+const SHRINK := 0.95
+## C-850: the main house shares its base out as if this many times larger, so it stands that much larger than the yards
+## around it (C-355 grew it first: at zoom 18 a cottage at the yards' scale is hard to tell).
+const HOUSE := 2.0
+## C-850#114: a building filling its share never stands smaller than this (its true size); one that would keeps its farm
+## place at true size instead.
+const MIN_SCALE := 1.0
+## More buildings on one base than this are put in one row along its long side (the server sends at most 5, map_mini).
+const MAX_FILLED := 6
 ## The main buildings' footprints [width, depth] in cells (dynamic_farm.json buildings; a test keeps them the same).
 const FOOTPRINTS := {"cottage": [3, 3], "coop": [7, 5], "barn": [11, 6], "sheep_pen": [6, 6]}
+## C-850: the C-313 buildings' bounds in model units, eaves and fences included: half width (model x), half depth (model z),
+## height. The same as ParcelMiniaturePick.BOUNDS; a test reads them back from the GLB files, so a new model cannot leave
+## them behind.
+const BOUNDS := {"cottage": [1.39, 1.40, 2.713], "coop": [3.49, 2.49, 2.657], "barn": [5.47, 2.96, 3.02], "sheep_pen": [2.985, 2.985, 2.56]}
 ## Bases one parcel may stand on (one per rectangle of an irregular core holding buildings the first does not), and the
 ## most parts native takes for one parcel (ParcelPayload.miniatures).
 const MAX_BASES := 4
@@ -63,8 +85,7 @@ var bridge: MapBridge
 ## The selection controller: its manifest (the map's release) and release_base() (earlier releases, C-113).
 var selector: Node
 var max_parts := MAX_PARTS
-var building_scale := BUILDING_SCALE
-var max_building_m := MAX_BUILDING_M
+var fill_share := FILL
 ## C-312 map_mini.types shared with the server: the building types the map shows, in order.
 var types: Array = BUILDINGS.duplicate()
 var _frames := {} # "<release>|<id>" -> frame (see frame()); oldest first
@@ -86,18 +107,14 @@ func _init() -> void:
 	var listed = rules.get("map_mini", {}).get("types") if rules.get("map_mini") is Dictionary else null
 	if listed is Array: types = listed.filter(func(t): return t in BUILDINGS)
 
-## config.json `miniatures`: {max_parts, building_scale, max_building_m}; anything missing or odd keeps the default.
+## config.json `miniatures`: {max_parts, fill}; anything missing or odd keeps the default.
 func configure(config: Dictionary) -> void:
 	var raw = config.get("miniatures")
 	if not raw is Dictionary: return
 	var parts = raw.get("max_parts")
 	if (parts is int or parts is float) and is_finite(float(parts)): max_parts = int(clampf(float(parts), 0, MAX_PARTS_LIMIT))
-	var scale = raw.get("building_scale")
-	if (scale is int or scale is float) and is_finite(float(scale)):
-		building_scale = clampf(float(scale), BUILDING_SCALE_LIMITS[0], BUILDING_SCALE_LIMITS[1])
-	var longest = raw.get("max_building_m")
-	if (longest is int or longest is float) and is_finite(float(longest)):
-		max_building_m = clampf(float(longest), MAX_BUILDING_M_LIMITS[0], MAX_BUILDING_M_LIMITS[1])
+	var share = raw.get("fill")
+	if (share is int or share is float) and is_finite(float(share)): fill_share = clampf(float(share), FILL_LIMITS[0], FILL_LIMITS[1])
 
 ## Sends this generation the miniatures of `claims`' parcels (owners with a mini); reads farm JSONs still missing.
 ## Cheap when nothing changed: call it from every render.
@@ -141,7 +158,7 @@ func _build() -> void:
 		if frame.is_empty(): continue
 		var built: Array = _parts.get(key, [])
 		if built.is_empty() or built[0] != mini:
-			built = [mini.duplicate(true), parts(mini, frame, types, building_scale, max_building_m)]; _parts[key] = built
+			built = [mini.duplicate(true), parts(mini, frame, types, fill_share)]; _parts[key] = built
 		var list: Array = built[1]
 		if list.is_empty(): continue
 		rows.append([order, _distance(list[0]), str(id), list])
@@ -284,16 +301,15 @@ static func parse_mini(raw: Variant) -> Dictionary:
 
 ## One parcel's parts for the native model layer: [model, lng, lat, yaw, [scale x, y, z], lift] each, the bases first.
 ## Positions follow the farm grid exactly (C-312 cells through the farm's UTM frame), turned as in the farm
-## (docs/plans/C-314.md). C-355: each base lies on one of the core's rectangles (base_rects()), never past the parcel; a
-## building stands on the deck of the base it is on, grown up to `scale` around its footprint as far as it stays on that
-## base and clear of the others (grow()); one on no base stands on the ground at its true size.
-static func parts(mini: Dictionary, frame: Dictionary, shown: Array = BUILDINGS, scale := BUILDING_SCALE, longest := MAX_BUILDING_M) -> Array:
+## (docs/plans/C-314.md). C-355: each base lies on one of the core's rectangles (base_rects()), never past the parcel.
+## C-850: the buildings on a base share it out and fill their shares (fill()), on the ground; one on no base stands at
+## its place and true size. The bases are not drawn (ParcelPayload.miniatureGeoJson) but still sent.
+static func parts(mini: Dictionary, frame: Dictionary, shown: Array = BUILDINGS, share := FILL) -> Array:
 	if frame.is_empty() or not _whole(mini.get("tier"), 1, 3): return []
 	var cell: float = frame.cell
 	var feet := footprints(mini, shown)
 	var bases := base_rects(frame, feet)
 	var out: Array = []
-	var decks: Array = []
 	for box in bases:
 		var w: float = (box[2] - box[0]) * cell
 		var d: float = (box[3] - box[1]) * cell
@@ -305,13 +321,11 @@ static func parts(mini: Dictionary, frame: Dictionary, shown: Array = BUILDINGS,
 		if short <= 0.0 or long > MAX_SCALE: return [] # Native refuses the whole batch over its bounds.
 		out.append([BASES[int(mini.tier) - 1]] + _place(frame, (box[0] + box[2]) * 0.5, (box[1] + box[3]) * 0.5, turn)
 			+ [[long, short, short], 0.0])
-		decks.append(BASE_DECK * short)
-	var grown := grow(feet, bases, scale, longest / cell)
+	var filled := fill(feet, bases, share, float(frame.rotation), MAX_SCALE / cell)
 	for i in feet.size():
-		var r: Array = grown[i][0]
-		var size: float = cell * grown[i][1]
-		var on: int = grown[i][2]
-		out.append([feet[i][0]] + _place(frame, (r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5, feet[i][2]) + [[size, size, size], decks[on] if on >= 0 else 0.0])
+		var r: Array = filled[i][0]
+		var size: float = cell * filled[i][1]
+		out.append([feet[i][0]] + _place(frame, (r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5, filled[i][3]) + [[size, size, size], 0.0])
 	return out
 
 ## The mini's buildings the map shows: [type, footprint [x0, y0, x1, y1) in cells, turn]. A quarter turn swaps width and
@@ -356,42 +370,199 @@ static func _best(rects: Array, feet: Array, holding: bool) -> Array:
 		if (held or not holding) and score > top: top = score; best = r
 	return best
 
-## Each building's [footprint, scale, base index or -1] on `bases`: the cottage first, then the rest in order, each tries
-## `scale` (or less, to stay within `longest` cells on its long side) and steps down until its grown footprint fits on its
-## base clear of the others (those not tried yet count at their true size). A grown footprint still covers its own cells;
-## at its base's edge it moves inward. A building on no base, or any building with `scale` at most 1 (shrunk about its
-## middle), keeps its place.
-static func grow(feet: Array, bases: Array, scale: float, longest := INF) -> Array:
+## C-850 (owner C-850#55 “建筑在地图上撑满地块”, plan C-850#63, #64): each building's [box [x0, y0, x1, y1) in cells,
+## scale, base index or -1, turn] on `bases`. The buildings on a base share it out keeping their farm order, cut straight
+## through again and again (_plans(): a long base in a row along it, a square one in blocks), the way that lets all of them
+## stand largest at one scale (the house HOUSE times that); each then takes `share` of its own room on its limiting side,
+## in the room's middle (a lone house on a 1 : 3 parcel fills the short side and leaves both ends open, C-850#64: never
+## stretched). A long building may turn a quarter to lie along a long base (TURN_GAIN); one hiding another at the steepest
+## tilt gives way (_unhide()). Nothing leaves its base or covers another; no building over `most` (native's bound in
+## cells). One on no base keeps its footprint, turn and true size, and (V-3067) the rooms beside it give way to it
+## (_clear()). None stands under MIN_SCALE (C-850#114): while one would, the smallest keeps its farm place at true size,
+## the rooms give way to it too and the rest share the base again.
+static func fill(feet: Array, bases: Array, share := FILL, rotation := 0.0, most := INF) -> Array:
 	var out: Array = []
+	var fixed: Array = [] # Footprints the rooms give way to: those on no base, then those kept in place.
 	for f in feet:
 		var on := -1
 		for k in bases.size():
 			if _inside(f[1], bases[k]): on = k; break
-		out.append([_widen(f[1], scale) if scale < 1.0 else f[1], minf(scale, 1.0), on])
-	if scale <= 1.0: return out
-	var order: Array = range(feet.size()).filter(func(i): return feet[i][0] == "cottage")
-	order += range(feet.size()).filter(func(i): return feet[i][0] != "cottage")
-	for i in order:
-		if out[i][2] < 0: continue
-		var foot: Array = feet[i][1]
-		var s := minf(scale, longest / maxf(foot[2] - foot[0], foot[3] - foot[1]))
-		while s > 1.0 + EPS:
-			var r := _widen(feet[i][1], s, bases[out[i][2]])
-			if not r.is_empty() and range(out.size()).all(func(j): return j == i or not _overlap(r, out[j][0])):
-				out[i] = [r, s, out[i][2]]; break
-			s -= SCALE_STEP
+		out.append([f[1], 1.0, on, f[2]])
+		if on < 0: fixed.append(f[1])
+	for k in bases.size():
+		var items: Array = []
+		for i in feet.size():
+			if out[i][2] != k: continue
+			var b: Array = BOUNDS[feet[i][0]]
+			var foot: Array = feet[i][1]
+			var size := [2.0 * b[1], 2.0 * b[0]] if int(feet[i][2]) % 2 else [2.0 * b[0], 2.0 * b[1]]
+			var weight := HOUSE if feet[i][0] == "cottage" else 1.0
+			items.append({"i": i, "at": [(foot[0] + foot[2]) * 0.5, (foot[1] + foot[3]) * 0.5], "foot": foot, "turn": int(feet[i][2]),
+				"height": b[2], "size": size, "need": [size[0] * weight, size[1] * weight]})
+		var base: Array = bases[k]
+		var room := [base[2] - base[0], base[3] - base[1]]
+		while not items.is_empty():
+			var best := _choose(_plans(items, false, {}, room), room)
+			if items.size() <= MAX_FILLED:
+				var turned := _choose(_plans(items, true, {}, room), room)
+				if turned[0] > best[0] * TURN_GAIN: best = turned
+			var placed: Array = []
+			_lay(best[1], base, placed)
+			var least: Dictionary = {}
+			for p in placed:
+				p.room = _clear(p.room, p.size, fixed)
+				p.scale = minf(share * _fit(p.room, p.size), most)
+				p.shift = 0
+				if p.scale < MIN_SCALE - EPS and (least.is_empty() or p.scale < least.scale): least = p
+			if least.is_empty():
+				_unhide(placed, rotation)
+				for p in placed: out[p.i] = [_box(p, rotation), p.scale, k, p.turn]
+				break
+			# out[least.i] already holds its farm place at true size.
+			fixed.append(least.foot)
+			items = items.filter(func(it): return it.i != least.i)
 	return out
 
-## `rect` grown `s` times about its middle; inside `base` (moved inward at its edges) or [] when it cannot fit.
-static func _widen(rect: Array, s: float, base: Array = []) -> Array:
-	var w: float = (rect[2] - rect[0]) * s
-	var h: float = (rect[3] - rect[1]) * s
-	var x0: float = (rect[0] + rect[2] - w) * 0.5
-	var y0: float = (rect[1] + rect[3] - h) * 0.5
-	if not base.is_empty():
-		if w > base[2] - base[0] + EPS or h > base[3] - base[1] + EPS: return []
-		x0 = clampf(x0, base[0], base[2] - w); y0 = clampf(y0, base[1], base[3] - h)
-	return [x0, y0, x0 + w, y0 + h]
+## Every way to cut a room for `items` straight through, again and again, keeping their order along each cut (and, `turns`,
+## each long building lying across a long `room` as farmed or turned a quarter): [width, depth, plan] it needs at scale 1,
+## none needing more both ways than another. A plan is an item {i, at, foot, turn, size, need, height} or a cut {axis, a, b,
+## part: a's share along the axis}. Past MAX_FILLED buildings only the first comes off, along the room's long side.
+static func _plans(items: Array, turns: bool, memo: Dictionary, room: Array) -> Array:
+	var ids: Array = items.map(func(it): return it.i)
+	ids.sort()
+	var key := str(ids)
+	if memo.has(key): return memo[key]
+	var all: Array = []
+	if items.size() == 1:
+		var it: Dictionary = items[0]
+		all.append([it.need[0], it.need[1], it])
+		var long_axis := 0 if room[0] >= room[1] else 1
+		if turns and room[long_axis] >= ELONGATED * room[1 - long_axis] and it.size[1 - long_axis] >= ELONGATED * it.size[long_axis]:
+			all.append([it.need[1], it.need[0], {"i": it.i, "at": it.at, "foot": it.foot, "turn": int(it.turn) ^ 1, "height": it.height,
+				"size": [it.size[1], it.size[0]], "need": [it.need[1], it.need[0]]}])
+	else:
+		var many := items.size() > MAX_FILLED
+		var cuts: Array = [] # [axis, items in order along it, how many go first]
+		for axis in ([0 if room[0] >= room[1] else 1] if many else [0, 1]):
+			var order := items.duplicate()
+			order.sort_custom(func(a, b): return a.at[axis] < b.at[axis] or (a.at[axis] == b.at[axis] and (a.at[1 - axis] < b.at[1 - axis]
+				or (a.at[1 - axis] == b.at[1 - axis] and a.i < b.i))))
+			for cut in ([1] if many else range(1, order.size())): cuts.append([axis, order, cut])
+		# Cut only between buildings that do not share a row along the cut in the farm, unless none can be cut so.
+		var apart := cuts.filter(func(c): return many or _apart(c[1], c[2], c[0]))
+		for c in (cuts if apart.is_empty() else apart):
+			var axis: int = c[0]
+			for a in _plans(c[1].slice(0, c[2]), turns, memo, room):
+				for b in _plans(c[1].slice(c[2]), turns, memo, room):
+					var along: float = a[axis] + b[axis]
+					var plan := {"axis": axis, "a": a[2], "b": b[2], "part": a[axis] / along}
+					all.append([along, maxf(a[1], b[1]), plan] if axis == 0 else [maxf(a[0], b[0]), along, plan])
+	var kept: Array = []
+	for p in all:
+		if kept.any(func(q): return q[0] <= p[0] + EPS and q[1] <= p[1] + EPS): continue
+		kept = kept.filter(func(q): return not (p[0] <= q[0] + EPS and p[1] <= q[1] + EPS))
+		kept.append(p)
+	memo[key] = kept
+	return kept
+
+## Whether the first `cut` of `order` all lie before the rest along `axis` in the farm (their footprints do not overlap).
+static func _apart(order: Array, cut: int, axis: int) -> bool:
+	var first: float = order.slice(0, cut).map(func(it): return it.foot[axis + 2]).max()
+	var rest: float = order.slice(cut).map(func(it): return it.foot[axis]).min()
+	return first <= rest + EPS
+
+## The plan standing largest in `room`: [scale, plan] (the first of equals).
+static func _choose(plans: Array, room: Array) -> Array:
+	var best := [-INF, {}]
+	for p in plans:
+		var s := minf(room[0] / p[0], room[1] / p[1])
+		if s > best[0] + EPS: best = [s, p[2]]
+	return best
+
+## How many times larger than `size` fits in `room`.
+static func _fit(room: Array, size: Array) -> float:
+	return maxf(0.0, minf((room[2] - room[0]) / size[0], (room[3] - room[1]) / size[1]))
+
+## V-3067: `room` less each of `fixed` it overlaps (a building on no base, cut by the base: an L's corner): of the parts
+## beside it (west, east, south, north), the one a building `size` stands largest in.
+static func _clear(room: Array, size: Array, fixed: Array) -> Array:
+	var out := room
+	for f in fixed:
+		if not _overlap(out, f): continue
+		var best: Array = []
+		var top := -INF
+		for side in [[out[0], out[1], f[0], out[3]], [f[2], out[1], out[2], out[3]], [out[0], out[1], out[2], f[1]], [out[0], f[3], out[2], out[3]]]:
+			var s := _fit(side, size)
+			if s > top + EPS: top = s; best = side
+		out = best
+	return out
+
+## `plan` laid on `rect`: each building's item with its room, cut by each share.
+static func _lay(plan: Dictionary, rect: Array, placed: Array) -> void:
+	if plan.has("i"):
+		var p := plan.duplicate(); p.room = rect; placed.append(p); return
+	var axis: int = plan.axis
+	var cut := lerpf(rect[axis], rect[axis + 2], plan.part)
+	var a := rect.duplicate(); a[axis + 2] = cut
+	var b := rect.duplicate(); b[axis] = cut
+	_lay(plan.a, a, placed); _lay(plan.b, b, placed)
+
+## Where a laid building stands in its room at its scale: in the middle, or (shift −1 / 1) at the room's south or north
+## end along the grid axis nearest north.
+static func _box(p: Dictionary, rotation: float) -> Array:
+	var north := _north(rotation)
+	var axis := 1 if absf(north[1]) >= absf(north[0]) else 0
+	var room: Array = p.room
+	var box := [0.0, 0.0, 0.0, 0.0]
+	for k in 2:
+		var size: float = p.size[k] * p.scale
+		var start: float = (room[k] + room[k + 2] - size) * 0.5
+		if k == axis and p.shift != 0: start = room[k + 2] - size if (p.shift > 0) == (north[axis] > 0.0) else room[k]
+		box[k] = start; box[k + 2] = start + size
+	return box
+
+## C-850#63: the map tilts only towards the north (geo_native_camera.gd has no bearing). While a building in front hides
+## all but SHOW of one behind at VIEW_PITCH, the one in front moves south in its room, else the one behind moves north in
+## its own, else the one in front stands smaller (down to MIN_SCALE).
+static func _unhide(placed: Array, rotation: float) -> void:
+	var tilt := tan(deg_to_rad(VIEW_PITCH))
+	for step in 1000:
+		var pair := hiding(placed.map(func(p): return _box(p, rotation)), placed.map(func(p): return p.height * p.scale), rotation, tilt)
+		if pair.is_empty(): return
+		var front: Dictionary = placed[pair[0]]
+		var back: Dictionary = placed[pair[1]]
+		if front.shift == 0: front.shift = -1
+		elif back.shift == 0: back.shift = 1
+		elif front.scale > MIN_SCALE + EPS: front.scale = maxf(MIN_SCALE, front.scale * SHRINK)
+		else: return
+
+## The first [front, back] of `boxes` (cells, on a grid turned `rotation`) where, looking north at a tilt whose tangent is
+## `tilt`, the front one (`heights` in cells) hides all but SHOW of the depth of one behind, which has less than SIDE of
+## its width clear of it.
+static func hiding(boxes: Array, heights: Array, rotation: float, tilt: float) -> Array:
+	var north := _north(rotation)
+	var east := [north[1], -north[0]]
+	for f in boxes.size():
+		for b in boxes.size():
+			if f == b: continue
+			var fe := _span(boxes[f], east)
+			var be := _span(boxes[b], east)
+			if minf(fe[1], be[1]) - maxf(fe[0], be[0]) < (1.0 - SIDE) * (be[1] - be[0]): continue # Seen beside it.
+			var fn := _span(boxes[f], north)
+			var bn := _span(boxes[b], north)
+			if bn[1] <= fn[1] + EPS: continue # Not behind it.
+			if bn[1] - fn[1] + (heights[b] - heights[f]) * tilt < SHOW * (bn[1] - bn[0]): return [f, b]
+	return []
+
+## Grid x and y's share of north: the grid lies turned `rotation` degrees anticlockwise from east (_place()).
+static func _north(rotation: float) -> Array:
+	var r := deg_to_rad(rotation)
+	return [sin(r), cos(r)]
+
+## [least, most] of `box`'s corners along `dir`.
+static func _span(box: Array, dir: Array) -> Array:
+	var values: Array = [[box[0], box[1]], [box[2], box[1]], [box[0], box[3]], [box[2], box[3]]].map(func(c): return c[0] * dir[0] + c[1] * dir[1])
+	return [values.min(), values.max()]
 
 static func _inside(a: Array, r: Array) -> bool:
 	return a[0] >= r[0] - EPS and a[1] >= r[1] - EPS and a[2] <= r[2] + EPS and a[3] <= r[3] + EPS

@@ -343,11 +343,17 @@ internal object ParcelPayload {
             })
         }
     }
-    /** The model layer's source: one point per part, its model id and transform as properties the layer reads. */
+    /**
+     * C-850 (owner C-850#55 “不花耕地”): the bases, stretched to the parcel, looked pulled out of shape on long and wide
+     * parcels, so they are no longer drawn; Godot still sends them for one's own base's tap (Q-587, ParcelMiniaturePick)
+     * and the selection's footprint. The files stay packaged (the miniatures' asset check).
+     */
+    val UNDRAWN_MINIATURES = setOf("base_1", "base_2", "base_3")
+    /** The model layer's source: one point per drawn part, its model id and transform as properties the layer reads. */
     fun miniatureGeoJson(list: List<ParcelMiniature>): String = JsonObject().apply {
         addProperty("type", "FeatureCollection")
         add("features", JsonArray().apply {
-            for (parcel in list) for (part in parcel.parts) add(JsonObject().apply {
+            for (parcel in list) for (part in parcel.parts) if (part.model !in UNDRAWN_MINIATURES) add(JsonObject().apply {
                 addProperty("type", "Feature")
                 add("properties", JsonObject().apply {
                     addProperty("block_id", parcel.id); addProperty("model", miniatureModelId(part.model))

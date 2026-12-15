@@ -7,8 +7,8 @@ extends SceneTree
 ##   dark outline    the core's box: the C-314 base, which covered the road and the lots beside an irregular parcel
 ##   tan, brown edge the C-355 bases: rectangles of the core (a second one where a building is on no earlier one)
 ##   red outline     each building's footprint at its true size
-##   blue            each building as drawn (grown up to building_scale and max_building_m, on its base, clear of the others)
-## plan.json: per farm the box, the base, every building's grown footprint, scale and lift, and how wide the cottage is on a
+##   blue            each building as drawn (C-850: filling its share of its base, fill(); the bases are no longer drawn)
+## plan.json: per farm the box, the base, every building's drawn box, scale, turn and lift, and how wide the cottage is on a
 ## 1600 px tablet at zoom 18 (0.118 m a pixel at 37.8° N, the scale V-1211 measured: 1.5 m ≈ 10–15 px).
 ##   curl -o p-0131026.json https://oss2.sensenjoy.cn/sensen/dynamicfarm/data/r8-ce232c99c9c8/farms/p-0131026.json
 ##   godot --headless --path <project> --script res://tools/dev/dynamic_farm/map_miniature_plan.gd -- <empty out dir> <farm.json>…
@@ -39,13 +39,13 @@ func _run() -> void:
 		var mini := {"tier": 3, "buildings": YARDS.get(id, [])}
 		var feet := Minis.footprints(mini)
 		var bases := Minis.base_rects(frame, feet)
-		var grown := Minis.grow(feet, bases, Minis.BUILDING_SCALE, Minis.MAX_BUILDING_M / frame.cell)
+		var grown := Minis.fill(feet, bases, Minis.FILL, frame.rotation, Minis.MAX_SCALE / frame.cell)
 		var parts := Minis.parts(mini, frame)
 		var buildings: Array = []
 		for i in feet.size():
 			var r: Array = grown[i][0]
-			buildings.append({"type": feet[i][0], "footprint": feet[i][1], "drawn": r, "scale": grown[i][1], "lift": parts[bases.size() + i][5],
-				"base": grown[i][2], "width_m": (r[2] - r[0]) * frame.cell,
+			buildings.append({"type": feet[i][0], "footprint": feet[i][1], "drawn": r, "scale": grown[i][1], "turn": grown[i][3],
+				"lift": parts[bases.size() + i][5], "base": grown[i][2], "width_m": (r[2] - r[0]) * frame.cell,
 				"width_px_zoom18": roundi((r[2] - r[0]) * frame.cell / METRES_PER_PX),
 				"true_width_px_zoom18": roundi((feet[i][1][2] - feet[i][1][0]) * frame.cell / METRES_PER_PX)})
 		report.append({"block_id": id, "address": farm.get("address", ""), "cell_m": frame.cell, "box": frame.box, "bases": bases,
@@ -54,7 +54,7 @@ func _run() -> void:
 		_draw(farm, frame, bases, feet, grown).save_png(out.path_join("%s_top.png" % id))
 		print("MAP_MINIATURE_PLAN %s bases %s (box %s) %d rects %.1f ms" % [id, bases, frame.box, frame.rects.size(), spent])
 	var file := FileAccess.open(out.path_join("plan.json"), FileAccess.WRITE)
-	file.store_string(JSON.stringify({"building_scale": Minis.BUILDING_SCALE, "max_building_m": Minis.MAX_BUILDING_M, "metres_per_px_zoom18": METRES_PER_PX, "farms": report}, "  ", false))
+	file.store_string(JSON.stringify({"fill": Minis.FILL, "metres_per_px_zoom18": METRES_PER_PX, "farms": report}, "  ", false))
 	file.close()
 	quit(0)
 
