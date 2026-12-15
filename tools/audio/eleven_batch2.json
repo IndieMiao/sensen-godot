@@ -1,0 +1,1186 @@
+{
+ "card": "SEN-C-813",
+ "cap": 120,
+ "note": "Batch 2 of SEN-C-809's replacement (SEN-C-810 attachment-9287 §2, #19-#56): the fishing, cooking and pizzeria sounds made with ElevenLabs. Each sound: folder, level against chop_hit (SEN-C-690 §2, as the synthesised one played), pitch jitter, loop, the list's length; `takes` are the requests eleven_sfx.py makes, `use` what eleven_post.py cuts from the chosen take.",
+ "sounds": {
+  "sfx_fish_bite": {
+   "folder": "fish",
+   "level": -2,
+   "jitter": 0.0,
+   "loop": false,
+   "length": 0.22,
+   "takes": {
+    "a": {
+     "text": "A fishing bobber yanked sharply under the water twice in quick succession, two short deep urgent plunk splashes, close-up, dry, no ambience",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "2813bba1beb2014c1e93ce0176ebcd657ec16bf3dca24bd71652c16de0e50995",
+     "generated_at": "2026-12-15T13:32:52+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    }
+   },
+   "use": {
+    "take": "a",
+    "start": 0.0,
+    "length": 0.26
+   }
+  },
+  "sfx_fish_lift": {
+   "folder": "fish",
+   "level": -4,
+   "jitter": 0.0,
+   "loop": false,
+   "length": 0.26,
+   "takes": {
+    "a": {
+     "text": "A fishing rod jerked upward, a quick rising whoosh as the line snaps taut, with a small light water splash at the end, close, short",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "53676ca9c43a56f84e6621702deb8d29b125b1d5f0c89278c9b3529081027284",
+     "generated_at": "2026-12-15T13:32:18+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    }
+   },
+   "use": {
+    "take": "a",
+    "start": 0.0,
+    "length": 0.28
+   }
+  },
+  "sfx_fish_reel_loop": {
+   "folder": "fish",
+   "level": -10,
+   "jitter": 0.0,
+   "loop": true,
+   "length": 0.5,
+   "takes": {
+    "a": {
+     "text": "Close-up of a small fishing reel being cranked steadily, fast regular mechanical ratchet clicking at a constant speed, no voices, no water",
+     "duration_seconds": 4.0,
+     "prompt_influence": 0.6,
+     "loop": true,
+     "sha256": "3ae1ec213a4f21a4e9c3c3343d3ece94e0733b80e63814a70c21aa8fe6388112",
+     "generated_at": "2026-12-15T13:32:18+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    }
+   },
+   "use": {
+    "take": "a",
+    "start": 1.39,
+    "length": 2.0,
+    "seam": 0.05
+   }
+  },
+  "sfx_fish_breach": {
+   "folder": "fish",
+   "level": 0,
+   "jitter": 0.0,
+   "loop": false,
+   "length": 0.45,
+   "takes": {
+    "a": {
+     "text": "A fish leaping clear out of a lake, one big splashy gloop followed by scattered water droplets falling back, close, lively",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "6207dcbf51749cff5365c31affbcf71d2311c8af9c425e8d6cc4488eb9d24697",
+     "generated_at": "2026-12-15T13:32:21+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    }
+   },
+   "use": {
+    "take": "a",
+    "start": 0.0,
+    "length": 0.5
+   }
+  },
+  "sfx_fish_escape": {
+   "folder": "fish",
+   "level": -5,
+   "jitter": 0.0,
+   "loop": false,
+   "length": 0.35,
+   "takes": {
+    "a": {
+     "text": "A fishing line going suddenly slack, a low loose twangy string boing followed by a small water plop, comedic cartoon feel",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "ec1b4ebd52acf17c34fccf5c0fa6cc7bd16d23ad94d52b0db14c326281b86d55",
+     "generated_at": "2026-12-15T13:32:23+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    },
+    "b": {
+     "text": "A taut fishing line suddenly goes slack with a short low twangy boing, then a small water plop right after, comedic, all within half a second, then silence",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "1c6a0bcd0b12cb6caa77ff39f446e2878e20d310b0eb32d1375ab99dfb9c97e1",
+     "generated_at": "2026-12-15T13:35:11+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    }
+   },
+   "use": {
+    "segments": [
+     {
+      "take": "a",
+      "start": 0.0,
+      "length": 0.26,
+      "at": 0.0,
+      "gain_db": 0.0,
+      "fade_out": 0.06
+     },
+     {
+      "take": "a",
+      "start": 0.5,
+      "length": 0.14,
+      "at": 0.22,
+      "gain_db": -3.0,
+      "fade_in": 0.003,
+      "fade_out": 0.05
+     }
+    ],
+    "length": 0.38
+   }
+  },
+  "sfx_cook_tick": {
+   "folder": "cook",
+   "level": -8,
+   "jitter": 0.0,
+   "loop": false,
+   "length": 0.07,
+   "takes": {
+    "a": {
+     "text": "A single wooden temple block hit once, clean dry hollow tock with a clear pitch, close, no reverb",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "4726c6fc0f9b70835e8f7e3a6ba21874d4a4e06d7dca24ef85f2aff86fb5985d",
+     "generated_at": "2026-12-15T13:32:23+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    },
+    "b": {
+     "text": "Loud close-up single hit on a wooden block, one clean dry hollow tock with a clear pitch, like a countdown tick, then silence",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "6a0bc3fe69f3d27c6f2f449e4d9a22f9c3724692396d9b9a24e8587ebfc941a9",
+     "generated_at": "2026-12-15T13:35:11+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    }
+   },
+   "use": {
+    "take": "b",
+    "start": 0.0,
+    "length": 0.08
+   }
+  },
+  "sfx_cook_plop": {
+   "folder": "cook",
+   "level": -6,
+   "jitter": 0.06,
+   "loop": false,
+   "length": 0.2,
+   "takes": {
+    "a": {
+     "text": "A small piece of vegetable dropped into a pot of simmering soup, one soft wet plop, close, cozy kitchen",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "24eb5d3bd63068deaddcbc9757b84a85421e14e61af92ca5a01acff81cf97ac3",
+     "generated_at": "2026-12-15T13:32:11+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    },
+    "b": {
+     "text": "Close-up: a chunk of potato drops into a pot of soup, one round wet bloop plop with a little splash, then silence",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "e8013427e69049a00c6e76503b3e2bf936899cb85c052a797e01175dac65e887",
+     "generated_at": "2026-12-15T13:35:11+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    }
+   },
+   "use": {
+    "take": "b",
+    "start": 0.0,
+    "length": 0.22
+   }
+  },
+  "sfx_cook_ding_high": {
+   "folder": "cook",
+   "level": -4,
+   "jitter": 0.0,
+   "loop": false,
+   "length": 0.22,
+   "takes": {
+    "a": {
+     "text": "A single clear high-pitched small bell ding, bright pure tone, short gentle tail, cooking game perfect hit feedback",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "e69bd80b476876ffcc2c940aabcda69e5069185691ffbafc0f96939a56c5f609",
+     "generated_at": "2026-12-15T13:32:24+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    },
+    "b": {
+     "text": "A single ding of a small brass service bell, clear bright medium-high pitch, short ring, then silence",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "325008e456fb9caaf7c2f492ac9065b18ecb6d0d39f032fc6dc0f2c1c01f9db7",
+     "generated_at": "2026-12-15T13:35:13+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    },
+    "c": {
+     "text": "A single ding of a small brass service bell, clear bright medium-high pitch, short ring, then silence",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "model_id": "eleven_text_to_sound_v3",
+     "sha256": "7fd9fb9f355045ba3620e15489b499b58f81e409cd82e9cd24b34a9178bf7f0c",
+     "generated_at": "2026-12-15T13:35:13+00:00"
+    }
+   },
+   "use": {
+    "take": "b",
+    "start": 0.0,
+    "length": 0.25
+   }
+  },
+  "sfx_cook_ding_mid": {
+   "folder": "cook",
+   "level": -6,
+   "jitter": 0.0,
+   "loop": false,
+   "length": 0.2,
+   "takes": {},
+   "use": {
+    "segments": [
+     {
+      "take": "sfx_cook_ding_high:b",
+      "start": 0.0,
+      "length": 0.22,
+      "at": 0.0,
+      "gain_db": 0.0,
+      "rate": 0.7492,
+      "fade_out": 0.05
+     }
+    ],
+    "length": 0.22
+   }
+  },
+  "sfx_cook_puff_low": {
+   "folder": "cook",
+   "level": -6,
+   "jitter": 0.06,
+   "loop": false,
+   "length": 0.26,
+   "takes": {
+    "a": {
+     "text": "One big low goofy bubble blorp rising from a thick pot of stew, comedic cartoon kitchen sound",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "0468aa714fa2bbbed17edcaf71958060d28be825f6feadfd1cbfa85a89b32c1b",
+     "generated_at": "2026-12-15T13:32:25+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    }
+   },
+   "use": {
+    "take": "a",
+    "start": 0.0,
+    "length": 0.28
+   }
+  },
+  "sfx_cook_flame_loop": {
+   "folder": "cook",
+   "level": -10,
+   "jitter": 0.0,
+   "loop": true,
+   "length": 1.0,
+   "takes": {
+    "a": {
+     "text": "A steady gas stove burner flame, soft constant low whoosh roar, close, no clicks, no voices",
+     "duration_seconds": 4.0,
+     "prompt_influence": 0.6,
+     "loop": true,
+     "sha256": "986f4e3ff0111ba1d32ca7b94fd210e430c1bd4f50ce0aaae7ede259cf738ff3",
+     "generated_at": "2026-12-15T13:32:26+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    },
+    "b": {
+     "text": "Close-up of a gas stove burner on high, a steady loud soft roaring whoosh of blue flame, constant, no clicks, no voices",
+     "duration_seconds": 4.0,
+     "prompt_influence": 0.6,
+     "loop": true,
+     "sha256": "1bdfe7a59d38f10dbe910bfedf5c0800eb504bbb12eaff6dbdc2a785b2ca6e5a",
+     "generated_at": "2026-12-15T13:35:13+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    }
+   },
+   "use": {
+    "take": "b",
+    "start": 0.93,
+    "length": 2.0,
+    "seam": 0.2
+   }
+  },
+  "sfx_cook_sizzle_loop": {
+   "folder": "cook",
+   "level": -12,
+   "jitter": 0.0,
+   "loop": true,
+   "length": 0.8,
+   "takes": {
+    "a": {
+     "text": "Oil frying gently in a hot pan, steady fine sizzle full of tiny crackling pops, constant, close",
+     "duration_seconds": 4.0,
+     "prompt_influence": 0.6,
+     "loop": true,
+     "sha256": "8825b8a06e7034739278b9f54dc31ceeaee4ae2e6936b3d99ed38c8f440ce566",
+     "generated_at": "2026-12-15T13:32:26+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    }
+   },
+   "use": {
+    "take": "a",
+    "start": 0.4,
+    "length": 1.6,
+    "seam": 0.2
+   }
+  },
+  "sfx_cook_crackle": {
+   "folder": "cook",
+   "level": -8,
+   "jitter": 0.0,
+   "loop": false,
+   "length": 0.5,
+   "takes": {
+    "a": {
+     "text": "A few small sharp crackles and pops from a flame in a frying pan, a quick crackling burst, close",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "13deda2be82bae2a9690ee5efe2d48d4970dcaedbcab92eceac2486320277390",
+     "generated_at": "2026-12-15T13:32:28+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    }
+   },
+   "use": {
+    "take": "a",
+    "start": 0.0,
+    "length": 0.55
+   }
+  },
+  "sfx_cook_whoosh": {
+   "folder": "cook",
+   "level": -2,
+   "jitter": 0.0,
+   "loop": false,
+   "length": 0.4,
+   "takes": {
+    "a": {
+     "text": "A sudden short burst of fire flaring up from a frying pan, one quick fiery whoomp, close",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "988687a9ed6c8b970cd83d781b8c7784407584e241a2c9a46cfd4dbd758ec3a9",
+     "generated_at": "2026-12-15T13:32:30+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    }
+   },
+   "use": {
+    "take": "a",
+    "start": 0.0,
+    "length": 0.45
+   }
+  },
+  "sfx_cook_pour": {
+   "folder": "cook",
+   "level": -6,
+   "jitter": 0.0,
+   "loop": false,
+   "length": 0.45,
+   "takes": {
+    "a": {
+     "text": "A ladle of broth poured into a hot pot, short liquid splash with bubbles followed by a brief sizzle, close",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "bd052351eccd5d51a66910dc3b95bf66dc1f471adf4a7198f485547529aae38c",
+     "generated_at": "2026-12-15T13:32:30+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    }
+   },
+   "use": {
+    "take": "a",
+    "start": 0.0,
+    "length": 0.5
+   }
+  },
+  "sfx_cook_knob": {
+   "folder": "cook",
+   "level": -8,
+   "jitter": 0.06,
+   "loop": false,
+   "length": 0.06,
+   "takes": {
+    "a": {
+     "text": "A stove heat control knob turned one notch, a single short plastic click with a slight metallic detent, close",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "42a505cb63cb2ae26e3ee072d2fe7e9c416b443fa3083c4b6f6c3e9aac45e863",
+     "generated_at": "2026-12-15T13:32:30+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    }
+   },
+   "use": {
+    "take": "a",
+    "start": 0.0,
+    "length": 0.07
+   }
+  },
+  "sfx_cook_metronome": {
+   "folder": "cook",
+   "level": -10,
+   "jitter": 0.0,
+   "loop": false,
+   "length": 0.05,
+   "takes": {
+    "a": {
+     "text": "A single mechanical metronome tick, one high dry wooden click, very short, close",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "d7ee7a98bf2f72bee1b8a111e2e57eba8514ec9e3fb6daf6ec6db190ca6824df",
+     "generated_at": "2026-12-15T13:32:32+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    },
+    "b": {
+     "text": "Loud close-up single tick of a wooden mechanical metronome, one crisp high wooden click, then silence",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "f03fca3115067c87f94f8974fe9db40a1eae9017aa3ba6aae6747b55b861f81a",
+     "generated_at": "2026-12-15T13:35:15+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    },
+    "c": {
+     "text": "Loud close-up single tick of a wooden mechanical metronome, one crisp high wooden click, then silence",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "model_id": "eleven_text_to_sound_v3",
+     "sha256": "4742f9b2c51180245b31f24f5455bb31702acdf47fdca99d8111401cd35864fc",
+     "generated_at": "2026-12-15T13:35:16+00:00"
+    }
+   },
+   "use": {
+    "take": "c",
+    "start": 0.0,
+    "length": 0.055
+   }
+  },
+  "sfx_cook_chop": {
+   "folder": "cook",
+   "level": -4,
+   "jitter": 0.06,
+   "loop": false,
+   "length": 0.09,
+   "takes": {
+    "a": {
+     "text": "A kitchen knife chopping once through a crisp carrot onto a wooden cutting board, one crunchy chop, close",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "8cab17fccf032877d2c7a3bcee2b23e7dcda76d67d74331b62af07ff2c498260",
+     "generated_at": "2026-12-15T13:32:32+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    }
+   },
+   "use": {
+    "take": "a",
+    "start": 0.2,
+    "length": 0.1
+   }
+  },
+  "sfx_cook_thud": {
+   "folder": "cook",
+   "level": -6,
+   "jitter": 0.06,
+   "loop": false,
+   "length": 0.14,
+   "takes": {
+    "a": {
+     "text": "A kitchen knife hitting an empty wooden cutting board once, one dull blunt thunk with no crunch, close",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "bb170c606607f7fb8e042df6a4956fd7c03a714586cd8bb02b590c32d5d44ef9",
+     "generated_at": "2026-12-15T13:32:33+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    },
+    "b": {
+     "text": "Loud close-up: the flat side of a kitchen knife slams onto a thick wooden cutting board once, a dull heavy wooden thunk, then silence",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "8c3338784b0f2b84fd58a3eeb042f7830c04acd37d08a4db1184649b9d96ea3c",
+     "generated_at": "2026-12-15T13:35:17+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    },
+    "c": {
+     "text": "A knife misses and hits a thick wooden chopping board, one short dull low muffled thump, soft and blunt, no ringing, no metal, then silence",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "model_id": "eleven_text_to_sound_v3",
+     "sha256": "7ff44f1e3bff41f28bfbc6e94b3c4c60b5550c319d62951c8d6267902504771c",
+     "generated_at": "2026-12-15T13:36:49+00:00"
+    },
+    "d": {
+     "text": "One short dull low muffled thump of wood on wood, like a fist knocking a thick cutting board, no ringing, then silence",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "5f3d7b175e94a87d8e1d9788256464ee7dbdc60305fcbeeea5e826ac94037131",
+     "generated_at": "2026-12-15T13:36:49+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    }
+   },
+   "use": {
+    "take": "d",
+    "start": 0.0,
+    "length": 0.16
+   }
+  },
+  "sfx_cook_plate": {
+   "folder": "cook",
+   "level": -6,
+   "jitter": 0.0,
+   "loop": false,
+   "length": 0.2,
+   "takes": {
+    "a": {
+     "text": "A ceramic plate set down gently on a wooden table, one light clipped clink, close",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "031ccac17eea2949c60c0d3e30b32857fc3543d70eb821e0dd163ded1cc4f38b",
+     "generated_at": "2026-12-15T13:32:34+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    },
+    "b": {
+     "text": "Close-up: a porcelain plate set down on a wooden table, one light high clink, then silence",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "674ab7babeb8efa2963300918be5b98fd94d49708fdfc9927b54976f102a6241",
+     "generated_at": "2026-12-15T13:35:17+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    }
+   },
+   "use": {
+    "take": "b",
+    "start": 0.0,
+    "length": 0.22
+   }
+  },
+  "sfx_cook_chime": {
+   "folder": "cook",
+   "level": -3,
+   "jitter": 0.0,
+   "loop": false,
+   "length": 0.45,
+   "takes": {
+    "a": {
+     "text": "A ceramic plate set on a table followed by two small rising bell chimes, happy and pleased, short",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "643a58b417fb4806150f519b426f30d731e66d104f3e741dcd04c5eb37a92346",
+     "generated_at": "2026-12-15T13:32:35+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    },
+    "b": {
+     "text": "A porcelain plate clinks on a table, then two small bright bells chime one after another going up in pitch, happy, short, then silence",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "1a64ab2f1fac330ac1342d03d2f17c3536bc9dcaa794094886f38a0f1e72f55d",
+     "generated_at": "2026-12-15T13:35:17+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    },
+    "c": {
+     "text": "A porcelain plate clinks on a table, then two small bright bells chime one after another going up in pitch, happy, short, then silence",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "model_id": "eleven_text_to_sound_v3",
+     "sha256": "4f6a3c9fe439c9053b6396e42775acb94903d06dce81197d45c302989220ed7b",
+     "generated_at": "2026-12-15T13:35:20+00:00"
+    },
+    "d": {
+     "text": "Ding-ding: two quick bright glockenspiel notes, the second one higher, cheerful little success chime, short, then silence",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "9838ee6918d2cd091045d505d7a96824c88d1dca9fc0d87ae0640c7a462af645",
+     "generated_at": "2026-12-15T13:37:43+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    },
+    "e": {
+     "text": "Ding-ding: two quick bright glockenspiel notes, the second one higher, cheerful little success chime, short, then silence",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "model_id": "eleven_text_to_sound_v3",
+     "sha256": "238a096251e22446c8b2503aaf6f71fcda7dd8c0b812a36f978492a6a16527d9",
+     "generated_at": "2026-12-15T13:37:43+00:00"
+    }
+   },
+   "use": {
+    "segments": [
+     {
+      "take": "sfx_cook_plate:b",
+      "start": 0.0,
+      "length": 0.12,
+      "at": 0.0,
+      "gain_db": -2.0,
+      "fade_out": 0.04
+     },
+     {
+      "take": "sfx_cook_ding_high:b",
+      "start": 0.0,
+      "length": 0.25,
+      "at": 0.09,
+      "gain_db": -3.0,
+      "rate": 0.7492,
+      "fade_out": 0.06
+     },
+     {
+      "take": "sfx_cook_ding_high:b",
+      "start": 0.0,
+      "length": 0.25,
+      "at": 0.2,
+      "gain_db": 0.0,
+      "fade_out": 0.08
+     }
+    ],
+    "length": 0.45
+   }
+  },
+  "sfx_cook_fanfare": {
+   "folder": "cook",
+   "level": 2,
+   "jitter": 0.0,
+   "loop": false,
+   "length": 1.0,
+   "takes": {
+    "a": {
+     "text": "A short triumphant three-note fanfare on soft warm French horns, rising notes with the last note held, cozy cooking game perfect dish reveal, no drums",
+     "duration_seconds": 1.5,
+     "prompt_influence": 0.6,
+     "sha256": "0a4c7933da51d3dcb7fa092b91998e0f9b27a7d66230230a020a6ef68693bace",
+     "generated_at": "2026-12-15T13:32:35+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    },
+    "b": {
+     "text": "A ceramic plate clink followed by a short bright three-note brass fanfare rising, last note held, cheerful reward jingle for a cozy game",
+     "duration_seconds": 1.5,
+     "prompt_influence": 0.6,
+     "sha256": "667d6e6d7c991fbe929cfe7e29e1c0d2bc97be40f819d5caae9c9dff58badd8b",
+     "generated_at": "2026-12-15T13:32:37+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    },
+    "c": {
+     "text": "Three short warm French horn notes going up, da-da-daaa, the third note held, a small triumphant fanfare for a cozy cooking game, no drums, no reverb tail",
+     "duration_seconds": 1.5,
+     "prompt_influence": 0.6,
+     "model_id": "eleven_text_to_sound_v3",
+     "sha256": "b2d917f4aa73903cf2849459b7d04f7b44a0552a33a3ca5b383124b39a84e6ba",
+     "generated_at": "2026-12-15T13:35:20+00:00"
+    },
+    "d": {
+     "text": "Three short warm French horn notes going up, da-da-daaa, the third note held, a small triumphant fanfare for a cozy cooking game, no drums, no reverb tail",
+     "duration_seconds": 1.5,
+     "prompt_influence": 0.8,
+     "sha256": "457fd7f01f96a7343eb8d27c3a185bb820e21bf07f7e0cf2547df8fafa9ec1df",
+     "generated_at": "2026-12-15T13:35:20+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    },
+    "e": {
+     "text": "Cartoon victory jingle: three ascending French horn notes, ta-ta-taaa, quick first two notes and a long held last note, warm and soft, cozy cooking game, then silence",
+     "duration_seconds": 1.5,
+     "prompt_influence": 0.6,
+     "sha256": "ecb261ef34a5c985850e9fa9417131341b65fae76a1c7a09545b1e1d16610de2",
+     "generated_at": "2026-12-15T13:36:49+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    },
+    "f": {
+     "text": "Cartoon victory jingle: three ascending French horn notes, ta-ta-taaa, quick first two notes and a long held last note, warm and soft, cozy cooking game, then silence",
+     "duration_seconds": 1.5,
+     "prompt_influence": 0.6,
+     "model_id": "eleven_text_to_sound_v3",
+     "sha256": "3086568260595946f345f6ced3289558c6f3500857614212d3e144bf6c2f418b",
+     "generated_at": "2026-12-15T13:36:51+00:00"
+    }
+   },
+   "use": {
+    "take": "e",
+    "start": 0.0,
+    "length": 1.0
+   }
+  },
+  "sfx_pizza_bell": {
+   "folder": "pizza",
+   "level": -6,
+   "jitter": 0.0,
+   "loop": false,
+   "length": 0.5,
+   "takes": {
+    "a": {
+     "text": "A small brass shop door bell jingling as the door opens, bright friendly ding-a-ling, close",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "7146538c37b7b146c859ea5ab6000c3e2774e209fd985aafe5f50ccf6986fd02",
+     "generated_at": "2026-12-15T13:32:38+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    }
+   },
+   "use": {
+    "take": "a",
+    "start": 0.0,
+    "length": 0.6
+   }
+  },
+  "sfx_pizza_dough": {
+   "folder": "pizza",
+   "level": -8,
+   "jitter": 0.06,
+   "loop": false,
+   "length": 0.18,
+   "takes": {
+    "a": {
+     "text": "A ball of pizza dough dropped onto a floured wooden counter, one soft thump with a puff of flour, close",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "7d62a0a83ab896ff38e9b083106012cf6446669e8ef8564fae5e1542c0358756",
+     "generated_at": "2026-12-15T13:32:38+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    },
+    "b": {
+     "text": "Close-up: a soft ball of pizza dough is slapped down once onto a floured wooden board, one soft heavy thump with a puff of flour, then silence",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "db27695e0fe40ab59323a431929754af91f9bc5a384d535e4ffbe0e75577a36b",
+     "generated_at": "2026-12-15T13:35:21+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    }
+   },
+   "use": {
+    "take": "b",
+    "start": 0.0,
+    "length": 0.21
+   }
+  },
+  "sfx_pizza_cheese": {
+   "folder": "pizza",
+   "level": -10,
+   "jitter": 0.0,
+   "loop": false,
+   "length": 0.3,
+   "takes": {
+    "a": {
+     "text": "A pinch of shredded cheese sprinkled onto a pizza, soft fine crumbly patter, close, short",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "2c706fdf2f36f8c20aeda79b526ad5ee4143a9ef226beb59ec5300eeb1cb14d9",
+     "generated_at": "2026-12-15T13:32:40+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    }
+   },
+   "use": {
+    "take": "a",
+    "start": 0.05,
+    "length": 0.33
+   }
+  },
+  "sfx_pizza_topping": {
+   "folder": "pizza",
+   "level": -9,
+   "jitter": 0.06,
+   "loop": false,
+   "length": 0.08,
+   "takes": {
+    "a": {
+     "text": "A single slice of pepperoni placed onto soft pizza dough, one tiny soft pat, close, very short",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "ec9287670cbaba14b07dba6c8efd7a0014148bacaa7cc315413e1ea3241820c7",
+     "generated_at": "2026-12-15T13:32:40+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    }
+   },
+   "use": {
+    "take": "a",
+    "start": 0.3,
+    "length": 0.09
+   }
+  },
+  "sfx_pizza_trash": {
+   "folder": "pizza",
+   "level": -6,
+   "jitter": 0.0,
+   "loop": false,
+   "length": 0.3,
+   "takes": {
+    "a": {
+     "text": "A pizza tossed into a kitchen trash bin, one hollow plastic thunk with a little paper rustle, close",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "d7fc22c595c141eb82d573e4de25bd40a6e80dd667431d9163bc1930001b0c26",
+     "generated_at": "2026-12-15T13:32:40+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    },
+    "b": {
+     "text": "Close-up: a pizza box dropped into an empty plastic kitchen trash bin, one hollow plastic thunk with a crinkle of paper, then silence",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "e4ff57f97467a6ff130d1906588432edaba86db6d5189eeb543fad8bdd58a939",
+     "generated_at": "2026-12-15T13:35:23+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    }
+   },
+   "use": {
+    "take": "b",
+    "start": 0.15,
+    "length": 0.34
+   }
+  },
+  "sfx_pizza_oven_in": {
+   "folder": "pizza",
+   "level": -5,
+   "jitter": 0.0,
+   "loop": false,
+   "length": 0.35,
+   "takes": {
+    "a": {
+     "text": "A wooden pizza peel sliding a pizza onto a hot stone oven floor, a short scraping slide followed by a soft fire whoosh",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "49e6235af7b3b00cea97c3dfbc8c017ebdc59f2743c7828fda4a0a3f3bca0dd4",
+     "generated_at": "2026-12-15T13:32:42+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    },
+    "b": {
+     "text": "A wooden pizza peel slides a pizza across a stone oven floor, a short dry scrape, then the fire answers with a soft whoosh, then silence",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "641129ce643fcec9ab9c7a5d0cedcbd5c8982d1cfafb555cfcfd0b671eff34cd",
+     "generated_at": "2026-12-15T13:35:23+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    }
+   },
+   "use": {
+    "take": "b",
+    "start": 0.12,
+    "length": 0.42
+   }
+  },
+  "sfx_pizza_oven_loop": {
+   "folder": "pizza",
+   "level": -14,
+   "jitter": 0.0,
+   "loop": true,
+   "length": 1.2,
+   "takes": {
+    "a": {
+     "text": "Inside a wood-fired pizza oven, a low steady fire roar with occasional soft wood crackles, constant, close",
+     "duration_seconds": 4.0,
+     "prompt_influence": 0.6,
+     "loop": true,
+     "sha256": "e0159d7760224ab75b26c1ac01be67165498167c33527df6b38ac7c000b56f00",
+     "generated_at": "2026-12-15T13:32:43+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    }
+   },
+   "use": {
+    "take": "a",
+    "start": 0.6,
+    "length": 2.4,
+    "seam": 0.3
+   }
+  },
+  "sfx_pizza_flare": {
+   "folder": "pizza",
+   "level": -2,
+   "jitter": 0.0,
+   "loop": false,
+   "length": 2.0,
+   "takes": {
+    "a": {
+     "text": "A pizza oven fire flaring up with a sudden whoomp, flames licking and roaring for a second and a half, then dying back down",
+     "duration_seconds": 2.5,
+     "prompt_influence": 0.6,
+     "sha256": "efc553b5fafcd6f45847fd0fb6733cfea7afba0e4b65a79bb43ef5a1f09137a3",
+     "generated_at": "2026-12-15T13:32:43+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    },
+    "b": {
+     "text": "Fire in a wood-fired pizza oven suddenly flares up with a whoomp and keeps roaring and licking loudly for two seconds before settling down",
+     "duration_seconds": 2.5,
+     "prompt_influence": 0.6,
+     "sha256": "754693719672fcac725bdb7613b70fb85ddaef4635edb667ff1d838f83364fec",
+     "generated_at": "2026-12-15T13:35:24+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    }
+   },
+   "use": {
+    "take": "a",
+    "start": 0.1,
+    "length": 2.0
+   }
+  },
+  "sfx_pizza_shift": {
+   "folder": "pizza",
+   "level": -6,
+   "jitter": 0.0,
+   "loop": false,
+   "length": 0.4,
+   "takes": {
+    "a": {
+     "text": "A short swish of fire moving across inside an oven, one quick downward whoosh, close",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "f62240a2ea9fc88b06f3de3369be9883225b8dd3ed6ac800f3b30cb458925e40",
+     "generated_at": "2026-12-15T13:32:44+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    }
+   },
+   "use": {
+    "take": "a",
+    "start": 0.0,
+    "length": 0.42
+   }
+  },
+  "sfx_pizza_oven_out": {
+   "folder": "pizza",
+   "level": -6,
+   "jitter": 0.0,
+   "loop": false,
+   "length": 0.22,
+   "takes": {
+    "a": {
+     "text": "A wooden pizza peel pulled back out of a stone oven, one short scraping slide, close",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "c16ca55d6942f98eb0b1fc7f3fd2249a24807bfad5f9d8f6d2430321a3fa9150",
+     "generated_at": "2026-12-15T13:32:46+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    }
+   },
+   "use": {
+    "take": "a",
+    "start": 0.0,
+    "length": 0.25
+   }
+  },
+  "sfx_pizza_burnt": {
+   "folder": "pizza",
+   "level": -5,
+   "jitter": 0.0,
+   "loop": false,
+   "length": 0.5,
+   "takes": {
+    "a": {
+     "text": "A burnt pizza, a low smoky hiss with a dull puff of smoke, mildly comedic failure, no buzzer, short",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "c53d65b5793a3d0883ada013ddaf52de6b8f6e3f4aa4d64798660887fb97aa2d",
+     "generated_at": "2026-12-15T13:32:47+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    }
+   },
+   "use": {
+    "take": "a",
+    "start": 0.0,
+    "length": 0.55
+   }
+  },
+  "sfx_pizza_slice": {
+   "folder": "pizza",
+   "level": -7,
+   "jitter": 0.06,
+   "loop": false,
+   "length": 0.2,
+   "takes": {
+    "a": {
+     "text": "A pizza cutter wheel rolling once through a crispy crust, one short crunchy cut, close",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "fcef1eed99bbccff0bea0449bfbce761af8b54c7c86d7804a3f07bb229a04afc",
+     "generated_at": "2026-12-15T13:32:48+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    }
+   },
+   "use": {
+    "take": "a",
+    "start": 0.0,
+    "length": 0.22
+   }
+  },
+  "sfx_pizza_box": {
+   "folder": "pizza",
+   "level": -6,
+   "jitter": 0.0,
+   "loop": false,
+   "length": 0.2,
+   "takes": {
+    "a": {
+     "text": "A cardboard pizza box lid closed shut, one short papery slap, close",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "ccbf1f61a4a92f2ee55f29e574e7710cf31021408a0415870b3522b1a7908436",
+     "generated_at": "2026-12-15T13:32:49+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    }
+   },
+   "use": {
+    "take": "a",
+    "start": 0.48,
+    "length": 0.22
+   }
+  },
+  "sfx_pizza_serve": {
+   "folder": "pizza",
+   "level": -6,
+   "jitter": 0.0,
+   "loop": false,
+   "length": 0.25,
+   "takes": {
+    "a": {
+     "text": "A light tap of a cardboard box being handed over, followed by two soft rising marimba notes, friendly, short",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "763c95df6e037066709a309284d7e27acaf7cbbf297cd8ee4af52b95e9b13ac0",
+     "generated_at": "2026-12-15T13:32:50+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    },
+    "b": {
+     "text": "Two quick soft marimba notes going up, bright and friendly, very short, then silence",
+     "duration_seconds": 0.8,
+     "prompt_influence": 0.6,
+     "sha256": "4b5088769ce0d536edb75170a0b143b83aa70794e1b344f1df1ddaa861162c0d",
+     "generated_at": "2026-12-15T13:35:25+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    },
+    "c": {
+     "text": "A soft tap on cardboard, then ding-ding: two quick soft marimba notes, the second one higher, friendly here-you-go, short, then silence",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "10b3832d0ef7f671b4cf8fef17ed415fedeeea3650bf8d45192928f779c56636",
+     "generated_at": "2026-12-15T13:37:43+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    },
+    "d": {
+     "text": "A soft tap on cardboard, then ding-ding: two quick soft marimba notes, the second one higher, friendly here-you-go, short, then silence",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "model_id": "eleven_text_to_sound_v3",
+     "sha256": "ea6973779ed82a1bb3ef9baa338831e054a71d3ebfdcff67b490f028c11dc49c",
+     "generated_at": "2026-12-15T13:37:45+00:00"
+    }
+   },
+   "use": {
+    "segments": [
+     {
+      "take": "a",
+      "start": 0.07,
+      "length": 0.07,
+      "at": 0.0,
+      "gain_db": -3.0,
+      "fade_out": 0.02
+     },
+     {
+      "take": "a",
+      "start": 0.29,
+      "length": 0.11,
+      "at": 0.03,
+      "gain_db": -2.0,
+      "fade_in": 0.005,
+      "fade_out": 0.02
+     },
+     {
+      "take": "a",
+      "start": 0.54,
+      "length": 0.17,
+      "at": 0.11,
+      "gain_db": 0.0,
+      "fade_in": 0.005,
+      "fade_out": 0.06
+     }
+    ],
+    "length": 0.28
+   }
+  },
+  "sfx_pizza_leave": {
+   "folder": "pizza",
+   "level": -8,
+   "jitter": 0.0,
+   "loop": false,
+   "length": 0.4,
+   "takes": {
+    "a": {
+     "text": "Two soft descending muted trumpet notes, a gentle sad wah-wah, mildly disappointed, cozy game, not an error buzzer",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "a2c22908507bd07742a997e1adcfc06e0cf52b442a9f78a5756627d5d08571e2",
+     "generated_at": "2026-12-15T13:32:50+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    },
+    "b": {
+     "text": "Two quick soft descending muted trumpet notes, wah-wah, short and gentle, disappointed, cozy game, then silence",
+     "duration_seconds": 0.8,
+     "prompt_influence": 0.6,
+     "sha256": "b451a51a3124165fb3ec0dfe21374f90992da7c91ee5978b260b40a2ca695238",
+     "generated_at": "2026-12-15T13:35:25+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    },
+    "c": {
+     "text": "Wah-wah: two short soft muted trumpet notes going down, the second lower, sad but gentle, quick, cozy game, then silence",
+     "duration_seconds": 0.8,
+     "prompt_influence": 0.6,
+     "model_id": "eleven_text_to_sound_v3",
+     "sha256": "fe5d9758ce3b2fc89dd9ec296958a248767dea6eab0ca864dde1058b82dbfa66",
+     "generated_at": "2026-12-15T13:37:45+00:00"
+    }
+   },
+   "use": {
+    "take": "a",
+    "start": 0.27,
+    "length": 0.48,
+    "fade_in": 0.01
+   }
+  },
+  "sfx_pizza_close": {
+   "folder": "pizza",
+   "level": -6,
+   "jitter": 0.0,
+   "loop": false,
+   "length": 0.6,
+   "takes": {
+    "a": {
+     "text": "A shop door bell rings once followed by two gentle descending marimba notes, warm end of the work day",
+     "duration_seconds": 1.2,
+     "prompt_influence": 0.6,
+     "sha256": "1f01a6cb7dba314469ca8160354f861017e2b1cfc94442833359935daad98c97",
+     "generated_at": "2026-12-15T13:32:51+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    },
+    "b": {
+     "text": "A small shop door bell rings once, then two short gentle marimba notes going down, warm end of the work day, then silence",
+     "duration_seconds": 1.0,
+     "prompt_influence": 0.6,
+     "sha256": "2203c96125b84b211468525013d6bb391bfe7630eca11141caba05a16d2a5d76",
+     "generated_at": "2026-12-15T13:35:26+00:00",
+     "model_id": "eleven_text_to_sound_v2"
+    }
+   },
+   "use": {
+    "segments": [
+     {
+      "take": "a",
+      "start": 0.0,
+      "length": 0.3,
+      "at": 0.0,
+      "gain_db": 0.0,
+      "fade_out": 0.08
+     },
+     {
+      "take": "a",
+      "start": 0.56,
+      "length": 0.44,
+      "at": 0.26,
+      "gain_db": -1.0,
+      "fade_in": 0.005,
+      "fade_out": 0.1
+     }
+    ],
+    "length": 0.7
+   }
+  }
+ }
+}
