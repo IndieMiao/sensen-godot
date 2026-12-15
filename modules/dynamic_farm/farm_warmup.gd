@@ -101,10 +101,9 @@ const KINDS := {
 	# painted so too: gathering's models.
 	"model_two_sided": {"cull_mode": BaseMaterial3D.CULL_DISABLED},
 	"art_two_sided": {"vertex_color_use_as_albedo": true, "cull_mode": BaseMaterial3D.CULL_DISABLED},
-	# The chicken yard's straw and signs (alpha-scissored), the sheep pen (nearest-filtered textures).
+	# The chicken yard's straw and signs (alpha-scissored).
 	"model_cutout_two_sided": {"transparency": BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR,
 		"cull_mode": BaseMaterial3D.CULL_DISABLED},
-	"model_nearest": {"texture_filter": BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS_ANISOTROPIC},
 	# The cottage kitchen's: clamped textures, glowing embers, contact shadows (unshaded, alpha-blended, two-sided).
 	"model_clamped": {"texture_repeat": false},
 	"model_two_sided_clamped": {"cull_mode": BaseMaterial3D.CULL_DISABLED, "texture_repeat": false},
