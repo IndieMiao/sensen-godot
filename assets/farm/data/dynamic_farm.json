@@ -1077,6 +1077,7 @@
       "bait_worm": { "daily": 30, "fishing": 13 },
       "bait_lure": { "daily": 10, "fishing": 3 }
     },
+    "coin_bonus": [{ "item": "rod_pearl", "percent": 30 }],
     "reel": {
       "step_ms": 50,
       "max_steps": 600,
