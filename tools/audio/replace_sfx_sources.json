@@ -514,13 +514,6 @@
    "fade": 0.05,
    "highpass": 60
   },
-  "sfx_ui_error": {
-   "raw": "sfx_ui_error_c.raw.wav",
-   "start": 0.0,
-   "seconds": 0.22,
-   "fade": 0.08,
-   "highpass": 60
-  },
   "sfx_farm_dig": {
    "raw": "sfx_farm_dig_b.raw.wav",
    "start": 0.545,
@@ -618,13 +611,25 @@
    "seconds": 0.16,
    "fade": 0.06,
    "highpass": 60
-  },
-  "item_pickup": {
-   "raw": "item_pickup_c.raw.wav",
-   "start": 0.0,
-   "seconds": 0.3,
-   "fade": 0.12,
-   "highpass": 60
+  }
+ },
+ "kept_old": {
+  "decision": "SEN-Q-1441 (owner, option partial): keep the old two-note sounds",
+  "cuts_tried": {
+   "sfx_ui_error": {
+    "raw": "sfx_ui_error_c.raw.wav",
+    "start": 0.0,
+    "seconds": 0.22,
+    "fade": 0.08,
+    "highpass": 60
+   },
+   "item_pickup": {
+    "raw": "item_pickup_c.raw.wav",
+    "start": 0.0,
+    "seconds": 0.3,
+    "fade": 0.12,
+    "highpass": 60
+   }
   }
  }
 }

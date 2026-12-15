@@ -192,10 +192,11 @@ SOUNDS = {
     "sfx_farm_harvest": ("farm", sfx_farm_harvest, -4.0, 0.06),
     "sfx_levelup": ("reward", sfx_levelup, 2.0, 0.0),
 }
-## R1 (§2.3): the gathering's item_pickup (-6 dB, also where any gain lands on the bar; no jitter, melodic) was kept
-## here as it was; SEN-C-812 replaced it, so its row is ELEVENLABS's now.
-KEPT = {}
-# SEN-C-812 (owner SEN-C-809: every sound made with ElevenLabs; inventory SEN-C-810): the first batch, replaced under
+## R1 (§2.3): the gathering's item_pickup as it is (-6 dB), now also where any gain lands on the bar; no jitter (melodic).
+## SEN-C-812: the owner kept it, and sfx_ui_error, as they were (SEN-Q-1441: their two notes; the ElevenLabs ones had one).
+KEPT = {"item_pickup": ("res://assets/audio/gather/item_pickup.wav", REFERENCE_DB, 0.0)}
+# SEN-C-812 (owner SEN-C-809: every sound made with ElevenLabs; inventory SEN-C-810): the first batch, 16 of its 18
+# (the owner kept sfx_ui_error and item_pickup, SEN-Q-1441), replaced under
 # their old names by tools/audio/replace_sfx.py — name: (path, volume_db, pitch jitter). These rows are what that
 # script measures (its --check and --report compare); build() no longer writes these files, though the synthesised
 # makers above stay until the owner has kept each new one (audio/spec §零). The gathering set (chop_hit … pluck_pop) is
@@ -203,7 +204,6 @@ KEPT = {}
 ELEVENLABS = {
     "sfx_ui_tap": ("res://assets/audio/ui/sfx_ui_tap.wav", -9.9, 0.02),
     "sfx_ui_confirm": ("res://assets/audio/ui/sfx_ui_confirm.wav", -13.9, 0.02),
-    "sfx_ui_error": ("res://assets/audio/ui/sfx_ui_error.wav", -15.1, 0.02),
     "sfx_farm_dig": ("res://assets/audio/farm/sfx_farm_dig.wav", -9.8, 0.06),
     "sfx_farm_sow": ("res://assets/audio/farm/sfx_farm_sow.wav", -5.7, 0.06),
     "sfx_farm_water": ("res://assets/audio/farm/sfx_farm_water.wav", -9.1, 0.06),
@@ -211,7 +211,6 @@ ELEVENLABS = {
     "sfx_farm_harvest": ("res://assets/audio/farm/sfx_farm_harvest.wav", -8.0, 0.06),
     "sfx_levelup": ("res://assets/audio/reward/sfx_levelup.wav", -3.4, 0.0),
     "sfx_coin": ("res://assets/audio/reward/sfx_coin.wav", -14.6, 0.0),
-    "item_pickup": ("res://assets/audio/gather/item_pickup.wav", REFERENCE_DB, 0.0),
     "chop_hit": ("res://assets/audio/gather/chop_hit.wav", REFERENCE_DB, 0.06),
     "tree_crack": ("res://assets/audio/gather/tree_crack.wav", REFERENCE_DB, 0.06),
     "tree_thud": ("res://assets/audio/gather/tree_thud.wav", REFERENCE_DB, 0.06),

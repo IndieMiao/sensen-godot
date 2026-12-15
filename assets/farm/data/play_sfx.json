@@ -13,7 +13,7 @@
   },
   "sfx_ui_error": {
    "path": "res://assets/audio/ui/sfx_ui_error.wav",
-   "volume_db": -15.1,
+   "volume_db": -15.8,
    "pitch_jitter": 0.02
   },
   "sfx_farm_dig": {
@@ -44,6 +44,11 @@
   "sfx_levelup": {
    "path": "res://assets/audio/reward/sfx_levelup.wav",
    "volume_db": -3.4,
+   "pitch_jitter": 0.0
+  },
+  "item_pickup": {
+   "path": "res://assets/audio/gather/item_pickup.wav",
+   "volume_db": -6.0,
    "pitch_jitter": 0.0
   },
   "bgm_farm_01": {
@@ -271,11 +276,6 @@
   "sfx_coin": {
    "path": "res://assets/audio/reward/sfx_coin.wav",
    "volume_db": -14.6,
-   "pitch_jitter": 0.0
-  },
-  "item_pickup": {
-   "path": "res://assets/audio/gather/item_pickup.wav",
-   "volume_db": -6.0,
    "pitch_jitter": 0.0
   },
   "chop_hit": {
