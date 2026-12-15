@@ -335,13 +335,13 @@ class ParcelPayloadTest {
     @Test fun eachPartIsAPointWithItsOwnModelAndTransform() {
         val json = JsonParser.parseString(ParcelPayload.miniatureGeoJson(ParcelPayload.miniatures(miniature))).asJsonObject
         val features = json.getAsJsonArray("features")
-        assertEquals(3, features.size())
-        val cottage = features[1].asJsonObject
+        assertEquals(1, features.size(), "C-850: the bases are sent but not drawn")
+        val cottage = features[0].asJsonObject
         assertEquals("""{"type":"Point","coordinates":[-122.4071,37.7991]}""", cottage.get("geometry").toString())
         val p = cottage.getAsJsonObject("properties")
         assertEquals("p-0132028", p.get("block_id").asString); assertEquals("gensen-mini-cottage", p.get("model").asString)
         assertEquals("[0.0,0.0,81.162]", p.get("rotation").toString(), "turned about the vertical only")
-        assertEquals("[0.5,0.5,0.5]", p.get("scale").toString()); assertEquals("[0.0,0.0,0.84]", p.get("translation").toString(), "on the base's deck")
+        assertEquals("[0.5,0.5,0.5]", p.get("scale").toString()); assertEquals("[0.0,0.0,0.84]", p.get("translation").toString(), "lifted as sent")
         val layer = JsonParser.parseString(ParcelPayload.miniatureLayer("m", "s", 16.0)).asJsonObject
         assertEquals("model", layer.get("type").asString); assertEquals(16.0, layer.get("minzoom").asDouble)
         assertEquals("none", layer.getAsJsonObject("layout").get("visibility").asString, "hidden until the map tilts, like the 3D buildings")

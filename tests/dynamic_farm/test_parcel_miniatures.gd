@@ -69,7 +69,7 @@ func _run() -> void:
 	_frames()
 	_parts()
 	_shapes()
-	_growth()
+	_filling()
 	await _controller()
 	await _first_home()
 	print("DYNAMIC MAP MINIATURES ", checks - failures, "/", checks)
@@ -161,14 +161,16 @@ func _parts() -> void:
 		"the base covers the 27 × 47.5 m box, its long side (grid y) on the model's x: turned 8.838° + 90° anticlockwise = 261.162° on Mapbox")
 	check(is_equal_approx(p[1][3], fposmod(-(8.838 + 180.0), 360.0)) and is_equal_approx(p[2][3], fposmod(-(8.838 + 90.0), 360.0)),
 		"each building turns with the grid plus its own quarter turns")
-	check(p[1][4] == [0.5, 0.5, 0.5] and is_equal_approx(p[1][5], 0.5 * 27.0 / 16.0), "a building at its real cell size, standing on the base's deck")
-	var cottage := _offset(p[0], p[1])
-	var expect := Vector2(30.5 - 37.0, 20.5 - 57.5).rotated(deg_to_rad(8.838)) * 0.5
-	check(_near(cottage, expect), "the cottage stands where its cells are, %.2f m off" % cottage.distance_to(expect))
+	check(p[1][5] == 0.0 and p[2][5] == 0.0 and p[1][4][0] > 0.5 and p[1][4] == [p[1][4][0], p[1][4][0], p[1][4][0]],
+		"C-850: the buildings stand on the ground, larger than their real cell size, scaled alike every way")
+	var cottage := _offset(p[0], p[1]).rotated(deg_to_rad(-8.838))
+	var coop := _offset(p[0], p[2]).rotated(deg_to_rad(-8.838))
+	check(cottage.y < 0.0 and coop.y > 0.0, "the cottage (grid y 20.5) stays before the coop (80.5) along the grid")
 	# Straight grids: +x is east, +y north; a grid turned 90° has +x north.
 	var flat := {"origin": [550000.0, 4180000.0], "rotation": 0.0, "cell": 1.0, "box": [0.0, 0.0, 10.0, 30.0]}
-	var q := Minis.parts({"tier": 1, "buildings": [["barn", 15.0, 15.0, 0], ["sheep_pen", 5.0, 25.0, 3]]}, flat)
-	check(_near(_offset(q[0], q[1]), Vector2(10, 0)) and _near(_offset(q[0], q[2]), Vector2(0, 10)),
+	# Off the base (x 0–10, y 0–30) a building keeps its place.
+	var q := Minis.parts({"tier": 1, "buildings": [["barn", 15.0, 15.0, 0], ["sheep_pen", 5.0, 35.0, 3]]}, flat)
+	check(_near(_offset(q[0], q[1]), Vector2(10, 0)) and _near(_offset(q[0], q[2]), Vector2(0, 20)),
 		"unturned grid: +x east, +y north")
 	check(q[0][0] == "base_1" and q[0][3] == 270.0 and q[0][4] == [30.0 / 16.0, 10.0 / 16.0, 10.0 / 16.0],
 		"a box longer north–south turns the base a quarter so its long side stays on the model's x")
@@ -178,8 +180,8 @@ func _parts() -> void:
 	check(_near(_offset(t[0], t[1]), Vector2(0, 10)) and t[0][0] == "base_2", "a grid turned 90° has +x north")
 	check(Minis.parts({"tier": 1, "buildings": [["barn", 15.0, 15.0, 0]]}, flat, ["cottage"]).size() == 1,
 		"a type off the map_mini list is not drawn")
-	check(Minis.parts({"tier": 1, "buildings": [["cottage", 5.0, 15.0, 0]]}, flat, Minis.BUILDINGS, 1.5)[1][4] == [1.5, 1.5, 1.5],
-		"building_scale stands them larger")
+	check(is_equal_approx(Minis.parts({"tier": 1, "buildings": [["cottage", 5.0, 15.0, 0]]}, flat, Minis.BUILDINGS, 0.5)[1][4][0], 0.5 * 10.0 / 2.78),
+		"fill: a lone cottage takes that share of the base's short side")
 	check(Minis.parts({"tier": 1, "buildings": []}, {}).is_empty() and Minis.parts({"tier": 1, "buildings": []}, flat).size() == 1,
 		"no frame, nothing; a farm with no main building is an empty base")
 	var huge := flat.duplicate(); huge.cell = 10.0; huge.box = [0.0, 0.0, 544.0, 544.0]
@@ -234,9 +236,9 @@ func _shapes() -> void:
 	cells = _base(tip, tri)
 	var corner := Minis.parts(tip, tri)
 	var w: float = (cells[2] - cells[0]) * 0.5; var d: float = (cells[3] - cells[1]) * 0.5
-	check(_all_core(cells, triangle) and cells[0] <= 3.0 and cells[3] >= 33.0 and corner[1][5] > 0.0
+	check(_all_core(cells, triangle) and cells[0] <= 3.0 and cells[3] >= 33.0 and corner[1][5] == 0.0
 		and corner[0][4] == [maxf(w, d) / 16.0, minf(w, d) / 16.0, minf(w, d) / 16.0],
-		"a cottage in the triangle's tip gets the rectangle that holds it, the base is sent that size, the cottage on its deck: %s" % [cells])
+		"a cottage in the triangle's tip gets the rectangle that holds it, the base is sent that size, the cottage on the ground: %s" % [cells])
 	# 1300 GRANT-like: a long arm on a wide bottom, and a separate block (p-0132028's core in r8 has two parts).
 	var ell := Fixture.cells([[0, 0, 50, 30], [0, 30, 26, 60], [32, 70, 12, 20]])
 	var l := Minis.frame(_shaped("p-L", ell, 50, 90), "p-L", Contract.DATASET)
@@ -247,17 +249,31 @@ func _shapes() -> void:
 	var bases := _bases(two, l)
 	check(bases == [[0.0, 0.0, 50.0, 30.0], [0.0, 30.0, 26.0, 90.0]] and lp.size() == 4 and lp[0][0] == "base_3" and lp[1][0] == "base_3",
 		"the cottage's rectangle wins over a larger one holding the coop; the coop gets a second base on the arm left over: %s" % [bases])
-	check(is_equal_approx(lp[2][5], 0.5 * 15.0 / 16.0) and is_equal_approx(lp[3][5], 0.5 * 13.0 / 16.0) and lp[3][4][0] > 0.5,
-		"each building stands on the deck of its own base, and grows")
+	var lf := Minis.fill(Minis.footprints(two), bases)
+	check(lf[0][2] == 0 and lf[1][2] == 1 and Minis._inside(lf[0][0], bases[0]) and Minis._inside(lf[1][0], bases[1]) and lp[2][4][0] > 0.5 and lp[3][4][0] > 0.5,
+		"each building fills its own base")
 	var hanging := {"tier": 3, "buildings": [["cottage", 10.5, 10.5, 0], ["coop", 25.5, 50.5, 0]]}
 	var hp := Minis.parts(hanging, l)
 	check(_bases(hanging, l) == [[0.0, 0.0, 50.0, 30.0]] and hp.size() == 3 and is_zero_approx(hp[2][5]) and hp[2][4] == [0.5, 0.5, 0.5],
 		"a coop hanging off the core's edge is on no base (the larger arm would cut through it): it stands on the ground at its true size")
+	# V-3067, C-850#113: a building on no base but cut by one (the L's corner) stays clear of those filling that base.
+	for layout in [[["cottage", 10.5, 10.5, 0], ["coop", 25.5, 29.5, 0], ["sheep_pen", 10.0, 60.0, 0]],
+			[["cottage", 40.5, 10.5, 0], ["coop", 10.5, 29.5, 0]], [["cottage", 40.5, 10.5, 0], ["sheep_pen", 13.0, 30.0, 0], ["barn", 40.0, 22.0, 0]]]:
+		var feet := Minis.footprints({"buildings": layout})
+		var on := Minis.base_rects(l, feet)
+		var got := Minis.fill(feet, on, Minis.FILL, 0.0, Minis.MAX_SCALE / 0.5)
+		var clear := true
+		for i in got.size():
+			for j in range(i + 1, got.size()): if Minis._overlap(got[i][0], got[j][0]): clear = false
+		check(clear and got.any(func(g): return g[2] < 0 and g[1] == 1.0) and got.all(func(g): return g[2] < 0 or (Minis._inside(g[0], on[g[2]]) and g[1] >= 1.0))
+			and got.any(func(g): return g[2] >= 0 and g[1] > 2.0),
+			"one on no base at the L's corner: the rest still fill their base and none covers it (scales %s)" % [got.map(func(g): return snappedf(g[1], 0.01))])
 	# p-0132028 (1300 GRANT, r8) in short: the long arm holds three buildings but cuts the coop on the bottom; the bottom
 	# holds the cottage and the coop whole, the arm left over takes the barn and the sheep pen.
 	var yard := {"tier": 3, "buildings": [["cottage", 20.5, 10.5, 0], ["coop", 25.5, 20.5, 0], ["barn", 10.0, 50.5, 1], ["sheep_pen", 12.0, 80.0, 2]]}
 	var yp := Minis.parts(yard, l)
-	check(_bases(yard, l) == [[0.0, 0.0, 50.0, 30.0], [0.0, 30.0, 26.0, 90.0]] and yp.slice(2).all(func(p): return p[5] > 0.0),
+	check(_bases(yard, l) == [[0.0, 0.0, 50.0, 30.0], [0.0, 30.0, 26.0, 90.0]] and yp.size() == 6
+		and Minis.fill(Minis.footprints(yard), _bases(yard, l)).all(func(f): return f[2] >= 0),
 		"every building of a yard spread over an L stands on a base: %s" % [_bases(yard, l)])
 	cells = _base({"tier": 3, "buildings": [["cottage", 38.5, 80.5, 0]]}, l)
 	check(cells == [32.0, 70.0, 44.0, 90.0], "a cottage on the separate block: the base is that block: %s" % [cells])
@@ -269,62 +285,122 @@ func _shapes() -> void:
 	spent = (Time.get_ticks_usec() - started) / 1000.0
 	check(many.rects.all(func(r): return _all_core(r, full)) and spent < 500.0, "a 128 × 64 grid's rectangles in %.1f ms (%d)" % [spent, many.rects.size()])
 
-## C-355 (V-1211): at zoom 18 a cottage at its true size is about 10 × 15 px. Buildings grow up to building_scale, each
-## only as far as it stays on the base and clear of the others, the cottage first.
-func _growth() -> void:
-	var base := [0.0, 0.0, 60.0, 40.0]
-	var alone := Minis.grow(Minis.footprints({"buildings": [["cottage", 30.5, 20.5, 0]]}), [base], 5.0)
-	check(alone[0][1] == 5.0 and alone[0][0] == [23.0, 13.0, 38.0, 28.0], "a cottage with room grows 5 times about its middle")
-	var edge := Minis.grow(Minis.footprints({"buildings": [["cottage", 1.5, 38.5, 0]]}), [base], 5.0)
-	check(edge[0][1] == 5.0 and edge[0][0] == [0.0, 25.0, 15.0, 40.0], "at the base's corner it grows inward, still over its own cells")
-	var yard := Minis.footprints({"buildings": [["coop", 12.5, 20.5, 1], ["cottage", 20.5, 20.5, 0], ["barn", 45.5, 20.0, 0],
-		["sheep_pen", 30.0, 5.0, 2]]})
-	var grown := Minis.grow(yard, [base], 5.0)
-	var clear := true
-	for i in grown.size():
-		for j in grown.size():
-			if i < j and Minis._overlap(grown[i][0], grown[j][0]): clear = false
-	check(clear and grown.all(func(g): return Minis._inside(g[0], base)), "a yard grown: every building on the base, none over another")
-	check(range(yard.size()).all(func(i): return Minis._inside(yard[i][1], grown[i][0])), "each grown building still covers its own cells")
-	check(grown[1][1] > 1.0 and grown[1][1] >= grown[0][1], "the cottage grows first (%.2f), the coop beside it gets what is left (%.2f)" % [grown[1][1], grown[0][1]])
-	var tight := Minis.grow(Minis.footprints({"buildings": [["cottage", 10.5, 10.5, 0], ["coop", 15.5, 10.5, 0]]}), [base], 5.0)
-	check(tight[0][1] == 1.0 and tight[1][1] == 1.0, "buildings already touching stay their true size")
-	var off := Minis.grow(Minis.footprints({"buildings": [["cottage", 70.5, 10.5, 0]]}), [base], 5.0)
-	check(off[0] == [[69.0, 9.0, 72.0, 12.0], 1.0, -1], "one on no base keeps its place and size")
-	var second := Minis.grow(Minis.footprints({"buildings": [["coop", 70.5, 10.5, 0]]}), [base, [60.0, 0.0, 80.0, 20.0]], 5.0)
-	check(second[0][2] == 1 and Minis._inside(second[0][0], [60.0, 0.0, 80.0, 20.0]) and second[0][1] == 2.75,
-		"one on a second base grows within that base (%.2f)" % second[0][1])
-	var capped := Minis.grow(Minis.footprints({"buildings": [["cottage", 30.5, 20.5, 0], ["barn", 30.0, 5.0, 0]]}), [base], 5.0, 20.0)
-	check(capped[0][1] == 5.0 and is_equal_approx(capped[1][1], 20.0 / 11.0) and is_equal_approx(capped[1][0][2] - capped[1][0][0], 20.0),
-		"the cottage takes the whole factor; the barn (11 cells long) stops at max_building_m (20 cells here): %.2f" % capped[1][1])
-	var shrunk := Minis.grow(Minis.footprints({"buildings": [["cottage", 10.5, 10.5, 0]]}), [base], 0.5)
-	check(shrunk[0] == [[9.75, 9.75, 11.25, 11.25], 0.5, 0], "building_scale under 1 shrinks it about its middle")
-	# Through parts(): the lift and size the native layer gets, placed at the grown footprint's middle.
-	var flat := {"origin": [550000.0, 4180000.0], "rotation": 0.0, "cell": 0.5, "box": base, "rects": [base]}
-	var p := Minis.parts({"tier": 1, "buildings": [["cottage", 1.5, 38.5, 0]]}, flat)
-	check(p[1][4] == [2.5, 2.5, 2.5] and _near(_offset(p[0], p[1]), Vector2(7.5 - 30.0, 32.5 - 20.0) * 0.5),
-		"the default building_scale (%s) makes a cottage 15 cells across (7.5 m here), at its grown place" % Minis.BUILDING_SCALE)
+## C-850 (owner C-850#55 “建筑在地图上撑满地块”, C-850#63, #64): the buildings on a base share it out in their farm order and
+## fill their shares; nothing leaves the base, covers another or (looking north at the steepest tilt) hides one behind it.
+## The four groups the card asks for: a long strip, a square, a wide flat parcel, and a 1 : 3 parcel with one house.
+const GROUPS := {
+	"long": [[0.0, 0.0, 20.0, 60.0], [["cottage", 10.5, 5.5, 0], ["coop", 9.5, 20.5, 0], ["barn", 10.0, 36.5, 1], ["sheep_pen", 10.0, 52.0, 0]]],
+	"square": [[0.0, 0.0, 40.0, 40.0], [["cottage", 8.5, 8.5, 0], ["coop", 28.5, 8.5, 0], ["barn", 12.5, 30.0, 0], ["sheep_pen", 30.0, 30.0, 0]]],
+	"wide": [[0.0, 0.0, 60.0, 20.0], [["cottage", 6.5, 10.5, 0], ["barn", 28.0, 10.5, 1], ["sheep_pen", 50.0, 10.0, 0]]],
+	"single": [[0.0, 0.0, 20.0, 60.0], [["cottage", 10.5, 30.5, 0]]],
+}
+
+func _filling() -> void:
+	var tilt := tan(deg_to_rad(Minis.VIEW_PITCH))
+	for name in GROUPS:
+		var base: Array = GROUPS[name][0]
+		var feet := Minis.footprints({"buildings": GROUPS[name][1]})
+		var started := Time.get_ticks_usec()
+		var got := Minis.fill(feet, [base])
+		var spent := (Time.get_ticks_usec() - started) / 1000.0
+		var boxes: Array = got.map(func(g): return g[0])
+		var clear := true
+		for i in boxes.size():
+			for j in range(i + 1, boxes.size()): if Minis._overlap(boxes[i], boxes[j]): clear = false
+		var area := 0.0
+		for b in boxes: area += (b[2] - b[0]) * (b[3] - b[1])
+		var cover: float = area / ((base[2] - base[0]) * (base[3] - base[1]))
+		var long := 1 if base[3] - base[1] > base[2] - base[0] else 0
+		var ordered := true
+		for i in range(1, feet.size()):
+			var before: float = (feet[i - 1][1][long] + feet[i - 1][1][long + 2]) * 0.5
+			var here: float = (feet[i][1][long] + feet[i][1][long + 2]) * 0.5
+			if (before < here) != ((boxes[i - 1][long] + boxes[i - 1][long + 2]) < (boxes[i][long] + boxes[i][long + 2])): ordered = false
+		var heights: Array = range(got.size()).map(func(i): return Minis.BOUNDS[feet[i][0]][2] * got[i][1])
+		check(got.all(func(g): return g[2] == 0 and Minis._inside(g[0], base)) and clear and ordered
+			and Minis.hiding(boxes, heights, 0.0, tilt).is_empty() and spent < 50.0,
+			"%s: every building on the base, none over another, in the farm's order, none hidden at %d°, %.1f ms" % [name, Minis.VIEW_PITCH, spent])
+		match name:
+			"long", "square": check(cover > 0.3 and got.all(func(g): return g[1] > 1.5) and range(got.size()).all(func(i): return got[i][3] == feet[i][2]),
+				"%s: they fill it, each turned as in the farm (%.0f %% of the base under a building, scales %s)" % [name, cover * 100.0, got.map(func(g): return snappedf(g[1], 0.01))])
+			"wide":
+				var barn: Array = got[1][0]
+				check(got[1][3] % 2 == 0 and barn[2] - barn[0] > barn[3] - barn[1] and cover > 0.3,
+					"wide: the barn turns a quarter so its wide roof lies along the long side (%.0f %% covered)" % (cover * 100.0))
+			"single":
+				var house: Array = got[0][0]
+				var s := Minis.FILL * 20.0 / 2.78
+				check(is_equal_approx(got[0][1], s) and is_equal_approx(house[0] + house[2], 20.0) and is_equal_approx(house[1] + house[3], 60.0)
+					and house[1] > 15.0 and house[3] < 45.0 and got[0][3] == 0,
+					"1:3 alone: the house takes %d %% of the short side, in the middle, both ends open, never stretched (%.2f)" % [int(Minis.FILL * 100), s])
+	# Hiding (C-850#63): looking north at 70°, a tall house right in front of a low one hides it; set apart it does not.
+	var hide := Minis.hiding([[0.0, 0.0, 10.0, 10.0], [0.0, 10.0, 10.0, 14.0]], [12.0, 3.0], 0.0, tilt)
+	check(hide == [0, 1] and Minis.hiding([[0.0, 0.0, 10.0, 10.0], [0.0, 40.0, 10.0, 44.0]], [12.0, 3.0], 0.0, tilt).is_empty()
+		and Minis.hiding([[0.0, 0.0, 10.0, 10.0], [8.0, 10.0, 18.0, 14.0]], [12.0, 3.0], 0.0, tilt).is_empty(),
+		"a house hides a low one right behind it, not one well behind or one mostly beside it")
+	check(Minis.hiding([[0.0, 0.0, 10.0, 10.0], [10.0, 0.0, 14.0, 10.0]], [12.0, 3.0], 90.0, tilt) == [0, 1]
+		and Minis.hiding([[0.0, 0.0, 10.0, 10.0], [0.0, 10.0, 10.0, 14.0]], [12.0, 3.0], 90.0, tilt).is_empty(),
+		"on a grid turned 90° (+x north) behind is along x")
+	# A tall cottage right in front of a low barn (rooms as fill() lays them): the cottage moves to the south of its room,
+	# the barn to the north of its own, then the cottage stands smaller until the barn shows.
+	var placed := [{"i": 0, "room": [0.0, 0.0, 10.0, 10.0], "size": [2.78, 2.8], "height": 2.713, "scale": 3.4, "shift": 0},
+		{"i": 1, "room": [0.0, 10.0, 10.0, 14.0], "size": [10.94, 5.92], "height": 3.02, "scale": 0.6, "shift": 0}]
+	check(not Minis.hiding(placed.map(func(p): return Minis._box(p, 0.0)), [2.713 * 3.4, 3.02 * 0.6], 0.0, tilt).is_empty(), "laid as is, the barn is hidden")
+	Minis._unhide(placed, 0.0)
+	var front: Array = Minis._box(placed[0], 0.0)
+	check(placed[0].shift == -1 and placed[1].shift == 1 and front[1] == 0.0 and placed[0].scale < 2.0 and placed[0].scale > 1.6
+		and Minis.hiding([front, Minis._box(placed[1], 0.0)], [2.713 * placed[0].scale, 3.02 * 0.6], 0.0, tilt).is_empty(),
+		"the cottage moves south, the barn north, the cottage stands %.2f times instead of 3.4 and the barn shows" % placed[0].scale)
+	var many := Minis.footprints({"buildings": range(8).map(func(i): return ["cottage", 5.5, 4.5 + i * 8.0, 0])})
+	var lined := Minis.fill(many, [[0.0, 0.0, 12.0, 80.0]])
+	var apart := true
+	for i in range(1, lined.size()): if lined[i][0][1] < lined[i - 1][0][3] - Minis.EPS: apart = false
+	check(lined.all(func(g): return Minis._inside(g[0], [0.0, 0.0, 12.0, 80.0])) and apart, "past %d buildings they stand in a row along the long side" % Minis.MAX_FILLED)
+	var crowd := [["cottage", 2.5, 2.5, 0], ["coop", 9.5, 3.5, 0], ["sheep_pen", 3.0, 9.0, 0], ["barn", 11.5, 9.0, 0], ["cottage", 2.5, 14.5, 0]]
+	# C-850#114: a full yard on a small base. None stands under its true size; one that would keeps its farm place.
+	var crowded := Minis.footprints({"buildings": crowd})
+	var packed := Minis.fill(crowded, [[0.0, 0.0, 18.0, 16.0]])
+	var spread := true
+	for i in packed.size():
+		for j in range(i + 1, packed.size()): if Minis._overlap(packed[i][0], packed[j][0]): spread = false
+	var kept: Array = range(packed.size()).filter(func(i): return packed[i][0] == crowded[i][1] and packed[i][1] == 1.0)
+	check(spread and not kept.is_empty() and packed.all(func(g): return g[2] == 0 and g[1] >= Minis.MIN_SCALE and Minis._inside(g[0], [0.0, 0.0, 18.0, 16.0])),
+		"a full yard on a small base: none under its true size, %d kept in place, none over another (scales %s)" % [kept.size(), packed.map(func(g): return snappedf(g[1], 0.01))])
+	var off := Minis.fill(Minis.footprints({"buildings": [["cottage", 70.5, 10.5, 1]]}), [[0.0, 0.0, 60.0, 40.0]])
+	check(off[0] == [[69.0, 9.0, 72.0, 12.0], 1.0, -1, 1], "one on no base keeps its place, turn and true size")
+	var capped := Minis.fill(Minis.footprints({"buildings": [["cottage", 10.5, 10.5, 0]]}), [[0.0, 0.0, 60.0, 60.0]], Minis.FILL, 0.0, 4.0)
+	check(capped[0][1] == 4.0, "no larger than native's bound")
+	# The bounds fill() uses are the GLB files' own (as ParcelMiniaturePickTest checks for the native pick).
+	for name in Minis.BUILDINGS:
+		var glb := FileAccess.get_file_as_bytes("res://assets/dynamic_farm/map_miniatures/%s.glb" % name)
+		var json: Dictionary = JSON.parse_string(glb.slice(20, 20 + glb.decode_u32(12)).get_string_from_utf8())
+		var lo := Vector3.INF; var hi := -Vector3.INF
+		for mesh in json.meshes:
+			for prim in mesh.primitives:
+				var a: Dictionary = json.accessors[int(prim.attributes.POSITION)]
+				lo = lo.min(Vector3(a["min"][0], a["min"][1], a["min"][2])); hi = hi.max(Vector3(a["max"][0], a["max"][1], a["max"][2]))
+		var want := [maxf(-lo.x, hi.x), maxf(-lo.z, hi.z), hi.y]
+		var b: Array = Minis.BOUNDS[name]
+		check(json.nodes.all(func(n): return not (n.has("matrix") or n.has("translation") or n.has("rotation") or n.has("scale")))
+			and range(3).all(func(k): return absf(want[k] - b[k]) < 0.01) and absf(lo.y) < 0.01,
+			"%s: BOUNDS %s are the GLB's own %s" % [name, b, want.map(func(v): return snappedf(v, 0.001))])
 
 func _controller() -> void:
 	var native := Native.new()
 	var api := Api.new(); root.add_child(api)
 	var selector := Selector.new(); root.add_child(selector)
 	var m := Minis.new(); m.api = api; m.bridge = native; m.selector = selector; root.add_child(m)
-	m.configure({"miniatures": {"max_parts": 7, "building_scale": 1.0}})
+	m.configure({"miniatures": {"max_parts": 7, "fill": 0.8}})
 	check(m.max_parts == 7, "config.json miniatures.max_parts sets the limit")
 	var shipped: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://modules/dynamic_farm/map/config.json")).miniatures
 	var plain := Minis.new()
-	check(plain.building_scale == Minis.BUILDING_SCALE and float(shipped.building_scale) == Minis.BUILDING_SCALE,
-		"building_scale defaults to %s, as shipped in config.json" % Minis.BUILDING_SCALE)
+	check(plain.fill_share == Minis.FILL and float(shipped.fill) == Minis.FILL and m.fill_share == 0.8,
+		"fill defaults to %s, as shipped in config.json" % Minis.FILL)
 	plain.free()
-	var big := Minis.new(); big.configure({"miniatures": {"building_scale": 20}})
-	var small := Minis.new(); small.configure({"miniatures": {"building_scale": 0.1}})
-	check(big.building_scale == Minis.BUILDING_SCALE_LIMITS[1] and small.building_scale == Minis.BUILDING_SCALE_LIMITS[0],
-		"building_scale stays within %s" % [Minis.BUILDING_SCALE_LIMITS])
+	var big := Minis.new(); big.configure({"miniatures": {"fill": 3}})
+	var small := Minis.new(); small.configure({"miniatures": {"fill": 0.1}})
+	check(big.fill_share == Minis.FILL_LIMITS[1] and small.fill_share == Minis.FILL_LIMITS[0], "fill stays within %s" % [Minis.FILL_LIMITS])
 	big.free(); small.free()
-	var cap := Minis.new(); cap.configure({"miniatures": {"max_building_m": 6}})
-	check(cap.max_building_m == 6.0 and float(shipped.max_building_m) == Minis.MAX_BUILDING_M, "max_building_m from config.json (%s m shipped)" % Minis.MAX_BUILDING_M)
-	cap.free()
 	var c := Claims.new(); root.add_child(c)
 	var origin := [550000.0, 4180000.0]
 	c.mine = {"parcel_id": "p-home"}

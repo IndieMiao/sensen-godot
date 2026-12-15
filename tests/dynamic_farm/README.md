@@ -354,9 +354,12 @@ turned as in the farm, the real r8 farm p-0132028's numbers), the controller (fa
 four at once, the part limit nearest-first, retries, older releases, nothing resent unchanged) and C-286's first home
 with miniatures around (offered houses never become miniatures, ring and hint stay, the claim is celebrated, the camera
 does not move). C-355: the core's rectangles (a triangle, an L, a separate block; every one core cells and as large as it
-goes), the bases on them (cottage first, never cutting a building, a second base for a building on none), each building
-grown up to `building_scale` and `max_building_m` on its own base and clear of the others, and the shipped defaults.
-Fake bridges only: not Mapbox rendering. See `docs/plans/C-314.md` and `docs/plans/C-355.md`.
+goes), the bases on them (cottage first, never cutting a building, a second base for a building on none). C-850: the
+bases are still sent but the buildings stand on the ground and fill their base in the farm's order (a long strip, a
+square, a wide flat parcel with the barn turned along it, a 1 : 3 parcel with one house in the middle), none leaving the
+base, covering another or hiding one behind it at the steepest tilt, the `fill` default, and `BOUNDS` read back from
+the GLB files. Fake bridges only: not Mapbox rendering. See `docs/plans/C-314.md`, `docs/plans/C-355.md` and
+`docs/plans/C-850.md`.
 
 ## First-home claim (C-32)
 

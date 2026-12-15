@@ -728,7 +728,7 @@ internal class ParcelMapController(
     private fun installMiniatures(style: Style, minZoom: Double) {
         miniatureLayer = false
         if (!style.styleLayerExists(BUILDING_3D) || !miniatureAssets) return
-        for (name in ParcelPayload.MINIATURE_MODELS) {
+        for (name in ParcelPayload.MINIATURE_MODELS - ParcelPayload.UNDRAWN_MINIATURES) { // C-850: no base is drawn.
             val id = ParcelPayload.miniatureModelId(name)
             if (style.hasStyleModel(id)) continue
             val added = style.addStyleModel(id, "asset://${ParcelPayload.miniatureAsset(name)}")
