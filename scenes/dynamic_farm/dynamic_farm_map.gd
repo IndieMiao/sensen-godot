@@ -279,7 +279,8 @@ var _confirm: Control
 var _repick_dialog: Control
 var _move_confirm: Control
 var _repick_key: Button
-## Asked once a map visit; Enter my farm asked it (and enters once the home is kept).
+## Asked once a map visit and account (SEN-C-870: the next account signed in on the same map is asked too); Enter my
+## farm asked it (and enters once the home is kept).
 var _repick_asked := false
 var _repick_then_enter := false
 ## SEN-C-779: the buy key and its dialog (made for the offer it shows), the line's collect key, giving a bought parcel up.
@@ -1445,9 +1446,10 @@ func _gate_map(notice := "") -> void:
 	_render()
 	_record_presentation("map", _presentation_epoch)
 
-## Ownership and the framed home were relative to the previous account.
+## Ownership, the framed home and the re-pick's question were relative to the previous account.
 func _account_changed() -> void:
 	_framed_home = ""; _player_moved = false; _visit_refused = {}; _visit_view = {}
+	_repick_asked = false; _repick_then_enter = false
 	_sync_guest()
 	if _claims != null: _claims.forget()
 	_render()
