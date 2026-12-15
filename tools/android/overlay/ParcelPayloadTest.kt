@@ -121,6 +121,55 @@ class ParcelPayloadTest {
         // The source query's filter is the one-parcel filter.
         assertEquals("""["==",["get","block_id"],"p-0146017"]""", ParcelPayload.buildingFilter("p-0146017"))
     }
+    @Test fun aTapOnTheGreenOffItsLotAnswersTheBuildingsFarm() {
+        // C-867 (C-860#35, attachment-10352): flat, QaSquare's p-0146017 (627 Vallejo St). The green is its whole building
+        // (r8 buildings.geojson, block_id p-0146017); the parcel fill is its DataSF lot, a 5.6 m strip on the building's west
+        // side (r8 tile z18/41937/101302). Taps on the middle and east of the green found no parcel fill under the finger.
+        val building = ParcelBuildingHeights.Shape(doubleArrayOf(
+            -122.407951, 37.798417, -122.407944, 37.79838, -122.408189, 37.798349, -122.408231, 37.798556,
+            -122.407971, 37.798589, -122.407936, 37.798419, -122.407951, 37.798417,
+        ))
+        val lot = ParcelBuildingHeights.Shape(doubleArrayOf(
+            -122.40817129611969, 37.79838930982542, -122.40820448845625, 37.798555683096254,
+            -122.40814112126827, 37.798563630854595, -122.40810792893171, 37.79839725760165,
+        ))
+        val middle = -122.40808 to 37.79847; val east = -122.40796 to 37.7985; val strip = -122.408155 to 37.79847
+        for ((x, y) in listOf(middle, east, strip)) assertTrue(building.contains(x, y), "$x,$y on the green")
+        assertFalse(lot.contains(middle.first, middle.second)); assertFalse(lot.contains(east.first, east.second))
+        assertTrue(lot.contains(strip.first, strip.second))
+        val square = JsonParser.parseString("""{"block_id":"p-0146017","parcel_id":"0146017","address":"627 VALLEJO ST","device_id":"secret"}""").asJsonObject
+        val neighbour = JsonParser.parseString("""{"block_id":"p-0146016","address":"625 VALLEJO ST"}""").asJsonObject
+        fun fills(x: Double, y: Double) = if (lot.contains(x, y)) mapOf("p-0146017" to ParcelPayload.publicProperties(square)!!) else emptyMap()
+        // The original problem: off the strip no parcel fill is under the finger, only the building: building_without_parcel.
+        assertTrue(fills(middle.first, middle.second).isEmpty()); assertTrue(fills(east.first, east.second).isEmpty())
+        // Now the building's farm answers, read from the parcel source where its fill is not under the finger.
+        val farm = assertNotNull(ParcelPayload.buildingParcel(JsonParser.parseString("""{"block_id":"p-0146017"}""").asJsonObject))
+        for ((x, y) in listOf(middle, east, strip)) {
+            val answer = ParcelPayload.groundParcels(fills(x, y), farm, ParcelPayload.parcelProperties(farm, listOf(neighbour, square)))
+            assertEquals(listOf("p-0146017"), answer.keys.toList(), "$x,$y")
+            assertEquals("627 VALLEJO ST", answer.getValue("p-0146017").get("address").asString)
+            assertFalse(answer.getValue("p-0146017").has("device_id"))
+        }
+    }
+    @Test fun aDataSfBuildingAnswersOnlyItsOwnFarm() {
+        fun props(id: String) = JsonParser.parseString("""{"block_id":"$id"}""").asJsonObject
+        val own = props("p-0146017"); val other = props("p-0146022")
+        // Another lot's fill under the building (it overhangs the lot): still the building's farm, alone.
+        assertEquals(mapOf("p-0146017" to own), ParcelPayload.groundParcels(mapOf("p-0146022" to other), "p-0146017", own))
+        assertEquals(mapOf("p-0146017" to own), ParcelPayload.groundParcels(linkedMapOf("p-0146022" to other, "p-0146017" to own), "p-0146017", null))
+        // No building (open ground: Q-587, someone else's empty lot stays a parcel tap) or a Mapbox building: the fills, as before.
+        val fills = linkedMapOf("p-0146022" to other, "p-0146017" to own)
+        assertEquals(fills, ParcelPayload.groundParcels(fills, null, null))
+        // The farm in no loaded tile, or the source answering another parcel: the fills (none: building_without_parcel).
+        assertEquals(fills, ParcelPayload.groundParcels(fills, "p-0146018", null))
+        assertEquals(emptyMap(), ParcelPayload.groundParcels(emptyMap(), "p-0146018", other))
+        // The farm id comes only from a valid block_id string.
+        assertEquals("p-0146017", ParcelPayload.buildingParcel(own))
+        for (bad in listOf("""{}""", """{"block_id":17}""", """{"block_id":"0146017"}""", """{"block_id":["p-0146017"]}""")) {
+            assertNull(ParcelPayload.buildingParcel(JsonParser.parseString(bad).asJsonObject), bad)
+        }
+        assertNull(ParcelPayload.buildingParcel(null))
+    }
     @Test fun bareParcelIdsCannotBeUsedAsClaimOrSelectionIds() {
         assertNull(ParcelPayload.publicProperties(JsonParser.parseString("""{"parcel_id":"3139010"}""").asJsonObject))
         assertNull(ParcelPayload.publicProperties(JsonParser.parseString("""{"block_id":"3139010"}""").asJsonObject))

@@ -884,6 +884,7 @@ internal class ParcelMapController(
             if (response.isError) { fail("query_failed"); return@queryRenderedFeatures }
             val found = linkedMapOf<String, JsonObject>()
             var building: Geometry? = null
+            var farm: String? = null
             for (hit in response.value.orEmpty()) {
                 val feature = hit.queriedFeature.feature
                 if (hit.queriedFeature.source == source && hit.layers.contains(FILL) && (cfg.sourceType != "vector" || hit.queriedFeature.sourceLayer == cfg.sourceLayer)) {
@@ -893,19 +894,42 @@ internal class ParcelMapController(
                 } else if (building == null && hit.layers.any { it in buildingIds } &&
                     (cfg.buildingSource == "mapbox" || hit.queriedFeature.source == sources["buildings"])) {
                     val geometry = feature.geometry()
-                    if (geometry is Polygon || geometry is MultiPolygon) building = geometry
+                    if (geometry is Polygon || geometry is MultiPolygon) {
+                        building = geometry
+                        // C-867: a DataSF building is one farm's; Mapbox's own buildings are no farm's.
+                        if (cfg.buildingSource == "datasf") farm = ParcelPayload.buildingParcel(feature.properties())
+                    }
                 }
             }
-            if (found.size > 32) { fail("too_many_candidates"); return@queryRenderedFeatures }
-            if (building != null && found.isEmpty()) { fail("building_without_parcel"); return@queryRenderedFeatures }
-            val key = building?.let { buildingSelection.remember(ticket, it) }.orEmpty()
-            result(requestId, generation, ticket.epoch, JsonObject().apply {
-                add("parcel_ids", JsonArray().apply { found.keys.forEach { add(it) } })
-                add("properties", JsonArray().apply { found.values.forEach { add(it) } })
-                addProperty("kind", if (building != null) "building" else if (found.isNotEmpty()) "parcel" else "none")
-                addProperty("building_source", cfg.buildingSource); addProperty("building_key", key); addProperty("error", "")
-            }.toString())
+            val tapped = building
+            val owner = farm
+            if (owner == null || owner in found) { answerGround(tap, cfg, tapped, ParcelPayload.groundParcels(found, owner, null)); return@queryRenderedFeatures }
+            // C-867: the building's farm is not under the finger (its lot covers only part of the building): read it from
+            // the parcel source's loaded tiles by its id, as C-860 does for a miniature.
+            val layers = if (cfg.sourceType == "vector") listOfNotNull(cfg.sourceLayer) else null
+            query = map.querySourceFeatures(source, SourceQueryOptions(layers, value(ParcelPayload.buildingFilter(owner)))) { sourced ->
+                if (closed || !state.current(ticket) || sources["parcels"] != source) return@querySourceFeatures
+                if (revision != cameraRevision) { fail("camera_changed"); return@querySourceFeatures }
+                if (sourced.isError) { fail("query_failed"); return@querySourceFeatures }
+                val own = ParcelPayload.parcelProperties(owner, sourced.value.orEmpty().mapNotNull { it.queriedFeature.feature.properties() })
+                if (own == null) Log.w("GodotMapPlugin", "DYNAMIC_BUILDING_PICK $owner not in the loaded parcel tiles; the parcels under the finger instead")
+                else Log.i("GodotMapPlugin", "DYNAMIC_BUILDING_PICK $owner off its lot")
+                answerGround(tap, cfg, tapped, ParcelPayload.groundParcels(found, owner, own))
+            }
         }
+    }
+    /** A ground tap's answer: a building tap if a building is under the finger (q336), else the parcels under it, if any. */
+    private fun answerGround(tap: WaitingQuery, cfg: ParcelSourceConfig, building: Geometry?, found: Map<String, JsonObject>) {
+        val requestId = tap.requestId; val generation = tap.generation; val ticket = tap.ticket
+        if (found.size > 32) { failQuery(requestId, generation, "too_many_candidates"); return }
+        if (building != null && found.isEmpty()) { failQuery(requestId, generation, "building_without_parcel"); return }
+        val key = building?.let { buildingSelection.remember(ticket, it) }.orEmpty()
+        result(requestId, generation, ticket.epoch, JsonObject().apply {
+            add("parcel_ids", JsonArray().apply { found.keys.forEach { add(it) } })
+            add("properties", JsonArray().apply { found.values.forEach { add(it) } })
+            addProperty("kind", if (building != null) "building" else if (found.isNotEmpty()) "parcel" else "none")
+            addProperty("building_source", cfg.buildingSource); addProperty("building_key", key); addProperty("error", "")
+        }.toString())
     }
     fun setInteractive(value: Boolean) {
         state.setInteractive(value)

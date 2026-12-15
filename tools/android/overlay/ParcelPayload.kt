@@ -481,6 +481,24 @@ internal object ParcelPayload {
      */
     fun parcelProperties(id: String, features: List<JsonObject>): JsonObject? =
         features.firstNotNullOfOrNull { properties -> publicProperties(properties)?.takeIf { it.get("block_id").asString == id } }
+    /** C-867: the farm a DataSF building feature belongs to (its block_id, dynamic_farm_gen buildings.ts), or null. */
+    fun buildingParcel(properties: JsonObject?): String? {
+        val id = properties?.get("block_id") ?: return null
+        return if (id.isJsonPrimitive && id.asJsonPrimitive.isString && validId(id.asString)) id.asString else null
+    }
+    /**
+     * C-867: the parcels a ground tap answers, from the parcel [fills] under the finger and the tapped DataSF building's
+     * farm ([building], [buildingParcel]). The generator gives each footprint to one farm, whose core is the whole building
+     * (the green or red fill), while the parcel fill is its DataSF lot, on condo lots only a strip under it (627 Vallejo St:
+     * the west 5.6 m of the building). So a building answers its own farm alone, from the fills or else from the parcel source
+     * ([sourced], [parcelProperties]); only when neither has it (or Mapbox's buildings, which belong to no farm) do the
+     * fills answer, as before. Flat, a tap on the green off the strip found no fill: building_without_parcel.
+     */
+    fun groundParcels(fills: Map<String, JsonObject>, building: String?, sourced: JsonObject?): Map<String, JsonObject> {
+        if (building == null) return fills
+        val own = fills[building] ?: sourced?.takeIf { it.get("block_id")?.asString == building } ?: return fills
+        return mapOf(building to own)
+    }
     /** Copy only our public selection metadata; never geometry, device identity or arbitrary properties. */
     fun publicProperties(properties: JsonObject): JsonObject? {
         val id = properties.get("block_id") ?: return null
