@@ -308,9 +308,18 @@ func _run() -> void:
 		% str(unshared))
 	inspector.free()
 	_check(unwarmed.is_empty(), "every .gdshader the own parcel has loaded once up is warmed (missing %s)" % str(unwarmed))
-	var shaders_unused: Array = warmup.SHADERS.filter(func(shader: String) -> bool: return not parcel_shaders.has(shader))
+	# SEN-C-856: and the figures' (the matte finish's and an outfit's particles' draw passes): the parcel and its rooms draw
+	# the player and others with them, loaded with the avatar's scripts before the parcel (or with a pack's emitters).
+	var figures: Array[String] = load("res://modules/avatar/avatar_fx_warmup.gd").figure_shaders()
+	var shaders_unused: Array = warmup.SHADERS.filter(func(shader: String) -> bool:
+		return not parcel_shaders.has(shader) and not figures.has(shader))
 	_check(not parcel_shaders.is_empty() and shaders_unused.is_empty(),
-		"and every warm-up shader is one the parcel loads (%d; unused %s)" % [parcel_shaders.size(), str(shaders_unused)])
+		"and every warm-up shader is one the parcel loads or a figure's (%d; unused %s)" % [parcel_shaders.size(),
+			str(shaders_unused)])
+	var figures_missing: Array = figures.filter(func(shader: String) -> bool: return not warmup.SHADERS.has(shader))
+	_check(figures.size() == 15 and figures_missing.is_empty(),
+		"every figure shader (matte finish, particles' draw passes) is warmed (%d; missing %s)" % [figures.size(),
+			str(figures_missing)])
 
 	_check(warmup.made_before(), "the start that made them all says so")
 	# C-401: after an update that changed a shader's code, or code it includes, the list the same, the file names what the

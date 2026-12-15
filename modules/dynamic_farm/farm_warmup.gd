@@ -82,6 +82,25 @@ const SHADERS: Array[String] = [
 	"res://modules/map/shaders/map_fog.gdshader",
 	"res://scenes/p0/kitchen/p0_wait_pot_layer.gdshader",
 	"res://scenes/p0/panels/p0_city_row_tint.gdshader",
+	# SEN-C-856: the figures' matte finish (avatar_finish.FLAT, SEN-C-833 / SEN-C-851): the player and every figure the
+	# parcel, its rooms and the dressing room draw, any outfit (a pack's effects, alpha, cutout, crystal), and the draw
+	# passes of an outfit's particles (AvatarMaterialFactory.PARTICLE_SHADERS). Loaded with the avatar's scripts before
+	# the parcel, not compiled until drawn. Their looks are drawn ahead after this (avatar_fx_warmup.gd).
+	"res://modules/avatar/shaders/avatar_flat.gdshader",
+	"res://modules/avatar/shaders/avatar_flat_double.gdshader",
+	"res://modules/avatar/shaders/avatar_flat_clip.gdshader",
+	"res://modules/avatar/shaders/avatar_flat_clip_double.gdshader",
+	"res://modules/avatar/shaders/avatar_flat_alpha.gdshader",
+	"res://modules/avatar/shaders/avatar_flat_alpha_double.gdshader",
+	"res://modules/avatar/shaders/avatar_flat_fx.gdshader",
+	"res://modules/avatar/shaders/avatar_flat_fx_double.gdshader",
+	"res://modules/avatar/shaders/avatar_flat_fx_alpha.gdshader",
+	"res://modules/avatar/shaders/avatar_flat_fx_alpha_double.gdshader",
+	"res://modules/avatar/shaders/avatar_flat_fx_clip.gdshader",
+	"res://modules/avatar/shaders/avatar_flat_fx_clip_double.gdshader",
+	"res://modules/avatar/shaders/avatar_flat_crystal.gdshader",
+	"res://modules/avatar/shaders/avatar_fx_particle_add.gdshader",
+	"res://modules/avatar/shaders/avatar_fx_particle_mix.gdshader",
 ]
 
 ## Each set-up's material, as far as its shader goes (the engine's material key: modes, flags and features; not colours,

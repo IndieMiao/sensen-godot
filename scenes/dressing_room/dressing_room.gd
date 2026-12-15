@@ -39,6 +39,8 @@ const PartsPanel = preload("res://scenes/dressing_room/parts_panel.gd")
 const LeaveConfirm = preload("res://scenes/dressing_room/leave_confirm.gd")
 const ShopDialog = preload("res://scenes/dressing_room/shop_dialog.gd")
 const WardrobeShop = preload("res://modules/avatar/wardrobe_shop.gd")
+## SEN-C-856: an outfit's looks drawn ahead while the room is quiet, when the map has not drawn them all yet.
+const AvatarFxWarmup = preload("res://modules/avatar/avatar_fx_warmup.gd")
 const RESET_ICON := preload("res://assets/ui/icons/lucide/rotate-ccw.svg")
 
 @onready var anchor: Node3D = $RigAnchor
@@ -132,6 +134,7 @@ func _ready() -> void:
 	rig.config_applied.connect(_on_config_applied)
 	rig.busy_changed.connect(_on_rig_busy_changed)
 	rig.slot_applied.connect(_on_rig_slot_applied)
+	AvatarFxWarmup.start(self, func() -> bool: return is_instance_valid(rig) and not rig.is_busy())
 
 	# The thumbnail renderer lives under the scene and goes with it; the catalogue is the rig's, and its parts are posed
 	# as they hang on the rig's bones (SEN-C-571).
