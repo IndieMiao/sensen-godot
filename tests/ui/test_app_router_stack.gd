@@ -35,6 +35,26 @@ func test_a_place_waits_for_the_font_list_read() -> void:
 	assert_int(Localization._cjk_warm).is_equal(-2)
 	Localization._cjk_warm = keep
 
+## SEN-C-878: a hold (the dynamic farm map's: the profile's script still on its loader thread, V-1294) keeps the scene's
+## load from starting; the loading layer is up from the call on, frames going on; the scene loads and is pushed once the
+## hold lets go.
+func test_a_hold_keeps_the_load_back_under_the_loading_layer() -> void:
+	var held := [true]
+	AppRouter.open_instance(PROBE, {"k": 3}, func() -> bool: return held[0])
+	var layer_at_once: bool = AppRouter._loading != null and AppRouter._loading.is_inside_tree() and AppRouter._loading.visible
+	for frame in 30: await get_tree().process_frame
+	var status := ResourceLoader.load_threaded_get_status(PROBE)
+	var depth := AppRouter.instance_depth()
+	var layer_held: bool = AppRouter._loading != null and AppRouter._loading.is_inside_tree() and AppRouter._loading.visible
+	held[0] = false
+	while AppRouter._navigation_pending: await get_tree().process_frame
+	assert_bool(layer_at_once).is_true()
+	assert_int(status).is_equal(ResourceLoader.THREAD_LOAD_INVALID_RESOURCE)   # not asked for while held
+	assert_int(depth).is_equal(0)
+	assert_bool(layer_held).is_true()
+	assert_int(AppRouter.instance_depth()).is_equal(1)
+	assert_that(AppRouter.top_instance().args).is_equal({"k": 3})
+
 ## 李元芳 on 0.3.0 (11-06): a scene whose threaded load failed once failed again at once on every later try, until the
 ## app restarted — the failed load was never taken from ResourceLoader. Now it is: a place that failed opens on the next
 ## try once it can (here: the file fixed in between).
