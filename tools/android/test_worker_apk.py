@@ -118,6 +118,16 @@ def local_qa_settings():
             for section in ('application', 'sensen') for key, value in config[section].items()}
 
 
+# SEN-C-881: real `apksigner verify --verbose --print-certs` output of build-tools 36.1.0 and 37.0.0 for one APK signed
+# with a throwaway test key (v2+v3 by default, v2 only, v1 only; rotation adds a second key for minSdkVersion 33).
+APKSIGNER_FIXTURES = Path(__file__).resolve().parent / 'fixtures/apksigner'
+SAMPLE_SIGNER = 'e24a3e15f8e2999f9f0bb8821cabb256726c2c87ea662a20176b97269a79446c'
+APKSIGNER_OUTPUT = {version: {sample: (APKSIGNER_FIXTURES / f'{version}-{sample}.txt').read_text()
+                              for sample in ('v2-v3', 'v2', 'v1')} for version in ('36.1.0', '37.0.0')}
+ROTATED_APKSIGNER_OUTPUT = {version: (APKSIGNER_FIXTURES / f'{version}-rotation.txt').read_text()
+                            for version in ('36.1.0', '37.0.0')}
+
+
 class WorkerAPK(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -1127,6 +1137,75 @@ class WorkerAPK(unittest.TestCase):
         with patch('worker_apk.checked_output', side_effect=['', manifest, 'Signer #1 certificate SHA-256 digest: ' + 'a'*64]), \
              self.assertRaisesRegex(ValueError, 'unexpected APK signer'):
             inspect(self.apk, self.identity, self.tmp, 'b'*64)
+
+    def test_signer_from_apksigner_36_and_37_output(self):
+        # SEN-C-881: build-tools 37 names signers by scheme; 36 numbers them. Both are the approved signer.
+        self.fixture()
+        manifest = "package: name='{package}' versionCode='{version_code}' versionName='{version_name}'".format(**self.identity)
+        for version, certs in APKSIGNER_OUTPUT.items():
+            for name, text in certs.items():
+                with self.subTest(version=version, sample=name):
+                    with patch('worker_apk.checked_output', side_effect=['', manifest, text]):
+                        self.assertEqual(inspect(self.apk, self.identity, self.tmp, SAMPLE_SIGNER.upper())['signer_sha256'],
+                                         SAMPLE_SIGNER.upper())
+                    with patch('worker_apk.checked_output', side_effect=['', manifest, text]), \
+                         self.assertRaisesRegex(ValueError, 'unexpected APK signer'):
+                        inspect(self.apk, self.identity, self.tmp, 'b'*64)
+
+    def test_signer_output_that_is_not_one_approved_signer_rejected(self):
+        self.fixture()
+        manifest = "package: name='{package}' versionCode='{version_code}' versionName='{version_name}'".format(**self.identity)
+        two_signers = {'36.1.0': 'Signer #1 certificate SHA-256 digest: {}\nSigner #2 certificate SHA-256 digest: {}\n',
+                       '37.0.0': 'V2 Signer: certificate SHA-256 digest: {}\nV2 Signer: certificate SHA-256 digest: {}\n'}
+        for version, text in ROTATED_APKSIGNER_OUTPUT.items():
+            rejected = {
+                # Key rotation lists two certificates, the approved one among them.
+                'rotation': text,
+                'two signers': two_signers[version].format(SAMPLE_SIGNER, 'c'*64),
+                'no signer': 'Verifies\nNumber of signers: 0\n',
+                'unknown format': f'Signer certificate SHA-256 digest: {SAMPLE_SIGNER}\n',
+                'other digest only': APKSIGNER_OUTPUT[version]['v2-v3'].replace(SAMPLE_SIGNER, 'c'*64),
+            }
+            for name, certs in rejected.items():
+                with self.subTest(version=version, sample=name), \
+                     patch('worker_apk.checked_output', side_effect=['', manifest, certs]), \
+                     self.assertRaisesRegex(ValueError, 'unexpected APK signer'):
+                    inspect(self.apk, self.identity, self.tmp, SAMPLE_SIGNER)
+
+    def test_actual_apksigner_36_and_37_accept_only_the_signing_certificate(self):
+        sdk = Path(os.environ.get('ANDROID_HOME', '.'))
+        jar = sdk / 'platforms/android-36/android.jar'
+        versions = [v for v in ('36.1.0', '37.0.0') if (sdk / 'build-tools' / v / 'apksigner').is_file()]
+        if not (jar.is_file() and versions and shutil.which('keytool')):
+            self.skipTest('SDK build-tools 36.1.0/37.0.0, platform and keytool required to sign a fixture')
+        bt = sdk / 'build-tools' / versions[0]
+        manifest = self.tmp / 'AndroidManifest.xml'
+        manifest.write_text('<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
+                            'package="{package}" android:versionCode="{version_code}" android:versionName="{version_name}">'
+                            '<uses-sdk android:minSdkVersion="24"/><application/></manifest>'.format(**self.identity))
+        subprocess.run([bt / 'aapt', 'package', '-M', manifest, '-I', jar, '-F', self.apk], check=True)
+        with zipfile.ZipFile(self.apk, 'a') as z:
+            for name in FILES[1:]:
+                z.writestr(name, encode_settings(exported_settings('android'))
+                           if name == 'assets/project.binary' else b'fixture')
+        aligned, signed = self.tmp / 'aligned.apk', self.tmp / 'signed.apk'
+        subprocess.run([bt / 'zipalign', '-P', '16', '4', self.apk, aligned], check=True)
+        # A throwaway key made for this test only.
+        store = self.tmp / 'throwaway.p12'
+        subprocess.run(['keytool', '-genkeypair', '-keystore', store, '-storetype', 'PKCS12', '-storepass', 'fixture',
+                        '-alias', 'fixture', '-keyalg', 'RSA', '-keysize', '2048', '-validity', '2',
+                        '-dname', 'CN=fixture'], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        cert = subprocess.run(['keytool', '-exportcert', '-keystore', store, '-storepass', 'fixture', '-alias', 'fixture'],
+                              check=True, stdout=subprocess.PIPE).stdout
+        subprocess.run([bt / 'apksigner', 'sign', '--ks', store, '--ks-pass', 'pass:fixture', '--out', signed, aligned],
+                       check=True, stdout=subprocess.DEVNULL)
+        digest = hashlib.sha256(cert).hexdigest()
+        for version in versions:
+            with self.subTest(build_tools=version):
+                tools = sdk / 'build-tools' / version
+                self.assertEqual(inspect(signed, self.identity, tools, digest)['signer_sha256'], digest)
+                with self.assertRaisesRegex(ValueError, 'unexpected APK signer'):
+                    inspect(signed, self.identity, tools, 'a'*64)
 
     def test_actual_sdk_manifest_digest_and_unsigned_rejection_by_apksigner(self):
         sdk = Path(os.environ.get('ANDROID_HOME', '.'))

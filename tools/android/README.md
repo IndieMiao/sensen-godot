@@ -541,6 +541,13 @@ choose a production signing identity, install an app or authorize publication.
 Local checks: `python3 -m unittest discover -s tools/android -p test_worker_apk.py -v`.
 With SDK platform 36 and its build-tools/JDK configured, the fixture test uses
 real `aapt`, `zipalign` and `apksigner`. Fixture bytes are **not** a game export.
+`verify --signer-sha256` reads both apksigner output formats (SEN-C-881): build-tools
+36 prints `Signer #1 certificate SHA-256 digest:`, 37 prints it per scheme
+(`V3.0 Signer:`, `V2 Signer:`, `V1 Signer:`). Exactly one such certificate
+must be listed and equal the approved one; key rotation or any other format
+fails as `unexpected APK signer`. `fixtures/apksigner/` holds real 36.1.0 and
+37.0.0 output for a throwaway test key; with both build-tools installed a test
+also signs a fixture and verifies it with each.
 
 ## On-demand resource packs (SEN-C-424)
 
