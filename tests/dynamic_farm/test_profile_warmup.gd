@@ -4,10 +4,13 @@ extends SceneTree
 ## 4.4–5.1 s once nothing had loaded P0Ui before the tap). Under a stand-in owner, in a new process: nothing is asked for
 ## while the owner is busy, nor while the pier kit's script or one of AppRouter's scenes is loading beside it; then the
 ## script's load goes to a loader thread; wait() takes it and keeps it, and the warm-up goes; a second start does nothing;
-## profile() hands the kept script.
+## profile() hands the kept script. SEN-C-879: nor while the farm's warm-up reads a model on the loader's threads, which
+## holds its own reads while this one loads (FarmWarmup.held); pending() until the script is in; the first start of a
+## build (first_start()) until a start of it has kept the script (made_file).
 const P0_UI := "res://scenes/p0/p0_ui.gd"
 const PROFILE := "res://scenes/dynamic_farm/parcel_profile.gd"
 const WARM := "res://scenes/dynamic_farm/profile_warmup.gd"
+const FARM_WARM := "res://modules/dynamic_farm/farm_warmup.gd"
 var checks := 0
 var failures := 0
 var busy := true
@@ -33,11 +36,14 @@ func _run() -> void:
 	_check(not ResourceLoader.has_cached(P0_UI) and not ResourceLoader.has_cached(PROFILE),
 		"a new process: neither P0Ui nor the profile loaded yet")
 	var Warm: GDScript = load(WARM)
+	var FarmWarm: GDScript = load(FARM_WARM)
+	Warm.made_file = "user://test_profile_warmup_%d.cfg" % Time.get_ticks_usec()
+	_check(Warm.first_start() and not Warm.pending(), "no start of this build has kept the script: a first start")
 	var owner := Node.new()
 	owner.name = "StandInMap"
 	root.add_child(owner)
 	var node: Node = Warm.start(owner, func() -> bool: return not busy)
-	_check(node != null and node.get_parent() == owner, "started under its owner")
+	_check(node != null and node.get_parent() == owner and Warm.pending(), "started under its owner, pending")
 	for i in 5: await process_frame
 	_check(not Warm.loading() and Warm.kept == null and not ResourceLoader.has_cached(PROFILE),
 		"nothing asked for while the owner is busy")
@@ -55,6 +61,11 @@ func _run() -> void:
 	_check(router.threaded_loads_pending() and not Warm.loading() and not ResourceLoader.has_cached(PROFILE),
 		"nor while AppRouter loads a scene")
 	router.set(&"_navigation_pending", false)
+	FarmWarm._read = 1   # READ_AHEAD on the loader's threads
+	for i in 5: await process_frame
+	_check(FarmWarm.reading() and not Warm.loading() and not ResourceLoader.has_cached(PROFILE),
+		"nor while the farm's warm-up reads a model")
+	FarmWarm._read = 0
 	# Its own flag, not loading(): that takes a load already done (a fast desktop's within the frame).
 	var frames := 0
 	while not Warm._loading and frames < 10:
@@ -62,9 +73,19 @@ func _run() -> void:
 		frames += 1
 	_check(Warm._loading and ResourceLoader.load_threaded_get_status(PROFILE) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE,
 		"the owner quiet: the profile's script loads on a loader thread (frame %d)" % frames)
+	_check(FarmWarm.held and Warm.pending() and Warm.first_start(), "the farm's warm-up holds its reads meanwhile")
 	Warm.wait()
 	_check(not Warm.loading() and Warm.kept != null and Warm.kept.resource_path == PROFILE and Warm.kept.can_instantiate(),
 		"wait(): the load taken, the script kept")
+	_check(not FarmWarm.held and not Warm.pending(), "the farm's warm-up's reads let go, nothing pending")
+	var made := ConfigFile.new()
+	_check(not Warm.first_start() and made.load(Warm.made_file) == OK and made.get_value("warmup", "build", "") == Warm.build_key()
+			and Warm.build_key().begins_with("%d " % ApiClient.build_version()),
+		"kept: this build's later starts are not first ones (%s)" % Warm.build_key())
+	made.set_value("warmup", "build", "1 another-engine")
+	made.save(Warm.made_file)
+	_check(Warm.first_start(), "another build's (an update): a first start again")
+	DirAccess.remove_absolute(Warm.made_file)
 	await process_frame
 	await process_frame
 	_check(not is_instance_valid(node), "the warm-up goes once the script is kept")
