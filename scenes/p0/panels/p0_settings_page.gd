@@ -386,7 +386,7 @@ static func notifications(on: bool, refused_for: String, safe_top := 0.0, safe_b
 		notice.name = "SystemOff"
 		var link := notice.find_child("Action", true, false) as Label
 		link.mouse_filter = Control.MOUSE_FILTER_STOP
-		link.gui_input.connect(func(e: InputEvent): if P0Ui.is_tap(e): page.open_pressed.emit("system_settings"))
+		link.gui_input.connect(func(e: InputEvent): if UiKit.is_tap(e): page.open_pressed.emit("system_settings"))
 		page.body.add_child(notice)
 	var crops := UiSettingRow.new(UiSettingRow.Kind.TOGGLE, "Crops ready", "When a plot is ready to harvest")
 	crops.name = "CropsReady"

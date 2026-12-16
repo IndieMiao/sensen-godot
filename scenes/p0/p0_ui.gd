@@ -4789,10 +4789,9 @@ func request_panel(panel: String) -> void:
 func can_request_panel() -> bool: return panel_requested.get_connections().size() > 0
 
 # ---------------------------------------------------------------- helpers
-## One press = one action. Touch is emulated as a left mouse button (project default), so reacting to
-## both InputEventScreenTouch and InputEventMouseButton would fire toggles and commands twice.
+## One press = one action (UiKit.is_tap, SEN-C-871).
 static func is_tap(e: InputEvent) -> bool:
-	return e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT
+	return UiKit.is_tap(e)
 
 # ---------------------------------------------------------------- small drawn widgets
 class _TouchPad extends Control:

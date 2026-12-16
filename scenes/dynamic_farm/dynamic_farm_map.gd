@@ -110,7 +110,6 @@ const PIZZERIA := "pizzeria"
 ## SEN-C-753: 1 since LOCK-19's review (SEN-Q-1231): the pizzeria is open from the start.
 const PIZZERIA_MIN_LEVEL := 1
 const RULES_PATH := "res://assets/farm/data/dynamic_farm.json"
-const PROFILE := "res://scenes/dynamic_farm/parcel_profile.gd"
 const FriendUi = preload("res://scenes/dynamic_farm/friend_ui.gd")
 const FriendsService = preload("res://modules/dynamic_farm/parcel_friends.gd")
 const LayoutJob := preload("res://modules/dynamic_farm/farm_layout_job.gd")
@@ -131,6 +130,9 @@ const AGE_LAYER := 71
 const PierKitWarmup := preload("res://scenes/dynamic_farm/pier_kit_warmup.gd")
 ## SEN-C-856: then an outfit's looks (avatar_fx_warmup.gd), built only while the map is quiet (_kit_warm_idle).
 const AvatarFxWarmup := preload("res://modules/avatar/avatar_fx_warmup.gd")
+## SEN-C-871: the profile's script, loaded on a loader thread once the map is quiet (profile_warmup.gd): the first tap on
+## the account chip found it unloaded and stood 4.4–5.1 s on a phone. No threaded load of the map's runs beside it.
+const ProfileWarmup := preload("res://scenes/dynamic_farm/profile_warmup.gd")
 ## SEN-C-598: the farm's phone button, here and in the spaces the map opens (its save handed under PhoneKey.ARG).
 const PhoneKey := preload("res://scenes/dynamic_farm/phone_key.gd")
 const LOCAL_SAVE_SETTING := "sensen/dynamic_farm/local_farm_save"
@@ -437,11 +439,18 @@ func _ready() -> void:
 	# SEN-C-856: then an outfit's effects, after the kit, also only while the map is quiet.
 	var fx_warm := AvatarFxWarmup.start(self, _kit_warm_idle)
 	if fx_warm != null: _camera.camera_changed.connect(fx_warm.touched)
+	# SEN-C-871: the profile's script, on a loader thread once the map is quiet and loads nothing of its own.
+	ProfileWarmup.start(self, _profile_warm_idle)
 
 ## C-376: the pier's kit warm-up may draw (under GLES3 a step builds its program in its own frame): the map shows with
 ## nothing opening, travelling or over it.
 func _kit_warm_idle() -> bool:
 	return not _suspended and not _gated and not _opening and not _traveling() and _profile == null
+
+## SEN-C-871: the profile's script may load on a loader thread (profile_warmup.gd): the map is quiet and none of its own
+## threaded loads is under way (a trip's scene, the parcel's, the layout's scripts).
+func _profile_warm_idle() -> bool:
+	return _kit_warm_idle() and _preloading.is_empty() and not _view_loading and not _view_queued and not LayoutJob.warming()
 
 ## Isolated test builds skip Net's boot. Internal and release packages reload the saved account token
 ## (`sensen/dynamic_farm/account_restore`); there is no guest sign-in any more (C-146).
@@ -1801,6 +1810,7 @@ func _show_card() -> void:
 func _preload_scene(path: String) -> void:
 	var router := get_node_or_null("/root/AppRouter")
 	if router == null or router.get("sync_loads") == true or not _preloading.is_empty(): return
+	if ProfileWarmup.loading(): return   # SEN-C-871: not beside it (V-1294); the scene loads as it opens
 	if ResourceLoader.load_threaded_request(path, "PackedScene") == OK: _preloading = path
 
 ## The preloaded scene when it is ready, else null; one still loading (or failed) is left to AppRouter to take (C-125).
@@ -1844,6 +1854,7 @@ func _drop_ahead() -> void:
 func _preload_farm_view() -> void:
 	var router := get_node_or_null("/root/AppRouter")
 	if router == null or _view_loading or _view_queued or _farm_view != null: return
+	if ProfileWarmup.loading(): return   # SEN-C-871: not beside it (V-1294); the host loads the scene as it opens
 	_view_queued = true
 	if not LayoutJob.warm(_request_farm_view): _request_farm_view()
 
@@ -1905,7 +1916,7 @@ func _open_profile() -> void:
 		if _profile != null or _opening or _leaving or _suspended: return
 	var view := Vector3.ZERO
 	if _camera != null: view = Vector3(float(_camera.center[1]), float(_camera.center[0]), float(_camera.zoom))
-	_profile = load(PROFILE).open(self, view, _profile_home())
+	_profile = ProfileWarmup.profile().open(self, view, _profile_home())
 	_profile.closed.connect(_profile_closed)
 	_profile.account_deleted.connect(_signed_out.bind(ACCOUNT_DELETED))
 	_profile.signed_out.connect(_signed_out) # Settings › Sign out (C-293)
@@ -2003,6 +2014,9 @@ func _open_scene(path: String, args: Dictionary) -> void:
 		_travel_back()
 		_set_hint("This preview is missing its scene router."); return
 	_opening = true; _render()
+	# SEN-C-871: the scene's load starts below; the profile's script still loading on its thread goes first (V-1294).
+	while ProfileWarmup.loading() and is_inside_tree(): await get_tree().process_frame
+	if not is_inside_tree(): return
 	var english_args := args.duplicate()
 	english_args[LoadingLayer.ENGLISH_UI] = true # its loading layer in English as well (C-144)
 	_inside = place

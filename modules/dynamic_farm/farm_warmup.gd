@@ -56,7 +56,8 @@ extends RefCounted
 
 ## The .gdshader files the parcel's scripts and scenes load (all of them read, and their compiles started, as the farm
 ## opens), the ground's first: its layout builds with it. tests/dynamic_farm/test_shader_warmup.gd checks this is every
-## one the own parcel has loaded once it is up.
+## one the own parcel has loaded once it is up. SEN-C-871: P0's map fog, wait pot and city row tint left it: the parcel
+## loaded them only with P0Ui (through its room chat and P0Logic's place card), which loads no longer.
 const SHADERS: Array[String] = [
 	"res://modules/dynamic_farm/parcel_ground.gdshader",
 	"res://modules/farm/shaders/garden_soil.gdshader",
@@ -79,9 +80,6 @@ const SHADERS: Array[String] = [
 	"res://modules/ponds/pond_water.gdshader",
 	"res://modules/ponds/pond_stone.gdshader",
 	"res://modules/ponds/pond_lily.gdshader",
-	"res://modules/map/shaders/map_fog.gdshader",
-	"res://scenes/p0/kitchen/p0_wait_pot_layer.gdshader",
-	"res://scenes/p0/panels/p0_city_row_tint.gdshader",
 	# SEN-C-856: the processing buildings' and the outpost's paint (SEN-C-833; their porcelain and enamel), loaded by name
 	# as a building first showed.
 	"res://modules/dynamic_farm/post_paint.gdshader",

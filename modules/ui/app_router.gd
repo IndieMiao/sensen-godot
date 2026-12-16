@@ -352,6 +352,11 @@ func _notification(what: int) -> void:
 		for path in _orphan_loads: ResourceLoader.load_threaded_get(path)
 		_orphan_loads.clear()
 
+## SEN-C-871: a scene loading on a loader thread here (a navigation, or a load adopted below), for a load that must not
+## run beside it (ProfileWarmup; V-1294).
+func threaded_loads_pending() -> bool:
+	return _navigation_pending or not _orphan_loads.is_empty()
+
 ## Takes `path`'s threaded load (requested once by a node now going away) when it is done, without waiting for it.
 func adopt_threaded_load(path: String) -> void:
 	_orphan_loads.append(path)
