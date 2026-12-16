@@ -72,5 +72,22 @@ func _run() -> void:
 	_check(Warm.start(owner, Callable()) == null, "a second start does nothing")
 	_check(Warm.profile() == Warm.kept, "profile(): the kept script")
 	owner.free()
+	await _loader_quiet()
 	print("PROFILE_WARMUP checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
+
+## Until no resource has come into or gone from the cache for 0.5 s (at most 20 s). With six pool threads or fewer
+## (desktop's default is one a core, so a 4-core CI runner; phones get 8, project.godot) the loader reloads the
+## profile's scripts a second time on its thread after the load is taken, loading their pictures and shaders again
+## (GDScriptCache's last-resort reload). A quit meanwhile hung the Linux merge check at exit (C-871#86) and crashes on
+## macOS.
+func _loader_quiet() -> void:
+	var count := Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT)
+	var since := Time.get_ticks_msec()
+	var until := since + 20000
+	while Time.get_ticks_msec() - since < 500 and Time.get_ticks_msec() < until:
+		await process_frame
+		var now := Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT)
+		if now != count:
+			count = now
+			since = Time.get_ticks_msec()
