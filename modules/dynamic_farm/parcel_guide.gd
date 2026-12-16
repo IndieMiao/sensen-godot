@@ -39,6 +39,8 @@ extends RefCounted
 ## SEN-C-816 (design SEN-C-784 §3, PM V-2885): the coop goes down empty and Lv2's hen goes into the bag, so the upgrade's line
 ## says Lv2 gives a hen and, with the coop empty and the hen in the bag, `place_hen` asks to drag her in from the Bag (its
 ## arrow on the Bag end) before feeding. Copy drafts for PM (C-45).
+## SEN-C-874: a bought second or third parcel (SEN-C-779) never has a cottage (the home is the first parcel's), so its
+## guide skips the cottage's step and row and goes on to the well; no new line.
 
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const BLUEPRINT := "blueprint_cottage"   # the cottage's blueprint item (its name and picture; kept for good, SEN-C-776)
@@ -255,7 +257,8 @@ static func stage(farm: Dictionary, _now_ms: int) -> String:
 					and (not (farm.get("drops", []) as Array).is_empty() or int(bag.get(product, 0)) > 0): return "sell_egg"
 		return _stage_past_upgrade(farm, rules)
 	if int(bag.get(CROP, 0)) > 0: return "sell"
-	if not farm.get("house") is Dictionary: return "build"
+	# SEN-C-874: the home is on the first parcel only (server farm.ts, SEN-C-779), so a bought one goes on past the cottage.
+	if not farm.get("house") is Dictionary and not ParcelFarm.bought(farm): return "build"
 	if ParcelFarm.wells(rules, farm).is_empty() and _has_well_blueprint(farm): return "well"
 	if not (farm.get("crops", {}) as Dictionary).is_empty(): return "harvest"
 	return "sow" if not (farm.get("tilled", []) as Array).is_empty() else "till"

@@ -93,6 +93,7 @@ func _run() -> void:
 	await _first_home_light()
 	await _offered_houses_3d()
 	await _home_self_heal()
+	await _plot_coins_refresh()
 	await _home_retry_rules()
 	await _first_sign_in_home()
 	for name in ACCOUNT_FILES:
@@ -626,6 +627,10 @@ func _repick_flow() -> void:
 	check(not page._repick_dialog.visible and page._claims.repick, "a tap outside closes it and keeps the choice")
 	page._render()
 	check(not page._repick_dialog.visible, "it is asked once a map visit")
+	# SEN-C-870: signed out and another account signed in on the same map: that account's home is asked about too.
+	page._account_changed(); await page._claims.start(); page._render(); await process_frame
+	check(page._repick_dialog.visible, "after an account change the re-pick is asked again as the home is framed")
+	page._close_repick(); page._render()
 	# The home's card: Enter my farm asks first (entering keeps the home), and has the same key.
 	selector.selection = Fixture.metadata(ids[0]); selector.selection.block_id = ids[0]
 	page._render(); await process_frame
@@ -1039,7 +1044,7 @@ func _earlier_release_home() -> void:
 ## C-672 (as C-671's test_cottage): a saved account's file, one per process. Every checkout of the project on a machine
 ## shares one user:// (app_userdata/SensenAvatar), so a fixed file let another run write or delete it mid-check ("no saved
 ## account" seeing the other run's). Any left are removed when the run ends.
-const ACCOUNT_FILES := ["c32_restore_account", "c110_restore_account", "c110_row_account", "c146_guest_account", "c146_gate_account", "c721_heal_account", "c730_first_sign_in"]
+const ACCOUNT_FILES := ["c32_restore_account", "c110_restore_account", "c110_row_account", "c146_guest_account", "c146_gate_account", "c721_heal_account", "c730_first_sign_in", "c873_plot_coins_account"]
 
 static func _account_file(name: String) -> String:
 	return "user://%s_%d.json" % [name, OS.get_process_id()]
@@ -1526,6 +1531,106 @@ func _home_self_heal() -> void:
 	ProjectSettings.set_setting(LOCAL_SAVE, local_before)
 	net.use_transport(func(_m: String, _u: String, _h: PackedStringArray, _b: String) -> ApiClient.Response:
 		return ApiClient.Response.new(false, 0, {}, "offline"), "https://heal.test/v1", "user://test_account.json")
+
+## SEN-C-873 (SEN-C-864#95): buying a second parcel or giving it up takes coins from the home's save or pays some back on
+## the server; the map's coins capsule shows the server's new number at once (the home's save read again), not only after
+## a visit to the farm. A refused buy reads nothing again and leaves the number as it was. A stand-in server: client logic.
+func _plot_coins_refresh() -> void:
+	var net = root.get_node_or_null("Net")
+	if net == null:
+		check(false, "Net autoload is present"); return
+	var own_before = ProjectSettings.get_setting(OWN_FARM, false)
+	var local_before = ProjectSettings.get_setting(LOCAL_SAVE, false)
+	ProjectSettings.set_setting(OWN_FARM, true)
+	ProjectSettings.set_setting(LOCAL_SAVE, false)
+	ParcelCoins.forget()
+	var dataset := "sf-c873"
+	var farm := {"v": 1, "house": {"x": 4, "y": 4, "width": 3, "depth": 3, "rotation": 0}, "cleared": [], "tilled": [],
+		"crops": {}, "bag": {"wood": 40, "stone": 40}, "welcomed_at": 0, "coins": 6200, "level": 6}
+	var home := {"parcel_id": "p-8730001", "dataset_version": dataset, "center": [-122.4101, 37.7801], "farm": farm, "farm_version": 3}
+	var second := "p-8730002"
+	var plots := [{"parcel_id": home.parcel_id, "dataset_version": dataset, "center": home.center, "nth": 0}]
+	var seen := {"farm_reads": 0}
+	var transport := func(method: String, url: String, _h: PackedStringArray, _b: String) -> ApiClient.Response:
+		var path := url.trim_prefix("https://c873.test/v1")
+		var at := int(Time.get_unix_time_from_system() * 1000.0)
+		if method == "GET" and path.begins_with("/parcels/mine?parcel_id="):
+			seen.farm_reads += 1
+			return ApiClient.Response.new(true, 200, {"parcel": home.duplicate(true), "server_time": at})
+		if method == "GET" and path == "/parcels/mine":
+			return ApiClient.Response.new(true, 200, {"parcel": home.duplicate(true), "plots": plots.duplicate(true), "server_time": at})
+		if path.begins_with("/parcels/starter-zone"): return ApiClient.Response.new(true, 200, {"enabled": false})
+		if method == "POST" and path == "/parcels/mine/plots":
+			if int(home.farm.coins) < 5000:
+				return ApiClient.Response.new(true, 422, {"code": "NOT_ENOUGH_COINS", "detail": {"coins": home.farm.coins, "need": 5000}, "server_time": at})
+			home.farm.coins = int(home.farm.coins) - 5000; home.farm.bag = {}; home.farm_version = int(home.farm_version) + 1
+			plots.append({"parcel_id": second, "dataset_version": dataset, "center": home.center, "nth": 1})
+			# As the server: the reply's parcel is the new one (its own save), not the home's with the coins.
+			var bought := {"parcel_id": second, "dataset_version": dataset, "center": home.center, "farm": {"coins": 0}, "farm_version": 1}
+			return ApiClient.Response.new(true, 201, {"parcel": bought, "plots": plots.duplicate(true), "server_time": at})
+		if method == "POST" and path == "/parcels/mine/plots/abandon":
+			home.farm.coins = int(home.farm.coins) + 1000; home.farm_version = int(home.farm_version) + 1
+			plots.resize(1)
+			return ApiClient.Response.new(true, 200, {"abandoned": {"community_id": "sf", "layer": 0, "parcel_id": second},
+				"refund": {"coins": 1000, "items": {}}, "parcel": home.duplicate(true), "plots": plots.duplicate(true), "server_time": at})
+		return ApiClient.Response.new(true, 404, {"code": "NOT_FOUND"})
+	net.use_transport(transport, "https://c873.test/v1", _account_file("c873_plot_coins_account"))
+	var page = load("res://scenes/dynamic_farm/dynamic_farm_map.tscn").instantiate()
+	root.add_child(page)
+	var selector := Selector.new(); root.add_child(selector)
+	page._selector = selector; page._camera = CameraInput.new(); page.add_child(page._camera)
+	page._framed = true; page._area_generation = selector.generation
+	var claims := Claims.new(); claims.api = ClaimApi.new(net.client, dataset); claims.bridge = Native.new()
+	root.add_child(claims)
+	page._claims = claims; claims.changed.connect(page._render)
+	page._bridge = OpaqueBridge.new() # the home's save is read for the coins only with the native map
+	await claims.start()
+	page._render(); await process_frame
+	check(await _until(func(): return page._coins.visible and page._coins.label.text == "6200"), "the map shows the home's coins (%s)" % page._coins.label.text)
+	selector.selection = Fixture.metadata(second); selector.selection.block_id = second
+	var reads: int = seen.farm_reads
+	await page._buy("crab_pots")
+	check(claims.bought(second), "the second parcel is bought")
+	check(await _until(func(): return ParcelCoins.coins_now() == 1200 and not page._farm_reading),
+		"after the buy the home's save is read again at once (coins %d)" % ParcelCoins.coins_now())
+	check(seen.farm_reads == reads + 1, "… once (%d reads)" % [seen.farm_reads - reads])
+	check(await _until(func(): return page._coins.label.text == "1200" and not UiMotion.rolling(page._coins.label)),
+		"the coins capsule shows the server's 1200 without entering the farm (%s)" % page._coins.label.text)
+	check(int(page.home_farm.get("coins", -1)) == 1200 and page.home_farm.get("bag", {}).is_empty(),
+		"the map's copy of the home's save has the new coins and no Timber or Stone left")
+	# A refused buy (not enough coins) changes nothing on the server: nothing is read again, the number stays.
+	reads = seen.farm_reads
+	var third := "p-8730003"
+	selector.selection = Fixture.metadata(third); selector.selection.block_id = third
+	await page._buy("crab_pots")
+	check(claims.message == "Not enough Coins." and not claims.bought(third), "a buy without the coins is refused (%s)" % claims.message)
+	await process_frame
+	check(seen.farm_reads == reads and page._coins.label.text == "1200", "a refused buy reads nothing again; the coins stay 1200")
+	# Giving the second parcel up pays a fifth back into the home's save.
+	selector.selection = Fixture.metadata(second); selector.selection.block_id = second
+	reads = seen.farm_reads
+	await page._plot_give_up_now(second)
+	check(not claims.bought(second) and claims.refunded.get("coins") == 1000, "the second parcel is given up, 1,000 Coins back")
+	check(await _until(func(): return ParcelCoins.coins_now() == 2200 and not page._farm_reading),
+		"after the give-up the home's save is read again at once (coins %d)" % ParcelCoins.coins_now())
+	check(await _until(func(): return page._coins.label.text == "2200" and not UiMotion.rolling(page._coins.label)),
+		"the coins capsule shows the server's 2200 without entering the farm (%s)" % page._coins.label.text)
+	check(seen.farm_reads == reads + 1, "… read once (%d reads)" % [seen.farm_reads - reads])
+	# A buy landing while a read of the home's save is out: that read's answer may be from before; it is asked again.
+	home.farm.coins = 9000; home.farm_version = int(home.farm_version) + 1
+	reads = seen.farm_reads
+	page._farm_reading = true
+	page._home_save_moved()
+	check(page._farm_again and seen.farm_reads == reads, "with a read out, the home's save is marked to be read again")
+	page._farm_reading = false; page._farm_again = false
+	page._bridge = null
+	page.queue_free(); selector.queue_free(); claims.queue_free()
+	await process_frame
+	ParcelCoins.forget()
+	ProjectSettings.set_setting(OWN_FARM, own_before)
+	ProjectSettings.set_setting(LOCAL_SAVE, local_before)
+	net.use_transport(func(_m: String, _u: String, _h: PackedStringArray, _b: String) -> ApiClient.Response:
+		return ApiClient.Response.new(false, 0, {}, "offline"), "https://c873.test/v1", "user://test_account.json")
 
 ## SEN-C-721: what stops the reads by themselves: signed out (no retry: the player is asked to sign in), leaving the
 ## map (pause), a set limit; and an empty home_retry_seconds turns them off.

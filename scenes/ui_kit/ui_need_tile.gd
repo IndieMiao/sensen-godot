@@ -44,6 +44,8 @@ var _col: VBoxContainer
 var _line: HBoxContainer
 ## The column width the tile is laid out in (UiNeedGrid), 0 when it is not in one.
 var _fit_w := 0.0
+## one_line_width() when the tile was last fitted: the same column looks again once the words measure otherwise.
+var _fit_line := 0.0
 
 func _init(name_: String = "", have_ := 0, need_ := 1, size_: Size = Size.L, icon_: Texture2D = null, counting_ := false) -> void:
 	size_class = size_
@@ -133,9 +135,17 @@ func icon_side() -> float:
 ## `w` − FIT_ROOM (C-704), else the name on its own centred line (wrapped within that room when it alone is wider) and
 ## `have/need` under it. 0: one line.
 func fit_width(w: float) -> void:
-	if is_equal_approx(w, _fit_w): return
+	var line := one_line_width()
+	if is_equal_approx(w, _fit_w) and is_equal_approx(line, _fit_line): return
 	_fit_w = w
+	_fit_line = line
 	_restack()
+
+## `Name have/need`'s width on one line, measured afresh wherever the name stands. SEN-C-869: a label's cached minimum
+## size can still be its old text's when the tile is first fitted (on the bag's Blueprints page `Timber 400/8` read as
+## 56 for its real 72, so it stayed on one line and ran into `Stone 400/4`), so the labels' own sizes are asked here.
+func one_line_width() -> float:
+	return _name.get_minimum_size().x + _NAME_GAP + _have.get_minimum_size().x + _need.get_minimum_size().x
 
 ## The width `Name have/need` may take on one line in its column (fit_width − FIT_ROOM); 0 when it is in no column.
 func fit_room() -> float: return maxf(1.0, _fit_w - FIT_ROOM) if _fit_w > 0.0 else 0.0
@@ -154,13 +164,13 @@ func _restack() -> void:
 	_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_name.size_flags_horizontal = Control.SIZE_FILL
 	var room := fit_room()
-	if room > 0.0 and _line.get_combined_minimum_size().x > room:
+	if room > 0.0 and one_line_width() > room:
 		_line.remove_child(_name)
 		_col.add_child(_name)
 		_col.move_child(_name, 1)
 		_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		_name.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		if _name.get_combined_minimum_size().x > room:
+		if _name.get_minimum_size().x > room:
 			_name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			_name.custom_minimum_size.x = room
 	update_minimum_size()
@@ -175,7 +185,7 @@ func stack() -> void:
 	_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_name.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	var room := fit_room()
-	if room > 0.0 and _name.get_combined_minimum_size().x > room:
+	if room > 0.0 and _name.get_minimum_size().x > room:
 		_name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_name.custom_minimum_size.x = room
 	update_minimum_size()

@@ -13,6 +13,8 @@ extends SceneTree
 ## SEN-C-776 (LOCK-12 reconsidered, owner SEN-Q-1231; final plan §9): blueprints are kept for good — the cottage, well and
 ## coop from the start, the barn's claimed — so building one uses none up. A card's tiles are this parcel's price for one
 ## more (the barn's 600 Coins first), the paper's badge how many stand here. An older save's bag blueprints read as kept.
+## SEN-C-869: three- and four-figure holdings (`Timber 400/8`, `Stone 4000/4`) fold their names onto their own lines and
+## no tile runs into the next column, also when a name's words change after the first layout (木料 → Timber).
 ## Run in the private preview project (README), optionally with `-- <farm.json>`.
 const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
@@ -43,6 +45,48 @@ func _fractional_widths() -> void:
 	_check(absf(grid.column_width() - 61.995) < 0.001, "123.99: two columns of 61.995 (%s)" % grid.column_width())
 	grid.free()
 
+## SEN-C-869: tiles first laid out under 中文 (`木料 400/8` fits a 62 column on one line), then moved under a UI that does
+## not translate (as the farm's): `Timber 400/8` no longer fits, so the name goes on its own line and the tile stays
+## within its column, though the column's width never changed.
+func _renamed_tiles() -> void:
+	var was := TranslationServer.get_locale()
+	TranslationServer.set_locale("zh_CN")
+	var english := Control.new()
+	english.theme = UiKit.theme()
+	english.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	root.add_child(english)
+	var tiles := [UiNeedTile.new("Timber", 400, 8, UiNeedTile.Size.S), UiNeedTile.new("Stone", 400, 4, UiNeedTile.Size.S)]
+	var grid := UiNeedTile.grid(tiles)
+	var col := VBoxContainer.new()
+	col.theme = UiKit.theme()
+	col.add_child(grid)
+	root.add_child(col)
+	col.size = Vector2(124.0, 0.0)
+	await process_frame
+	var chinese: bool = tiles.all(func(t: UiNeedTile) -> bool: return not t.stacked())
+	col.reparent(english)
+	col.size = Vector2(124.0, 0.0)
+	for _i in 3: await process_frame
+	_check(chinese and tiles.all(func(t: UiNeedTile) -> bool: return t.stacked()) and _in_columns(grid),
+		"木料 400/8 on one line; renamed Timber 400/8 (and Stone 400/4) fold, each within its column (%s)" % [_tile_rects(grid)])
+	english.queue_free()
+	TranslationServer.set_locale(was)
+	await process_frame
+
+## Every tile of `grid` within its own column (half a pixel's slack).
+func _in_columns(grid: UiNeedGrid) -> bool:
+	var n := grid.column_count()
+	var w := grid.column_width()
+	var all := grid.tiles()
+	for i in all.size():
+		var t: Control = all[i]
+		var left := w * (i % n)
+		if t.position.x < left - 0.5 or t.position.x + t.size.x > left + w + 0.5: return false
+	return true
+
+func _tile_rects(grid: UiNeedGrid) -> Array:
+	return grid.tiles().map(func(t): return [t.item_name, t.have, t.stacked(), t.position.x, t.size.x])
+
 func _check(ok: bool, label: String) -> void:
 	checks += 1
 	if not ok:
@@ -55,8 +99,10 @@ func _run() -> void:
 	dir = "user://test_blueprint_book_%d" % Time.get_ticks_usec()
 	DirAccess.make_dir_recursive_absolute(dir)
 	_fractional_widths()
+	await _renamed_tiles()
 	await _any_order()
 	await _older_save()
+	await _big_counts()
 	for name in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(name))
 	DirAccess.remove_absolute(dir)
 	print("BLUEPRINT_BOOK_TESTS checks=%d failures=%d" % [checks, failures])
@@ -337,3 +383,26 @@ func _older_save() -> void:
 	await _close()
 	for name in DirAccess.get_files_at(old_dir): DirAccess.remove_absolute(old_dir.path_join(name))
 	DirAccess.remove_absolute(old_dir)
+
+## SEN-C-869 (V-3141 #3): with 400 Timber, 4000 Stone and 20000 Coins every card's tiles fold their names and stay within
+## their columns; the cards keep their width.
+func _big_counts() -> void:
+	var big_dir := dir + "_big"
+	DirAccess.make_dir_recursive_absolute(big_dir)
+	var store := LocalStore.new(raw.block_id, big_dir)
+	var seeded := await _seed(store, {"hoe_starter": 1, "wood": 400, "stone": 4000})
+	seeded.coins = 20000
+	seeded.blueprints_claimed = {"barn": 0}
+	store._save(seeded, 4)
+	await _open(store)
+	scene.open_book()
+	for _i in 3: await process_frame
+	for type in ["coop", "barn"]:
+		var card: Control = scene._book.card_of(type)
+		var grid: UiNeedGrid = card.find_child("Materials", true, false) if card != null else null
+		_check(grid != null and grid.tiles().all(func(t: UiNeedTile) -> bool: return t.stacked()) and _in_columns(grid)
+			and is_equal_approx(card.size.x, 248.0), "%s: 3- and 4-figure tiles fold, each within its column, 248 wide (%s)" % [type, _tile_rects(grid) if grid else null])
+	scene.close_book()
+	await _close()
+	for name in DirAccess.get_files_at(big_dir): DirAccess.remove_absolute(big_dir.path_join(name))
+	DirAccess.remove_absolute(big_dir)
