@@ -568,12 +568,13 @@ func _run() -> void:
 	for i in 10: await process_frame
 	verify(map._profile == null and entry.disabled and Warm.kept == null and FarmWarm.paused,
 		"a tap holds the key, takes nothing on this thread, pauses the farm's warm-up")
+	verify(entry.text == map.BUSY_DOTS and map._avatar.visible, "the key shows • • • meanwhile")
 	Warm.kept = script_was
 	await process_frame
 	await process_frame
 	verify(map._profile != null and FarmWarm.paused, "the script in, the profile opens; the farm's warm-up stays paused")
 	map._profile.top().back_pressed.emit(); await process_frame
-	verify(map._profile == null and not FarmWarm.paused, "closed, the farm's warm-up goes on")
+	verify(map._profile == null and not FarmWarm.paused and entry.text == "Signed in", "closed, the farm's warm-up goes on")
 	var read_was: int = FarmWarm._read
 	FarmWarm._read = 1   # READ_AHEAD on the loader's threads
 	entry.pressed.emit()
@@ -585,6 +586,28 @@ func _run() -> void:
 	verify(map._profile != null, "read, the profile opens")
 	map._profile.top().back_pressed.emit(); await process_frame
 	verify(map._profile == null and not FarmWarm.paused, "and closes")
+	# A figure's shader the farm's warm-up made still compiling (taken up less than seal_after_ms ago): the key holds.
+	var figures_was := [FarmWarm._gated, FarmWarm._piped, FarmWarm._made.duplicate(), FarmWarm._taken.duplicate(),
+		FarmWarm.seal_after_ms]
+	FarmWarm._gated = true
+	FarmWarm._piped = true
+	FarmWarm._made.resize(FarmWarm.parcel_count() + 1)
+	FarmWarm._taken.append(Time.get_ticks_msec())
+	FarmWarm.seal_after_ms = 400
+	tapped = Time.get_ticks_msec()
+	entry.pressed.emit()
+	for i in 3: await process_frame
+	var held_compiling: bool = map._profile == null and entry.disabled and FarmWarm.figures_compiling()
+	while map._profile == null and Time.get_ticks_msec() - tapped < 3000: await process_frame
+	waited = Time.get_ticks_msec() - tapped
+	verify(held_compiling and map._profile != null and waited >= 300 and waited < 1500,
+		"a figure's shader compiling: the key holds until it is done (%d ms)" % waited)
+	map._profile.top().back_pressed.emit(); await process_frame
+	FarmWarm._gated = figures_was[0]
+	FarmWarm._piped = figures_was[1]
+	FarmWarm._made.assign(figures_was[2])
+	FarmWarm._taken.assign(figures_was[3])
+	FarmWarm.seal_after_ms = figures_was[4]
 	Warm._warming = false
 	# SEN-C-879: a build's first start (ProfileWarmup.first_start()) holds a loading layer over the map until the profile's
 	# script is in, profile_hold_ms at most; a later start does not.

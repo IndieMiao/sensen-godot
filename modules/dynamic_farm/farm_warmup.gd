@@ -382,6 +382,14 @@ static func _seal_next() -> void:
 static func sealing() -> bool:
 	return _sealing.is_valid()
 
+## SEN-C-879: a figure's shader (FIGURES) made and maybe still compiling on the worker pool: its compiles not all taken
+## up yet (the gate), or taken up less than seal_after_ms ago (by then done, as _seal_next takes it). The profile's figure
+## draws with them: opened meanwhile, its first frame waited for them (a phone's first run: 1.4–1.7 s against 0.3 s).
+static func figures_compiling() -> bool:
+	if not _gated or not _piped or _made.size() <= parcel_count(): return false
+	if _gate >= 0: return true
+	return not _taken.is_empty() and Time.get_ticks_msec() - _taken.back() < seal_after_ms
+
 ## SEN-C-879: READ_AHEAD or a yard still being read on the loader's threads (a dropped one too).
 static func reading() -> bool:
 	if _read == 1: return true

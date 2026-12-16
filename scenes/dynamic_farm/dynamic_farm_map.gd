@@ -1399,7 +1399,8 @@ func _render_account() -> void:
 	if not shown:
 		_account_toast.hide(); return
 	var signed_in: bool = net.account.signed_in()
-	var waiting := _restoring
+	# SEN-C-879: • • • too while a tap waits for the profile (_open_profile), as while the account is checked.
+	var waiting := _restoring or (signed_in and _profile_waiting)
 	var text := BUSY_DOTS if waiting else _account_name(net.account) if signed_in else "Sign in"
 	_style_account(signed_in or waiting, text)
 	var profile_held: bool = _profile != null or _profile_waiting or (_selector != null and _selector.busy)
@@ -1981,19 +1982,21 @@ func _warm_outfit() -> void:
 ## SEN-C-879: so does the profile's script while its warm-up has not got it in (profile_warmup.gd): until its load on the
 ## loader's thread is done, else as long as the outfit at most. Taken or loaded on this thread meanwhile, it stood the map
 ## still 4–9 s on a phone's first run (V-3160). And so does a model the farm's warm-up is reading (FarmWarmup.reading(),
-## one at a time), which it pauses from the tap until the profile closes (FarmWarmup.paused): the profile's first frame
-## waited for the builds of all it was reading (a phone's first run, 11 s after the map showed: 1.8 s against 0.3 s).
+## one at a time) or a figure's shader it has made still compiling (FarmWarmup.figures_compiling()); it pauses from the
+## tap until the profile closes (FarmWarmup.paused). The profile's first frame waited for them on a phone's first run,
+## 11–13 s after the map showed: 1.7–1.8 s against 0.3 s.
 func _open_profile() -> void:
 	if _profile != null or _opening or _leaving or _suspended or _profile_waiting: return
 	FarmWarmup.paused = true
 	var avatar := get_node_or_null("/root/Avatar")
 	var outfit := func() -> bool: return avatar != null and avatar.warming()
-	if outfit.call() or ProfileWarmup.pending() or FarmWarmup.reading():
+	var warming := func() -> bool:
+		return outfit.call() or ProfileWarmup.pending() or FarmWarmup.reading() or FarmWarmup.figures_compiling()
+	if warming.call():
 		_profile_waiting = true; _render()
 		var start := Time.get_ticks_msec()
 		var limit := int(profile_wait_seconds * 1000.0)
-		while is_inside_tree() and ((outfit.call() or ProfileWarmup.pending() or FarmWarmup.reading())
-				and Time.get_ticks_msec() - start < limit or ProfileWarmup.loading()):
+		while is_inside_tree() and (warming.call() and Time.get_ticks_msec() - start < limit or ProfileWarmup.loading()):
 			await get_tree().process_frame
 		_profile_waiting = false
 		var timed_out: bool = is_inside_tree() and outfit.call()

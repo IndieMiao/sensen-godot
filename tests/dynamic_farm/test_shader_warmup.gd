@@ -404,9 +404,16 @@ func _run() -> void:
 	# SEN-C-879: the most yards asked for in one frame, and in how many frames they were.
 	var yards_at_once := 0
 	var yard_asks := 0
+	# SEN-C-879: frames a figure's shader was compiling (figures_compiling()) before all were made, and after.
+	var figures_compiling := 0
+	var figures_after := 0
 	while (warmup.pending() or warmup.sealing()) and updated_frames < 3000:
 		await process_frame
 		updated_frames += 1
+		if warmup.figures_compiling():
+			if warmup._made.size() < warmup.parcel_count() or not warmup._piped: figures_after = -1000
+			elif warmup.pending(): figures_compiling += 1
+			elif Time.get_ticks_msec() - warmup._taken.back() >= warmup.seal_after_ms: figures_after += 1
 		var asked_now: int = warmup._yards.size() - yard_asks
 		if warmup._yards_read == 1 and asked_now > 0:
 			yards_at_once = maxi(yards_at_once, asked_now)
@@ -443,6 +450,8 @@ func _run() -> void:
 			yard_frames, yard_models.size()])
 	_check(not yard_seen and not is_instance_valid(warmup._yard_view) and warmup._yards_read == 2,
 		"unseen there (a layer its camera does not see), then gone")
+	_check(figures_compiling > 0 and figures_after == 0 and not warmup.figures_compiling(),
+		"SEN-C-879: a figure's shader compiling while they are made (%d frames), not before nor after" % figures_compiling)
 	_check(yards_at_once == 1 and yard_asks == yards.size(),
 		"SEN-C-879: the yards asked for one at a time (%d, at most %d in a frame)" % [yard_asks, yards_at_once])
 	# A host opening meanwhile: yards being read are dropped, not waited for; let go of once read, before it says so.
