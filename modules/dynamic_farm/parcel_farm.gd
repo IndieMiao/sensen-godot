@@ -1463,6 +1463,12 @@ static func level_item_ids(rule_set: Dictionary, item: String) -> Array:
 		return pa < pb or (pa == pb and int(a[1]) < int(b[1])))
 	return order.map(func(x): return x[0])
 
+## How many of `type` may stand on the parcel `state` at farm level `level`: building_max, but no cottage on a bought
+## parcel (SEN-C-779: home is the first parcel; server farm.ts place_building). SEN-C-872: the book and _place both read it.
+static func building_cap(rule_set: Dictionary, state: Dictionary, type: String, level: int) -> int:
+	if type == HOME_BUILDING and bought(state): return 0
+	return building_max(rule_set, type, level)
+
 ## SEN-C-754: how many of a farm level's `item` the bag holds (FISH_ANY: all the fish together).
 static func level_item_have(rule_set: Dictionary, bag: Dictionary, item: String) -> int:
 	var n := 0
@@ -2999,8 +3005,7 @@ static func _place(rule_set: Dictionary, next: Dictionary, command: Dictionary, 
 	for b: Dictionary in next.buildings:
 		if b.type == type: same += 1
 		id = maxi(id, int(b.id))
-	var most := building_max(rule_set, type, farm_level(next))   # C-152: wells 2 from Lv3, 3 from Lv5
-	if type == HOME_BUILDING and bought(next): most = 0   # SEN-C-779: home is the first parcel
+	var most := building_cap(rule_set, next, type, farm_level(next))   # C-152: wells 2 from Lv3, 3 from Lv5
 	if same >= most:
 		return {"code": "HOUSE_PLACED", "detail": {}} if old else {"code": "BUILDING_LIMIT", "detail": {"building": type, "max": most}}
 	if next.buildings.size() >= MAX_BUILDINGS: return {"code": "BUILDING_LIMIT", "detail": {"max": MAX_BUILDINGS}}

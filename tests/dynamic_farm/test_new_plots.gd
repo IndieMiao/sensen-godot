@@ -1,8 +1,8 @@
 extends SceneTree
 ## SEN-C-779 (final plan SEN-C-748 §10, R31–R35): the client copy of the second and third parcel against the server's
 ## numbers (server/test/parcels/new_plots.test.ts holds the same): the land and price by core cells, the line's goods a
-## day, a bought parcel whole from the start (no expanding, no cottage, no weeds), collect_line, the request board looking
-## at the other parcels, and the stores sending the parcel they are for.
+## day, a bought parcel whole from the start (no expanding, no cottage nor its Blueprints card (SEN-C-872), no weeds),
+## collect_line, the request board looking at the other parcels, and the stores sending the parcel they are for.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_new_plots.gd
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Plots = preload("res://modules/dynamic_farm/parcel_plots.gd")
@@ -72,6 +72,22 @@ func _bought_parcel() -> void:
 	_check(ParcelFarm.expand_refusal(rules, s) == {"code": "LAND_MAX", "detail": {"area": 200}}, "no expanding a bought parcel")
 	var cottage := ParcelFarm.apply(rules, s, [{"type": "place_building", "building": "cottage", "x": 4, "y": 4, "rotation": 0}], T0)
 	_check(not cottage.ok and cottage.code == "BUILDING_LIMIT" and cottage.detail == {"building": "cottage", "max": 0}, "no cottage on it")
+	# SEN-C-872: the bag's Blueprints page leaves the cottage out there (no Place, not counted placeable); the first parcel's
+	# same save without `bought` keeps its placeable cottage card.
+	var Book: GDScript = load("res://scenes/dynamic_farm/blueprint_book.gd")
+	var name_of := func(id: String) -> String: return id
+	var icon_of := func(_id: String) -> Texture2D: return null
+	var types := func(f: Dictionary) -> Array: return Book.entries_for(rules, f, name_of, icon_of).map(func(e): return e.type)
+	_check(ParcelFarm.blueprint_owned(rules, s, "cottage") and not "cottage" in types.call(s) and "well" in types.call(s),
+		"a bought parcel's Blueprints page has no cottage card, the well's stays: %s" % [types.call(s)])
+	_check(ParcelFarm.building_cap(rules, s, "cottage", 14) == 0 and Book.level_allowing(rules, s, "cottage", 1) == 0,
+		"no farm level allows a cottage on a bought parcel")
+	var home := s.duplicate(true)
+	home.erase("bought")
+	var home_cottage: Array = Book.entries_for(rules, home, name_of, icon_of).filter(func(e): return e.type == "cottage")
+	_check(home_cottage.size() == 1 and home_cottage[0].reason == "", "the first parcel still places its cottage: %s" % [home_cottage])
+	_check(ParcelFarm.apply(rules, home, [{"type": "place_building", "building": "cottage", "x": 4, "y": 4, "rotation": 0}], T0).ok,
+		"and builds it")
 	var built := ParcelFarm.apply(rules, s, [{"type": "place_building", "building": "well", "x": 4, "y": 4, "rotation": 0}], T0)
 	_check(built.ok, "a well goes up there")
 	var later := s.duplicate(true)
