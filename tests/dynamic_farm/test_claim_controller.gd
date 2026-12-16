@@ -627,6 +627,10 @@ func _repick_flow() -> void:
 	check(not page._repick_dialog.visible and page._claims.repick, "a tap outside closes it and keeps the choice")
 	page._render()
 	check(not page._repick_dialog.visible, "it is asked once a map visit")
+	# SEN-C-870: signed out and another account signed in on the same map: that account's home is asked about too.
+	page._account_changed(); await page._claims.start(); page._render(); await process_frame
+	check(page._repick_dialog.visible, "after an account change the re-pick is asked again as the home is framed")
+	page._close_repick(); page._render()
 	# The home's card: Enter my farm asks first (entering keeps the home), and has the same key.
 	selector.selection = Fixture.metadata(ids[0]); selector.selection.block_id = ids[0]
 	page._render(); await process_frame
