@@ -55,6 +55,28 @@ func test_a_hold_keeps_the_load_back_under_the_loading_layer() -> void:
 	assert_int(AppRouter.instance_depth()).is_equal(1)
 	assert_that(AppRouter.top_instance().args).is_equal({"k": 3})
 
+## SEN-C-880: a hold that never lets go (the profile's script's load never ending) keeps the load back hold_limit_ms at
+## most: then the place counts as not opening, the layer's close key shows, and the load was never asked for.
+func test_a_hold_that_never_lets_go_gives_up_at_its_limit() -> void:
+	var limit_was: int = AppRouter.hold_limit_ms
+	AppRouter.hold_limit_ms = 300
+	var started := Time.get_ticks_msec()
+	AppRouter.open_instance(PROBE, {"k": 4}, func() -> bool: return true)
+	while AppRouter._navigation_pending and not AppRouter._loading.close_button.visible and Time.get_ticks_msec() - started < 5000:
+		await get_tree().process_frame
+	var waited := Time.get_ticks_msec() - started
+	var close_shown: bool = AppRouter._loading != null and AppRouter._loading.close_button.visible
+	var status := ResourceLoader.load_threaded_get_status(PROBE)
+	var depth := AppRouter.instance_depth()
+	AppRouter.hold_limit_ms = limit_was
+	if close_shown: AppRouter._loading.close_button.pressed.emit()
+	await get_tree().process_frame
+	assert_bool(close_shown).is_true()
+	assert_int(waited).is_between(300, 2000)
+	assert_int(status).is_equal(ResourceLoader.THREAD_LOAD_INVALID_RESOURCE)   # never asked for
+	assert_int(depth).is_equal(0)
+	assert_bool(AppRouter._navigation_pending).is_false()
+
 ## 李元芳 on 0.3.0 (11-06): a scene whose threaded load failed once failed again at once on every later try, until the
 ## app restarted — the failed load was never taken from ResourceLoader. Now it is: a place that failed opens on the next
 ## try once it can (here: the file fixed in between).
