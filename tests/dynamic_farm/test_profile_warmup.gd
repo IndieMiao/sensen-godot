@@ -103,6 +103,18 @@ func _run() -> void:
 	_check(Warm.first_start() and Warm.profile() == script_was and not Warm.first_start(),
 		"a tap that loads it on the main thread: this build's later starts are not first ones either")
 	DirAccess.remove_absolute(Warm.made_file)
+	# A load taken that failed (nothing kept: the tap loads it) is not asked for again while the warm-up waits for its
+	# task behind the engine's loads; the warm-up goes, nothing kept.
+	Warm.kept = null
+	var failing: Node = Warm.start(owner, func() -> bool: return true)
+	failing.set(&"_asked", true)
+	Warm._loading = true   # as asked; the loader has no such load: taken, it gives nothing
+	until = Time.get_ticks_msec() + 5000
+	while is_instance_valid(failing) and Time.get_ticks_msec() < until: await process_frame
+	_check(not is_instance_valid(failing) and Warm.kept == null and not Warm.loading() and not Warm.pending(),
+		"a load that failed: not asked for again, the warm-up goes")
+	Warm.kept = script_was
+	DirAccess.remove_absolute(Warm.made_file)
 	owner.free()
 	print("PROFILE_WARMUP checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)

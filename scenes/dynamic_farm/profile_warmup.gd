@@ -50,6 +50,8 @@ static var stalled := false
 
 ## The owner's: true while nothing is opening, travelling or open over it (the map's).
 var idle := Callable()
+## SEN-C-880: its load asked for once (a failed one is not asked again while the warm-up waits for settling()).
+var _asked := false
 
 ## A warm-up under `parent` (the map), loading while `owner_idle` says so; null when the script is in already or threaded
 ## loads do not finish here.
@@ -144,8 +146,9 @@ func _process(_dt: float) -> void:
 	if _loading:
 		if loading(): return
 		# taken (failed: nothing kept, and the tap loads it)
-	elif kept == null:   # else taken by wait() or profile()
+	elif kept == null and not _asked:   # else taken by wait() or profile(), or failed
 		if not quiet(): return
+		_asked = true
 		if ResourceLoader.has_cached(PROFILE):
 			kept = load(PROFILE)
 			_made()
