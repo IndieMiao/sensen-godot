@@ -411,13 +411,14 @@ func read_offer(id: String) -> void:
 	changed.emit()
 
 ## SEN-C-779: buys the selected parcel as the next one with `line`; the server checks the level, coins, Timber and Stone.
-func buy_plot(selection: Dictionary, line: String) -> void:
-	if busy or selection.is_empty(): return
+## Whether the buy went through (SEN-C-873: the map then reads the home's save again for its coins).
+func buy_plot(selection: Dictionary, line: String) -> bool:
+	if busy or selection.is_empty(): return false
 	var id := str(selection.block_id)
 	busy = true; message = BUYING; changed.emit()
 	var epoch := _epoch
 	var r: Dictionary = await api.buy_plot(id, selection.center, line)
-	if epoch != _epoch: return
+	if epoch != _epoch: return false
 	busy = false; message = ""
 	offers = {}
 	if r.ok:
@@ -434,15 +435,17 @@ func buy_plot(selection: Dictionary, line: String) -> void:
 			_: message = "Couldn't buy. Try again."
 	revision += 1
 	_sync(); changed.emit()
+	return bool(r.ok)
 
 ## SEN-C-779: gives up a bought parcel; the server pays back a fifth (the land and its buildings) into the home's save and
-## says what came back (`refunded`: {coins, items}, {} until a give-up went through).
-func abandon_plot(id: String) -> void:
-	if busy or not bought(id): return
+## says what came back (`refunded`: {coins, items}, {} until a give-up went through). Whether the give-up went through
+## (SEN-C-873: the map then reads the home's save again for its coins).
+func abandon_plot(id: String) -> bool:
+	if busy or not bought(id): return false
 	busy = true; message = ""; changed.emit()
 	var epoch := _epoch
 	var r: Dictionary = await api.abandon_plot(id)
-	if epoch != _epoch: return
+	if epoch != _epoch: return false
 	busy = false
 	if r.ok or r.code == "NO_PARCEL":
 		owners[id] = {"owner": "none", "nickname": ""}
@@ -453,6 +456,7 @@ func abandon_plot(id: String) -> void:
 		revision += 1
 	else: message = "Couldn't give up this farm. Try again."
 	_sync(); changed.emit()
+	return bool(r.ok)
 
 ## Whether the give-up entry is offered: an internal package, an account, a home.
 func can_give_up() -> bool:
