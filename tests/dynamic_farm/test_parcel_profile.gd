@@ -608,6 +608,64 @@ func _run() -> void:
 	FarmWarm._made.assign(figures_was[2])
 	FarmWarm._taken.assign(figures_was[3])
 	FarmWarm.seal_after_ms = figures_was[4]
+	# SEN-C-880: the script's load on the loader's thread never ending: the key holds profile_load_wait_ms at most, then
+	# comes back with the profile not opened (taking the load would stand the map still until it ends).
+	map.profile_wait_seconds = 0.2
+	map.profile_load_wait_ms = 500
+	Warm.kept = null
+	Warm._loading = true
+	Warm.stalled = true
+	tapped = Time.get_ticks_msec()
+	entry.pressed.emit()
+	for i in 3: await process_frame
+	var held_loading: bool = map._profile == null and entry.disabled and entry.text == map.BUSY_DOTS
+	while map._profile_waiting and Time.get_ticks_msec() - tapped < 5000: await process_frame
+	waited = Time.get_ticks_msec() - tapped
+	await process_frame
+	verify(held_loading and map._profile == null and waited >= 500 and waited < 2000,
+		"a load that never ends: the key holds profile_load_wait_ms, the profile not opened (%d ms)" % waited)
+	verify(not entry.disabled and entry.text == "Signed in" and not FarmWarm.paused and Warm.loading(),
+		"the key comes back, the farm's warm-up goes on")
+	# Android Back while the key holds calls the profile off: no Quit game? asked, nor the profile over it.
+	map.profile_load_wait_ms = map.PROFILE_LOAD_WAIT_MS
+	entry.pressed.emit()
+	for i in 3: await process_frame
+	verify(map._profile_waiting and map.is_back_navigation_locked(), "Back while the key holds is the map's")
+	await process_frame
+	await process_frame
+	verify(map._profile == null and not map._profile_waiting and not entry.disabled and not FarmWarm.paused
+		and (map._quit_confirm == null or not map._quit_confirm.visible), "it calls the profile off; no Quit game? asked")
+	Warm.stalled = false
+	Warm._loading = false
+	Warm.kept = script_was
+	for i in 3: await process_frame
+	verify(map._profile == null, "nor does the profile open once the script is in")
+	entry.pressed.emit()
+	await process_frame
+	verify(map._profile != null, "the next tap opens it")
+	map._profile.top().back_pressed.emit(); await process_frame
+	map.profile_wait_seconds = 30.0
+	# The profile's script behind the sign-in panel only before the map is made, and only while the panel is up: Sign out's
+	# panel left _profile_ahead set, the script then loading beside the parcel's warm-up.
+	var made_before: String = Warm.made_file
+	Warm.made_file = "user://test_parcel_profile_panel_%d.cfg" % OS.get_process_id()
+	Warm.kept = null
+	verify(Warm.pending() and Warm.first_start() and map._camera == null and not map._profile_ahead, "a first start, the map not made")
+	var panel := Node.new()
+	map.add_child(panel)
+	map._camera = Control.new()
+	map._profile_behind_panel(panel)
+	var stand_in: Control = map._camera
+	map._camera = null
+	stand_in.free()
+	for i in 8: await process_frame
+	verify(not map._profile_ahead, "the map made (after Sign out): not behind the panel")
+	map._profile_behind_panel(panel)
+	panel.free()
+	for i in 8: await process_frame
+	verify(not map._profile_ahead, "the panel gone before its frames settled: not after it either")
+	Warm.made_file = made_before
+	Warm.kept = script_was
 	Warm._warming = false
 	# SEN-C-879: a build's first start (ProfileWarmup.first_start()) holds a loading layer over the map until the profile's
 	# script is in, profile_hold_ms at most; a later start does not.

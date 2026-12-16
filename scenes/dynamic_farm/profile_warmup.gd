@@ -22,6 +22,12 @@ extends Node
 ## Not while the map is made or loads its first scripts: the loader's thread holds GDScript's cache for the whole of the
 ## profile's scripts (GDScriptCache::get_full_script), and a script the main thread loads meanwhile waits for all of it
 ## (started as the map began: the sign-in panel's first frames stood 2.2 s, a later start's map came 2.4 s late).
+## SEN-C-880: with one low-priority loader thread (a pool of six threads or fewer: Godot's default on desktop is one a
+## core, a 4-core CI runner; phones get 8, project.godot) the engine loads the profile's scripts and pictures a second
+## time on that thread just after the load is done (a load task it queued for one of them and ran itself meanwhile runs
+## once the thread is free). A quit meanwhile hung at exit (Linux, C-871#86) or crashed (macOS). So the load once taken
+## queues a task of its own behind it (settling()), and the warm-up stays until that has run; gone with its owner before
+## that (the game quitting), it waits for it.
 
 const PROFILE := "res://scenes/dynamic_farm/parcel_profile.gd"
 const FarmWarmup := preload("res://modules/dynamic_farm/farm_warmup.gd")
@@ -34,6 +40,13 @@ static var _loading := false
 static var _warming := false
 ## SEN-C-879: where a start that kept the script says which build did (first_start()); tests set their own.
 static var made_file := "user://profile_warmup.cfg"
+## SEN-C-880: the task queued on the loader's low-priority threads as the load was taken (wait()), until it has run;
+## else -1.
+static var _settle := -1
+## SEN-C-880: the longest the warm-up's going waits for it (settle()), in ms: it took 0.1 s on a 4-thread pool (macOS).
+const SETTLE_MS := 3000
+## SEN-C-880, tests: a load on the loader's thread that never ends (loading() stays true while it is on).
+static var stalled := false
 
 ## The owner's: true while nothing is opening, travelling or open over it (the map's).
 var idle := Callable()
@@ -56,7 +69,8 @@ static func pending() -> bool:
 ## The script's load is on the loader's thread (one that has ended is taken here, so a frame-by-frame wait for it ends
 ## whether or not the warm-up still runs).
 static func loading() -> bool:
-	if _loading and ResourceLoader.load_threaded_get_status(PROFILE) != ResourceLoader.THREAD_LOAD_IN_PROGRESS: wait()
+	if _loading and not stalled and ResourceLoader.load_threaded_get_status(PROFILE) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		wait()
 	return _loading
 
 ## The load on the loader's thread, if any, waited for and its script kept: before any other threaded load starts.
@@ -65,17 +79,35 @@ static func wait() -> void:
 	_loading = false
 	FarmWarmup.held = false
 	kept = ResourceLoader.load_threaded_get(PROFILE) as GDScript
+	_settle = WorkerThreadPool.add_task(func() -> void: pass, false)   # SEN-C-880: behind what the engine still loads
 	if kept != null: _made()
 
-## The profile's script for a tap: kept, the load under way waited for, else loaded here.
+## SEN-C-880: the engine may still load for the profile on its low-priority threads: the task wait() queued behind it
+## has not run yet.
+static func settling() -> bool:
+	if _settle >= 0 and WorkerThreadPool.is_task_completed(_settle):
+		WorkerThreadPool.wait_for_task_completion(_settle)
+		_settle = -1
+	return _settle >= 0
+
+## SEN-C-880: settling() waited out on this thread, SETTLE_MS at most.
+static func settle() -> void:
+	var until := Time.get_ticks_msec() + SETTLE_MS
+	while settling() and Time.get_ticks_msec() < until: OS.delay_msec(1)
+
+## The profile's script for a tap: kept, the load under way waited for, else loaded here (SEN-C-880: a start that loads
+## it so says so too, made_file, as one whose warm-up got it in).
 static func profile() -> GDScript:
 	wait()
-	if kept == null: kept = load(PROFILE)
+	if kept == null:
+		kept = load(PROFILE)
+		if kept != null: _made()
 	return kept
 
 ## Tests: a new process's state (the loaded script stays in ResourceLoader's cache while anything holds it).
 static func forget() -> void:
 	wait()
+	settle()
 	kept = null
 	_warming = false
 
@@ -111,22 +143,21 @@ func quiet() -> bool:
 func _process(_dt: float) -> void:
 	if _loading:
 		if loading(): return
-		queue_free()   # taken (failed: nothing kept, and the tap loads it)
-		return
-	if kept != null:   # taken by wait() or profile()
-		queue_free()
-		return
-	if not quiet(): return
-	if ResourceLoader.has_cached(PROFILE):
-		kept = load(PROFILE)
-		_made()
-	else:
-		_loading = ResourceLoader.load_threaded_request(PROFILE, "GDScript") == OK
-		FarmWarmup.held = _loading
-	if not _loading: queue_free()
+		# taken (failed: nothing kept, and the tap loads it)
+	elif kept == null:   # else taken by wait() or profile()
+		if not quiet(): return
+		if ResourceLoader.has_cached(PROFILE):
+			kept = load(PROFILE)
+			_made()
+		else:
+			_loading = ResourceLoader.load_threaded_request(PROFILE, "GDScript") == OK
+			FarmWarmup.held = _loading
+			if _loading: return
+	if not settling(): queue_free()   # SEN-C-880: once what the engine still loads for it is in
 
 ## Gone with the map while the load is under way: waited for, not left running (C-781: loads still on their threads as
-## the engine shut down aborted it).
+## the engine shut down aborted it); SEN-C-880: and what the engine still loads for it after it (settle()).
 func _exit_tree() -> void:
 	wait()
+	settle()
 	_warming = false

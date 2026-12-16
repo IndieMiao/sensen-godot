@@ -6,7 +6,11 @@ extends SceneTree
 ## script's load goes to a loader thread; wait() takes it and keeps it, and the warm-up goes; a second start does nothing;
 ## profile() hands the kept script. SEN-C-879: nor while the farm's warm-up reads a model on the loader's threads, which
 ## holds its own reads while this one loads (FarmWarmup.held); pending() until the script is in; the first start of a
-## build (first_start()) until a start of it has kept the script (made_file).
+## build (first_start()) until a start of it has kept the script (made_file). SEN-C-880: kept by a tap's load on the main
+## thread (profile()) too; the warm-up goes only once the task it queued behind the engine's own loads for the script has
+## run (settling()), and the process quits as soon as it has (with six pool threads or fewer the engine loads the
+## profile's scripts a second time after the load is taken: a quit meanwhile hung the Linux merge check at exit, C-871#86,
+## and crashes on macOS). test_profile_warmup_exit quits with the load under way.
 const P0_UI := "res://scenes/p0/p0_ui.gd"
 const PROFILE := "res://scenes/dynamic_farm/parcel_profile.gd"
 const WARM := "res://scenes/dynamic_farm/profile_warmup.gd"
@@ -77,6 +81,7 @@ func _run() -> void:
 	Warm.wait()
 	_check(not Warm.loading() and Warm.kept != null and Warm.kept.resource_path == PROFILE and Warm.kept.can_instantiate(),
 		"wait(): the load taken, the script kept")
+	_check(Warm._settle >= 0, "a task queued behind what the engine still loads for it")
 	_check(not FarmWarm.held and not Warm.pending(), "the farm's warm-up's reads let go, nothing pending")
 	var made := ConfigFile.new()
 	_check(not Warm.first_start() and made.load(Warm.made_file) == OK and made.get_value("warmup", "build", "") == Warm.build_key()
@@ -86,29 +91,18 @@ func _run() -> void:
 	made.save(Warm.made_file)
 	_check(Warm.first_start(), "another build's (an update): a first start again")
 	DirAccess.remove_absolute(Warm.made_file)
-	await process_frame
-	await process_frame
-	_check(not is_instance_valid(node), "the warm-up goes once the script is kept")
+	var until := Time.get_ticks_msec() + 5000
+	while is_instance_valid(node) and Time.get_ticks_msec() < until: await process_frame
+	_check(not is_instance_valid(node) and Warm._settle == -1 and not Warm.settling(),
+		"the warm-up goes once the script is kept and its task behind the engine's loads has run")
 	_check(not ResourceLoader.has_cached(P0_UI), "the profile's scripts do not load P0Ui")
 	_check(Warm.start(owner, Callable()) == null, "a second start does nothing")
 	_check(Warm.profile() == Warm.kept, "profile(): the kept script")
+	var script_was: GDScript = Warm.kept
+	Warm.kept = null
+	_check(Warm.first_start() and Warm.profile() == script_was and not Warm.first_start(),
+		"a tap that loads it on the main thread: this build's later starts are not first ones either")
+	DirAccess.remove_absolute(Warm.made_file)
 	owner.free()
-	await _loader_quiet()
 	print("PROFILE_WARMUP checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
-
-## Until no resource has come into or gone from the cache for 0.5 s (at most 20 s). With six pool threads or fewer
-## (desktop's default is one a core, so a 4-core CI runner; phones get 8, project.godot) the loader reloads the
-## profile's scripts a second time on its thread after the load is taken, loading their pictures and shaders again
-## (GDScriptCache's last-resort reload). A quit meanwhile hung the Linux merge check at exit (C-871#86) and crashes on
-## macOS.
-func _loader_quiet() -> void:
-	var count := Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT)
-	var since := Time.get_ticks_msec()
-	var until := since + 20000
-	while Time.get_ticks_msec() - since < 500 and Time.get_ticks_msec() < until:
-		await process_frame
-		var now := Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT)
-		if now != count:
-			count = now
-			since = Time.get_ticks_msec()
