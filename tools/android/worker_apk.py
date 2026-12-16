@@ -66,6 +66,23 @@ def checked_output(args):
     return p.stdout
 
 
+def signer_digests(certs):
+    """The certificate SHA-256 digests `apksigner verify --print-certs` lists, one per signer line.
+
+    SEN-C-881: build-tools 36 names a signer "Signer #1", 37 names it by the scheme it verified with ("V3.0 Signer:",
+    "V2 Signer:", "V1 Signer:"). Any other certificate digest line (key rotation's "(minSdkVersion=...)" signers, an
+    unknown future format) yields a non-digest entry, so it can never compare equal to one approved signer.
+    """
+    digests = []
+    for line in certs.splitlines():
+        if 'certificate SHA-256 digest:' not in line:
+            continue
+        found = re.fullmatch(r'(?:Signer #\d+|V\d+(?:\.\d+)? Signer:) certificate SHA-256 digest: ([a-fA-F0-9]{64})',
+                             line.rstrip('\r'))
+        digests.append(found[1].lower() if found else None)
+    return digests
+
+
 def native_abis(names):
     """The ABIs an APK carries native libraries for (lib/<abi>/...)."""
     return sorted({n.split('/')[1] for n in names if n.startswith('lib/') and n.count('/') >= 2})
@@ -140,8 +157,7 @@ def inspect(apk, identity, build_tools, signer=None, variant='android', commit=N
     if signer is not None:
         require(re.fullmatch(r'[0-9a-fA-F]{64}', signer), 'expected approved signer SHA-256')
         certs = checked_output([build_tools / 'apksigner', 'verify', '--verbose', '--print-certs', apk])
-        digests = re.findall(r'^Signer #\d+ certificate SHA-256 digest: ([a-fA-F0-9]{64})$', certs, re.M)
-        require([d.lower() for d in digests] == [signer.lower()], 'unexpected APK signer')
+        require(signer_digests(certs) == [signer.lower()], 'unexpected APK signer')
     h = hashlib.sha256()
     with apk.open('rb') as f:
         for block in iter(lambda: f.read(1024 * 1024), b''):
