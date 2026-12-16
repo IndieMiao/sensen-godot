@@ -24,6 +24,10 @@ var loading_overlay_factory := Callable()
 ## A scene's threaded load: given up after this long, and tried this many times when it fails (not when it is slow).
 const LOAD_TIMEOUT_MS := 30000
 const LOAD_TRIES := 2
+## SEN-C-880: the longest open_instance's `hold` keeps the load back (ms); then the place counts as not opening (the
+## layer's close key), as a load past LOAD_TIMEOUT_MS does: starting it beside what holds it could stop the loader
+## (V-1294). Tests set their own.
+var hold_limit_ms := LOAD_TIMEOUT_MS
 ## _load_with_feedback loads on the main thread rather than threaded: under the Compatibility renderer (0.3.3 h1).
 ## C-301: on a phone's GPU (forced Compatibility) threaded loads finish as soon as main-thread ones, whatever the frame
 ## rate; 0.3.3's never-ending ones were on a software-rendered emulator and simulator. Entering a farm (the map's
@@ -193,7 +197,15 @@ func _load_with_feedback(scene_path: String, args := {}, hold := Callable()) -> 
 		if args.get(Overlay.BACKDROP) is Color: _loading.backdrop = args[Overlay.BACKDROP]
 	add_child(_loading)
 	await _render_frame()
-	while hold.is_valid() and hold.call(): await get_tree().process_frame   # SEN-C-878: under the layer, before the load
+	# SEN-C-878: under the layer, before the load; SEN-C-880: hold_limit_ms at most.
+	var held_from := Time.get_ticks_msec()
+	while hold.is_valid() and hold.call():
+		if Time.get_ticks_msec() - held_from > hold_limit_ms:
+			push_warning("AppRouter: %s held back past %d ms" % [scene_path, hold_limit_ms])
+			_loading.failed()
+			_loading.close_button.pressed.connect(_clear_transition, CONNECT_ONE_SHOT)
+			return null
+		await get_tree().process_frame
 	# Compatibility (OpenGL ES: a phone or emulator without Vulkan): there 0.3.3's threaded loads never finished — every
 	# place opened from the map or a door gave up after LOAD_TIMEOUT_MS, while push_instance's load opened the same
 	# scenes at once (李元芳 on gs66, 11-09). Loaded on this thread instead, under the overlay already drawn.

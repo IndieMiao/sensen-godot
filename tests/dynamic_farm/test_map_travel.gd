@@ -92,9 +92,12 @@ class Router extends Node:
 	func top_instance() -> Node: return top
 	## SEN-C-878: whether the map's hold held its load back as it asked (AppRouter: under the loading layer meanwhile).
 	var holds: Array = []
+	## SEN-C-880: the hold last given (the map's: ProfileWarmup's own, not one on the map that goes with it).
+	var hold_given := Callable()
 	func open_instance(path: String, args: Dictionary, hold := Callable()) -> void:
 		opened.append([path, args])
 		holds.append(hold.is_valid() and hold.call())
+		hold_given = hold
 		await get_tree().process_frame
 		if push: top = Node.new(); add_child(top); page.suspend()
 	func back() -> void:
@@ -830,7 +833,9 @@ func _trips_beside_profile() -> void:
 	loader.gate.post()
 	var until := Time.get_ticks_msec() + 10000
 	while Warm.loading() and Time.get_ticks_msec() < until: await process_frame
-	_check(not Warm.loading() and page._profile_loading() == false, "SEN-C-878: the script in, the map's hold lets go")
+	_check(not Warm.loading() and router.hold_given.is_valid() and router.hold_given.get_object() == Warm
+			and router.hold_given.call() == false,
+		"SEN-C-878: the script in, the map's hold lets go; SEN-C-880: ProfileWarmup's own, not the map's")
 	page._entry.open_card(); page._open_town()
 	_until(t, MapTravel.Phase.CLOSED, 6000)
 	_check(router.opened.size() == 4 and router.holds == [true, true, true, false], "SEN-C-878: a later trip's scene is not held (%s)" % [router.holds])

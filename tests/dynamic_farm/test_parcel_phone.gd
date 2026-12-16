@@ -427,7 +427,18 @@ func _scene() -> void:
 	# The profile (C-108) over an open phone: the phone goes; Back closes the profile.
 	farming.open_phone()
 	await process_frame
+	# SEN-C-880: the parcel's profile takes its script as the map's warm-up keeps it; loaded here first, this build's later
+	# starts are not first ones (no loading layer for it on the map).
+	var Warm: GDScript = load("res://scenes/dynamic_farm/profile_warmup.gd")
+	var warm_was := [Warm.made_file, Warm.kept]
+	Warm.made_file = "user://test_parcel_phone_warm_%d.cfg" % OS.get_process_id()
+	Warm.kept = null
+	var first: bool = Warm.first_start()
 	_check(scene.open_profile() != null and farming.phone == null and not drop.showing, "the profile closes the phone")
+	_check(first and Warm.kept != null and not Warm.first_start(), "its script kept, this build's later starts not first ones")
+	DirAccess.remove_absolute(Warm.made_file)
+	Warm.made_file = warm_was[0]
+	if warm_was[1] != null: Warm.kept = warm_was[1]
 	_check(scene.close_modal() and farming.phone == null, "Back closes the profile, not a phone")
 	await create_timer(0.6).timeout
 	_check(not scene.profile_open(), "the profile is gone")

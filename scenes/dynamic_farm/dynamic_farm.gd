@@ -82,7 +82,9 @@ const LocalFarmStore = preload("res://modules/dynamic_farm/parcel_farm_local_sto
 const RemoteFarmStore = preload("res://modules/dynamic_farm/parcel_farm_remote_store.gd")
 const ParcelCoins = preload("res://modules/dynamic_farm/parcel_coins.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
-const PROFILE := "res://scenes/dynamic_farm/parcel_profile.gd"
+## The profile's script (parcel_profile.gd), as the map's warm-up keeps it (SEN-C-880: a start that loads it here first
+## says so, as on the map).
+const ProfileWarmup := preload("res://scenes/dynamic_farm/profile_warmup.gd")
 ## SEN-C-542: the voice team's pill and mic key on the scene's own layer (SEN-Q-871 V2).
 const VoiceUi := preload("res://scenes/dynamic_farm/voice_team_ui.gd")
 const VoiceTeam := preload("res://modules/dynamic_farm/parcel_voice_team.gd")
@@ -2728,7 +2730,7 @@ func open_profile() -> Control:
 	_profile_layer.layer = PROFILE_LAYER
 	add_child(_profile_layer)
 	# MS-21 (C-185 §4, C-211): the profile fades in over the parcel (160); the parcel's HUD goes once it is covered.
-	_profile = load(PROFILE).open(_profile_layer, Vector3.ZERO, profile_home(), true)
+	_profile = ProfileWarmup.profile().open(_profile_layer, Vector3.ZERO, profile_home(), true)
 	_profile.closed.connect(_profile_closed)
 	# C-243: Settings › Delete account on the parcel: back to the map, which shows the sign-in panel.
 	_profile.account_deleted.connect(_request_back)

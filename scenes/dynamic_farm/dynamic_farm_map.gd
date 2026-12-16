@@ -179,6 +179,10 @@ const PROFILE_WAIT_SETTING := "sensen/dynamic_farm/profile_outfit_wait_seconds"
 ## in ms: a phone's load there took 3.0–3.3 s (vivo S10), beside the parcel's warm-up up to 6 s; a load that never ends
 ## lets the map show all the same, and a tap then waits for it with the chip held.
 const PROFILE_HOLD_MS := 15000
+## SEN-C-880: the longest a tap waits for the profile's script still loading on the loader's thread (_open_profile), in
+## ms: a phone's load took up to 6 s beside the parcel's warm-up (V-3160). A load that never ends gives the chip back
+## then, the profile not opened (taking the load would stand the map still until it ends); the next tap waits again.
+const PROFILE_LOAD_WAIT_MS := 15000
 ## SEN-C-879: frames in a row this short (ms) before the profile's script loads behind the sign-in panel.
 const PROFILE_CALM_FRAMES := 3
 const PROFILE_CALM_MS := 50
@@ -347,6 +351,10 @@ var _profile_waiting := false
 var profile_wait_seconds := float(ProjectSettings.get_setting(PROFILE_WAIT_SETTING, PROFILE_WAIT_SECONDS))
 ## The most a build's first start holds the map for the profile's script (PROFILE_HOLD_MS; tests set their own).
 var profile_hold_ms := PROFILE_HOLD_MS
+## The most a tap waits for the profile's script still loading (PROFILE_LOAD_WAIT_MS; tests set their own).
+var profile_load_wait_ms := PROFILE_LOAD_WAIT_MS
+## SEN-C-880: Android Back while a tap waits for the profile (_profile_waiting) called it off.
+var _profile_called_off := false
 ## SEN-C-879: the profile's script may load before the map is made (a build's first start: _hold_for_profile).
 var _profile_ahead := false
 ## The home's parcel save as last read or seen (the guide's line) and the parcel it belongs to; read again after
@@ -502,8 +510,10 @@ func _hold_for_profile() -> bool:
 ## the frames have settled (PROFILE_CALM_FRAMES under PROFILE_CALM_MS in a row): those load the panel's own scripts and
 ## fonts, and started beside them the sign-in panel stood 2.2 s on a phone. A player who signs in before it is in waits
 ## for the rest under _hold_for_profile's layer (or, loading a script meanwhile, on the frame it loads it).
+## SEN-C-880: only before the map is made (_hold_for_profile then lets it go): the sign-in panel again after Sign out
+## left _profile_ahead set, the profile's script loading beside the parcel's warm-up.
 func _profile_behind_panel(panel: Node) -> void:
-	if not ProfileWarmup.pending() or not ProfileWarmup.first_start(): return
+	if _camera != null or not ProfileWarmup.pending() or not ProfileWarmup.first_start(): return
 	var calm := 0
 	var last := Time.get_ticks_msec()
 	while calm < PROFILE_CALM_FRAMES and is_instance_valid(panel) and panel.is_inside_tree() and is_inside_tree():
@@ -511,7 +521,7 @@ func _profile_behind_panel(panel: Node) -> void:
 		var now := Time.get_ticks_msec()
 		calm = calm + 1 if now - last < PROFILE_CALM_MS else 0
 		last = now
-	if is_inside_tree(): _profile_ahead = true
+	if is_inside_tree() and is_instance_valid(panel) and panel.is_inside_tree(): _profile_ahead = true
 
 ## Isolated test builds skip Net's boot. Internal and release packages reload the saved account token
 ## (`sensen/dynamic_farm/account_restore`); there is no guest sign-in any more (C-146).
@@ -1985,6 +1995,9 @@ func _warm_outfit() -> void:
 ## one at a time) or a figure's shader it has made still compiling (FarmWarmup.figures_compiling()); it pauses from the
 ## tap until the profile closes (FarmWarmup.paused). The profile's first frame waited for them on a phone's first run,
 ## 11–13 s after the map showed: 1.7–1.8 s against 0.3 s.
+## SEN-C-880: the script's load waited for profile_load_wait_ms at most: still loading then, the chip comes back and the
+## profile does not open. Android Back meanwhile calls the profile off (it asked Quit game? and the profile then opened
+## over it).
 func _open_profile() -> void:
 	if _profile != null or _opening or _leaving or _suspended or _profile_waiting: return
 	FarmWarmup.paused = true
@@ -1993,17 +2006,21 @@ func _open_profile() -> void:
 	var warming := func() -> bool:
 		return outfit.call() or ProfileWarmup.pending() or FarmWarmup.reading() or FarmWarmup.figures_compiling()
 	if warming.call():
-		_profile_waiting = true; _render()
+		_profile_waiting = true; _profile_called_off = false; _render()
 		var start := Time.get_ticks_msec()
 		var limit := int(profile_wait_seconds * 1000.0)
-		while is_inside_tree() and (warming.call() and Time.get_ticks_msec() - start < limit or ProfileWarmup.loading()):
+		var waited := func() -> int: return Time.get_ticks_msec() - start
+		while is_inside_tree() and not _profile_called_off and (warming.call() and waited.call() < limit
+				or ProfileWarmup.loading() and waited.call() < profile_load_wait_ms):
 			await get_tree().process_frame
 		_profile_waiting = false
 		var timed_out: bool = is_inside_tree() and outfit.call()
-		print("PARCEL_PROFILE_WAIT ", JSON.stringify({"ms": Time.get_ticks_msec() - start, "timed_out": timed_out}))
+		var loading := ProfileWarmup.loading()
+		print("PARCEL_PROFILE_WAIT ", JSON.stringify({"ms": waited.call(), "timed_out": timed_out, "loading": loading,
+			"called_off": _profile_called_off}))
 		if not is_inside_tree(): return
 		_render()
-		if _profile != null or _opening or _leaving or _suspended:
+		if _profile != null or _opening or _leaving or _suspended or _profile_called_off or loading:
 			FarmWarmup.paused = _profile != null
 			return
 	var view := Vector3.ZERO
@@ -2111,7 +2128,8 @@ func _open_scene(path: String, args: Dictionary) -> void:
 	english_args[LoadingLayer.ENGLISH_UI] = true # its loading layer in English as well (C-144)
 	_inside = place
 	# SEN-C-871: the profile's script still loading on its thread goes first (V-1294); SEN-C-878: waited for by the router
-	# under the scene's loading layer (_profile_loading), not on the map with nothing over it. No preload meanwhile.
+	# under the scene's loading layer, not on the map with nothing over it. No preload meanwhile. SEN-C-880: the router
+	# asks ProfileWarmup itself, so a map gone meanwhile does not let the load start beside it.
 	var profile_loading := ProfileWarmup.loading()
 	var packed := _take_preload(path) if not place.is_empty() and not profile_loading else null
 	# C-401: not pushed at once while the system's font list is still being read (AppRouter.font_list_read): opened
@@ -2121,17 +2139,13 @@ func _open_scene(path: String, args: Dictionary) -> void:
 	else:
 		# C-289 (the owner's C-289#6): the farm loads on the map picture, as its own loading layer (the host's) goes on.
 		if not place.is_empty() and path != HOST: english_args[LoadingLayer.BACKDROP] = Color(OCCLUSION_COLOR)
-		await router.open_instance(path, english_args, _profile_loading)
+		await router.open_instance(path, english_args, ProfileWarmup.loading)
 	_opening = false
 	if not _suspended:
 		# Loading cancelled/failed before a host became top, or Back already returned here.
 		_restore_surface_mode()
 		_inside = ""; _travel_back()
 		_render()
-
-## SEN-C-878: AppRouter's hold for a scene opened from here: its load waits while the profile's script is on its thread.
-func _profile_loading() -> bool:
-	return ProfileWarmup.loading()
 
 func suspend() -> void:
 	# AppRouter invokes this when it actually pushes another scene.
@@ -2259,6 +2273,8 @@ func is_back_navigation_locked() -> bool:
 	if is_instance_valid(_profile):
 		_profile.back()
 		return true
+	if _profile_waiting: # SEN-C-880: Back while a tap waits for the profile calls it off (_open_profile)
+		_profile_called_off = true; return true
 	if phone_key != null and phone_key.close_phone(): return true # SEN-C-598: the phone closes first, as on the farm
 	if _traveling(): # Back while walking calls the trip off (C-188); past the arrival it waits for the scene
 		_travel.cancel(); return true
