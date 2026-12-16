@@ -11,7 +11,8 @@ extends SceneTree
 ## botanicals' model ahead (dropped), starts the pipelines of the parcel's first looks for the parcel's MSAA, and sets the
 ## project's MSAA setting back. C-400: a start that made them then seals them (a RenderingServer material each, so the
 ## engine writes their compiles to its shader cache), one a frame once their compiles are done, and only then says it made
-## them all.
+## them all. SEN-C-879: the yards are read one at a time, the next not while the map's profile is open (paused) or the
+## profile's script loads (held).
 ## Loaded at run time: the scene's scripts use autoloads a preload here would compile before.
 const HOST := "res://scenes/dynamic_farm/dynamic_farm_host.tscn"
 const ART_FOLDERS := ["res://assets/farm/art", "res://assets/dynamic_farm"]
@@ -400,9 +401,16 @@ func _run() -> void:
 	var yard_seen := false
 	var yard_aimed := true
 	var aimed_again := []
+	# SEN-C-879: the most yards asked for in one frame, and in how many frames they were.
+	var yards_at_once := 0
+	var yard_asks := 0
 	while (warmup.pending() or warmup.sealing()) and updated_frames < 3000:
 		await process_frame
 		updated_frames += 1
+		var asked_now: int = warmup._yards.size() - yard_asks
+		if warmup._yards_read == 1 and asked_now > 0:
+			yards_at_once = maxi(yards_at_once, asked_now)
+			yard_asks = warmup._yards.size()
 		if warmup._msaa_was != null: aimed_again.append(ProjectSettings.get_setting(warmup.MSAA_SETTING))
 		if is_instance_valid(warmup._yard_view):
 			yard_frames += 1
@@ -435,6 +443,8 @@ func _run() -> void:
 			yard_frames, yard_models.size()])
 	_check(not yard_seen and not is_instance_valid(warmup._yard_view) and warmup._yards_read == 2,
 		"unseen there (a layer its camera does not see), then gone")
+	_check(yards_at_once == 1 and yard_asks == yards.size(),
+		"SEN-C-879: the yards asked for one at a time (%d, at most %d in a frame)" % [yard_asks, yards_at_once])
 	# A host opening meanwhile: yards being read are dropped, not waited for; let go of once read, before it says so.
 	warmup._made.clear()
 	warmup._rids.clear()
@@ -525,6 +535,46 @@ func _run() -> void:
 	_check(warmup.done() and room_yard_frames == 1 and warmup.made_before()
 			and ProjectSettings.get_setting(warmup.MSAA_SETTING) == msaa_setting,
 		"closed: the yards put in their world, the figures' made, all sealed")
+
+	# SEN-C-879: the map's profile open (Warmup.paused) while a yard is read: that one goes on (reading() while it does),
+	# the next is not asked for, nothing aimed, put in a world or made after it; nor while the profile's script loads on a
+	# loader thread (Warmup.held). Then it goes on where it stopped.
+	warmup._made.clear()
+	warmup._rids.clear()
+	warmup._read = 0
+	warmup._yards_read = 0
+	warmup._piped = false
+	warmup._taken.clear()
+	warmup._sealed.clear()
+	warmup._seal = 0
+	DirAccess.remove_absolute(warmup.made_file)
+	warmup.start()
+	var paused_frames := 0
+	while warmup._yards.is_empty() and warmup.pending() and paused_frames < 3000:
+		await process_frame
+		paused_frames += 1
+	var asked: int = warmup._yards.size()
+	warmup.paused = true
+	var paused_built := false
+	for i in 60:
+		await process_frame
+		if warmup._msaa_was != null or is_instance_valid(warmup._yard_view) or warmup._piped: paused_built = true
+	_check(asked == 1 and warmup._yards.size() == asked and not warmup.reading() and not paused_built
+			and warmup._yards_read == 1 and warmup.parcel_pending(),
+		"the profile open: the yard being read goes on, no next one, nothing aimed or built (%d asked)" % warmup._yards.size())
+	warmup.paused = false
+	warmup.held = true
+	for i in 30: await process_frame
+	_check(warmup._yards.size() == asked and not warmup._piped, "nor while the profile's script loads")
+	warmup.held = false
+	paused_frames = 0
+	var paused_yard_frames := 0
+	while (warmup.pending() or warmup.sealing()) and paused_frames < 3000:
+		await process_frame
+		paused_frames += 1
+		if is_instance_valid(warmup._yard_view): paused_yard_frames += 1
+	_check(warmup.done() and paused_yard_frames == 1 and warmup._yards_read == 2 and warmup.made_before(),
+		"then it goes on: the yards read and put in their world, the figures' made, all sealed")
 
 	# C-377: a later start (that one made them all: their compiles come from the shader cache) does not wait for the pool,
 	# one a frame with every thread held, nor reads the botanicals' model ahead.

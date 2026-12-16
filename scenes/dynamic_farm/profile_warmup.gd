@@ -6,14 +6,22 @@ extends Node
 ## install, had loaded P0Ui and with it most of what the profile loads; once the server keeps the answer (C-718, SEN-C-720)
 ## nothing loads them before the tap, and 0.4.13 itself stood 2.5 s on that tablet after a restart.
 ## Asked for once the map is quiet (the owner's `idle`: nothing opening, travelling or over it, none of its own scenes
-## loading) and what the parcel opens with is made (FarmWarmup.parcel_pending(): its reads on the loader's threads done),
-## AppRouter has no scene loading (threaded_loads_pending()), the saved outfit's parts are loaded (Avatar.warming()) and
-## no pier kit script is loading (PierKitWarmup.loading()). Never beside another threaded load of scripts: two loading
+## loading, and what the parcel opens with made: FarmWarmup.parcel_pending()), AppRouter has no scene loading
+## (threaded_loads_pending()), the saved outfit's parts are loaded (Avatar.warming()) and no pier kit script is loading
+## (PierKitWarmup.loading()). Never beside another threaded load of scripts: two loading
 ## the same scripts deadlocked the loader (V-1294, farm_layout_job.gd). So none starts while this one runs (loading()):
 ## the map leaves its trips' and its parcel's early loads be, and opens a scene once this one is in; the pier kit's script
-## waits its turn. A tap meanwhile waits for the rest of it (profile()). Not under the Compatibility renderer, whose
-## threaded loads never finish (AppRouter.sync_loads): there the tap loads it, as before. The script is kept for the
-## process, so the parcel's own profile finds it loaded too.
+## waits its turn, so do the farm's warm-up's reads (FarmWarmup.held, FarmWarmup.reading()). Not under the Compatibility
+## renderer, whose threaded loads never finish (AppRouter.sync_loads): there the tap loads it, as before. The script is
+## kept for the process, so the parcel's own profile finds it loaded too.
+## SEN-C-879: on a phone's first run the parcel's warm-up was made 9–10 s after the map showed (vivo S10), the load then
+## took 6 s beside its compiles, and a tap meanwhile stood 4–9 s on the main thread waiting for it (V-3160). Now a tap
+## while it is not in waits for it frame by frame with the account chip held (the map's _open_profile). The first start
+## of a build (first_start(): a new install, cleared data, an update) loads it before the map is made: behind the sign-in
+## panel, else behind a loading layer (the map's _hold_for_profile; the owner on C-871#63: “第一次可以增加loading时间”).
+## Never while the main thread loads scripts of its own: the loader's thread holds GDScript's cache for the whole of the
+## profile's scripts (GDScriptCache::get_full_script), and a script the main thread loads meanwhile waits for all of it
+## (started as the map began: the sign-in panel's first frames stood 2.2 s, a later start's map came 2.4 s late).
 
 const PROFILE := "res://scenes/dynamic_farm/parcel_profile.gd"
 const FarmWarmup := preload("res://modules/dynamic_farm/farm_warmup.gd")
@@ -22,6 +30,10 @@ const FarmWarmup := preload("res://modules/dynamic_farm/farm_warmup.gd")
 static var kept: GDScript
 ## Whether its load is on the loader's thread (taken by wait()).
 static var _loading := false
+## SEN-C-879: a warm-up is under way (started, its script not kept yet, not given up).
+static var _warming := false
+## SEN-C-879: where a start that kept the script says which build did (first_start()); tests set their own.
+static var made_file := "user://profile_warmup.cfg"
 
 ## The owner's: true while nothing is opening, travelling or open over it (the map's).
 var idle := Callable()
@@ -34,7 +46,12 @@ static func start(parent: Node, owner_idle := Callable()) -> Node:
 	node.name = "ProfileWarmup"
 	node.idle = owner_idle
 	parent.add_child(node)
+	_warming = true
 	return node
+
+## SEN-C-879: a warm-up is under way and its script not in yet (it may still be waiting for its owner to be quiet).
+static func pending() -> bool:
+	return _warming and kept == null
 
 ## The script's load is on the loader's thread (one that has ended is taken here, so a frame-by-frame wait for it ends
 ## whether or not the warm-up still runs).
@@ -46,7 +63,9 @@ static func loading() -> bool:
 static func wait() -> void:
 	if not _loading: return
 	_loading = false
+	FarmWarmup.held = false
 	kept = ResourceLoader.load_threaded_get(PROFILE) as GDScript
+	if kept != null: _made()
 
 ## The profile's script for a tap: kept, the load under way waited for, else loaded here.
 static func profile() -> GDScript:
@@ -58,10 +77,29 @@ static func profile() -> GDScript:
 static func forget() -> void:
 	wait()
 	kept = null
+	_warming = false
 
-## Quiet: the parcel's part of the farm's warm-up made, no other threaded load under way, the owner idle.
+## SEN-C-879: no start of this build has kept the script yet (made_file, written once one has): a new install, cleared
+## data or an update.
+static func first_start() -> bool:
+	var config := ConfigFile.new()
+	return config.load(made_file) != OK or config.get_value("warmup", "build", "") != build_key()
+
+## This build: its versionCode (ApiClient.build_version(), 0 off the packages) and its engine.
+static func build_key() -> String:
+	return "%d %s" % [ApiClient.build_version(), Engine.get_version_info().hash]
+
+## Kept by the warm-up: this build's later starts are not first ones.
+static func _made() -> void:
+	if not first_start(): return
+	var config := ConfigFile.new()
+	config.set_value("warmup", "build", build_key())
+	config.save(made_file)
+
+## Quiet: no other threaded load under way (the farm's warm-up's reads among them), the owner idle (SEN-C-879: the map's
+## says when the parcel's warm-up is made, FarmWarmup.parcel_pending(), unless a tap or a first start wants it sooner).
 func quiet() -> bool:
-	if FarmWarmup.parcel_pending(): return false
+	if FarmWarmup.reading(): return false
 	var router := get_node_or_null(^"/root/AppRouter")
 	if router != null and router.has_method(&"threaded_loads_pending") and router.threaded_loads_pending(): return false
 	var avatar := get_node_or_null(^"/root/Avatar")
@@ -79,11 +117,16 @@ func _process(_dt: float) -> void:
 		queue_free()
 		return
 	if not quiet(): return
-	if ResourceLoader.has_cached(PROFILE): kept = load(PROFILE)
-	else: _loading = ResourceLoader.load_threaded_request(PROFILE, "GDScript") == OK
+	if ResourceLoader.has_cached(PROFILE):
+		kept = load(PROFILE)
+		_made()
+	else:
+		_loading = ResourceLoader.load_threaded_request(PROFILE, "GDScript") == OK
+		FarmWarmup.held = _loading
 	if not _loading: queue_free()
 
 ## Gone with the map while the load is under way: waited for, not left running (C-781: loads still on their threads as
 ## the engine shut down aborted it).
 func _exit_tree() -> void:
 	wait()
+	_warming = false

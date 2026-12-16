@@ -210,6 +210,8 @@ static var _msaa_was = null
 static var _yards_read := 0
 static var _yards: Array[String] = []
 static var _yard_view: SubViewport
+## SEN-C-879: the yards still to be asked for, one at a time (_yards: those asked for).
+static var _yard_queue: Array[String] = []
 ## SEN-C-856: set by the host while it waits to open a parcel (parcel_pending()) and builds it: the yards are not read
 ## then, nor waited for (the parcel reads its own as it opens), so they add nothing to its load; those still being read
 ## are dropped once read (_dropping, while sealing). Nor are FIGURES made meanwhile.
@@ -220,6 +222,13 @@ static var opening := false
 ## held it longer than before them (skin29 5.9 s against 10.7 s).
 static var dressing := false
 static var _dropping: Array[String] = []
+## SEN-C-879: set while the profile's script loads on a loader thread (profile_warmup.gd): READ_AHEAD and the yards are
+## not asked for until it is in (V-1294: never two threaded loads at once); it waits for those under way (reading()).
+static var held := false
+## SEN-C-879: set by the map while its profile is open or a tap waits for it: as while dressing, nothing more is asked
+## for, put in a world or made; the read under way goes on (the tap waits for it, reading()). Read beside it, the yards
+## held the profile's first frame on a phone's first run (vivo S10, 11 s after the map showed: 1.8 s against 0.3 s).
+static var paused := false
 ## C-377: where a start that made them all says so (a test's own file), and whether this one waits for the gate.
 static var made_file := "user://farm_warmup.cfg"
 static var _gated := true
@@ -324,7 +333,7 @@ static func _make_next() -> void:
 	if _made.size() == parcel_count() and not _piped:
 		if not _pipe(): return
 		return
-	if _made.size() < made_to and _piped and (opening or dressing): return
+	if _made.size() < made_to and _piped and (opening or dressing or paused): return
 	if _made.size() < made_to:
 		var next: String = order()[_made.size()]
 		if next.begins_with("res://"):
@@ -373,6 +382,12 @@ static func _seal_next() -> void:
 static func sealing() -> bool:
 	return _sealing.is_valid()
 
+## SEN-C-879: READ_AHEAD or a yard being read on the loader's threads (dropped ones too, until read).
+static func reading() -> bool:
+	if _read == 1 or not _dropping.is_empty(): return true
+	return _yards.any(func(path: String) -> bool:
+		return ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS)
+
 ## The gate's task: done once the pool has started every task queued before it.
 static func _queued() -> void:
 	pass
@@ -388,32 +403,38 @@ static func _queued() -> void:
 ## the project's MSAA (dynamic_farm._take_parcel_aa).
 static func _pipe() -> bool:
 	if _read == 0:
+		if (held or paused) and _gated: return false
 		_read = 1 if _gated and ResourceLoader.load_threaded_request(READ_AHEAD) == OK else 2
 		return false
 	if _read == 1:
 		if ResourceLoader.load_threaded_get_status(READ_AHEAD) == ResourceLoader.THREAD_LOAD_IN_PROGRESS: return false
 		ResourceLoader.load_threaded_get(READ_AHEAD)
 		_read = 2
-	# SEN-C-856: none of what follows while the dressing room is open (dressing): the setting aimed at the parcel's MSAA
-	# goes back to its own until then. Once the yards are in their world, they go the next frame as ever.
-	if dressing and not opening and not is_instance_valid(_yard_view):
+	# SEN-C-856: none of what follows while the dressing room is open (dressing; SEN-C-879: the map's profile, paused): the
+	# setting aimed at the parcel's MSAA goes back to its own until then. Once the yards are in their world, they go the
+	# next frame as ever.
+	if (dressing or paused) and not opening and not is_instance_valid(_yard_view):
 		if _msaa_was != null: ProjectSettings.set_setting(MSAA_SETTING, _msaa_was)
 		_msaa_was = null
 		return false
-	# SEN-C-856: then the yards, on the loader's threads too.
+	# SEN-C-856: then the yards, on the loader's threads too. SEN-C-879: one at a time, so what opens meanwhile waits for one
+	# yard's builds at most (paused), not for all of them.
 	if _yards_read == 0:
 		_yards.clear()
-		if _gated and not opening:
-			for path: String in yard_scenes():
-				if ResourceLoader.load_threaded_request(path) == OK: _yards.append(path)
-		_yards_read = 2 if _yards.is_empty() else 1
-		if _yards_read == 1: return false
+		_yard_queue = yard_scenes() if _gated and not opening else ([] as Array[String])
+		_yards_read = 2 if _yard_queue.is_empty() else 1
 	if _yards_read == 1:
 		if opening:
 			_dropping.append_array(_yards)
 			_yards.clear()
+			_yard_queue.clear()
 		for path: String in _yards:
 			if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS: return false
+		if not _yard_queue.is_empty():
+			if held: return false
+			var path: String = _yard_queue.pop_front()
+			if ResourceLoader.load_threaded_request(path) == OK: _yards.append(path)
+			return false
 		_yards_read = 2
 	var tree := Engine.get_main_loop() as SceneTree
 	var msaa: int = mini(tree.root.msaa_3d, PARCEL_MSAA) if tree != null else PARCEL_MSAA

@@ -553,6 +553,79 @@ func _run() -> void:
 	host.top().back_pressed.emit(); await process_frame
 	host.top().back_pressed.emit(); await process_frame
 	verify(map._profile == null and not entry.disabled, "it closes as before")
+	# SEN-C-879: a tap while the profile's warm-up has not got its script in (ProfileWarmup.pending(): a phone's first
+	# seconds) holds the key frame by frame, nothing taken or loaded on this thread, and pauses the farm's warm-up; the
+	# profile opens once the script is in. So does a model the farm's warm-up is reading. Closed, the warm-up goes on.
+	var Warm: GDScript = load("res://scenes/dynamic_farm/profile_warmup.gd")
+	var FarmWarm: GDScript = load("res://modules/dynamic_farm/farm_warmup.gd")
+	var script_was: GDScript = Warm.profile()
+	Warm.kept = null
+	Warm._warming = true
+	verify(Warm.pending() and not FarmWarm.paused, "the profile's warm-up has not got its script in")
+	tapped = Time.get_ticks_msec()
+	entry.pressed.emit()
+	for i in 10: await process_frame
+	verify(map._profile == null and entry.disabled and Warm.kept == null and FarmWarm.paused,
+		"a tap holds the key, takes nothing on this thread, pauses the farm's warm-up")
+	Warm.kept = script_was
+	await process_frame
+	await process_frame
+	verify(map._profile != null and FarmWarm.paused, "the script in, the profile opens; the farm's warm-up stays paused")
+	map._profile.top().back_pressed.emit(); await process_frame
+	verify(map._profile == null and not FarmWarm.paused, "closed, the farm's warm-up goes on")
+	FarmWarm._read = 1   # READ_AHEAD on the loader's threads
+	entry.pressed.emit()
+	for i in 5: await process_frame
+	verify(map._profile == null and entry.disabled, "a model the farm's warm-up reads: the key holds")
+	FarmWarm._read = 0
+	await process_frame
+	await process_frame
+	verify(map._profile != null, "read, the profile opens")
+	map._profile.top().back_pressed.emit(); await process_frame
+	verify(map._profile == null and not FarmWarm.paused, "and closes")
+	Warm._warming = false
+	# SEN-C-879: a build's first start (ProfileWarmup.first_start()) holds a loading layer over the map until the profile's
+	# script is in, profile_hold_ms at most; a later start does not.
+	var made_was: String = Warm.made_file
+	Warm.made_file = "user://test_parcel_profile_warm_%d.cfg" % OS.get_process_id()
+	Warm.kept = null
+	Warm._warming = true
+	var held := [false]
+	var hold: Callable = func() -> void: held[0] = await map._hold_for_profile()
+	hold.call()
+	await process_frame
+	var cover: Node = map.get_node_or_null(^"ProfileHold")
+	verify(cover != null and cover.layer > 0 and map._profile_ahead and not held[0], "a first start: the loading layer up")
+	for i in 5: await process_frame
+	verify(is_instance_valid(cover) and cover.is_inside_tree(), "while the script is not in")
+	Warm.kept = script_was
+	for i in 3: await process_frame
+	verify(held[0] and not is_instance_valid(cover), "in, it goes")
+	Warm.kept = null
+	map.profile_hold_ms = 100
+	held[0] = false
+	hold.call()
+	await process_frame
+	cover = map.get_node_or_null(^"ProfileHold")
+	var covered := cover != null
+	var hold_start := Time.get_ticks_msec()
+	while not held[0] and Time.get_ticks_msec() - hold_start < 3000: await process_frame
+	var held_ms := Time.get_ticks_msec() - hold_start
+	await process_frame
+	verify(covered and held[0] and not is_instance_valid(cover) and Warm.pending() and held_ms < 1000,
+		"not in after profile_hold_ms: it goes all the same (%d ms)" % held_ms)
+	map.profile_hold_ms = map.PROFILE_HOLD_MS
+	Warm.kept = script_was
+	Warm._made()
+	Warm.kept = null
+	held[0] = false
+	hold.call()
+	await process_frame
+	verify(held[0] and map.get_node_or_null(^"ProfileHold") == null, "a later start of this build: no loading layer")
+	DirAccess.remove_absolute(Warm.made_file)
+	Warm.made_file = made_was
+	Warm.kept = script_was
+	Warm._warming = false
 	map.queue_free(); await process_frame
 	current_scene = null
 	MapUsage.set_enabled(telemetry)
