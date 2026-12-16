@@ -159,13 +159,16 @@ func open_party_destination(manifest: Dictionary, session: FarmSession, source: 
 	await _end_transition()
 
 
-func open_instance(scene_path: String, args := {}) -> void:
+## SEN-C-878: `hold`, while it returns true, keeps the scene's load from starting; the loading layer stands meanwhile, from
+## the frame it is asked for (the dynamic farm map: the profile's script still on its loader thread, which no other
+## threaded load may run beside, V-1294).
+func open_instance(scene_path: String, args := {}, hold := Callable()) -> void:
 	if _navigation_pending: return
 	if scene_path == STREET:
 		scene_path = FARM
 		args = _farm_destination_args(args)
 	if scene_path == FARM and _reuse_farm(args): return
-	var packed := await _load_with_feedback(scene_path, args)
+	var packed := await _load_with_feedback(scene_path, args, hold)
 	if packed == null: return
 	await font_list_read()
 	_push_packed(packed, args)
@@ -180,7 +183,7 @@ func font_list_read() -> void:
 	while l10n != null and l10n.has_method(&"cjk_warming") and l10n.cjk_warming(): await get_tree().process_frame
 
 
-func _load_with_feedback(scene_path: String, args := {}) -> PackedScene:
+func _load_with_feedback(scene_path: String, args := {}, hold := Callable()) -> PackedScene:
 	_navigation_pending = true
 	_loading = loading_overlay_factory.call(scene_path, args) if loading_overlay_factory.is_valid() else null
 	if _loading == null:
@@ -190,6 +193,7 @@ func _load_with_feedback(scene_path: String, args := {}) -> PackedScene:
 		if args.get(Overlay.BACKDROP) is Color: _loading.backdrop = args[Overlay.BACKDROP]
 	add_child(_loading)
 	await _render_frame()
+	while hold.is_valid() and hold.call(): await get_tree().process_frame   # SEN-C-878: under the layer, before the load
 	# Compatibility (OpenGL ES: a phone or emulator without Vulkan): there 0.3.3's threaded loads never finished — every
 	# place opened from the map or a door gave up after LOAD_TIMEOUT_MS, while push_instance's load opened the same
 	# scenes at once (李元芳 on gs66, 11-09). Loaded on this thread instead, under the overlay already drawn.
