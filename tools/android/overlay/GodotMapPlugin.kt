@@ -169,6 +169,10 @@ class GodotMapPlugin(godot: Godot) : GodotPlugin(godot) {
             godotZOrder = "media_overlay"
             surface.holder.setFormat(PixelFormat.TRANSLUCENT)
             Log.i(TAG, "Godot SurfaceView -> setZOrderMediaOverlay(true) + TRANSLUCENT")
+            // SEN-C-870: the Godot view keeps the focus, so after a key (Back with the keyboard up) leaves touch mode
+            // Android draws its default focus highlight over the whole view (#4D000000 on vivo S10: the screen at 0.70)
+            // and only takes it away on the next change of focus. The game draws its own focus, never Android's.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) surface.defaultFocusHighlightEnabled = false
         } else {
             Log.w(TAG, "Godot renderView 为空，z-order 未设置（G1 失败信号之一）")
         }
@@ -644,6 +648,9 @@ class GodotMapPlugin(godot: Godot) : GodotPlugin(godot) {
         }
         state.put("godot_composite_alpha", GodotComposition.rounded(GodotComposition.product(alphas)))
         state.put("window_focus", activity?.hasWindowFocus() ?: false)
+        // SEN-C-870: Android's focus highlight over the Godot view (off since C-870) and the window's touch mode.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) state.put("godot_focus_highlight", surface?.defaultFocusHighlightEnabled ?: false)
+        state.put("touch_mode", surface?.isInTouchMode ?: true)
     }
 
     /**
