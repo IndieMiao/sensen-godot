@@ -967,7 +967,7 @@ func open_menu(key: int) -> void:
 	item.custom_minimum_size = Vector2(72, MENU_ROW_H)
 	item.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	item.mouse_filter = Control.MOUSE_FILTER_STOP
-	item.gui_input.connect(func(e: InputEvent): if P0Ui.is_tap(e):
+	item.gui_input.connect(func(e: InputEvent): if UiKit.is_tap(e):
 		close_menu()
 		report(key))
 	m.add_child(item)

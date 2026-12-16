@@ -753,7 +753,7 @@ func _row(m: Dictionary, last_of_run: bool) -> Control:
 		note.name = "NotSent"
 		note.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		col.add_child(note)
-		bubble.gui_input.connect(func(e: InputEvent): if P0Ui.is_tap(e): retry(key))
+		bubble.gui_input.connect(func(e: InputEvent): if UiKit.is_tap(e): retry(key))
 	elif sending:
 		var clock := UiKit.icon(CLOCK_ICON, 12)
 		clock.name = "Sending"

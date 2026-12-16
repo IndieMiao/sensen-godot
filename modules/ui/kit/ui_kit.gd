@@ -92,3 +92,11 @@ static func alpha(color: Color, opacity: float) -> Color:
 ## Duration token (ms) in seconds, for Tweens and timers.
 static func secs(ms: float) -> float:
 	return ms / 1000.0
+
+## One press = one action. Touch is emulated as a left mouse button (project default), so reacting to
+## both InputEventScreenTouch and InputEventMouseButton would fire toggles and commands twice.
+## SEN-C-871: here, not only on P0Ui, so a page that only needs this does not load P0Ui (5000 lines and the ~250 P0
+## scripts, scenes and pictures it preloads): the dynamic farm's profile reached it through Settings, the sign-out card
+## and the chat pages, and its first open stood 4.4–5.1 s on a vivo S10 once nothing else had loaded P0Ui before it.
+static func is_tap(e: InputEvent) -> bool:
+	return e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT

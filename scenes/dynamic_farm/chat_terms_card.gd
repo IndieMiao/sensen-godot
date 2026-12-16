@@ -49,7 +49,7 @@ func _init(updated := false, has_link := false) -> void:
 	scrim.name = "Scrim"
 	scrim.color = _SCRIM
 	scrim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	scrim.gui_input.connect(func(e: InputEvent): if P0Ui.is_tap(e): _answer(false))
+	scrim.gui_input.connect(func(e: InputEvent): if UiKit.is_tap(e): _answer(false))
 	add_child(scrim)
 	var center := CenterContainer.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)

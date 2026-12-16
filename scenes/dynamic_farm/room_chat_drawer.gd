@@ -497,7 +497,7 @@ func _line_row(l: Dictionary) -> Control:
 		note.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 		note.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		col.add_child(note)
-		bubble.gui_input.connect(func(e: InputEvent): if P0Ui.is_tap(e): chat.call("retry", key))
+		bubble.gui_input.connect(func(e: InputEvent): if UiKit.is_tap(e): chat.call("retry", key))
 	elif not mine and int(l.msg) > 0:
 		bubble.gui_input.connect(func(e: InputEvent): _press_input(e, key, bubble))
 	row.set_meta(&"look", _look(l))
@@ -576,7 +576,7 @@ func open_menu(key: int, bubble: Control) -> void:
 	item.custom_minimum_size = Vector2(72, MENU_ROW_H)
 	item.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	item.mouse_filter = Control.MOUSE_FILTER_STOP
-	item.gui_input.connect(func(e: InputEvent): if P0Ui.is_tap(e):
+	item.gui_input.connect(func(e: InputEvent): if UiKit.is_tap(e):
 		close_menu()
 		chat.call("report", key))
 	m.add_child(item)

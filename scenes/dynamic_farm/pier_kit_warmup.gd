@@ -19,6 +19,8 @@ extends Node
 ## Once every step is drawn it marks the drawing done for this build, renderer and driver as the pier's own stepped
 ## drawing does (mark_path(), key()), and goes.
 const FarmWarmup := preload("res://modules/dynamic_farm/farm_warmup.gd")
+## SEN-C-871: the profile's script, loaded on a loader thread too: never beside this one's (V-1294).
+const ProfileWarmup := preload("res://scenes/dynamic_farm/profile_warmup.gd")
 ## The fishing presentation's script (with fishing_splash.gd, its ring's shader and farm_camera.gd): the map's script
 ## does not load it, and nothing here does before the map is quiet. V-1384: loaded on the map's _ready (start() asked
 ## step_count()) it cost the map's first frame 0.39-0.41 s on a phone, every run; so start() and done() leave it be
@@ -168,11 +170,16 @@ func _presentation_ready(go: bool) -> bool:
 		if _presentation != null: return true
 	if not go: return false
 	if not _load_failed and not ResourceLoader.has_cached(PRESENTATION):
+		if ProfileWarmup.loading(): return false
 		_loading = ResourceLoader.load_threaded_request(PRESENTATION, "GDScript") == OK
 		if _loading: return false
 		_load_failed = true
 	_presentation = load(PRESENTATION)
 	return _presentation != null
+
+## PRESENTATION's load is on a loader thread (SEN-C-871: ProfileWarmup waits for it).
+func loading() -> bool:
+	return _loading
 
 ## Put away with the map (its processing disabled) or gone with it: the steps drawn so far are the process's (the pier
 ## goes on from there).

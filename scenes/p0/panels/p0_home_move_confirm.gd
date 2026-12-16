@@ -37,7 +37,7 @@ func _init(city_name := "", day_line := "", build_line := "") -> void:
 	scrim.name = "Scrim"
 	scrim.color = _SCRIM
 	scrim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	scrim.gui_input.connect(func(e: InputEvent): if P0Ui.is_tap(e): cancelled.emit())
+	scrim.gui_input.connect(func(e: InputEvent): if UiKit.is_tap(e): cancelled.emit())
 	add_child(scrim)
 	var center := CenterContainer.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)

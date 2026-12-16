@@ -120,8 +120,9 @@ static func forecast_row(label: String, days: Array) -> MarginContainer:
 ## spec.on_blocked, never `go`; spec.blocked_energy: in need-energy's amber, an Energy gap); spec.footer: a caption
 ## under it (MAP-5: `Return home is always free`); spec.toast_over_card: a toast sits over the card's top edge, not
 ## over its rows (q(318), the travel cards; P0Ui._aim_toast).
-## Returns the holder.
-static func open(ui: P0Ui, spec: Dictionary, go: Callable, details := Callable(), closed := Callable(), kind := "place_card") -> Control:
+## Returns the holder. `ui` is a P0Ui, untyped (SEN-C-871): the type would load P0Ui with every script that loads this
+## one (P0Logic's, and through it the dynamic farm's item names and icons).
+static func open(ui, spec: Dictionary, go: Callable, details := Callable(), closed := Callable(), kind := "place_card") -> Control:
 	var holder := Control.new()
 	holder.theme = UiKit.theme()
 	holder.set_anchors_preset(Control.PRESET_FULL_RECT)

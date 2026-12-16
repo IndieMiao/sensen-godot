@@ -116,7 +116,7 @@ func _attach_list() -> Control:
 		row.custom_minimum_size.y = ATTACH_ROW_H
 		row.mouse_filter = Control.MOUSE_FILTER_STOP
 		row.add_theme_constant_override(&"separation", UiTokens.SPACE_WITHIN)
-		row.gui_input.connect(func(e: InputEvent): if P0Ui.is_tap(e): tick(msg))
+		row.gui_input.connect(func(e: InputEvent): if UiKit.is_tap(e): tick(msg))
 		var t := Control.new()
 		t.name = "Tick"
 		t.custom_minimum_size = Vector2(TICK, TICK)
@@ -187,7 +187,7 @@ func _row(id: String, text: String) -> PanelContainer:
 	row.name = "Reason_" + id
 	row.custom_minimum_size.y = ROW_H
 	row.mouse_filter = Control.MOUSE_FILTER_STOP
-	row.gui_input.connect(func(e: InputEvent): if P0Ui.is_tap(e): choose(id))
+	row.gui_input.connect(func(e: InputEvent): if UiKit.is_tap(e): choose(id))
 	var line := HBoxContainer.new()
 	line.add_theme_constant_override(&"separation", UiTokens.SPACE_WITHIN)
 	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
