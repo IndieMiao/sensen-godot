@@ -382,10 +382,10 @@ static func _seal_next() -> void:
 static func sealing() -> bool:
 	return _sealing.is_valid()
 
-## SEN-C-879: READ_AHEAD or a yard being read on the loader's threads (dropped ones too, until read).
+## SEN-C-879: READ_AHEAD or a yard still being read on the loader's threads (a dropped one too).
 static func reading() -> bool:
-	if _read == 1 or not _dropping.is_empty(): return true
-	return _yards.any(func(path: String) -> bool:
+	if _read == 1: return true
+	return (_yards + _dropping).any(func(path: String) -> bool:
 		return ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS)
 
 ## The gate's task: done once the pool has started every task queued before it.

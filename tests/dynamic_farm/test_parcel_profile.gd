@@ -559,6 +559,7 @@ func _run() -> void:
 	var Warm: GDScript = load("res://scenes/dynamic_farm/profile_warmup.gd")
 	var FarmWarm: GDScript = load("res://modules/dynamic_farm/farm_warmup.gd")
 	var script_was: GDScript = Warm.profile()
+	map.profile_wait_seconds = 30.0   # the waits below end as the tests let them, not on the outfit's limit
 	Warm.kept = null
 	Warm._warming = true
 	verify(Warm.pending() and not FarmWarm.paused, "the profile's warm-up has not got its script in")
@@ -573,11 +574,12 @@ func _run() -> void:
 	verify(map._profile != null and FarmWarm.paused, "the script in, the profile opens; the farm's warm-up stays paused")
 	map._profile.top().back_pressed.emit(); await process_frame
 	verify(map._profile == null and not FarmWarm.paused, "closed, the farm's warm-up goes on")
+	var read_was: int = FarmWarm._read
 	FarmWarm._read = 1   # READ_AHEAD on the loader's threads
 	entry.pressed.emit()
 	for i in 5: await process_frame
 	verify(map._profile == null and entry.disabled, "a model the farm's warm-up reads: the key holds")
-	FarmWarm._read = 0
+	FarmWarm._read = read_was
 	await process_frame
 	await process_frame
 	verify(map._profile != null, "read, the profile opens")
@@ -626,6 +628,7 @@ func _run() -> void:
 	Warm.made_file = made_was
 	Warm.kept = script_was
 	Warm._warming = false
+	map.profile_wait_seconds = map.PROFILE_WAIT_SECONDS
 	map.queue_free(); await process_frame
 	current_scene = null
 	MapUsage.set_enabled(telemetry)

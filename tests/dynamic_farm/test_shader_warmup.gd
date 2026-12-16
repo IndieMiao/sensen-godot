@@ -556,8 +556,11 @@ func _run() -> void:
 	var asked: int = warmup._yards.size()
 	warmup.paused = true
 	var paused_built := false
-	for i in 60:
+	var paused_since := Time.get_ticks_msec()
+	paused_frames = 0
+	while (warmup.reading() or paused_frames < 60) and Time.get_ticks_msec() - paused_since < 20000:
 		await process_frame
+		paused_frames += 1
 		if warmup._msaa_was != null or is_instance_valid(warmup._yard_view) or warmup._piped: paused_built = true
 	_check(asked == 1 and warmup._yards.size() == asked and not warmup.reading() and not paused_built
 			and warmup._yards_read == 1 and warmup.parcel_pending(),

@@ -19,7 +19,7 @@ extends Node
 ## while it is not in waits for it frame by frame with the account chip held (the map's _open_profile). The first start
 ## of a build (first_start(): a new install, cleared data, an update) loads it before the map is made: behind the sign-in
 ## panel, else behind a loading layer (the map's _hold_for_profile; the owner on C-871#63: “第一次可以增加loading时间”).
-## Never while the main thread loads scripts of its own: the loader's thread holds GDScript's cache for the whole of the
+## Not while the map is made or loads its first scripts: the loader's thread holds GDScript's cache for the whole of the
 ## profile's scripts (GDScriptCache::get_full_script), and a script the main thread loads meanwhile waits for all of it
 ## (started as the map began: the sign-in panel's first frames stood 2.2 s, a later start's map came 2.4 s late).
 

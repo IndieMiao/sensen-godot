@@ -482,7 +482,9 @@ func _profile_warm_idle() -> bool:
 ## start, the layer stood 3.0 s after an update from 0.4.13 (vivo S10); after a new install the script was in behind the
 ## sign-in panel. Later starts show the map as before. False if the map went meanwhile.
 func _hold_for_profile() -> bool:
-	if not ProfileWarmup.pending() or not ProfileWarmup.first_start(): return true
+	if not ProfileWarmup.pending() or not ProfileWarmup.first_start():
+		_profile_ahead = false
+		return true
 	_profile_ahead = true
 	var cover := LoadingLayer.new()
 	cover.name = "ProfileHold"
@@ -493,11 +495,13 @@ func _hold_for_profile() -> bool:
 		await get_tree().process_frame
 	print("PROFILE_HOLD ", JSON.stringify({"ms": Time.get_ticks_msec() - start, "kept": ProfileWarmup.kept != null}))
 	cover.queue_free()
+	_profile_ahead = false   # not in yet (PROFILE_HOLD_MS): it waits for the map and its parcel's warm-up, as later starts
 	return is_inside_tree()
 
 ## SEN-C-879: on a build's first start, the profile's script behind the sign-in panel once its first frames are drawn and
 ## the frames have settled (PROFILE_CALM_FRAMES under PROFILE_CALM_MS in a row): those load the panel's own scripts and
-## fonts, and started beside them the sign-in panel stood 2.2 s on a phone.
+## fonts, and started beside them the sign-in panel stood 2.2 s on a phone. A player who signs in before it is in waits
+## for the rest under _hold_for_profile's layer (or, loading a script meanwhile, on the frame it loads it).
 func _profile_behind_panel(panel: Node) -> void:
 	if not ProfileWarmup.pending() or not ProfileWarmup.first_start(): return
 	var calm := 0
