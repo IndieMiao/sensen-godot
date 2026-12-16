@@ -29,7 +29,7 @@ class Router extends Node:
 	var farm: Node
 	func top_instance() -> Node: return farm
 	func pop_instance() -> void: pass
-	func open_instance(_path: String, _args: Dictionary) -> void: pass
+	func open_instance(_path: String, _args: Dictionary, _hold := Callable()) -> void: pass
 
 func _initialize() -> void:
 	create_timer(170.0).timeout.connect(func():

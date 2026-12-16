@@ -41,7 +41,7 @@ var failures := 0
 
 class Router extends Node:
 	var opened: Array = []
-	func open_instance(path: String, args: Dictionary) -> void: opened.append([path, args])
+	func open_instance(path: String, args: Dictionary, _hold := Callable()) -> void: opened.append([path, args])
 	func top_instance() -> Node: return null
 	func pop_instance() -> void: pass
 class OpaqueBridge extends MapBridge:

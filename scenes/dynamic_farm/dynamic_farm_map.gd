@@ -2107,13 +2107,13 @@ func _open_scene(path: String, args: Dictionary) -> void:
 		_travel_back()
 		_set_hint("This preview is missing its scene router."); return
 	_opening = true; _render()
-	# SEN-C-871: the scene's load starts below; the profile's script still loading on its thread goes first (V-1294).
-	while ProfileWarmup.loading() and is_inside_tree(): await get_tree().process_frame
-	if not is_inside_tree(): return
 	var english_args := args.duplicate()
 	english_args[LoadingLayer.ENGLISH_UI] = true # its loading layer in English as well (C-144)
 	_inside = place
-	var packed := _take_preload(path) if not place.is_empty() else null
+	# SEN-C-871: the profile's script still loading on its thread goes first (V-1294); SEN-C-878: waited for by the router
+	# under the scene's loading layer (_profile_loading), not on the map with nothing over it. No preload meanwhile.
+	var profile_loading := ProfileWarmup.loading()
+	var packed := _take_preload(path) if not place.is_empty() and not profile_loading else null
 	# C-401: not pushed at once while the system's font list is still being read (AppRouter.font_list_read): opened
 	# through the router then, which waits for it under its loading layer.
 	var reading: bool = router.has_method("font_list_read") and _font_list_reading()
@@ -2121,13 +2121,17 @@ func _open_scene(path: String, args: Dictionary) -> void:
 	else:
 		# C-289 (the owner's C-289#6): the farm loads on the map picture, as its own loading layer (the host's) goes on.
 		if not place.is_empty() and path != HOST: english_args[LoadingLayer.BACKDROP] = Color(OCCLUSION_COLOR)
-		await router.open_instance(path, english_args)
+		await router.open_instance(path, english_args, _profile_loading)
 	_opening = false
 	if not _suspended:
 		# Loading cancelled/failed before a host became top, or Back already returned here.
 		_restore_surface_mode()
 		_inside = ""; _travel_back()
 		_render()
+
+## SEN-C-878: AppRouter's hold for a scene opened from here: its load waits while the profile's script is on its thread.
+func _profile_loading() -> bool:
+	return ProfileWarmup.loading()
 
 func suspend() -> void:
 	# AppRouter invokes this when it actually pushes another scene.

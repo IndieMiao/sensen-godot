@@ -47,7 +47,7 @@ class Router extends Node:
 	var received: Dictionary = {}
 	var hold_loading := false
 	func top_instance() -> Node: return top
-	func open_instance(_path: String, args: Dictionary) -> void:
+	func open_instance(_path: String, args: Dictionary, _hold := Callable()) -> void:
 		opened += 1; received = args
 		if hold_loading: await load_failed
 var checks := 0

@@ -90,8 +90,11 @@ class Router extends Node:
 	var opened: Array = []
 	var push := true
 	func top_instance() -> Node: return top
-	func open_instance(path: String, args: Dictionary) -> void:
+	## SEN-C-878: whether the map's hold held its load back as it asked (AppRouter: under the loading layer meanwhile).
+	var holds: Array = []
+	func open_instance(path: String, args: Dictionary, hold := Callable()) -> void:
 		opened.append([path, args])
+		holds.append(hold.is_valid() and hold.call())
 		await get_tree().process_frame
 		if push: top = Node.new(); add_child(top); page.suspend()
 	func back() -> void:
@@ -99,6 +102,18 @@ class Router extends Node:
 	## Loads the map hands over (C-125), taken by the test once done (C-301: also under sync_loads now).
 	var adopted: Array[String] = []
 	func adopt_threaded_load(path: String) -> void: adopted.append(path)
+## SEN-C-878: the profile's script's threaded load (profile_warmup.gd) held on the loader's thread until `gate` is posted,
+## as on a phone's first run, where it took up to 6 s (V-3160); then an empty script.
+class HeldProfileLoader extends ResourceFormatLoader:
+	const PATH := "res://scenes/dynamic_farm/parcel_profile.gd"
+	var gate := Semaphore.new()
+	func _get_recognized_extensions() -> PackedStringArray: return PackedStringArray(["gd"])
+	func _recognize_path(path: String, _type: StringName) -> bool: return path == PATH
+	func _handles_type(type: StringName) -> bool: return type == &"GDScript"
+	func _get_resource_type(path: String) -> String: return "GDScript" if path == PATH else ""
+	func _load(_path: String, _original: String, _sub_threads: bool, _cache_mode: int) -> Variant:
+		gate.wait()
+		return GDScript.new()
 ## The real map's UI, travel and handlers on fakes; its render only places the pin and the avatar.
 class MapPage extends "res://scenes/dynamic_farm/dynamic_farm_map.gd":
 	func _ready() -> void:
@@ -133,6 +148,7 @@ func _run() -> void:
 	await _loading_backdrop()
 	await _farm_view_preload()
 	await _farm_layout_ahead()
+	await _trips_beside_profile()
 	print("MAP_TRAVEL checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -749,3 +765,86 @@ func _view_load_done(page: Node) -> void:
 	while ResourceLoader.load_threaded_get_status(page.FARM_VIEW) == ResourceLoader.THREAD_LOAD_IN_PROGRESS \
 			and Time.get_ticks_msec() < until:
 		await process_frame
+
+## SEN-C-878: a trip (Washington Square, the pier, Enter my farm) ending while the profile's script is still on its loader
+## thread (SEN-C-871: no scene's load beside it, V-1294) hands its scene to AppRouter at once, the iris closed: the load
+## held back there under its loading layer (test_app_router_stack.gd), not on the map with nothing over it. Before, the
+## map itself waited for the script, frame by frame, and only then asked AppRouter for the scene.
+func _trips_beside_profile() -> void:
+	const Warm := preload("res://scenes/dynamic_farm/profile_warmup.gd")
+	ProjectSettings.set_setting(OWN_FARM, true)
+	ProjectSettings.set_setting(FAKE_CLAIMS, true)
+	MapTravel.at = MapTravel.HOME; MapTravel.home_parcel = ""
+	var plugin := Plugin.new(); root.add_child(plugin)
+	var bridge := Android.new(); bridge._plugin = plugin
+	var router := Router.new(); var real_router := RouterFixture.install(root, router)
+	var page := MapPage.new(); root.add_child(page)
+	router.page = page
+	var selector := Selector.new(); page.add_child(selector)
+	var claims := Claims.new(); page.add_child(claims)
+	page._selector = selector; page._claims = claims; page._bridge = bridge
+	page._render()
+	var t: Control = page._travel
+	var loader := HeldProfileLoader.new()
+	ResourceLoader.add_resource_format_loader(loader, true)
+	var made_file: String = Warm.made_file
+	Warm.made_file = "user://test_map_travel_profile_%d.cfg" % OS.get_process_id()
+	_check(not ResourceLoader.has_cached(loader.PATH) and ResourceLoader.load_threaded_request(loader.PATH, "GDScript") == OK,
+		"SEN-C-878: the profile's script asked for on a loader thread")
+	Warm._warming = true; Warm._loading = true   # as its warm-up does (profile_warmup.gd _process)
+	_check(Warm.loading(), "SEN-C-878: held there: the profile's warm-up loading")
+	# Washington Square.
+	page._entry.open_card(); page._open_town()
+	_until(t, MapTravel.Phase.CLOSED, 6000)
+	_check(t.phase == MapTravel.Phase.CLOSED and router.opened.size() == 1 and router.opened[0][0] == page.ROOM
+			and router.holds == [true] and router.opened[0][1].get(LoadingLayer.BACKDROP) == Color(page.OCCLUSION_COLOR),
+		"SEN-C-878: the iris closed on Washington Square: the room handed to AppRouter at once, its load held back under its loading layer (%s)" % [router.holds])
+	_check(page._preloading.is_empty(), "SEN-C-878: …no load of the room's beside the profile's")
+	await process_frame
+	await process_frame
+	_check(page._suspended and page._inside == page.TOWN, "SEN-C-878: the room up")
+	router.back()
+	_step(t, 600)
+	# The pier.
+	page._pier.open_card(); page._open_pier()
+	_until(t, MapTravel.Phase.CLOSED, 6000)
+	_check(router.opened.size() == 2 and router.opened[1][0] == page.PIER_ROOM and router.holds == [true, true],
+		"SEN-C-878: the iris closed on the pier: handed to AppRouter at once, held back there (%s)" % [router.holds])
+	await process_frame
+	await process_frame
+	router.back()
+	_step(t, 600)
+	# Enter my farm.
+	page._enter_farm()
+	_step(t, 2500)
+	selector.busy = false
+	page._open_host({"dataset_version": "r8", "block_id": "p-home"})
+	_until(t, MapTravel.Phase.CLOSED, 2000)
+	_check(router.opened.size() == 3 and router.opened[2][0] == page.HOST and router.holds == [true, true, true],
+		"SEN-C-878: the iris closed on home: the farm handed to AppRouter at once, held back there (%s)" % [router.holds])
+	await process_frame
+	await process_frame
+	router.back()
+	_step(t, 600)
+	# The script in: nothing held any more.
+	loader.gate.post()
+	var until := Time.get_ticks_msec() + 10000
+	while Warm.loading() and Time.get_ticks_msec() < until: await process_frame
+	_check(not Warm.loading() and page._profile_loading() == false, "SEN-C-878: the script in, the map's hold lets go")
+	page._entry.open_card(); page._open_town()
+	_until(t, MapTravel.Phase.CLOSED, 6000)
+	_check(router.opened.size() == 4 and router.holds == [true, true, true, false], "SEN-C-878: a later trip's scene is not held (%s)" % [router.holds])
+	await process_frame
+	await process_frame
+	router.back()
+	_step(t, 600)
+	page.queue_free(); plugin.queue_free()
+	await process_frame
+	for path in router.adopted: ResourceLoader.load_threaded_get(path)
+	RouterFixture.restore(root, router, real_router)
+	ResourceLoader.remove_resource_format_loader(loader)
+	Warm.forget()
+	DirAccess.remove_absolute(Warm.made_file)
+	Warm.made_file = made_file
+	ProjectSettings.set_setting(OWN_FARM, null)
+	ProjectSettings.set_setting(FAKE_CLAIMS, null)
