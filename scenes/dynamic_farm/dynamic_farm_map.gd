@@ -343,6 +343,8 @@ var _farm_fresh := false
 ## Server time minus this device's clock at the home's last read (C-264).
 var _farm_clock_offset_ms := 0
 var _farm_reading := false
+## SEN-C-873: the home's save moved while a read of it was out (a buy, a give-up): read it again once that read is back.
+var _farm_again := false
 ## SEN-C-721: a failed read of the home's save (the coins, the guide's line) is asked again by itself, as the home is
 ## (Claims.retry_seconds); failures in a row.
 var _farm_retry: Timer
@@ -1056,7 +1058,7 @@ func _cancel_buy() -> void:
 
 func _buy(line: String) -> void:
 	_cancel_buy()
-	await _claims.buy_plot(_selector.selection, line)
+	if await _claims.buy_plot(_selector.selection, line): _home_save_moved()
 
 func _ask_plot_give_up() -> void:
 	var id := str(_selector.selection.get("block_id", ""))
@@ -1074,8 +1076,9 @@ func _cancel_plot_give_up() -> void:
 func _plot_give_up_now(id: String) -> void:
 	_cancel_plot_give_up()
 	_claims.refunded = {}
-	await _claims.abandon_plot(id)
+	var gone: bool = await _claims.abandon_plot(id)
 	if _claims == null: return
+	if gone: _home_save_moved()
 	# What came back, as a result line (C-779#124): "+1,000 Coins · 8 Timber · 8 Stone".
 	if not _claims.refunded.is_empty(): show_toast(refund_line(_claims.refunded))
 	_claims.start() # the refund went into the home's save
@@ -1476,6 +1479,15 @@ func guide_line() -> String:
 func farm_now() -> int:
 	return int(Time.get_unix_time_from_system() * 1000.0) + _farm_clock_offset_ms
 
+## SEN-C-873 (SEN-C-864#95): a buy or a give-up of a bought parcel took the coins (and Timber and Stone) from the home's
+## save, or paid some back into it, on the server; the home's save is read again at once, so the coins capsule (and the
+## guide's line) show the server's new number now, not only after a visit to the farm.
+func _home_save_moved() -> void:
+	if _claims == null or not is_inside_tree(): return
+	if _farm_reading: _farm_again = true
+	_farm_fresh = false
+	_read_farm()
+
 ## Reads the home's parcel save for the guide's line (no welcome gift), once per return to the map. Only with the
 ## native map running (tests set `home_farm` themselves).
 func _read_farm() -> void:
@@ -1485,6 +1497,10 @@ func _read_farm() -> void:
 	_farm_reading = true
 	var result: Dictionary = await _farm_store(parcel, str(_claims.mine.get("dataset_version", ""))).read()
 	_farm_reading = false
+	if _farm_again and is_inside_tree():
+		_farm_again = false
+		_read_farm() # SEN-C-873: this answer may be from before the buy or give-up; the next one is after it.
+		return
 	if not is_inside_tree() or not _claims.has_home() or str(_claims.mine.parcel_id) != parcel: return
 	_farm_fresh = true # A failed read keeps the line it had; it is read again after a while (SEN-C-721) or on return.
 	var read := ParcelFarm.normalize(result.get("farm"))
