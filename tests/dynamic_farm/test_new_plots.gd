@@ -7,6 +7,8 @@ extends SceneTree
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Plots = preload("res://modules/dynamic_farm/parcel_plots.gd")
 const RemoteStore = preload("res://modules/dynamic_farm/parcel_farm_remote_store.gd")
+const Guide = preload("res://modules/dynamic_farm/parcel_guide.gd")
+const Tasks = preload("res://modules/dynamic_farm/parcel_tasks.gd")
 const T0 := 1797307200000
 const DAY := 86400000
 var checks := 0
@@ -26,6 +28,7 @@ func _run() -> void:
 	_bought_parcel()
 	_line()
 	_board()
+	_guide()
 	await _remote_store()
 	print("NEW_PLOTS_TESTS checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
@@ -99,6 +102,23 @@ func _board() -> void:
 	s.other_buildings = ["coop"]
 	_check(ParcelFarm.eligible_templates(rules, ParcelFarm.normalize(JSON.parse_string(JSON.stringify(s))), T0).has("egg_basket"),
 		"a coop on another parcel: egg requests come")
+
+## SEN-C-874: the home is the first parcel's, so the guide on a bought parcel (no cottage there, none can go up) does not
+## ask for the cottage before the first sale: it goes on to the well, and the Build Cottage row counts done. The first
+## parcel without a cottage still asks for it.
+func _guide() -> void:
+	var rules := ParcelFarm.rules()
+	var s := _plot()
+	s.level = 6
+	_check(int(s.sales) == 0 and not s.get("house") is Dictionary and s.welcomed_at != null, "the bought parcel: no sale yet, no cottage")
+	_check(Guide.stage(s, T0) == "well" and Guide.step(s, T0) == "well" and Tasks.current(s, T0) == "well",
+		"no cottage step on a bought parcel: the well (%s, %s)" % [Guide.stage(s, T0), Guide.step(s, T0)])
+	var well := ParcelFarm.apply(rules, s, [{"type": "place_building", "building": "well", "x": 4, "y": 4, "rotation": 0}], T0)
+	_check(well.ok and Guide.step(well.state, T0) not in ["build", "well"], "then on past the well (%s)" % Guide.step(well.state, T0))
+	var first := s.duplicate(true)
+	first.erase("bought")
+	_check(Guide.stage(first, T0) == "build" and Guide.step(first, T0) == "build" and Tasks.current(first, T0) == "build",
+		"the first parcel without a cottage still asks for it")
 
 ## The remote store names its parcel in every call, so the server reads and writes that one of the player's parcels.
 func _remote_store() -> void:
