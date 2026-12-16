@@ -95,8 +95,8 @@ var _thumbs: Callable
 ## (`Farming Lv6 needed`, SEN-C-775) below it, LAND_FULL when the
 ## parcel's land (core cells `core`, < 1 the rules' default) has no room for its footprint, else PLACE when something is
 ## short (C-704: the grey verb, the gap is on the tiles; gap() still words it). A type at a limit no level raises (the
-## cottage once built) is left out: nothing could place it. `name_of` and `icon_of` (item id -> String / Texture2D) name
-## and draw the materials. C-353: the farm's book and the cottage's Blueprints page both read it.
+## cottage once built; SEN-C-872: any cottage on a bought parcel, ParcelFarm.building_cap) is left out: nothing could
+## place it. `name_of` and `icon_of` (item id -> String / Texture2D) name and draw the materials. C-353: the farm's book and the cottage's Blueprints page both read it.
 static func entries_for(rules: Dictionary, farm: Dictionary, name_of: Callable, icon_of: Callable, core := -1) -> Array:
 	if farm.is_empty(): return []
 	var bag: Dictionary = farm.get("bag", {})
@@ -109,8 +109,8 @@ static func entries_for(rules: Dictionary, farm: Dictionary, name_of: Callable, 
 				or Building.kind(type).is_empty(): continue
 		var standing := ParcelFarm.standing(farm, type)
 		var reason := ""
-		if standing >= ParcelFarm.building_max(rules, type, level):
-			var from := level_allowing(rules, type, standing + 1)
+		if standing >= ParcelFarm.building_cap(rules, farm, type, level):
+			var from := level_allowing(rules, farm, type, standing + 1)
 			if from <= 0: continue
 			reason = LEVEL_NEEDED % from
 		var sapling: Dictionary = types[type].get("sapling", {})
@@ -182,11 +182,11 @@ static func upgrade_entries_for(rules: Dictionary, farm: Dictionary, name_of: Ca
 				"count": int(at.get(to - 1, 0)), "materials": materials, "reason": UPGRADE if short else ""})
 	return out
 
-## The lowest farm level whose limit for `type` is at least `want`, or 0 when none is.
-static func level_allowing(rules: Dictionary, type: String, want: int) -> int:
+## The lowest farm level whose limit for `type` on `farm` (ParcelFarm.building_cap) is at least `want`, or 0 when none is.
+static func level_allowing(rules: Dictionary, farm: Dictionary, type: String, want: int) -> int:
 	var level := 1
 	while true:
-		if ParcelFarm.building_max(rules, type, level) >= want: return level
+		if ParcelFarm.building_cap(rules, farm, type, level) >= want: return level
 		if ParcelFarm.next_level(rules, level).is_empty(): return 0
 		level += 1
 	return 0
