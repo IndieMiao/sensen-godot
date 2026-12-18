@@ -115,6 +115,9 @@ def main():
     app_dir = project.parent / "sensen"
     if not app_dir.is_dir():
         raise SystemExit(f"inject_map_underlay: no app sources at {app_dir}")
+    # SEN-C-890: the package never asks for location (q(319)); a MapUnderlay that does stops the build.
+    if re.search(r"\bCLLocationManager\b|request\w*Authorization|startUpdatingLocation", (HERE / "MapUnderlay.swift").read_text()):
+        raise SystemExit("inject_map_underlay: MapUnderlay.swift asks for location; the package must answer LOC|denied")
     for name in FILES:
         shutil.copyfile(HERE / name, app_dir / name)
     for name in MODELS:

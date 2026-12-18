@@ -146,17 +146,19 @@ func _on_packet(bytes: PackedByteArray) -> void:
 func request_pois(request_id: int) -> void:
 	_send("POIS|%d" % request_id)
 
-## SEN-C-884: as Android's startLocation. MapUnderlay asks the player for location itself (when in use), sends a cached fix
-## of at most 5 minutes at once and then each update; denied, nothing comes and the scene falls back after its timeout.
+## SEN-C-884: as Android's startLocation. SEN-C-890: MapUnderlay takes no location (as Android's packages, without the
+## permission) and answers LOC|denied; nothing comes and the scene falls back after its timeout.
 func start_location() -> void:
 	_location_asked = true
 	_send("LOC")
 
 ## LOC|lat|lng|accuracy (metres) → location_update; LOC|pending or LOC|denied only end the resends.
+## A negative accuracy is iOS's invalid fix (V-3189): no position, not one of 0 metres.
 func _on_location_packet(s: String) -> void:
 	_location_asked = false
 	var p := s.split("|")
 	if p.size() < 4 or not p[1].is_valid_float() or not p[2].is_valid_float(): return
+	if not p[3].is_valid_float() or float(p[3]) < 0.0: return
 	location_update.emit(float(p[1]), float(p[2]), float(p[3]))
 
 ## 原生侧把一次查询拆成 POIS|id|part|parts|{json}；收齐后合并成一次 pois_received。
