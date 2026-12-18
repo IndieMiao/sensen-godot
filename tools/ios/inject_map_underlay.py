@@ -27,24 +27,24 @@ BUILD_FILES = (
     "\t\tAA00000000000000000000B2 /* G3Spike.mm in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000000B1 /* G3Spike.mm */; };\n"
     "\t\tAA00000000000000000000B4 /* MapUnderlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000000B3 /* MapUnderlay.swift */; };\n"
     "\t\tAA00000000000000000000C3 /* MapboxMaps in Frameworks */ = {isa = PBXBuildFile; productRef = AA00000000000000000000C2 /* MapboxMaps */; };\n"
-    "\t\tAA00000000000000000000D2 /* ParcelMapController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000000D1 /* ParcelMapController.swift */; };\n"
-    "\t\tAA00000000000000000000D4 /* ParcelPayload.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000000D3 /* ParcelPayload.swift */; };\n"
+    "\t\tAA00000000000000000000C5 /* ParcelMapController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000000C4 /* ParcelMapController.swift */; };\n"
+    "\t\tAA00000000000000000000C7 /* ParcelPayload.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000000C6 /* ParcelPayload.swift */; };\n"
     + "".join(f"\t\t{build} /* gensen_mini_{name}.glb in Resources */ = {{isa = PBXBuildFile; fileRef = {ref} /* gensen_mini_{name}.glb */; }};\n"
               for name, (ref, build) in zip(MODELS, MODEL_IDS)))
 FILE_REFS = (
     "\t\tAA00000000000000000000B1 /* G3Spike.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = G3Spike.mm; sourceTree = \"<group>\"; };\n"
     "\t\tAA00000000000000000000B3 /* MapUnderlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapUnderlay.swift; sourceTree = \"<group>\"; };\n"
-    "\t\tAA00000000000000000000D1 /* ParcelMapController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParcelMapController.swift; sourceTree = \"<group>\"; };\n"
-    "\t\tAA00000000000000000000D3 /* ParcelPayload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParcelPayload.swift; sourceTree = \"<group>\"; };\n"
+    "\t\tAA00000000000000000000C4 /* ParcelMapController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParcelMapController.swift; sourceTree = \"<group>\"; };\n"
+    "\t\tAA00000000000000000000C6 /* ParcelPayload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParcelPayload.swift; sourceTree = \"<group>\"; };\n"
     + "".join(f"\t\t{ref} /* gensen_mini_{name}.glb */ = {{isa = PBXFileReference; lastKnownFileType = file; path = gensen_mini_{name}.glb; sourceTree = \"<group>\"; }};\n"
               for name, (ref, _) in zip(MODELS, MODEL_IDS)))
 GROUP = ("\t\t\t\tAA00000000000000000000B1 /* G3Spike.mm */,\n\t\t\t\tAA00000000000000000000B3 /* MapUnderlay.swift */,\n"
-         "\t\t\t\tAA00000000000000000000D1 /* ParcelMapController.swift */,\n\t\t\t\tAA00000000000000000000D3 /* ParcelPayload.swift */,\n"
+         "\t\t\t\tAA00000000000000000000C4 /* ParcelMapController.swift */,\n\t\t\t\tAA00000000000000000000C6 /* ParcelPayload.swift */,\n"
          + "".join(f"\t\t\t\t{ref} /* gensen_mini_{name}.glb */,\n" for name, (ref, _) in zip(MODELS, MODEL_IDS)))
 SOURCES = ("\t\t\t\tAA00000000000000000000B2 /* G3Spike.mm in Sources */,\n"
            "\t\t\t\tAA00000000000000000000B4 /* MapUnderlay.swift in Sources */,\n"
-           "\t\t\t\tAA00000000000000000000D2 /* ParcelMapController.swift in Sources */,\n"
-           "\t\t\t\tAA00000000000000000000D4 /* ParcelPayload.swift in Sources */,\n")
+           "\t\t\t\tAA00000000000000000000C5 /* ParcelMapController.swift in Sources */,\n"
+           "\t\t\t\tAA00000000000000000000C7 /* ParcelPayload.swift in Sources */,\n")
 RESOURCES = "".join(f"\t\t\t\t{build} /* gensen_mini_{name}.glb in Resources */,\n" for name, (_, build) in zip(MODELS, MODEL_IDS))
 SECTIONS = f'''/* Begin XCRemoteSwiftPackageReference section */
 \t\tAA00000000000000000000C1 /* XCRemoteSwiftPackageReference "mapbox-maps-ios" */ = {{
