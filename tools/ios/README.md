@@ -10,7 +10,25 @@
 | [MapUnderlay.swift](MapUnderlay.swift) | iOS 原生地图桥，含 listener 失败恢复及前台窗口处理 |
 | [AppleSignIn.swift](AppleSignIn.swift) | Sign in with Apple 原生桥（回环 UDP 46465），由 G3Spike.mm 拉起 |
 | [inject_apple_sign_in.py](inject_apple_sign_in.py) | 把 AppleSignIn.swift 编入导出工程并加 `com.apple.developer.applesignin` entitlement；须在 MapUnderlay 注入之后跑，可重复执行 |
-| [JourneyDeviceUITests.swift](../../tests/ios/JourneyDeviceUITests.swift) | 真机截图、基础地图手势和隔离地图恢复回归 |
+| [JourneyDeviceUITests.swift](../../tests/ios/JourneyDeviceUITests.swift) | 真机截图、基础地图手势和隔离地图恢复回归；`testScriptedSteps` 也驱动模拟器登录 |
+| [dynamic_farm_ios_export.sh](dynamic_farm_ios_export.sh) | 动态农场导出 Xcode 工程：默认正式包（app.gensen.maps，TestFlight 用）；`--internal <C-38 测试服地址>` 导出 internal 包（app.gensen.maps.internal，只连测试服，只给模拟器用） |
+| [dynamic_farm_ios_simulator.sh](dynamic_farm_ios_simulator.sh) | 把 internal 导出装到一台新建的 iOS 模拟器上启动并截图；`--sign-in <账号键>` 用测试号邮箱登录、截地图页和个人页、再退出登录 |
+
+## 动态农场 iOS 包在模拟器上跑（SEN-C-883）
+
+在 mac-mini（Xcode 26.6、iOS 18.6 模拟器运行时、Godot 4.7.2 和 4.7.2 iOS 导出模板）上，两个输出目录都要放在仓库外的新路径：
+
+```sh
+CARDIGAN_MAPBOX_PUBLIC_FILE=/Users/cg_sensen/.config/sensen-godot/mapbox_token.txt \
+  tools/ios/dynamic_farm_ios_export.sh --internal https://aliyun-sh-plane.taildf0ff5.ts.net:8443/v1 "$TMPDIR/ios-export"
+GEM_HOME=<装了 xcodeproj 的目录> tools/ios/dynamic_farm_ios_simulator.sh --sign-in first "$TMPDIR/ios-export" "$TMPDIR/ios-sim"
+```
+
+- Godot 4.7.2 模板里模拟器用的 libgodot.a 只有 x86_64，所以按 x86_64 编，在 Apple 芯片上经 Rosetta 跑。
+- `--sign-in` 的账号键取自受管文件 `journey-test-accounts.json`（`JOURNEY_TEST_ACCOUNTS_FILE` 可改路径），用哪个号按项目记忆 test-accounts 由 PM 点名；账号只经测试进程的环境变量传入，输出目录只留截图和 `simulator.json`。
+- 登录界面的点击位置按 iPhone 16（393×852 pt）写死；换机型（`IOS_SIM_DEVICE`）或运行时（`IOS_SIM_RUNTIME`）要先看截图核对。
+- 生成 UI 测试工程要 Ruby 的 xcodeproj gem，可装在私有目录：`GEM_HOME=<目录> gem install --no-document xcodeproj`。
+- 模拟器跑完即删除，`--keep` 保留。iOS 上还没有原生地图（SEN-C-884），登录后地图页显示 “This preview needs the Android parcel map.”。
 
 `setup_ios_g3.sh` 是旧地图 PoC 导出入口；当前应用身份及签名元数据应按上述准备工具和发布流程重新核对。
 

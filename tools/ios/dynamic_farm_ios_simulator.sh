@@ -52,18 +52,21 @@ cleanup() {
 }
 trap cleanup EXIT
 # English and the plain keyboard: the walk taps keys by their labels; no prediction or onboarding over the keys.
+# Written on the booted simulator, then in effect from its next boot.
+xcrun simctl boot "$udid"
+xcrun simctl bootstatus "$udid" -b >/dev/null
 sim() { xcrun simctl spawn "$udid" defaults write "$@"; }
 sim -g AppleLanguages -array en
 sim -g AppleLocale en_US
 sim -g AppleKeyboards -array 'en_US@sw=QWERTY;hw=Automatic'
 sim com.apple.Preferences KeyboardAutocorrection -bool false
 sim com.apple.Preferences KeyboardPrediction -bool false
-sim com.apple.Preferences DidShowContinuousPathIntroduction -bool true
+xcrun simctl shutdown "$udid"
 xcrun simctl boot "$udid"
 xcrun simctl bootstatus "$udid" -b >/dev/null
 xcrun simctl install "$udid" "$app"
 xcrun simctl launch "$udid" "$bundle" >/dev/null
-running() { xcrun simctl spawn "$udid" launchctl list | grep -q "UIKitApplication:$bundle\["; }
+running() { [[ $(xcrun simctl spawn "$udid" launchctl list) == *"UIKitApplication:$bundle["* ]]; }
 sleep "${IOS_SIM_LAUNCH_WAIT:-30}"
 running || fail 'the app is not running after launch'
 xcrun simctl io "$udid" screenshot "$out/launch.png" >/dev/null 2>&1

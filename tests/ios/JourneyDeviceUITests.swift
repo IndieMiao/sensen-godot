@@ -334,6 +334,12 @@ final class JourneyDeviceUITests: XCTestCase {
     /// Godot's text field is not in the accessibility tree, so XCUIElement.typeText has nowhere to send keys: each
     /// character is tapped on the on-screen keyboard instead, switching planes (shift, more) until its key shows.
     private func typeOnKeyboard(_ text: String) {
+        // A new simulator's first keyboard shows the slide-to-type introduction over the keys.
+        let introduction = app.buttons["Continue"]
+        if introduction.waitForExistence(timeout: 2) && introduction.isHittable {
+            introduction.tap()
+            sleep(1)
+        }
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 10), "No on-screen keyboard to type on")
         for character in text {
