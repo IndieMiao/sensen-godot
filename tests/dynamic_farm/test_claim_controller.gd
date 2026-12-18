@@ -43,6 +43,7 @@ class Selector extends Node:
 	var selection := {}
 	var busy := false
 	var map_ready := true
+	var parcels := true # SEN-C-884: the map has parcel layers (as on Android)
 	var generation := 4
 	var message := ""
 	var manifest := {"native_map": {"minzoom": 16}}
