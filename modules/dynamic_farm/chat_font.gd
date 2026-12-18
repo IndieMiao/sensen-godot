@@ -21,6 +21,16 @@ static func text_font(text: String, weight := &"bold") -> Font:
 		if cjk(weight).has_char(c): return cjk(weight)
 	return null
 
+## C-888: whether the system draws the Chinese Nunito lacks. A phone does (C-338); iOS does not: Godot 4.7.2 found no
+## system face for it there, and the iOS 18.6 simulator drew 测试C on the map's account chip and the profile as boxes
+## (C-883#21). A test sets it to see either.
+static var system_cjk := not OS.has_feature("ios")
+
+## A player's name outside chat (the map's account chip, the profile's name): `text_font(text, weight)` where the system
+## has no Chinese face (iOS), else null, so on a phone the name keeps the system's face it had (C-888).
+static func name_font(text: String, weight := &"bold") -> Font:
+	return null if system_cjk else text_font(text, weight)
+
 ## `text_font(text, weight)`, or Nunito at `weight` when that is null: for measuring or drawing text as it will look.
 static func font_for(text: String, weight := &"bold") -> Font:
 	var f := text_font(text, weight)

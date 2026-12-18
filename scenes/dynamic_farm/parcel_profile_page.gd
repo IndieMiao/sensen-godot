@@ -62,6 +62,7 @@ const SKILL_GAP := 8
 const SKILL_DIM := 0.45
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const ParcelSkills = preload("res://modules/dynamic_farm/parcel_skills.gd")
+const ChatFont = preload("res://modules/dynamic_farm/chat_font.gd")
 
 ## {profile: {name, home_line?}, home: {name, status?, ready?}}; a missing block is left out.
 var view := {}
@@ -298,6 +299,8 @@ func _build_paper() -> PanelContainer:
 	name_label.name = "Name"
 	name_label.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED   # a chosen name is never translated
 	name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	var name_font := ChatFont.name_font(name_label.text, &"extrabold")   # C-888: Chinese on iOS, Noto Sans SC behind Nunito
+	if name_font != null: name_label.add_theme_font_override(&"font", name_font)
 	col.add_child(name_label)
 	var home_line := str(p.get("home_line", ""))
 	if home_line != "":
