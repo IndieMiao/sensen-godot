@@ -241,3 +241,30 @@ func test_the_pill_makes_way_only_for_a_card_in_its_place() -> void:
 	toasts.keep_clear_of([])
 	toasts.advance(0.016)
 	assert_float(toasts._panel.position.y).is_equal(110.0)   # let go: back in its place, whatever the card
+
+## C-891 (C-888#32): a toast saying a Chinese name. Where the system has no Chinese face (iOS: boxes) its text draws
+## Nunito ExtraBold with Noto Sans SC behind it, the pill measured in it; where it has one (a phone) the text keeps its
+## style's Nunito as before, and an English toast keeps it on iOS too.
+func test_a_chinese_name_draws_with_noto_sans_sc_where_the_system_has_none() -> void:
+	toasts.theme = UiKit.theme()
+	toasts.anchor_pill(110.0)
+	var system_before: bool = ToastLayer.ChatFont.system_cjk
+	var with_cjk: Font = ToastLayer.ChatFont.cjk(&"extrabold")
+	for system in [true, false]:
+		ToastLayer.ChatFont.system_cjk = system
+		for text in ["Blocked 测试C", "You and 测试C are friends now"]:
+			toasts.show_toast(text, ToastLayer.Severity.SUCCESS)
+			var l := toasts.label()
+			assert_bool(l.has_theme_font_override(&"font")).is_equal(not system)
+			if not system:
+				assert_object(l.get_theme_font(&"font")).is_same(with_cjk)
+				var w := with_cjk.get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size(&"font_size")).x
+				assert_float(toasts._panel.size.x).is_greater_equal(w)
+			assert_int(l.get_line_count()).is_equal(1)
+	ToastLayer.ChatFont.system_cjk = false
+	toasts.show_toast("Blocked Leo", ToastLayer.Severity.SUCCESS)
+	assert_bool(toasts.label().has_theme_font_override(&"font")).is_false()   # back to its style's Nunito
+	var card := ToastLayer.card(ToastLayer.Severity.SUCCESS, "Blocked 测试C")
+	assert_object((card.find_child("Text", true, false) as Label).get_theme_font(&"font")).is_same(with_cjk)
+	card.free()
+	ToastLayer.ChatFont.system_cjk = system_before
