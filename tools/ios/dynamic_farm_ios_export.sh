@@ -128,6 +128,12 @@ python3 -B "$tools/inject_store_config.py" --project "$x/sensen.xcodeproj" >/dev
 python3 -B "$tools/inject_voice.py" --project "$x/sensen.xcodeproj" >/dev/null
 python3 -B "$tools/prepare_ios_signing.py" --project "$x/sensen.xcodeproj" --team XN4Z77ZX73 --bundle-id "$bundle_id" \
     --version "$ios_version" --build "$ios_build" --display-name "$display_name" >/dev/null
+# SEN-C-885: the injectors hand out fixed object IDs; two files on one ID leave one of them out of the build.
+python3 - "$x/sensen.xcodeproj/project.pbxproj" <<'PY' || fail 'one object ID for two entries in the Xcode project'
+import collections, re, sys
+ids = collections.Counter(re.findall(r'^\t\t([0-9A-F]{24}) /\*.*\*/ = \{', open(sys.argv[1]).read(), re.M))
+sys.exit(', '.join(sorted(i for i, n in ids.items() if n > 1)) or None)
+PY
 mkdir "$1" # Never replace an earlier project or receipt.
 mv "$x" "$1/xcode"
 python3 - "$1" "$rev" "$identity" "$pack" "$bundle_id" "$variant" <<'PY'

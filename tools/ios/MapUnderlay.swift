@@ -8,6 +8,12 @@
 //                 ／ CITYSTYLE|0/1（城市配色，同 Android setCityStyle；SGODOT-356）
 //                 ／ LOC（定位，同 Android startLocation；SEN-C-884。SEN-C-890：不接定位，一律答 LOC|denied）
 //                 ／ PLACES|0（藏起地点图标，同 Android ParcelMapController.hidePlaceIcons；CITYSTYLE 先放回，SEN-C-884）
+//                 ／ OCCLUDE|#rrggbb（地图藏起时窗口底色，同 Android setMapOcclusionColor；SEN-C-885）
+//                 ／ 地块层（同 Android setParcelSources 等，ParcelMapController.swift；SEN-C-885）：PSRC|gen|config ／
+//                    PQUERY|request|gen|x|y（0–1）／ PSTATES|gen|batch ／ PCLAIMS|gen|claims ／ PHL|gen|key|parcel ／
+//                    PZONE|gen|zone ／ PMINI|gen|miniatures ／ PCLEAR|gen
+//   本层 → Godot：PREADY|gen|style|json ／ PRESULT|request|gen|style|json ／ PERROR|gen|style|code（同 Android 的 parcel_* 信号）
+//   两个方向超过约 7 KB 的一条都拆成 PART|id|index|count|<UTF-8 字节>（按 id 收齐拼回再处理；SEN-C-885）
 //   本层 → Godot：POIS|request_id|part|parts|{"features":[...]}（一次查询拆成多包，每包不超过约 7 KB；Godot 收齐再拼）
 //   本层 → Godot：READY|pixelRatio（样式加载完成后，答复 CREATE 的来源端口）
 //   本层 → Godot：LOC|denied（答复 LOC 的来源端口；游戏不再问，靠超时回落默认点）
@@ -41,6 +47,17 @@ class MapUnderlay: NSObject {
     private var placeIconsHidden = false
     /// Place icon layer → its visibility before it was hidden.
     private var hiddenPlaces: [String: Any] = [:]
+    /// SEN-C-885: the dynamic farm parcel layers (Android's ParcelMapController), made with the map.
+    private var parcels: ParcelMapController?
+    private var mapSceneVisible = true
+    private var appActive = true
+    /// What the window shows while the map is hidden (Android's mapOcclusionColor, the same default).
+    private var occlusionColor = UIColor(red: 0x20 / 255.0, green: 0x20 / 255.0, blue: 0x20 / 255.0, alpha: 1)
+    /// PART packets being put back together, by peer and message id: (count, index → bytes).
+    private var partials: [ObjectIdentifier: (id: Int, count: Int, parts: [Int: Data])] = [:]
+    private var partSerial = 0
+    /// Loopback datagrams stay under ~7 KB (as POIS's parts).
+    private static let partBytes = 7000
 
     @objc class func setup() {
         shared.start()
@@ -51,6 +68,8 @@ class MapUnderlay: NSObject {
         started = true
         NotificationCenter.default.addObserver(self, selector: #selector(becameActive),
                 name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(resignedActive),
+                name: UIApplication.willResignActiveNotification, object: nil)
         applyTransparency()
         startListener()
     }
@@ -58,6 +77,14 @@ class MapUnderlay: NSObject {
     @objc private func becameActive() {
         if !listenerReady { restartListener() }
         applyTransparency()
+        appActive = true
+        applyPresentation()
+    }
+
+    /// As Android's onPause: a tap in flight while the app leaves is not answered (ParcelLayerState.setInteractive).
+    @objc private func resignedActive() {
+        appActive = false
+        applyPresentation()
     }
 
     // MARK: - UDP 桥
@@ -161,11 +188,41 @@ class MapUnderlay: NSObject {
                 conn.cancel()
                 return
             }
-            if let d = data, let s = String(data: d, encoding: .utf8) {
-                self.handle(s, from: conn)
-            }
+            if let d = data { self.receive(d, from: conn) }
             self.receiveLoop(conn)
         }
+    }
+
+    /// A whole message, or one PART of a long one (put back together by id before it is handled).
+    private func receive(_ data: Data, from conn: NWConnection) {
+        let head = Data("PART|".utf8)
+        guard data.starts(with: head) else {
+            if let s = String(data: data, encoding: .utf8) { handle(s, from: conn) }
+            return
+        }
+        // PART|id|index|count|bytes: the header is ASCII up to the fourth '|'.
+        var bars: [Int] = []
+        for (i, byte) in data.enumerated() where byte == UInt8(ascii: "|") {
+            bars.append(i)
+            if bars.count == 4 { break }
+        }
+        guard bars.count == 4, let header = String(data: data[data.startIndex..<data.startIndex + bars[3]], encoding: .utf8) else { return }
+        let fields = header.split(separator: "|").map(String.init)
+        guard fields.count == 4, let id = Int(fields[1]), let index = Int(fields[2]), let count = Int(fields[3]),
+              count >= 1, count <= 4096, index >= 0, index < count else { return }
+        let key = ObjectIdentifier(conn)
+        var entry = partials[key] ?? (id, count, [:])
+        if entry.id != id || entry.count != count {
+            // A newer message replaces one whose parts were lost.
+            if !entry.parts.isEmpty { NSLog("[MapUnderlay] dropped an incomplete message (\(entry.parts.count)/\(entry.count) parts)") }
+            entry = (id, count, [:])
+        }
+        entry.parts[index] = data.subdata(in: data.startIndex + bars[3] + 1..<data.endIndex)
+        if entry.parts.count < count { partials[key] = entry; return }
+        partials.removeValue(forKey: key)
+        var whole = Data()
+        for i in 0..<count { whole.append(entry.parts[i]!) }
+        if let s = String(data: whole, encoding: .utf8) { handle(s, from: conn) }
     }
 
     private func handle(_ msg: String, from conn: NWConnection) {
@@ -184,8 +241,13 @@ class MapUnderlay: NSObject {
                     bearing: Double(p[4]) ?? 0,
                     pitch: Double(p[5]) ?? 0))
         case "VIS" where p.count >= 2:
-            mapView?.isHidden = (p[1] == "0")
-            if p[1] != "0" { applyTransparency() }
+            mapSceneVisible = p[1] != "0"
+            applyPresentation()
+        case "OCCLUDE" where p.count >= 2:
+            if let color = Self.opaqueColor(p[1]) {
+                occlusionColor = color
+                applyPresentation()
+            }
         case "LANG" where p.count >= 2:
             let locale = Locale(identifier: p[1] == "en" ? "en" : "zh-Hans")
             if locale != mapLocale {
@@ -209,6 +271,7 @@ class MapUnderlay: NSObject {
                 // As Android's setCityStyle (C-145): another map page takes the map, so the dynamic farm map's hidden
                 // place icons come back first and the city palette records and later restores their own visibility.
                 showPlaceIcons()
+                parcels?.releasePlaceIcons()
                 cityStyle = on
                 applyCityStyle()
             }
@@ -223,9 +286,70 @@ class MapUnderlay: NSObject {
             // SEN-C-890: no location, as Android, whose packages drop the location permissions: never ask the player
             // or read a position (q(319): "Gensen doesn't ask for your location"). Answered to the asking port only.
             conn.send(content: Data("LOC|denied".utf8), completion: .contentProcessed { _ in })
+        case let command? where command.hasPrefix("P") && command != "POIS" && command != "PLACES":
+            replyConn = conn
+            handleParcel(command, p)
         default:
             NSLog("[MapUnderlay] unknown command: \(p.first ?? "")")
         }
+    }
+
+    // MARK: - 地块层（Android GodotMapPlugin 的 setParcelSources 等；SEN-C-885）
+
+    /// The JSON bodies may hold '|' (a nickname): everything after the fixed fields is the body.
+    private func handleParcel(_ command: String, _ p: [String]) {
+        func int(_ i: Int) -> Int64? { i < p.count ? Int64(p[i]) : nil }
+        func body(from i: Int) -> String { i < p.count ? p[i...].joined(separator: "|") : "" }
+        guard let generation = int(command == "PQUERY" ? 2 : 1) else { return }
+        guard let parcels else {
+            // As Android before its map exists; MapBridgeIOS holds these until READY, so only a map gone answers so.
+            if command == "PSRC" || command == "PQUERY" { sendParcel("PERROR|\(generation)|0|map_not_ready") }
+            return
+        }
+        switch command {
+        case "PSRC": parcels.setSources(generation, body(from: 2))
+        case "PQUERY" where p.count >= 5:
+            guard let request = int(1) else { return }
+            parcels.queryAt(request, generation, Double(p[3]) ?? .nan, Double(p[4]) ?? .nan)
+        case "PSTATES": parcels.setStates(generation, body(from: 2))
+        case "PCLAIMS": parcels.setClaims(generation, body(from: 2))
+        case "PHL" where p.count >= 3: parcels.setBuildingHighlight(generation, p[2], p.count >= 4 ? p[3] : "")
+        case "PZONE": parcels.setStarterZone(generation, body(from: 2))
+        case "PMINI": parcels.setMiniatures(generation, body(from: 2))
+        case "PCLEAR": parcels.clear(generation)
+        default: NSLog("[MapUnderlay] unknown command: \(command)")
+        }
+    }
+
+    /// One answer, in PARTs if it is long.
+    private func sendParcel(_ s: String) {
+        let data = Data(s.utf8)
+        guard data.count > Self.partBytes else { send(s); return }
+        partSerial += 1
+        let count = (data.count + Self.partBytes - 1) / Self.partBytes
+        for index in 0..<count {
+            var packet = Data("PART|\(partSerial)|\(index)|\(count)|".utf8)
+            packet.append(data.subdata(in: index * Self.partBytes..<min(data.count, (index + 1) * Self.partBytes)))
+            replyConn?.send(content: packet, completion: .contentProcessed { _ in })
+        }
+    }
+
+    /// As Android's applyMapPresentation: the map shows only while its scene does and the app is active; hidden, the
+    /// window shows the scene's occlusion colour under the Godot view, and taps in flight are not answered.
+    private func applyPresentation() {
+        let shown = mapSceneVisible && appActive
+        parcels?.setInteractive(shown)
+        mapView?.isHidden = !mapSceneVisible
+        if mapSceneVisible {
+            applyTransparency()
+        } else {
+            gameWindow()?.backgroundColor = occlusionColor
+        }
+    }
+
+    private static func opaqueColor(_ rgb: String) -> UIColor? {
+        guard rgb.count == 7, rgb.hasPrefix("#"), let v = UInt32(rgb.dropFirst(), radix: 16) else { return nil }
+        return UIColor(red: CGFloat((v >> 16) & 0xff) / 255, green: CGFloat((v >> 8) & 0xff) / 255, blue: CGFloat(v & 0xff) / 255, alpha: 1)
     }
 
     // MARK: - 城市 POI（与 Android GodotMapPlugin.queryCityPois 同字段、同上限）
@@ -333,7 +457,8 @@ class MapUnderlay: NSObject {
         guard let window = gameWindow() else { return }
         if mapView != nil {
             // 幂等重入（场景返回）：恢复可见并补发 READY
-            mapView?.isHidden = false
+            mapSceneVisible = true
+            applyPresentation()
             sendReady()
             return
         }
@@ -355,6 +480,13 @@ class MapUnderlay: NSObject {
         mv.ornaments.options.attributionButton.visibility = .hidden
         window.insertSubview(mv, at: 0) // 垫底：Godot 透明视图之下
         mapView = mv
+        parcels = ParcelMapController(view: mv,
+                ready: { [weak self] generation, style, json in self?.sendParcel("PREADY|\(generation)|\(style)|\(json)") },
+                result: { [weak self] request, generation, style, json in
+                    self?.sendParcel("PRESULT|\(request)|\(generation)|\(style)|\(json)")
+                },
+                error: { [weak self] generation, style, code in self?.sendParcel("PERROR|\(generation)|\(style)|\(code)") })
+        applyPresentation()
         mv.mapboxMap.onStyleLoaded.observe { [weak self] _ in
             NSLog("[MapUnderlay] style loaded")
             self?.styleLoaded = true
@@ -385,7 +517,9 @@ class MapUnderlay: NSObject {
     private func localizeMap() {
         guard styleLoaded, let map = mapView?.mapboxMap else { return }
         do {
-            try map.localizeLabels(into: mapLocale)
+            // The parcel layers' labels are the game's own (addresses, claimers' names), as on Android.
+            let base = map.allLayerIdentifiers.filter { $0.type == .symbol && !$0.id.hasPrefix("gensen-") }.map(\.id)
+            try map.localizeLabels(into: mapLocale, forLayerIds: base)
         } catch {
             NSLog("[MapUnderlay] localization failed: \(error)")
         }
@@ -431,7 +565,8 @@ class MapUnderlay: NSObject {
                 NSLog("[MapUnderlay] city style \(id).\(property): \(error)")
             }
         }
-        for layer in map.allLayerIdentifiers {
+        // Our own layers keep their style through city palette changes (Android skips ParcelMapController.LAYERS).
+        for layer in map.allLayerIdentifiers where !layer.id.hasPrefix("gensen-") {
             let id = layer.id
             let line = layer.type == .line
             if id == "land" { set(id, "background-color", "#f4f1e7") }

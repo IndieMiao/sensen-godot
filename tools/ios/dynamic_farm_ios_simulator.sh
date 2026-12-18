@@ -2,7 +2,7 @@
 # SEN-C-883: the iOS internal package (dynamic_farm_ios_export.sh --internal) on an iOS simulator: build the exported Xcode
 # project for the simulator, install it on a new simulator of its own, launch it and, with --sign-in, sign in by email
 # with a test account (C-38 test service), screenshot the map page, drag and pinch it (SEN-C-884: the native map under
-# Godot follows), screenshot the profile, then sign out again.
+# Godot follows; SEN-C-885: or the steps in IOS_SIM_WALK), screenshot the profile, then sign out again.
 # Godot 4.7.2's simulator library is x86_64 only, so the app runs under Rosetta. The simulator is deleted at the end
 # unless --keep. Screenshots and simulator.json go to the new output directory; the account never does.
 set -euo pipefail
@@ -80,9 +80,12 @@ if [[ -n $account ]]; then
     # Normalized taps on the 393 x 852 pt layout of the sign-in panel, the account chip, the profile's settings and
     # Sign out with its confirmation (iPhone 16). type: taps the account in on the on-screen keyboard. Between the
     # map's and the profile's screenshots one drag and two pinches (in, then out) move the map.
+    # SEN-C-885: IOS_SIM_WALK replaces the drag and pinches with steps of one's own (the same tap:/wait:/shot:/drag:/pinch:
+    # steps, ending back on the map), e.g. taps on parcels and a farm visit.
+    walk=${IOS_SIM_WALK:-drag:0.5,0.62,0.3,0.42;wait:4;shot:dragged-map;pinch:2.5;wait:4;shot:pinched-in-map;pinch:0.4;wait:4;shot:pinched-out-map}
+    [[ $walk != *JOURNEY_* ]] || fail 'IOS_SIM_WALK cannot type the account'
     steps='tap:0.5,0.24;wait:2;type:JOURNEY_EMAIL;tap:0.43,0.314;wait:2;type:JOURNEY_PASSWORD;wait:1;tap:0.5,0.514'
-    steps+=';wait:20;shot:signed-in-map;drag:0.5,0.62,0.3,0.42;wait:4;shot:dragged-map;pinch:2.5;wait:4'
-    steps+=';shot:pinched-in-map;pinch:0.4;wait:4;shot:pinched-out-map'
+    steps+=";wait:20;shot:signed-in-map;$walk"
     steps+=';tap:0.85,0.107;wait:6;shot:profile;tap:0.913,0.108;wait:3;tap:0.5,0.82'
     steps+=';wait:3;tap:0.5,0.487;wait:8;shot:signed-out'
     (

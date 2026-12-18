@@ -1262,7 +1262,7 @@ func _selector_failed() -> bool:
 func hint_line() -> String:
 	if _selector == null: return _message.text
 	if _failed(): return ""
-	# SEN-C-884: no parcel layers on this map yet (iOS until SEN-C-885): no step that asks for a tap on a building.
+	# SEN-C-884: a map without parcel layers (none ships since SEN-C-885): no step that asks for a tap on a building.
 	if not _selector.parcels: return ""
 	var text: String = _selector.message
 	if not _selector.selection.is_empty(): return text if _selector.busy else ""
