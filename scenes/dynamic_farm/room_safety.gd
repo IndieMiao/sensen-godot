@@ -551,6 +551,7 @@ func confirm_block(peer: int) -> void:
 	var title := c.card.find_child("Title", true, false) as Label
 	title.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	title.autowrap_mode = TextServer.AUTOWRAP_OFF
+	ChatPage.ChatFont.fit_name(title, who)   # C-888: before it is measured
 	title.text = P0Names.title(BLOCK_TITLE, who, title.get_theme_font(&"font"), title.get_theme_font_size(&"font_size"), _BLOCK_TITLE_W)
 
 func _block(peer: int, who: String, c: Control) -> void:

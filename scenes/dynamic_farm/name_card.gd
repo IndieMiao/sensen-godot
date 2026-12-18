@@ -59,6 +59,7 @@ func _init(who_: String, handle_ := "", state := "none") -> void:
 	row.add_child(gap)
 	name_label = UiKit.label(who, UiTokens.STYLE_BODY_XB14)
 	name_label.name = "Name"
+	FriendUi.ChatFont.fit_name(name_label, who)   # C-888: a Chinese name on iOS, Noto Sans SC behind Nunito
 	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	PeopleDrawer._as_name(name_label)

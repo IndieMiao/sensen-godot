@@ -31,6 +31,11 @@ static var system_cjk := not OS.has_feature("ios")
 static func name_font(text: String, weight := &"bold") -> Font:
 	return null if system_cjk else text_font(text, weight)
 
+## `c` (a Label showing a player's name, alone or in a line) set as `fit(c, text, weight)` where the system has no
+## Chinese face (iOS); on a phone it is left as it is (C-888).
+static func fit_name(c: Control, text: String, weight := &"extrabold") -> void:
+	if not system_cjk: fit(c, text, weight)
+
 ## `text_font(text, weight)`, or Nunito at `weight` when that is null: for measuring or drawing text as it will look.
 static func font_for(text: String, weight := &"bold") -> Font:
 	var f := text_font(text, weight)

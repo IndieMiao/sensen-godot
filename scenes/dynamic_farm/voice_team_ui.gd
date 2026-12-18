@@ -680,6 +680,7 @@ class InviteCard extends PanelContainer:
 		var who: String = load("res://modules/dynamic_farm/parcel_friends.gd").shown_name({"handle": invite.get("from", ""), "name": invite.get("name", "")})
 		var title := UiKit.label(L10n.format_text(INVITED, who), UiTokens.STYLE_BODY_XB14)
 		title.name = "Title"
+		FriendUi.ChatFont.fit_name(title, title.text)   # C-888: a Chinese name on iOS, Noto Sans SC behind Nunito
 		title.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 		title.clip_text = true
 		title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -809,6 +810,7 @@ class Confirm extends Control:
 		card.add_child(col)
 		var t := UiKit.label(title_, UiTokens.STYLE_BODY_XB14)
 		t.name = "Title"
+		FriendUi.ChatFont.fit_name(t, title_)   # C-888: `Block <name>?` with a Chinese name on iOS
 		t.add_theme_font_size_override(&"font_size", 17)
 		t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		t.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
@@ -943,6 +945,7 @@ class InviteDrawer extends UiDrawer:
 		var n := UiKit.label(str(f.call("shown_name", r)) if f != null and f.has_method(&"shown_name") else str(r.get("name", handle)),
 			UiTokens.STYLE_ROW_TITLE_XB15)
 		n.name = "Name"
+		FriendUi.ChatFont.fit_name(n, n.text)   # C-888: a Chinese name on iOS, Noto Sans SC behind Nunito
 		n.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 		n.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		names.add_child(n)
