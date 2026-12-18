@@ -16,7 +16,7 @@ class Native extends MapBridge:
 	func set_parcel_states(gen: int, batch: String) -> void: states.append([gen, JSON.parse_string(batch)])
 	func clear_parcel_layers(gen: int) -> void: cleared.append(gen)
 	func set_map_visible(value: bool) -> void: visible = value
-## SEN-C-884: a native map without parcel layers (iOS until SEN-C-885).
+## SEN-C-884: a native map without parcel layers (none ships since SEN-C-885).
 class Plain extends MapBridge:
 	var places_hidden := false
 	func hide_place_icons() -> void: places_hidden = true
@@ -395,7 +395,7 @@ func below_selectable_zoom_entry() -> void:
 	check(controller.map_ready and controller.message == Controller.PROMPT, "a loaded map zoomed out stays ready")
 	controller.camera_changed(18.0)
 
-## SEN-C-884: a native map without parcel layers (iOS until SEN-C-885) still reads the manifest (the map frames the home
+## SEN-C-884: a native map without parcel layers (none ships since SEN-C-885) still reads the manifest (the map frames the home
 ## from it) and then rests: no sources, no failure line, taps send nothing.
 func no_parcel_layers() -> void:
 	var plain := Plain.new()

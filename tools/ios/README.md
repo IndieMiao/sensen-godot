@@ -8,6 +8,8 @@
 | [flatten_app_icons.swift](flatten_app_icons.swift) | 去除导出 AppIcon 的 alpha 通道，保留已有图像内容 |
 | [create_device_ui_project.rb](create_device_ui_project.rb) | 生成独立 XCTest UI runner 工程；输入输出目录和团队 ID |
 | [MapUnderlay.swift](MapUnderlay.swift) | iOS 原生地图桥，含 listener 失败恢复及前台窗口处理 |
+| [ParcelMapController.swift](ParcelMapController.swift) | 动态农场地块层（安卓 ParcelMapController.kt 的孪生）：选地块、归属颜色、高亮、3D 楼和地块小模型、起步区（SEN-C-885） |
+| [ParcelPayload.swift](ParcelPayload.swift) | 地块层的数据检查、颜色和表达式（只依赖 Foundation）；[test_parcel_payload.sh](test_parcel_payload.sh) 在 Mac 上编译运行 [ParcelPayloadTests.swift](ParcelPayloadTests.swift) |
 | [AppleSignIn.swift](AppleSignIn.swift) | Sign in with Apple 原生桥（回环 UDP 46465），由 G3Spike.mm 拉起 |
 | [inject_apple_sign_in.py](inject_apple_sign_in.py) | 把 AppleSignIn.swift 编入导出工程并加 `com.apple.developer.applesignin` entitlement；须在 MapUnderlay 注入之后跑，可重复执行 |
 | [JourneyDeviceUITests.swift](../../tests/ios/JourneyDeviceUITests.swift) | 真机截图、基础地图手势和隔离地图恢复回归；`testScriptedSteps` 也驱动模拟器登录 |
@@ -28,7 +30,9 @@ GEM_HOME=<装了 xcodeproj 的目录> tools/ios/dynamic_farm_ios_simulator.sh --
 - `--sign-in` 的账号键取自受管文件 `journey-test-accounts.json`（`JOURNEY_TEST_ACCOUNTS_FILE` 可改路径），用哪个号按项目记忆 test-accounts 由 PM 点名；账号只经测试进程的环境变量传入，输出目录只留截图和 `simulator.json`。
 - 登录界面的点击位置按 iPhone 16（393×852 pt）写死；换机型（`IOS_SIM_DEVICE`）或运行时（`IOS_SIM_RUNTIME`）要先看截图核对。
 - 生成 UI 测试工程要 Ruby 的 xcodeproj gem，可装在私有目录：`GEM_HOME=<目录> gem install --no-document xcodeproj`。
-- 模拟器跑完即删除，`--keep` 保留。iOS 上还没有原生地图（SEN-C-884），登录后地图页显示 “This preview needs the Android parcel map.”。
+- 模拟器跑完即删除，`--keep` 保留。
+- `IOS_SIM_WALK` 换掉登录后的拖动和缩放步骤（同样的 `tap:` `wait:` `shot:` `drag:` `pinch:`，最后回到地图页），用来点地块、进农场再回来（SEN-C-885）。
+- 地块层（SEN-C-885）：与安卓同样的图层、颜色和查询结果；方案 B 的城市楼（C-716 CityBuildings.kt）没有移植，倾斜时显示灰色 3D 楼，和安卓不带城市时一样。地块小模型（`assets/dynamic_farm/map_miniatures/*.glb`）由 inject_map_underlay.py 打进 App，名为 `gensen_mini_<名>.glb`。
 
 `setup_ios_g3.sh` 是旧地图 PoC 导出入口；当前应用身份及签名元数据应按上述准备工具和发布流程重新核对。
 

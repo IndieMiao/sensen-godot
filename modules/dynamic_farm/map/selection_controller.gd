@@ -34,7 +34,8 @@ var manifest: Dictionary = {}
 var selection: Dictionary = {}
 var message := "Loading dynamic farm map…"
 var map_ready := false
-## SEN-C-884: false once activate() found a native map without parcel layers (iOS until SEN-C-885).
+## SEN-C-884: false once activate() found a native map without parcel layers. SEN-C-885: both native maps ship with
+## them (iOS since then), so only a broken package comes here; it rests quietly, its load trace says native_parcels.
 var parcels := true
 var busy := false
 var suspended := true
@@ -98,8 +99,8 @@ func activate(auto := false) -> void:
 	manifest = data
 	parcels = bridge.supports_parcels()
 	if not parcels:
-		# SEN-C-884: a native map without parcel layers (iOS until SEN-C-885): the manifest still lets the map frame the
-		# player's home as on Android; nothing to pick, no failure.
+		# SEN-C-884: a native map without parcel layers (a broken package since SEN-C-885): the manifest still lets the
+		# map frame the player's home as on Android; nothing to pick, no failure.
 		_record_load("native_parcels", "unsupported", epoch, started)
 		bridge.hide_place_icons()
 		_fail(""); return
