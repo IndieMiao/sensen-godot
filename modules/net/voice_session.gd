@@ -75,8 +75,12 @@ func _ready() -> void:
 func set_backend(value: Object) -> void:
 	if _backend and _backend.has_signal("voice_event") and _backend.is_connected("voice_event", _on_native_event):
 		_backend.disconnect("voice_event", _on_native_event)
+	if _backend and _backend.has_signal("microphone_changed") and _backend.is_connected("microphone_changed", recheck_microphone):
+		_backend.disconnect("microphone_changed", recheck_microphone)
 	_backend = value
 	if _backend: _backend.connect("voice_event", _on_native_event)
+	# the iOS bridge's answer comes over UDP a moment after the app is back in front (SEN-C-886)
+	if _backend and _backend.has_signal("microphone_changed"): _backend.connect("microphone_changed", recheck_microphone)
 
 ## What the native side says it can do ({} for a test adapter without `capabilities`). The Android plugin is a
 ## JNISingleton, whose methods has_method never sees: only a scripted adapter is asked has_method; the singleton is asked
