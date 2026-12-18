@@ -3,22 +3,33 @@
 # The same content and production service as the Android release package (build_worker_apk.sh --dynamic-farm-release);
 # version and build are the Android release preset's (--version overrides the version only, SEN-C-474#3).
 # No signing, archive or upload here: docs/qa/ios-testflight-automation.md.
+# SEN-C-883: --internal APPROVED_TARGET exports the internal package instead (build_worker_apk.sh --dynamic-farm-internal:
+# its content and settings, Journey at the approved test service only) as app.gensen.maps.internal, for the iOS simulator
+# (tools/ios/dynamic_farm_ios_simulator.sh); never signed or uploaded.
 set -euo pipefail
 umask 077
 fail() { echo "iOS export: $*" >&2; exit 1; }
-usage='usage: dynamic_farm_ios_export.sh [--version X.Y.Z] NEW_OUTPUT_DIRECTORY'
-version=()
-if [[ ${1:-} == --version ]]; then
-    (($# >= 2)) || fail "$usage"
-    version=("$2")
-    shift 2
-fi
+usage='usage: dynamic_farm_ios_export.sh [--internal APPROVED_TARGET] [--version X.Y.Z] NEW_OUTPUT_DIRECTORY'
+version=() target=
+while (($# > 1)); do
+    case $1 in
+    --internal) (($# >= 3)) && [[ -n $2 ]] || fail "$usage"; target=$2; shift 2 ;;
+    --version) (($# >= 3)) || fail "$usage"; version=("$2"); shift 2 ;;
+    *) break ;;
+    esac
+done
 [[ $# == 1 ]] || fail "$usage"
 [[ $1 == /* ]] || fail 'output directory must be an absolute path'
 [[ $(uname -s) == Darwin ]] || fail 'macOS required'
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
 [[ ! -e "$1" && ! -L "$1" ]] || fail 'output directory must be new'
+if [[ -n $target ]]; then
+    python3 -B tools/android/dynamic_farm_export.py check-target "$target" || fail 'unapproved internal Journey target'
+    variant=internal bundle_id=app.gensen.maps.internal display_name='Dynamic Farm Internal'
+else
+    variant=release bundle_id=app.gensen.maps display_name=Gensen
+fi
 templates=${GODOT_TEMPLATES_DIR:-$HOME/Library/Application Support/Godot/export_templates/4.7.2.stable}
 [[ -r "$templates/ios.zip" ]] || fail 'missing approved 4.7.2.stable ios.zip'
 templates=$(cd "$templates" && pwd)
@@ -53,15 +64,19 @@ if not re.fullmatch(rb'pk\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+', pk):
 Path(sys.argv[2]).write_bytes(pk + b'\n')
 PY
 # SEN-C-749: with the Android preset's versionCode (the iOS build number below), sent as x-df-version.
-(cd "$p/tools/android" && python3 -B - "$p/project.godot" "$p/export_presets.cfg" <<'PYPROJECT'
+(cd "$p/tools/android" && python3 -B - "$p/project.godot" "$p/export_presets.cfg" "$target" <<'PYPROJECT'
 from pathlib import Path
 import sys
 from dynamic_farm_export import android_version, staged_project
-p = Path(sys.argv[1])
-p.write_text(staged_project(p.read_text(), release=True, version_code=android_version(Path(sys.argv[2]).read_text())[1]))
+p, target = Path(sys.argv[1]), sys.argv[3] or None
+p.write_text(staged_project(p.read_text(), target, release=target is None,
+                            version_code=android_version(Path(sys.argv[2]).read_text())[1]))
 PYPROJECT
 )
-identity=$(python3 -B "$p/tools/android/dynamic_farm_export.py" ios-preset "$p/export_presets.cfg" ${version[@]+"${version[@]}"})
+preset_command=ios-preset pack_command=check-ios-pack
+if [[ $variant == internal ]]; then preset_command=ios-internal-preset pack_command=check-ios-internal-pack; fi
+identity=$(python3 -B "$p/tools/android/dynamic_farm_export.py" "$preset_command" "$p/export_presets.cfg" \
+    ${version[@]+"${version[@]}"})
 read -r ios_version ios_build < <(python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["version"], d["build"])' \
     <<<"$identity")
 # Portable Godot: no access needed to an account's existing editor or signing settings.
@@ -101,16 +116,16 @@ run_editor --import
 run_editor --export-release iOS "$work/xcode/sensen.ipa"
 x=$work/xcode
 [[ -d $x/sensen.xcodeproj && -f $x/sensen.pck ]] || fail 'Godot wrote no Xcode project'
-pack=$(python3 -B "$p/tools/android/dynamic_farm_export.py" check-ios-pack "$x/sensen.pck")
+pack=$(python3 -B "$p/tools/android/dynamic_farm_export.py" "$pack_command" "$x/sensen.pck")
 tools=$p/tools/ios
 python3 -B "$tools/inject_app_icon.py" --project "$x/sensen.xcodeproj" >/dev/null
 python3 -B "$tools/inject_launch_screen.py" --project "$x/sensen.xcodeproj" >/dev/null
 python3 -B "$tools/inject_store_config.py" --project "$x/sensen.xcodeproj" >/dev/null
-python3 -B "$tools/prepare_ios_signing.py" --project "$x/sensen.xcodeproj" --team XN4Z77ZX73 --bundle-id app.gensen.maps \
-    --version "$ios_version" --build "$ios_build" --display-name Gensen >/dev/null
+python3 -B "$tools/prepare_ios_signing.py" --project "$x/sensen.xcodeproj" --team XN4Z77ZX73 --bundle-id "$bundle_id" \
+    --version "$ios_version" --build "$ios_build" --display-name "$display_name" >/dev/null
 mkdir "$1" # Never replace an earlier project or receipt.
 mv "$x" "$1/xcode"
-python3 - "$1" "$rev" "$identity" "$pack" <<'PY'
+python3 - "$1" "$rev" "$identity" "$pack" "$bundle_id" "$variant" <<'PY'
 import hashlib, json, sys
 from pathlib import Path
 out = Path(sys.argv[1])
@@ -119,7 +134,7 @@ h = hashlib.sha256()
 with pck.open('rb') as f:
     for block in iter(lambda: f.read(1024 * 1024), b''):
         h.update(block)
-record = dict(source_commit=sys.argv[2], bundle_id='app.gensen.maps', team='XN4Z77ZX73', **json.loads(sys.argv[3]),
+record = dict(source_commit=sys.argv[2], bundle_id=sys.argv[5], variant=sys.argv[6], team='XN4Z77ZX73', **json.loads(sys.argv[3]),
               pck=dict(sha256=h.hexdigest(), size=pck.stat().st_size, **json.loads(sys.argv[4])))
 (out / 'build.json').write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
 print(json.dumps(record, sort_keys=True))
