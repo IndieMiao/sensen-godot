@@ -812,7 +812,7 @@ func chat_terms_first(view: Control) -> void:
 func chinese_names() -> void:
 	const ChatFont := preload("res://modules/dynamic_farm/chat_font.gd")
 	const VoiceUi := preload("res://scenes/dynamic_farm/voice_team_ui.gd")
-	const ReportDrawer := preload("res://scenes/dynamic_farm/report_drawer.gd")
+	var ReportDrawer: GDScript = load("res://scenes/dynamic_farm/report_drawer.gd")   # run time: P0Names uses Localization
 	const RoomPeopleDrawer := preload("res://scenes/dynamic_farm/room_people_drawer.gd")
 	const NameCard := preload("res://scenes/dynamic_farm/name_card.gd")
 	const Ui := preload("res://scenes/dynamic_farm/friend_ui.gd")
@@ -854,7 +854,7 @@ func chinese_names() -> void:
 			verify(l != null and l.text.contains("测试D") and l.has_theme_font_override(&"font") != system
 				and (l.get_theme_font(&"font") == ChatFont.cjk(shown[what][1])) != system,
 				"%s: %s draws 测试D %s" % [where, what, "in its style's Nunito" if system else "in Nunito with Noto Sans SC"])
-		verify(not people.row_node(1).find_child("Name", true, false).has_theme_font_override(&"font"), "%s: Sen's own row keeps Nunito" % where)
+		verify(not people.list.get_node("Self").find_child("Name", true, false).has_theme_font_override(&"font"), "%s: Sen's own row keeps Nunito" % where)
 		for c in [card, menu, confirm]: c.free()
 		for c in [people, report]: c.queue_free()
 		await frames()
