@@ -13,7 +13,8 @@ says about Info.plist never reaches it (compliance audit A4 / A10 / A12 / A16). 
   - zh-Hans.lproj/InfoPlist.strings with the Chinese purpose string, in the project's InfoPlist.strings variant group,
     and zh-Hans in knownRegions: the system shows the phone's language.
   - TARGETED_DEVICE_FAMILY = 1: iPhone only (audit A10: declaring iPad asks for iPad screenshots and review on iPad).
-The microphone purpose string comes with iOS voice (SGODOT-387), when the app first asks for the microphone.
+SEN-C-886: with party voice (inject_voice.py) the microphone's purpose string too, en and zh-Hans, shown when the
+team's Mic on first asks for the microphone; a package without the voice bridge never asks, so never shows it.
 """
 import argparse
 from pathlib import Path
@@ -22,6 +23,8 @@ import re
 
 LOCATION_USAGE = "Gensen doesn't ask for your location. The map component requires this description."
 LOCATION_USAGE_ZH = "Gensen 不会获取你的位置。这句说明是地图组件要求写的。"
+MICROPHONE_USAGE = "Gensen uses the microphone only while your Mic is on in team voice chat."
+MICROPHONE_USAGE_ZH = "只有在组队语音里打开麦克风时，Gensen 才会使用麦克风。"
 USER_DEFAULTS = "NSPrivacyAccessedAPICategoryUserDefaults"
 USER_DEFAULTS_REASON = "CA92.1"
 _FN = "NSPrivacyCollectedDataTypePurposeAppFunctionality"
@@ -75,8 +78,8 @@ def privacy_manifest(path: Path) -> str:
 
 def info_plist(path: Path) -> str:
     content = plistlib.loads(path.read_bytes())
-    want = {"NSLocationWhenInUseUsageDescription": LOCATION_USAGE, "CFBundleLocalizations": ["en", "zh-Hans"],
-            "ITSAppUsesNonExemptEncryption": False}
+    want = {"NSLocationWhenInUseUsageDescription": LOCATION_USAGE, "NSMicrophoneUsageDescription": MICROPHONE_USAGE,
+            "CFBundleLocalizations": ["en", "zh-Hans"], "ITSAppUsesNonExemptEncryption": False}
     changed = [k for k, v in want.items() if content.get(k) != v]
     if not changed:
         return "up to date"
@@ -87,7 +90,8 @@ def info_plist(path: Path) -> str:
 
 def zh_strings(app_dir: Path) -> str:
     target = app_dir / "zh-Hans.lproj" / "InfoPlist.strings"
-    text = '/* Localized versions of Info.plist keys (zh-Hans, q(319)) */\n"NSLocationWhenInUseUsageDescription" = "%s";\n' % LOCATION_USAGE_ZH
+    text = ('/* Localized versions of Info.plist keys (zh-Hans, q(319)) */\n"NSLocationWhenInUseUsageDescription" = "%s";\n'
+            '"NSMicrophoneUsageDescription" = "%s";\n' % (LOCATION_USAGE_ZH, MICROPHONE_USAGE_ZH))
     if target.exists() and target.read_text(encoding="utf-8") == text:
         return "up to date"
     target.parent.mkdir(exist_ok=True)

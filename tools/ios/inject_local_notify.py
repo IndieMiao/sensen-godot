@@ -6,6 +6,7 @@ native files it holds go stale when the repo's change (0.2.15 (1) shipped a MapU
 TELEM and hidden ornaments). This copies G3Spike.mm, MapUnderlay.swift, AppleSignIn.swift and LocalNotify.swift next
 to the app sources and registers LocalNotify.swift in the Sources phase. Local notifications need no entitlement.
 SGODOT-487: also GoogleSignInIOS.swift (Sign in with Google through the system's web sheet; no entitlement, no URL type).
+SEN-C-886: and NativeBridgeKey.swift, the bridges' key (once in GoogleSignInIOS.swift; inject_voice.py adds it too).
 Needs a project that already has MapUnderlay and AppleSignIn (setup_ios_g3.sh, then inject_apple_sign_in.py).
 """
 import argparse
@@ -13,7 +14,8 @@ from pathlib import Path
 import shutil
 
 HERE = Path(__file__).resolve().parent
-FILES = ["G3Spike.mm", "MapUnderlay.swift", "AppleSignIn.swift", "LocalNotify.swift", "GoogleSignInIOS.swift"]
+FILES = ["G3Spike.mm", "MapUnderlay.swift", "AppleSignIn.swift", "LocalNotify.swift", "GoogleSignInIOS.swift",
+         "NativeBridgeKey.swift"]
 
 
 def main():
@@ -58,6 +60,23 @@ def main():
             "\n\t\tAA00000000000000000000B9 /* GoogleSignInIOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoogleSignInIOS.swift; sourceTree = \"<group>\"; };", 1)
         t = t.replace(after["group"], after["group"] + "\n\t\t\t\tAA00000000000000000000B9 /* GoogleSignInIOS.swift */,", 1)
         t = t.replace(after["phase"], after["phase"] + "\n\t\t\t\tAA00000000000000000000BA /* GoogleSignInIOS.swift in Sources */,", 1)
+        pbxproj.write_text(t)
+    if "path = NativeBridgeKey.swift;" not in t:   # the ids inject_voice.py gives it
+        after = {
+            "build": "\t\tAA00000000000000000000BA /* GoogleSignInIOS.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000000B9 /* GoogleSignInIOS.swift */; };",
+            "ref": "\t\tAA00000000000000000000B9 /* GoogleSignInIOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoogleSignInIOS.swift; sourceTree = \"<group>\"; };",
+            "group": "\t\t\t\tAA00000000000000000000B9 /* GoogleSignInIOS.swift */,",
+            "phase": "\t\t\t\tAA00000000000000000000BA /* GoogleSignInIOS.swift in Sources */,",
+        }
+        missing = [k for k, a in after.items() if a not in t]
+        if missing:
+            raise SystemExit(f"GoogleSignInIOS registration not found ({', '.join(missing)})")
+        t = t.replace(after["build"], after["build"] +
+            "\n\t\tAA00000000000000000000D2 /* NativeBridgeKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000000D1 /* NativeBridgeKey.swift */; };", 1)
+        t = t.replace(after["ref"], after["ref"] +
+            "\n\t\tAA00000000000000000000D1 /* NativeBridgeKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeBridgeKey.swift; sourceTree = \"<group>\"; };", 1)
+        t = t.replace(after["group"], after["group"] + "\n\t\t\t\tAA00000000000000000000D1 /* NativeBridgeKey.swift */,", 1)
+        t = t.replace(after["phase"], after["phase"] + "\n\t\t\t\tAA00000000000000000000D2 /* NativeBridgeKey.swift in Sources */,", 1)
         pbxproj.write_text(t)
 
     for name in FILES:

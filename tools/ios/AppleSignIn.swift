@@ -4,7 +4,7 @@
 // 协议（UTF-8，一行一条，字段以 | 分隔）：
 //   Godot → 原生  APPLE|<nonce_sha256_hex>|none 或 full|key=<bridge key>
 //                 none：不要名字和邮箱（P0 只存账号编号，SGODOT-487 / q(312)）；full：照旧要（Journey）
-//                 key=：本次启动的口令（NativeBridgeKey，GoogleSignInIOS.swift；Godot 从 user://.native_bridge_key 读），
+//                 key=：本次启动的口令（NativeBridgeKey.swift；Godot 从 user://.native_bridge_key 读），
 //                 对不上回 APPLE_ERR|key——别的 App 往这个回环端口发，拿不到玩家刚登录的令牌（周瑜 on #1014）
 //   原生 → Godot  APPLE_OK|<identity_token>|<given_name>|<family_name>|<email>|<authorization_code>
 //                 APPLE_ERR|<code>      code: canceled | failed | not_handled | unknown | no_token | busy
