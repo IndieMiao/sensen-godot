@@ -192,6 +192,9 @@ RELEASE_EXCLUDE_FILTER = (
 # tools/ios's injectors expect. Its version and build are the Android release preset's unless a version is given.
 IOS_TEAM = 'XN4Z77ZX73'
 IOS_BUNDLE = 'app.gensen.maps'
+# SEN-C-883: the iOS internal package, the Android internal package's content and settings (C-39: Journey at the approved
+# test service only) for the iOS simulator; its own bundle and name like the Android internal package, never uploaded.
+IOS_INTERNAL_BUNDLE = 'app.gensen.maps.internal'
 IOS_PROJECT = 'sensen'
 IOS_SCENES = tuple(f'scenes/dynamic_farm/{name}.tscn' for name in ('dynamic_farm_map', 'dynamic_farm_host', 'dynamic_farm'))
 # A feature-tag override (e.g. `network/base_url.mobile=`) would win at run time over the staged value.
@@ -470,10 +473,11 @@ def check_pack(path):
     return dict(entries=len(entries), bytes=sum(entries.values()))
 
 
-def ios_preset(text, short_version, build):
+def ios_preset(text, short_version, build, internal=False):
     """export_presets.cfg's iOS preset staged as the dynamic farm release package (SEN-C-475), alone as preset 0: the
     Android release package's content (RAW_FILES in, ON_DEMAND and RELEASE_EXCLUDE_FILTER out), the owner's existing
-    App Store Connect app (SEN-C-474#3) and an Xcode project only (signing, archive and upload are separate steps)."""
+    App Store Connect app (SEN-C-474#3) and an Xcode project only (signing, archive and upload are separate steps).
+    internal (SEN-C-883): the Android internal package's content instead (only ON_DEMAND out) as IOS_INTERNAL_BUNDLE."""
     if not re.fullmatch(r'\d+\.\d+\.\d+', short_version):
         raise ValueError('the iOS version is three numbers')
     if not re.fullmatch(r'[1-9]\d{0,9}', build):
@@ -484,11 +488,12 @@ def ios_preset(text, short_version, build):
     header, options = re.split(r'(?m)^\[preset\.\d+\.options\]$', blocks[0])
     if 'platform="iOS"' not in header.splitlines():
         raise ValueError('expected an iOS preset')
-    header = excluded_preset(raw_included(header), 'dynamic-farm-release')
+    header = excluded_preset(raw_included(header), 'dynamic-farm-internal' if internal else 'dynamic-farm-release')
     header = re.sub(r'^\[preset\.\d+\]', '[preset.0]', header)
     header = replace_one(header, r'^runnable=(?:true|false)$', 'runnable=false')
     header = replace_one(header, r'^export_path="[^"\n]*"$', f'export_path="{IOS_PROJECT}.ipa"')
-    for key, value in (('application/app_store_team_id', IOS_TEAM), ('application/bundle_identifier', IOS_BUNDLE),
+    bundle = IOS_INTERNAL_BUNDLE if internal else IOS_BUNDLE
+    for key, value in (('application/app_store_team_id', IOS_TEAM), ('application/bundle_identifier', bundle),
                        ('application/short_version', short_version), ('application/version', build)):
         options = replace_one(options, rf'^{re.escape(key)}="[^"\n]*"$', f'{key}="{value}"')
     options = replace_one(options, r'^application/export_project_only=(?:true|false)$',
@@ -496,9 +501,10 @@ def ios_preset(text, short_version, build):
     return header + '[preset.0.options]' + options
 
 
-def check_ios_pack(path):
+def check_ios_pack(path, internal=False):
     """Read back the iOS game pack of ios_preset like a release APK (worker_apk.inspect_zip): the dynamic farm's raw
-    files and scenes in, no on-demand content, C-422's exclusion, and the release package's exported settings."""
+    files and scenes in, no on-demand content, C-422's exclusion, and the release package's exported settings.
+    internal (SEN-C-883): the internal package's exported settings instead, and no C-422 exclusion (it keeps everything)."""
     entries = pck_entries(path)
     read = pck_reader(path)
     found = on_demand_entries(entries, '')
@@ -508,6 +514,9 @@ def check_ios_pack(path):
     missing += [s for s in IOS_SCENES if s not in entries and s + '.remap' not in entries]
     if missing:
         raise ValueError('missing dynamic farm payload in the game pack: ' + ', '.join(missing))
+    if internal:
+        config = exported_config(project_settings(read('project.binary')), 'dynamic-farm-internal')
+        return dict(entries=len(entries), bytes=sum(entries.values()), config=config)
     # release_exclusion reads names as an APK stores them (assets/<res path>).
     exclusion = release_exclusion(['assets/' + n for n in entries], lambda n: read(n.removeprefix('assets/')))
     config = exported_config(project_settings(read('project.binary')), 'dynamic-farm-release')
@@ -652,18 +661,21 @@ if __name__ == '__main__':
             print(json.dumps(check_pack(sys.argv[2]), sort_keys=True))
         # `ios-preset FILE [VERSION]`: FILE becomes the staged iOS preset alone, with the Android release preset's
         # version name (or VERSION) and version code as the iOS version and build; prints them.
-        elif len(sys.argv) in (3, 4) and sys.argv[1] == 'ios-preset':
+        # `ios-internal-preset FILE [VERSION]`: the same as the iOS internal package (SEN-C-883).
+        elif len(sys.argv) in (3, 4) and sys.argv[1] in ('ios-preset', 'ios-internal-preset'):
             presets = Path(sys.argv[2])
             text = presets.read_text()
             name, code = android_version(text)
             version = sys.argv[3] if len(sys.argv) == 4 else name
-            presets.write_text(ios_preset(text, version, code))
+            presets.write_text(ios_preset(text, version, code, sys.argv[1] == 'ios-internal-preset'))
             print(json.dumps(dict(version=version, build=code, android_version=name), sort_keys=True))
-        # `check-ios-pack PCK`: read back the iOS release game pack; prints what was checked.
-        elif len(sys.argv) == 3 and sys.argv[1] == 'check-ios-pack':
-            print(json.dumps(check_ios_pack(sys.argv[2]), sort_keys=True))
+        # `check-ios-pack PCK` / `check-ios-internal-pack PCK`: read back the iOS release / internal game pack; prints
+        # what was checked.
+        elif len(sys.argv) == 3 and sys.argv[1] in ('check-ios-pack', 'check-ios-internal-pack'):
+            print(json.dumps(check_ios_pack(sys.argv[2], sys.argv[1] == 'check-ios-internal-pack'), sort_keys=True))
         else:
             raise ValueError('usage: dynamic_farm_export.py check-target URL | check-local-target URL | plugins VARIANT'
-                             ' | exclude-presets FILE | check-pack PCK | ios-preset FILE [VERSION] | check-ios-pack PCK')
+                             ' | exclude-presets FILE | check-pack PCK | ios-preset FILE [VERSION]'
+                             ' | ios-internal-preset FILE [VERSION] | check-ios-pack PCK | check-ios-internal-pack PCK')
     except ValueError as exc:
         raise SystemExit(str(exc))

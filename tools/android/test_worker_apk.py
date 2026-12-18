@@ -330,6 +330,18 @@ class WorkerAPK(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'one iOS preset'):
             farm.ios_preset(PRESETS.replace('name="iOS"', 'name="iPhone"'), '0.4.10', '2026112904')
 
+    def test_ios_internal_preset_is_the_internal_package_in_its_own_bundle(self):
+        # SEN-C-883: the Android internal package's content for the simulator, beside (never as) the store app.
+        preset = farm.ios_preset(PRESETS, '0.4.10', '2026112904', internal=True)
+        self.assertEqual(farm.ios_preset(preset, '0.4.10', '2026112904', internal=True), preset)
+        self.assertIn('application/bundle_identifier="app.gensen.maps.internal"', preset.splitlines())
+        self.assertNotIn('application/bundle_identifier="app.gensen.maps"', preset.splitlines())
+        include, exclude = [set(re.search(rf'^{key}="([^"\n]*)"$', preset, re.M)[1].split(','))
+                            for key in ('include_filter', 'exclude_filter')]
+        self.assertLessEqual(set(farm.RAW_FILES) | {'mapbox_token.txt'}, include)
+        self.assertLessEqual(set(farm.ON_DEMAND), exclude)
+        self.assertFalse(set(farm.RELEASE_EXCLUDE_FILTER) & exclude)
+
     def test_cli_stages_the_ios_preset_with_the_android_version(self):
         android = re.search(r'(?ms)^name="Android"$.*?^version/code=(\d+)$.*?^version/name="([^"]+)"$', PRESETS)
         presets = self.tmp / 'export_presets.cfg'
@@ -342,6 +354,9 @@ class WorkerAPK(unittest.TestCase):
             self.assertEqual(presets.read_text(), farm.ios_preset(PRESETS, version, android[1]))
         bad = subprocess.run(['python3', '-B', script, 'ios-preset', presets, '0.17'], capture_output=True)
         self.assertNotEqual(bad.returncode, 0)
+        presets.write_text(PRESETS)
+        subprocess.run(['python3', '-B', script, 'ios-internal-preset', presets], capture_output=True, check=True)
+        self.assertEqual(presets.read_text(), farm.ios_preset(PRESETS, android[2], android[1], internal=True))
 
     def test_ios_game_pack_readback(self):
         # SEN-C-475: the iOS game pack is read back like a release APK, from the entries' own bytes.
@@ -374,6 +389,18 @@ class WorkerAPK(unittest.TestCase):
             files = {k: v for k, v in {**base, **change}.items() if v is not None}
             with self.subTest(change=list(change)), self.assertRaisesRegex(ValueError, message):
                 farm.check_ios_pack(pack(files))
+        # SEN-C-883: the internal pack keeps C-422's directories and must carry the internal package's settings.
+        internal = {**base, 'project.binary': encode_settings(exported_settings('dynamic-farm-internal')),
+                    'assets/rooms/bakery/room.glb.import': b'x'}
+        record = farm.check_ios_pack(pack(internal), internal=True)
+        self.assertEqual(record['config']['journey_base_url'], farm.APPROVED_TARGETS[0])
+        self.assertNotIn('release_exclusion', record)
+        for change, message in (({'project.binary': base['project.binary']}, 'release package'),
+                                ({'assets/avatar/packs/skin01/parts/cloth1_2.res': b'x'}, 'on-demand pack'),
+                                ({farm.RAW_FILES[0]: None}, 'missing')):
+            files = {k: v for k, v in {**internal, **change}.items() if v is not None}
+            with self.subTest(internal=list(change)), self.assertRaisesRegex(ValueError, message):
+                farm.check_ios_pack(pack(files), internal=True)
 
     def test_dynamic_readback_records_requires_voice_and_refuses_unused_permissions(self):
         preset, identity = worker_preset(PRESETS, 'dynamic-farm-release')
