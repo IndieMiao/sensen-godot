@@ -4,7 +4,7 @@ extends MapBridge
 ## PoC 形态：Mapbox v11 是纯 Swift API，正式化时迁 GDExtension/插件；
 ## 协议见 tools/ios/MapUnderlay.swift 头注释。
 ## 可靠性：UDP 丢包无害——CAM 每帧幂等重发；CREATE 在收到 READY 前周期重发
-## （Swift 侧监听器启动晚于 Godot _ready，首发必然落空）。
+## （Swift 侧监听器启动晚于 Godot _ready，首发必然落空）；LOC 同理，在原生侧答复前周期重发。
 
 const PORT := 46464
 const CREATE_RESEND_FRAMES := 30
@@ -16,6 +16,8 @@ var _got_ready := false
 var _frames := 0
 var _locale := "zh_CN"
 var _city_style := false
+## SEN-C-884: start_location asked and native has not answered yet (LOC is resent like CREATE).
+var _location_asked := false
 ## POIS 回包按 request_id 收集分包：{id: {"parts": n, "chunks": {index: features}}}。
 var _poi_parts: Dictionary = {}
 
@@ -47,6 +49,9 @@ func set_city_style(enabled: bool) -> void:
 	_city_style = enabled
 	_send(city_style_packet(enabled))
 
+func hide_place_icons() -> void:
+	_send("PLACES|0")
+
 static func city_style_packet(enabled: bool) -> String:
 	return "CITYSTYLE|%d" % (1 if enabled else 0)
 
@@ -65,10 +70,14 @@ func poll() -> void:
 	if not _got_ready and not _pending_create.is_empty() \
 			and _frames % CREATE_RESEND_FRAMES == 0:
 		_send(_pending_create)
+	if _location_asked and _frames % CREATE_RESEND_FRAMES == 0:
+		_send("LOC")
 	while _udp.get_available_packet_count() > 0:
 		var s := _udp.get_packet().get_string_from_utf8()
 		if s.begins_with("POIS|"):
 			_on_pois_packet(s)
+		elif s.begins_with("LOC|"):
+			_on_location_packet(s)
 		elif s.begins_with("READY|"):
 			_ratio = maxf(float(s.get_slice("|", 1)), 1.0)
 			_got_ready = true
@@ -77,6 +86,19 @@ func poll() -> void:
 
 func request_pois(request_id: int) -> void:
 	_send("POIS|%d" % request_id)
+
+## SEN-C-884: as Android's startLocation. MapUnderlay asks the player for location itself (when in use), sends a cached fix
+## of at most 5 minutes at once and then each update; denied, nothing comes and the scene falls back after its timeout.
+func start_location() -> void:
+	_location_asked = true
+	_send("LOC")
+
+## LOC|lat|lng|accuracy (metres) → location_update; LOC|pending or LOC|denied only end the resends.
+func _on_location_packet(s: String) -> void:
+	_location_asked = false
+	var p := s.split("|")
+	if p.size() < 4 or not p[1].is_valid_float() or not p[2].is_valid_float(): return
+	location_update.emit(float(p[1]), float(p[2]), float(p[3]))
 
 ## 原生侧把一次查询拆成 POIS|id|part|parts|{json}；收齐后合并成一次 pois_received。
 func _on_pois_packet(s: String) -> void:

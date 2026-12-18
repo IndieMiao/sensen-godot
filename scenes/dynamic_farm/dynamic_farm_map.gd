@@ -84,7 +84,6 @@ const ClaimApi := preload("res://modules/dynamic_farm/map/claim_api.gd")
 const Miniatures := preload("res://modules/dynamic_farm/map/parcel_miniatures.gd")
 const FakeParcelServer := preload("res://modules/dynamic_farm/map/fake_parcel_server.gd")
 const Geo := preload("res://modules/dynamic_farm/map/geo_math.gd")
-const AndroidBridge := preload("res://scenes/map_poc/map_bridge_android.gd")
 const CONFIG := "res://modules/dynamic_farm/map/config.json"
 const HOST := "res://scenes/dynamic_farm/dynamic_farm_host.tscn"
 ## The parcel scene HOST opens (dynamic_farm_host.VIEW_SCENE).
@@ -420,14 +419,12 @@ func _ready() -> void:
 	if not FileAccess.file_exists(CONFIG) or parser.parse(FileAccess.get_file_as_string(CONFIG)) != OK or not parser.data is Dictionary:
 		_set_hint("This preview service is not configured."); return
 	var token := FileAccess.get_file_as_string("res://mapbox_token.txt").strip_edges() if FileAccess.file_exists("res://mapbox_token.txt") else ""
-	if not Engine.has_singleton("GodotMap") or token.is_empty():
-		# SEN-C-883: the iOS package has no native map yet (SEN-C-884); its player still signs in and answers the age
-		# page first, as on Android (C-146, C-531), and then sees the hint.
-		if OS.has_feature("ios") and not token.is_empty():
-			if not await signed_in_first() or not await age_first(): return
+	# SEN-C-884: the platform's native map (Android's GodotMap plugin, iOS's MapUnderlay); none on the desktop.
+	var bridge := MapBridgeFactory.make() if not token.is_empty() else null
+	if bridge == null:
 		_set_hint("This preview needs the Android parcel map."); return
 	MapUsage.restore()   # Map data's `Share anonymous map usage` off stays off after a restart (C-272)
-	_bridge = AndroidBridge.new()
+	_bridge = bridge
 	_bridge.set_godot_surface_opaque(false) # A fresh map scene always requests the transparent mode.
 	# C-750: the server's rules kept by an earlier run are used from here on (else the package's own).
 	RulesSource.start()
@@ -1264,6 +1261,8 @@ func _selector_failed() -> bool:
 func hint_line() -> String:
 	if _selector == null: return _message.text
 	if _failed(): return ""
+	# SEN-C-884: no parcel layers on this map yet (iOS until SEN-C-885): no step that asks for a tap on a building.
+	if not _selector.parcels: return ""
 	var text: String = _selector.message
 	if not _selector.selection.is_empty(): return text if _selector.busy else ""
 	if _choices.visible: return text

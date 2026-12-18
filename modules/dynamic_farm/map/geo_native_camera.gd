@@ -94,7 +94,8 @@ func geo_screen(lon:float,lat:float) -> Vector2:
 	if dy<-eye*c/s*HORIZON_CLIP:return Vector2.INF
 	return size*.5+Vector2(g.x*(eye*c+dy*s)/(eye*c),dy)
 func setup_map(map_bridge:MapBridge,token:String) -> void:
-	bridge=map_bridge;_desktop=bridge==null or not bridge.has_mapbox()
+	# SEN-C-884: any platform bridge has a native map under Godot (iOS's has_mapbox() is false until its map is up).
+	bridge=map_bridge;_desktop=bridge==null
 	if bridge:
 		density=bridge.get_pixel_ratio()
 		bridge.map_ready.connect(func():density=bridge.get_pixel_ratio();_changed())

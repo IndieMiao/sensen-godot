@@ -34,6 +34,8 @@ var manifest: Dictionary = {}
 var selection: Dictionary = {}
 var message := "Loading dynamic farm map…"
 var map_ready := false
+## SEN-C-884: false once activate() found a native map without parcel layers (iOS until SEN-C-885).
+var parcels := true
 var busy := false
 var suspended := true
 var generation := 0
@@ -69,7 +71,7 @@ func activate(auto := false) -> void:
 	_epoch += 1
 	var epoch := _epoch
 	var started := Time.get_ticks_msec()
-	if api == null or bridge == null or not bridge.supports_parcels():
+	if api == null or bridge == null:
 		_record_load("client_manifest", "bridge_unavailable", epoch, started)
 		_fail("This preview needs the Android parcel map."); return
 	if not _connected:
@@ -94,6 +96,13 @@ func activate(auto := false) -> void:
 		_fail("Could not load this farm map. Tap Retry."); return
 	_record_load("client_manifest", "validation_accepted", epoch, started)
 	manifest = data
+	parcels = bridge.supports_parcels()
+	if not parcels:
+		# SEN-C-884: a native map without parcel layers (iOS until SEN-C-885): the manifest still lets the map frame the
+		# player's home as on Android; nothing to pick, no failure.
+		_record_load("native_parcels", "unsupported", epoch, started)
+		bridge.hide_place_icons()
+		_fail(""); return
 	if generation > 0: bridge.clear_parcel_layers(generation)
 	generation = MapBridge.next_parcel_generation(); style_generation = -1
 	busy = false; message = FINDING if _resume_tap else _loading_text()

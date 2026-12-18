@@ -301,7 +301,8 @@ final class JourneyDeviceUITests: XCTestCase {
     }
 
     /// Scripted walk for release checks: JOURNEY_STEPS (TEST_RUNNER_JOURNEY_STEPS via xcodebuild) is
-    /// ";"-separated shot:<name> | tap:<x>,<y> (normalized) | wait:<seconds> | type:<JOURNEY_ variable>. Each tap
+    /// ";"-separated shot:<name> | tap:<x>,<y> (normalized) | wait:<seconds> | type:<JOURNEY_ variable> |
+    /// drag:<x0>,<y0>,<x1>,<y1> | pinch:<scale>. Each tap
     /// is chosen from the previous screenshot; the app must be in the foreground or the walk stops. type: types the
     /// named test runner variable's value on the on-screen keyboard, so an account never appears in the steps.
     func testScriptedSteps() {
@@ -319,6 +320,18 @@ final class JourneyDeviceUITests: XCTestCase {
                 let xy = parts[1].split(separator: ",").compactMap { Double($0) }
                 guard xy.count == 2 else { continue }
                 app.coordinate(withNormalizedOffset: CGVector(dx: xy[0], dy: xy[1])).tap()
+            case "drag":
+                // SEN-C-884: drag:<x0>,<y0>,<x1>,<y1> (normalized), one finger pressed briefly and moved.
+                XCTAssertEqual(app.state, .runningForeground, "Journey left the foreground; refusing to drag")
+                let xy = parts[1].split(separator: ",").compactMap { Double($0) }
+                guard xy.count == 4 else { continue }
+                app.coordinate(withNormalizedOffset: CGVector(dx: xy[0], dy: xy[1]))
+                    .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: xy[2], dy: xy[3])))
+            case "pinch":
+                // SEN-C-884: pinch:<scale> about the screen's centre (above 1 spreads the fingers: zoom in).
+                XCTAssertEqual(app.state, .runningForeground, "Journey left the foreground; refusing to pinch")
+                guard let scale = Double(parts[1]), scale > 0 else { continue }
+                app.pinch(withScale: CGFloat(scale), velocity: scale > 1 ? 1 : -1)
             case "type":
                 XCTAssertEqual(app.state, .runningForeground, "Journey left the foreground; refusing to type")
                 guard parts[1].hasPrefix("JOURNEY_"), let text = ProcessInfo.processInfo.environment[parts[1]] else {

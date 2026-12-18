@@ -13,6 +13,11 @@ func request_pois(request_id: int) -> void:
 func set_city_style(_enabled: bool) -> void:
 	pass
 
+## SEN-C-884: the dynamic farm map shows no place icons (C-103#17). Android's parcel layers hide them with their sources
+## (ParcelMapController.hidePlaceIcons); a map without parcel layers hides them here. set_city_style brings them back.
+func hide_place_icons() -> void:
+	pass
+
 ## 定位回传（Android 实现发出；无定位能力的平台不发）。accuracy 单位米，越小越准。
 signal location_update(lat: float, lng: float, accuracy: float)
 

@@ -15,3 +15,9 @@ func test_city_style_goes_out_and_again_with_the_repeats() -> void:
 	assert_array(b.sent).contains(["CITYSTYLE|1"])
 	b.set_city_style(false)
 	assert_str(b.sent.back()).is_equal("CITYSTYLE|0")
+
+## SEN-C-884: the dynamic farm map without parcel layers hides the place icons as Android's parcel layers do.
+func test_place_icons_go_with_one_line() -> void:
+	var b := Recording.new()
+	b.hide_place_icons()
+	assert_array(b.sent).contains_exactly(["PLACES|0"])
