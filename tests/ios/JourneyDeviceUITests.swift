@@ -302,7 +302,7 @@ final class JourneyDeviceUITests: XCTestCase {
 
     /// Scripted walk for release checks: JOURNEY_STEPS (TEST_RUNNER_JOURNEY_STEPS via xcodebuild) is
     /// ";"-separated shot:<name> | tap:<x>,<y> (normalized) | wait:<seconds> | type:<JOURNEY_ variable> |
-    /// drag:<x0>,<y0>,<x1>,<y1> | pinch:<scale>. Each tap
+    /// drag:<x0>,<y0>,<x1>,<y1> | pinch:<scale> | tilt:<points>. Each tap
     /// is chosen from the previous screenshot; the app must be in the foreground or the walk stops. type: types the
     /// named test runner variable's value on the on-screen keyboard, so an account never appears in the steps.
     func testScriptedSteps() {
@@ -332,6 +332,11 @@ final class JourneyDeviceUITests: XCTestCase {
                 XCTAssertEqual(app.state, .runningForeground, "Journey left the foreground; refusing to pinch")
                 guard let scale = Double(parts[1]), scale > 0 else { continue }
                 app.pinch(withScale: CGFloat(scale), velocity: scale > 1 ? 1 : -1)
+            case "tilt":
+                // SEN-C-885: tilt:<points>, two fingers side by side pushed up together (down if negative): the map tilts.
+                XCTAssertEqual(app.state, .runningForeground, "Journey left the foreground; refusing to tilt")
+                guard let rise = Double(parts[1]) else { continue }
+                twoFingerSwipe(up: CGFloat(rise))
             case "type":
                 XCTAssertEqual(app.state, .runningForeground, "Journey left the foreground; refusing to type")
                 guard parts[1].hasPrefix("JOURNEY_"), let text = ProcessInfo.processInfo.environment[parts[1]] else {
@@ -342,6 +347,47 @@ final class JourneyDeviceUITests: XCTestCase {
             default: continue
             }
         }
+    }
+
+    /// XCUIElement has no two-finger swipe, so the touches go through XCTest's own event synthesis (its unpublished
+    /// XCPointerEventPath and XCSynthesizedEventRecord, as WebDriverAgent drives them), reached through the runtime.
+    private func twoFingerSwipe(up rise: CGFloat) {
+        guard let recordClass = NSClassFromString("XCSynthesizedEventRecord") as? NSObject.Type,
+              let pathClass = NSClassFromString("XCPointerEventPath") as? NSObject.Type else {
+            XCTFail("No XCTest event synthesis for two fingers")
+            return
+        }
+        typealias NewRecord = @convention(c) (AnyObject, Selector, NSString, Int) -> AnyObject
+        typealias NewPath = @convention(c) (AnyObject, Selector, CGPoint, Double) -> AnyObject
+        typealias Move = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Void
+        typealias Lift = @convention(c) (AnyObject, Selector, Double) -> Void
+        typealias Add = @convention(c) (AnyObject, Selector, AnyObject) -> Void
+        typealias Synthesize = @convention(c) (AnyObject, Selector, UnsafeMutablePointer<NSError?>?) -> Bool
+        func call<T>(_ target: AnyObject, _ name: String, as type: T.Type) -> (T, Selector) {
+            let selector = NSSelectorFromString(name)
+            return (unsafeBitCast(target.method(for: selector), to: type), selector)
+        }
+        // +alloc through the runtime as well (Swift has no alloc); init consumes it, so it stays unretained here.
+        func alloc(_ type: NSObject.Type) -> AnyObject { type.perform(NSSelectorFromString("alloc")).takeUnretainedValue() }
+        let blank = alloc(recordClass)
+        let (newRecord, newRecordSel) = call(blank, "initWithName:interfaceOrientation:", as: NewRecord.self)
+        let record = newRecord(blank, newRecordSel, "two-finger swipe", UIInterfaceOrientation.portrait.rawValue)
+        let frame = app.frame
+        for x in [0.4, 0.6] {
+            let start = CGPoint(x: frame.minX + frame.width * x, y: frame.minY + frame.height * 0.6)
+            let blankPath = alloc(pathClass)
+            let (newPath, newPathSel) = call(blankPath, "initForTouchAtPoint:offset:", as: NewPath.self)
+            let path = newPath(blankPath, newPathSel, start, 0)
+            let (move, moveSel) = call(path, "moveToPoint:atOffset:", as: Move.self)
+            for step in 1...10 { move(path, moveSel, CGPoint(x: start.x, y: start.y - rise * CGFloat(step) / 10), 0.1 + 0.08 * Double(step)) }
+            let (lift, liftSel) = call(path, "liftUpAtOffset:", as: Lift.self)
+            lift(path, liftSel, 1.1)
+            let (add, addSel) = call(record, "addPointerEventPath:", as: Add.self)
+            add(record, addSel, path)
+        }
+        var error: NSError?
+        let (synthesize, synthesizeSel) = call(record, "synthesizeWithError:", as: Synthesize.self)
+        XCTAssertTrue(synthesize(record, synthesizeSel, &error), "Two-finger swipe not synthesized: \(String(describing: error))")
     }
 
     /// Godot's text field is not in the accessibility tree, so XCUIElement.typeText has nowhere to send keys: each
