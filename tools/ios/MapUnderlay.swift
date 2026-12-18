@@ -6,11 +6,11 @@
 //   Godot → 本层：CREATE|token|lat|lng|zoom ／ CAM|lat|lng|zoom|bearing|pitch ／ VIS|0/1 ／ LANG|locale ／ POIS|request_id
 //                 ／ TELEM|0/1（Licenses › Mapbox › Share anonymous map usage, q(133) v3）
 //                 ／ CITYSTYLE|0/1（城市配色，同 Android setCityStyle；SGODOT-356）
-//                 ／ LOC（定位，同 Android startLocation；SEN-C-884）
+//                 ／ LOC（定位，同 Android startLocation；SEN-C-884。SEN-C-890：不接定位，一律答 LOC|denied）
 //                 ／ PLACES|0（藏起地点图标，同 Android ParcelMapController.hidePlaceIcons；CITYSTYLE 先放回，SEN-C-884）
 //   本层 → Godot：POIS|request_id|part|parts|{"features":[...]}（一次查询拆成多包，每包不超过约 7 KB；Godot 收齐再拼）
 //   本层 → Godot：READY|pixelRatio（样式加载完成后，答复 CREATE 的来源端口）
-//   本层 → Godot：LOC|lat|lng|accuracy（定位，米）／ LOC|pending（等授权或首个定位）／ LOC|denied（未授权，不再问）
+//   本层 → Godot：LOC|denied（答复 LOC 的来源端口；游戏不再问，靠超时回落默认点）
 import UIKit
 import Network
 import CoreLocation
@@ -41,9 +41,6 @@ class MapUnderlay: NSObject {
     private var placeIconsHidden = false
     /// Place icon layer → its visibility before it was hidden.
     private var hiddenPlaces: [String: Any] = [:]
-    private var locationManager: CLLocationManager?
-    private var locationWanted = false
-    private var locationStarted = false
 
     @objc class func setup() {
         shared.start()
@@ -223,8 +220,9 @@ class MapUnderlay: NSObject {
                 showPlaceIcons()
             }
         case "LOC":
-            replyConn = conn
-            startLocation()
+            // SEN-C-890: no location, as Android, whose packages drop the location permissions: never ask the player
+            // or read a position (q(319): "Gensen doesn't ask for your location"). Answered to the asking port only.
+            conn.send(content: Data("LOC|denied".utf8), completion: .contentProcessed { _ in })
         default:
             NSLog("[MapUnderlay] unknown command: \(p.first ?? "")")
         }
@@ -327,56 +325,6 @@ class MapUnderlay: NSObject {
 
     private func send(_ s: String) {
         replyConn?.send(content: Data(s.utf8), completion: .contentProcessed { _ in })
-    }
-
-    // MARK: - 定位（Android GodotMapPlugin.startLocation 的孪生）
-
-    /// As Android's LAST_KNOWN_MAX_AGE_MS: the game anchors on the first fix it gets, so an older cached one is never sent.
-    private static let lastKnownMaxAge: TimeInterval = 5 * 60
-
-    private func startLocation() {
-        let manager: CLLocationManager
-        if let m = locationManager {
-            manager = m
-        } else {
-            manager = CLLocationManager()
-            manager.desiredAccuracy = kCLLocationAccuracyBest
-            manager.distanceFilter = 5 // Android's minDistance
-            manager.delegate = self
-            locationManager = manager
-        }
-        locationWanted = true
-        switch manager.authorizationStatus {
-        case .notDetermined:
-            // iOS asks the player itself (Android: OS.request_permissions in MapBridgeAndroid); the answer comes to
-            // locationManagerDidChangeAuthorization.
-            manager.requestWhenInUseAuthorization()
-            send("LOC|pending")
-        case .authorizedWhenInUse, .authorizedAlways:
-            subscribeLocation(manager)
-        default:
-            locationWanted = false
-            send("LOC|denied")
-        }
-    }
-
-    private func subscribeLocation(_ manager: CLLocationManager) {
-        // On every LOC, as Android: a map scene made again gets a fresh cached fix at once, not only the next update.
-        if let last = manager.location, -last.timestamp.timeIntervalSinceNow <= Self.lastKnownMaxAge {
-            sendLocation(last)
-        } else {
-            send("LOC|pending")
-        }
-        // The one subscription lives as long as the app, as Android's lives as long as the plugin.
-        if !locationStarted {
-            locationStarted = true
-            manager.startUpdatingLocation()
-        }
-    }
-
-    private func sendLocation(_ location: CLLocation) {
-        let c = location.coordinate
-        send(String(format: "LOC|%.7f|%.7f|%.1f", c.latitude, c.longitude, max(location.horizontalAccuracy, 0)))
     }
 
     // MARK: - 地图
@@ -543,29 +491,5 @@ class MapUnderlay: NSObject {
                 layers.append(contentsOf: l.sublayers ?? [])
             }
         }
-    }
-}
-
-extension MapUnderlay: CLLocationManagerDelegate {
-    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        guard locationWanted else { return }
-        switch manager.authorizationStatus {
-        case .authorizedWhenInUse, .authorizedAlways:
-            subscribeLocation(manager)
-        case .denied, .restricted:
-            locationWanted = false
-            send("LOC|denied")
-        default:
-            break
-        }
-    }
-
-    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        if let last = locations.last { sendLocation(last) }
-    }
-
-    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        // No fix yet (kCLErrorLocationUnknown) keeps trying; the game falls back after its own timeout, as on Android.
-        NSLog("[MapUnderlay] location error: \((error as NSError).code)")
     }
 }
