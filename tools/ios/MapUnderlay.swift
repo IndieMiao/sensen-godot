@@ -7,6 +7,7 @@
 //                 ／ TELEM|0/1（Licenses › Mapbox › Share anonymous map usage, q(133) v3）
 //                 ／ CITYSTYLE|0/1（城市配色，同 Android setCityStyle；SGODOT-356）
 //                 ／ LOC（定位，同 Android startLocation；SEN-C-884）
+//                 ／ PLACES|0（藏起地点图标，同 Android ParcelMapController.hidePlaceIcons；CITYSTYLE 先放回，SEN-C-884）
 //   本层 → Godot：POIS|request_id|part|parts|{"features":[...]}（一次查询拆成多包，每包不超过约 7 KB；Godot 收齐再拼）
 //   本层 → Godot：READY|pixelRatio（样式加载完成后，答复 CREATE 的来源端口）
 //   本层 → Godot：LOC|lat|lng|accuracy（定位，米）／ LOC|pending（等授权或首个定位）／ LOC|denied（未授权，不再问）
@@ -35,6 +36,11 @@ class MapUnderlay: NSObject {
     private var cityStyle = false
     /// (layer, property) → the style's own value, put back when the city colours go off.
     private var originalCityProperties: [String: (layer: String, property: String, value: Any)] = [:]
+    /// The dynamic farm map's place icons (C-103#17: no place icons on it), as Android's ParcelMapController.
+    private static let placeIconLayers = ["poi-label", "transit-label", "airport-label", "natural-point-label"]
+    private var placeIconsHidden = false
+    /// Place icon layer → its visibility before it was hidden.
+    private var hiddenPlaces: [String: Any] = [:]
     private var locationManager: CLLocationManager?
     private var locationWanted = false
     private var locationStarted = false
@@ -203,8 +209,18 @@ class MapUnderlay: NSObject {
             // Sent again with LANG's repeats: only a change is applied.
             let on = p[1] != "0"
             if on != cityStyle {
+                // As Android's setCityStyle (C-145): another map page takes the map, so the dynamic farm map's hidden
+                // place icons come back first and the city palette records and later restores their own visibility.
+                showPlaceIcons()
                 cityStyle = on
                 applyCityStyle()
+            }
+        case "PLACES" where p.count >= 2:
+            if p[1] == "0" {
+                placeIconsHidden = true
+                applyPlaceIcons()
+            } else {
+                showPlaceIcons()
             }
         case "LOC":
             replyConn = conn
@@ -400,7 +416,9 @@ class MapUnderlay: NSObject {
                 NSLog("[MapUnderlay] projection failed: \(error)")
             }
             self?.originalCityProperties.removeAll()   // a new style: its own values are read afresh
+            self?.hiddenPlaces.removeAll()
             self?.localizeMap()
+            self?.applyPlaceIcons()
             self?.applyCityStyle()
             self?.sendReady()
         }.store(in: &cancelables)
@@ -423,6 +441,26 @@ class MapUnderlay: NSObject {
         } catch {
             NSLog("[MapUnderlay] localization failed: \(error)")
         }
+    }
+
+    // MARK: - 地点图标（Android ParcelMapController.hidePlaceIcons / releasePlaceIcons 的孪生）
+
+    private func applyPlaceIcons() {
+        guard placeIconsHidden, styleLoaded, let map = mapView?.mapboxMap else { return }
+        for id in Self.placeIconLayers where hiddenPlaces[id] == nil && map.layerExists(withId: id) {
+            hiddenPlaces[id] = map.layerProperty(for: id, property: "visibility").value
+            try? map.setLayerProperty(for: id, property: "visibility", value: "none")
+        }
+    }
+
+    private func showPlaceIcons() {
+        placeIconsHidden = false
+        if let map = mapView?.mapboxMap, styleLoaded {
+            for (id, visibility) in hiddenPlaces where map.layerExists(withId: id) {
+                try? map.setLayerProperty(for: id, property: "visibility", value: visibility)
+            }
+        }
+        hiddenPlaces.removeAll()
     }
 
     // MARK: - 城市配色（Android GodotMapPlugin.applyCityStyle 的孪生，颜色与字号一致）

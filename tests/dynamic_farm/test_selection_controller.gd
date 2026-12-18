@@ -16,6 +16,10 @@ class Native extends MapBridge:
 	func set_parcel_states(gen: int, batch: String) -> void: states.append([gen, JSON.parse_string(batch)])
 	func clear_parcel_layers(gen: int) -> void: cleared.append(gen)
 	func set_map_visible(value: bool) -> void: visible = value
+## SEN-C-884: a native map without parcel layers (iOS until SEN-C-885).
+class Plain extends MapBridge:
+	var places_hidden := false
+	func hide_place_icons() -> void: places_hidden = true
 var controller: Node
 var native: Native
 var api: Node
@@ -391,6 +395,22 @@ func below_selectable_zoom_entry() -> void:
 	check(controller.map_ready and controller.message == Controller.PROMPT, "a loaded map zoomed out stays ready")
 	controller.camera_changed(18.0)
 
+## SEN-C-884: a native map without parcel layers (iOS until SEN-C-885) still reads the manifest (the map frames the home
+## from it) and then rests: no sources, no failure line, taps send nothing.
+func no_parcel_layers() -> void:
+	var plain := Plain.new()
+	var bare := Controller.new(); bare.api = api; bare.bridge = plain; bare.config = controller.config
+	root.add_child(bare)
+	var before := paths.size()
+	await bare.activate()
+	check(paths.size() == before + 1 and not bare.manifest.is_empty(), "a map without parcel layers still reads the manifest")
+	check(not bare.parcels and bare.generation == 0 and bare.message.is_empty() and not bare.busy, "no parcel layers: no sources and no failure line")
+	check(plain.places_hidden, "no parcel layers: the place icons go as the parcel layers hide them on Android")
+	bare.tap(Vector2(.5, .5), 18)
+	check(bare.message.is_empty() and not bare.busy, "no parcel layers: a tap asks nothing")
+	check(controller.parcels, "a map with parcel layers keeps them")
+	bare.queue_free(); await process_frame
+
 func _run() -> void:
 	api = Api.new(); api.transport = transport; root.add_child(api)
 	native = Native.new(); controller = Controller.new(); controller.api = api; controller.bridge = native
@@ -456,6 +476,7 @@ func _run() -> void:
 	await below_selectable_zoom_entry()
 	check(paths.all(func(path: String): return path == "/client-manifest.json" or path.begins_with("/farms/")), "preview never requests claims or account/gameplay endpoints")
 	await earlier_release()
+	await no_parcel_layers()
 	controller.queue_free(); await process_frame
 	api.queue_free(); await process_frame
 	print("DYNAMIC SELECTION ", checks - failures, "/", checks)

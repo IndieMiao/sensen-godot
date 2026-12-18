@@ -49,6 +49,9 @@ func set_city_style(enabled: bool) -> void:
 	_city_style = enabled
 	_send(city_style_packet(enabled))
 
+func hide_place_icons() -> void:
+	_send("PLACES|0")
+
 static func city_style_packet(enabled: bool) -> String:
 	return "CITYSTYLE|%d" % (1 if enabled else 0)
 
