@@ -538,9 +538,8 @@ class MapUnderlay: NSObject {
             stack.append(contentsOf: v.subviews)
             var layers: [CALayer] = [v.layer]
             while let l = layers.popLast() {
-                if let ml = l as? CAMetalLayer {
-                    ml.isOpaque = false
-                }
+                // Metal on a phone; SEN-C-884: the simulator's Godot draws with OpenGL ES (CAEAGLLayer), opaque too.
+                l.isOpaque = false
                 layers.append(contentsOf: l.sublayers ?? [])
             }
         }
