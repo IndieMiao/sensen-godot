@@ -13,7 +13,7 @@ usage='usage: dynamic_farm_ios_export.sh [--internal APPROVED_TARGET] [--version
 version=() target=
 while (($# > 1)); do
     case $1 in
-    --internal) (($# >= 3)) || fail "$usage"; target=$2; shift 2 ;;
+    --internal) (($# >= 3)) && [[ -n $2 ]] || fail "$usage"; target=$2; shift 2 ;;
     --version) (($# >= 3)) || fail "$usage"; version=("$2"); shift 2 ;;
     *) break ;;
     esac
