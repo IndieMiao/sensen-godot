@@ -421,6 +421,10 @@ func _ready() -> void:
 		_set_hint("This preview service is not configured."); return
 	var token := FileAccess.get_file_as_string("res://mapbox_token.txt").strip_edges() if FileAccess.file_exists("res://mapbox_token.txt") else ""
 	if not Engine.has_singleton("GodotMap") or token.is_empty():
+		# SEN-C-883: the iOS package has no native map yet (SEN-C-884); its player still signs in and answers the age
+		# page first, as on Android (C-146, C-531), and then sees the hint.
+		if OS.has_feature("ios") and not token.is_empty():
+			if not await signed_in_first() or not await age_first(): return
 		_set_hint("This preview needs the Android parcel map."); return
 	MapUsage.restore()   # Map data's `Share anonymous map usage` off stays off after a restart (C-272)
 	_bridge = AndroidBridge.new()

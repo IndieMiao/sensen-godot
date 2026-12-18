@@ -4,7 +4,10 @@ import Darwin
 /// Device smoke coverage. Gameplay that changes farm assets belongs in an
 /// isolated QA account; this suite only opens the app and restores foreground.
 final class JourneyDeviceUITests: XCTestCase {
-    private let app = XCUIApplication(bundleIdentifier: "app.gensen.maps")
+    /// JOURNEY_BUNDLE_ID (TEST_RUNNER_JOURNEY_BUNDLE_ID) picks another installed app, e.g. SEN-C-883's simulator
+    /// internal package app.gensen.maps.internal.
+    private let app = XCUIApplication(
+        bundleIdentifier: ProcessInfo.processInfo.environment["JOURNEY_BUNDLE_ID"] ?? "app.gensen.maps")
 
     override func setUpWithError() throws {
         continueAfterFailure = false
@@ -298,8 +301,9 @@ final class JourneyDeviceUITests: XCTestCase {
     }
 
     /// Scripted walk for release checks: JOURNEY_STEPS (TEST_RUNNER_JOURNEY_STEPS via xcodebuild) is
-    /// ";"-separated shot:<name> | tap:<x>,<y> (normalized) | wait:<seconds>. Each tap is chosen
-    /// from the previous screenshot; the app must be in the foreground or the walk stops.
+    /// ";"-separated shot:<name> | tap:<x>,<y> (normalized) | wait:<seconds> | type:<JOURNEY_ variable>. Each tap
+    /// is chosen from the previous screenshot; the app must be in the foreground or the walk stops. type: types the
+    /// named test runner variable's value into the focused field, so an account never appears in the steps.
     func testScriptedSteps() {
         let steps = ProcessInfo.processInfo.environment["JOURNEY_STEPS"] ?? "shot:current"
         app.activate()
@@ -315,6 +319,13 @@ final class JourneyDeviceUITests: XCTestCase {
                 let xy = parts[1].split(separator: ",").compactMap { Double($0) }
                 guard xy.count == 2 else { continue }
                 app.coordinate(withNormalizedOffset: CGVector(dx: xy[0], dy: xy[1])).tap()
+            case "type":
+                XCTAssertEqual(app.state, .runningForeground, "Journey left the foreground; refusing to type")
+                guard parts[1].hasPrefix("JOURNEY_"), let text = ProcessInfo.processInfo.environment[parts[1]] else {
+                    XCTFail("type: needs a set JOURNEY_ test runner variable")
+                    return
+                }
+                app.typeText(text)
             default: continue
             }
         }
