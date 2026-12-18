@@ -14,6 +14,7 @@ signal submitted(reason: String)
 
 const Api := preload("res://modules/dynamic_farm/parcel_safety_api.gd")
 const P0Names := preload("res://modules/p0/p0_names.gd")
+const ChatFont := preload("res://modules/dynamic_farm/chat_font.gd")
 const HEIGHT := 400.0
 const ROW_H := 46.0
 const ATTACH := "Attach messages"
@@ -76,6 +77,7 @@ func _init(who_: String, lines_: Array = [], chat := false, voice := false) -> v
 	if not lines.is_empty(): body.add_child(_attach_list())
 	var note := UiKit.label(PRIVATE % who, UiTokens.STYLE_CAPTION_R12, UiTokens.COLOR_SECONDARY)
 	note.name = "Private"
+	ChatFont.fit_name(note, note.text, &"regular")   # C-888: a Chinese name on iOS, Noto Sans SC behind Nunito
 	note.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	body.add_child(note)
@@ -88,6 +90,7 @@ func _init(who_: String, lines_: Array = [], chat := false, voice := false) -> v
 
 func _ready() -> void:
 	super._ready()
+	ChatFont.fit_name(title, who)   # C-888: before it is measured
 	title.text = P0Names.title(TITLE, who, title.get_theme_font(&"font"), title.get_theme_font_size(&"font_size"), _TITLE_W)
 
 ## The ticked lines' ids (C-530), the order shown; [] without lines.

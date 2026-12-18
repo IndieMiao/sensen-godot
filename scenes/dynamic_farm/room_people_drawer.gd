@@ -71,6 +71,7 @@ func _base(r: Dictionary) -> HBoxContainer:
 	row.add_child(FriendUi.Face.new(FACE, str(r.get("handle", ""))))
 	var name_l := UiKit.label(str(r.get("name", "")), UiTokens.STYLE_ROW_TITLE_XB15)
 	name_l.name = "Name"
+	FriendUi.ChatFont.fit_name(name_l, name_l.text)   # C-888: a Chinese name on iOS, Noto Sans SC behind Nunito
 	name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_as_name(name_l)
 	name_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER

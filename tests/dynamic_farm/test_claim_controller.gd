@@ -14,6 +14,7 @@ const Guide := preload("res://modules/dynamic_farm/parcel_guide.gd")
 const RouterFixture := preload("res://tests/dynamic_farm/app_router_fixture.gd")
 const FirstHomeMarkerScript := preload("res://scenes/dynamic_farm/first_home_marker.gd")
 const ParcelCoins := preload("res://modules/dynamic_farm/parcel_coins.gd")
+const ChatFont := preload("res://modules/dynamic_farm/chat_font.gd")
 class Native extends MapBridge:
 	var states := {} # block_id -> {selected, claimed, own[, candidate]}, as native ParcelLayerState keeps them
 	var batches: Array = []
@@ -818,6 +819,7 @@ func _account_row() -> void:
 	page._render()
 	check(page._account_button.text == "Ash" and page._avatar.visible and not page._account_toast.visible, "signed in: the chip shows the avatar and 'Ash'")
 	await _map_coins(page)
+	await _chinese_names(page)
 	selector.selection = Fixture.metadata(_free_ids(server, 1)[0]); selector.selection.block_id = _free_ids(server, 1)[0]
 	page._render()
 	check(page._account_button.visible and page._account_button.text == "Ash", "the account entry stays while a parcel is selected")
@@ -935,6 +937,42 @@ func _map_coins(page: Control) -> void:
 	check(not coins.visible, "the home gone: the coins go")
 	ProjectSettings.set_setting(OWN_FARM, own_before)
 	ParcelCoins.forget()
+
+## C-888 (C-883#21): a Chinese name on the account chip and the profile. Where the system has no Chinese face (iOS:
+## boxes) the chip and the profile's name draw Nunito ExtraBold with Noto Sans SC behind it, the chip measured in it;
+## where it has one (a phone) they keep Nunito alone as before, and an English name keeps Nunito on iOS too.
+func _chinese_names(page: Control) -> void:
+	var net = root.get_node("Net")
+	var system_before: bool = ChatFont.system_cjk
+	var nunito := UiKit.font(&"extrabold")
+	var with_cjk: Font = ChatFont.cjk(&"extrabold")
+	var ProfilePage: GDScript = load("res://scenes/dynamic_farm/parcel_profile_page.gd")
+	for system in [true, false]:
+		ChatFont.system_cjk = system
+		net.account.display_name = "测试C"
+		page._account_styled = false   # the same name again: styled anew
+		page._render()
+		await process_frame
+		var font: Font = page._account_button.get_theme_font(&"font")
+		var wanted: Font = nunito if system else with_cjk
+		var text_w := wanted.get_string_size("测试C", HORIZONTAL_ALIGNMENT_LEFT, -1, page._account_button.get_theme_font_size(&"font_size")).x
+		check(page._account_button.text == "测试C" and font == wanted and page._account_w >= text_w,
+			"%s: the chip draws 测试C in %s (%.0f wide, the name %.0f)" % ["a phone" if system else "iOS", "Nunito alone" if system else "Nunito with Noto Sans SC", page._account_w, text_w])
+		var profile: Control = ProfilePage.new({"profile": {"name": "测试C"}})
+		var shown: Font = profile.name_label.get_theme_font(&"font")
+		check(profile.name_label.text == "测试C" and (shown == with_cjk) != system and profile.name_label.has_theme_font_override(&"font") != system,
+			"%s: the profile's name 测试C %s" % ["a phone" if system else "iOS", "keeps its style's Nunito" if system else "has Noto Sans SC behind Nunito"])
+		profile.free()
+	net.account.display_name = "Ash"
+	page._render()
+	await process_frame
+	check(page._account_button.get_theme_font(&"font") == nunito, "iOS: an English name goes back to Nunito alone")
+	var profile: Control = ProfilePage.new({"profile": {"name": "Ash"}})
+	check(not profile.name_label.has_theme_font_override(&"font"), "iOS: an English name on the profile keeps its style's Nunito")
+	profile.free()
+	ChatFont.system_cjk = system_before
+	page._render()
+	await process_frame
 
 func _home_framing() -> void:
 	var server := FakeServer.new()

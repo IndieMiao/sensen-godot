@@ -120,6 +120,7 @@ const ParcelCoins := preload("res://modules/dynamic_farm/parcel_coins.gd")
 const Guide := preload("res://modules/dynamic_farm/parcel_guide.gd")
 const FarmWarmup := preload("res://modules/dynamic_farm/farm_warmup.gd")
 const AgeGate := preload("res://modules/dynamic_farm/age_gate.gd")
+const ChatFont := preload("res://modules/dynamic_farm/chat_font.gd")
 const RulesSource := preload("res://modules/dynamic_farm/parcel_rules_source.gd")
 ## C-718, SEN-C-720: the server's age answer (GET / POST /v1/parcels/age; an older server's voice routes).
 const AgeApi := preload("res://modules/dynamic_farm/parcel_age_api.gd")
@@ -1429,6 +1430,9 @@ func _style_account(with_avatar: bool, text: String) -> void:
 	if _account_button.text == text and _avatar.visible == with_avatar and _account_styled: return
 	_account_styled = true
 	_account_button.text = text
+	# C-888: a Chinese name in Nunito with Noto Sans SC behind it where the system has no Chinese face (iOS), measured so too
+	var name_font := ChatFont.name_font(text, &"extrabold")
+	_account_button.add_theme_font_override(&"font", name_font if name_font != null else UiKit.font(&"extrabold"))
 	_avatar.visible = with_avatar
 	if with_avatar:
 		MapUi.glass_look(_account_button); _account_button.icon = null

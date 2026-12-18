@@ -264,6 +264,7 @@ func _base_row(r: Dictionary) -> HBoxContainer:
 	row.add_child(face)
 	var name_l := UiKit.label(friends.shown_name(r), UiTokens.STYLE_BODY_XB14)
 	name_l.name = "Name"
+	ChatPage.ChatFont.fit_name(name_l, name_l.text)   # C-888: a Chinese name on iOS, Noto Sans SC behind Nunito
 	name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	name_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	name_l.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED

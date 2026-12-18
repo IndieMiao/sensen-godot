@@ -358,6 +358,7 @@ func _build_top() -> void:
 	row.add_child(names)
 	name_label = UiKit.label(who, UiTokens.STYLE_ROW_TITLE_XB15)
 	name_label.name = "Name"
+	ChatFont.fit_name(name_label, who)   # C-888: a Chinese name on iOS, Noto Sans SC behind Nunito
 	name_label.add_theme_font_size_override(&"font_size", 16)
 	name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	name_label.clip_text = true
@@ -1079,6 +1080,7 @@ func _ask(title_: String, body: String, key: String, act: Callable) -> void:
 	_confirm = c
 	var title := c.card.find_child("Title", true, false) as Label
 	title.autowrap_mode = TextServer.AUTOWRAP_OFF
+	ChatFont.fit_name(title, who)   # C-888: before it is measured
 	title.text = P0Names.title(title_, who, title.get_theme_font(&"font"), title.get_theme_font_size(&"font_size"), _CONFIRM_TITLE_W)
 
 func confirm_card() -> Control: return _confirm if is_instance_valid(_confirm) and stack.card() == _confirm else null

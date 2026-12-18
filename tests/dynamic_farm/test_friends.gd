@@ -401,6 +401,7 @@ func _run() -> void:
 	await switched_off()
 	await in_turn()
 	await block_reads()
+	await chinese_names()
 
 	DirAccess.remove_absolute(AgeGate.record_path)
 	print("FRIENDS checks=%d failures=%d" % [checks, failures])
@@ -803,3 +804,60 @@ func chat_terms_first(view: Control) -> void:
 	verify(profile.top().get_script() == FriendsPage and g.chat_terms().card == null, "agreed (another phone): no card, straight to the Friends page")
 	profile.close()
 	await frames()
+
+## C-888 (C-886#73): a Chinese name in the friends' places. Where the system has no Chinese face (iOS: boxes) the
+## Friends page's row, the name card, the people drawer's row, the `···` menu's head, the team's Block confirm and the
+## report drawer draw Nunito with Noto Sans SC behind it; where it has one (a phone) they keep their style's Nunito as
+## before, and an English name keeps it on iOS too.
+func chinese_names() -> void:
+	const ChatFont := preload("res://modules/dynamic_farm/chat_font.gd")
+	const VoiceUi := preload("res://scenes/dynamic_farm/voice_team_ui.gd")
+	var ReportDrawer: GDScript = load("res://scenes/dynamic_farm/report_drawer.gd")   # run time: P0Names uses Localization
+	const RoomPeopleDrawer := preload("res://scenes/dynamic_farm/room_people_drawer.gd")
+	const NameCard := preload("res://scenes/dynamic_farm/name_card.gd")
+	const Ui := preload("res://scenes/dynamic_farm/friend_ui.gd")
+	var system_before: bool = ChatFont.system_cjk
+	lists = {"friends": [{"handle": "aaaa1111aaaa1111", "name": "测试D", "since": 5}, {"handle": "dddd4444dddd4444", "name": "Kim", "since": 11}],
+		"incoming": [], "outgoing": []}
+	var f: Node = service()
+	f.refresh()
+	await frames()
+	var view := Control.new()
+	view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.add_child(view)
+	for system in [true, false]:
+		ChatFont.system_cjk = system
+		var where := "a phone" if system else "iOS"
+		var page: Control = FriendsPage.new(f)
+		view.add_child(page)
+		await frames(3)
+		var zh: Label = page.list.get_node("f_aaaa1111aaaa1111").find_child("Name", true, false)
+		var en: Label = page.list.get_node("f_dddd4444dddd4444").find_child("Name", true, false)
+		verify(zh.text == "测试D" and zh.has_theme_font_override(&"font") != system
+			and (zh.get_theme_font(&"font") == ChatFont.cjk(&"extrabold")) != system and not en.has_theme_font_override(&"font"),
+			"%s: the Friends page draws 测试D %s; Kim keeps Nunito" % [where, "in its style's Nunito" if system else "in Nunito with Noto Sans SC"])
+		page.queue_free()
+		var card: Control = NameCard.new("测试D", "aaaa1111aaaa1111")
+		var menu: Control = Ui.Menu.new([{"id": "block", "text": "Block"}], "测试D")
+		var confirm: Control = VoiceUi.Confirm.new("Block 测试D?", "", "Block", true)
+		var people: Control = RoomPeopleDrawer.new("Aquatic Park", [{"peer": 1, "name": "Sen", "self": true},
+			{"peer": 4, "name": "测试D", "handle": "aaaa1111aaaa1111", "friend": "friend"}])
+		var report: Control = ReportDrawer.new("测试D")
+		for c in [people, report]: view.add_child(c)
+		await frames()
+		var shown := {"the name card": [card.name_label, &"extrabold"], "the `···` menu's head": [menu.find_child("Head", true, false), &"bold"],
+			"the Block confirm": [confirm.find_child("Title", true, false), &"extrabold"],
+			"the people drawer's row": [people.row_node(4).find_child("Name", true, false), &"extrabold"],
+			"the report drawer's title": [report.title, &"extrabold"], "its private note": [report.find_child("Private", true, false), &"regular"]}
+		for what in shown:
+			var l: Label = shown[what][0]
+			verify(l != null and l.text.contains("测试D") and l.has_theme_font_override(&"font") != system
+				and (l.get_theme_font(&"font") == ChatFont.cjk(shown[what][1])) != system,
+				"%s: %s draws 测试D %s" % [where, what, "in its style's Nunito" if system else "in Nunito with Noto Sans SC"])
+		verify(not people.list.get_node("Self").find_child("Name", true, false).has_theme_font_override(&"font"), "%s: Sen's own row keeps Nunito" % where)
+		for c in [card, menu, confirm]: c.free()
+		for c in [people, report]: c.queue_free()
+		await frames()
+	ChatFont.system_cjk = system_before
+	view.queue_free()
+	f.queue_free()

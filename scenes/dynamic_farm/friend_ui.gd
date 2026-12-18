@@ -23,6 +23,7 @@ const CLOCK := preload("res://assets/ui/v3/sys/icon_sys_friend_requested.png")
 const CHECK := preload("res://assets/ui/v3/sys/icon_sys_friend_accept.png")
 const MESSAGE := preload("res://assets/ui/v3/sys/icon_sys_friend_message.png")
 const ELLIPSIS := preload("res://assets/ui/icons/lucide/ellipsis.svg")
+const ChatFont := preload("res://modules/dynamic_farm/chat_font.gd")
 const NAMES := {"none": "Add friend", "outgoing": "Requested", "incoming": "Accept", "friend": "Message"}
 const OFFLINE := Color("B9B5A9")
 const OUTLINE := Color("CFCBBE")
@@ -202,6 +203,7 @@ class Menu extends PanelContainer:
 			add_child(body)
 			var h := UiKit.label(head, UiTokens.STYLE_CAPTION_B12, UiTokens.COLOR_TEXT_MUTED)
 			h.name = "Head"
+			ChatFont.fit_name(h, head, &"bold")   # C-888: a Chinese name on iOS, Noto Sans SC behind Nunito
 			h.custom_minimum_size.y = 40.0
 			h.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 			h.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
