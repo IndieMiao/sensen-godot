@@ -55,6 +55,7 @@ public enum SensenVoice {
     /// GodotVoicePlugin.microphone_allowed(): the system said yes already (no dialog).
     public static var microphoneAllowed: Bool {
         #if os(iOS)
+        if #available(iOS 17.0, *) { return AVAudioApplication.shared.recordPermission == .granted }
         return AVAudioSession.sharedInstance().recordPermission == .granted
         #else
         return AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
@@ -122,9 +123,11 @@ private final class VoiceBridge: NSObject, RoomDelegate, @unchecked Sendable {
               let op = body["op"] as? String, let id = body["session"] as? String else { return }
         if op == "request_permission" {
             #if os(iOS)
-            AVAudioSession.sharedInstance().requestRecordPermission { [weak self] granted in
+            let answer: @Sendable (Bool) -> Void = { [weak self] granted in
                 Task { @MainActor in self?.emit("permission", id: id, values: ["granted": granted]) }
             }
+            if #available(iOS 17.0, *) { AVAudioApplication.requestRecordPermission(completionHandler: answer) }
+            else { AVAudioSession.sharedInstance().requestRecordPermission(answer) }
             #else
             AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
                 Task { @MainActor in self?.emit("permission", id: id, values: ["granted": granted]) }
