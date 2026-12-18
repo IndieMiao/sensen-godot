@@ -24,7 +24,12 @@ var _location_asked := false
 var _poi_parts: Dictionary = {}
 ## Loopback datagrams stay under ~7 KB, as POIS's parts.
 const PART_BYTES := 7000
+## At most this many PARTs a frame: native reads on the main thread too, so a long batch is spread over frames rather
+## than left whole in the socket's buffer.
+const PARTS_PER_FRAME := 16
 var _part_serial := 0
+## PARTs not sent yet, in order; parcel commands after them wait behind them.
+var _outbox: Array[PackedByteArray] = []
 ## The native answer being put back together: {"id", "count", "chunks": {index: bytes}}.
 var _incoming: Dictionary = {}
 ## Parcel commands sent before READY, in order.
@@ -104,8 +109,14 @@ func poll() -> void:
 		_send(_pending_create)
 	if _location_asked and _frames % CREATE_RESEND_FRAMES == 0:
 		_send("LOC")
+	_drain_outbox()
 	while _udp.get_available_packet_count() > 0:
 		_on_packet(_udp.get_packet())
+
+func _drain_outbox() -> void:
+	var n := mini(_outbox.size(), PARTS_PER_FRAME)
+	for i in n: _put_packet(_outbox[i])
+	_outbox = _outbox.slice(n)
 
 func _on_packet(bytes: PackedByteArray) -> void:
 	if _is_part(bytes):
@@ -178,17 +189,20 @@ func _send(s: String) -> void:
 func _put_packet(bytes: PackedByteArray) -> void:
 	_udp.put_packet(bytes)
 
-## One message, in PARTs if it is long.
+## One message, in PARTs if it is long; behind any PARTs still waiting, so the commands keep their order.
 func _send_long(s: String) -> void:
 	var bytes := s.to_utf8_buffer()
 	if bytes.size() <= PART_BYTES:
-		_send(s); return
+		if _outbox.is_empty(): _send(s)
+		else: _outbox.append(bytes)
+		return
 	_part_serial += 1
 	var count := ceili(bytes.size() / float(PART_BYTES))
 	for index in count:
 		var packet := ("PART|%d|%d|%d|" % [_part_serial, index, count]).to_utf8_buffer()
 		packet.append_array(bytes.slice(index * PART_BYTES, (index + 1) * PART_BYTES))
-		_put_packet(packet)
+		_outbox.append(packet)
+	_drain_outbox()
 
 static func _is_part(bytes: PackedByteArray) -> bool:
 	return bytes.size() > 5 and bytes.slice(0, 5).get_string_from_ascii() == "PART|"

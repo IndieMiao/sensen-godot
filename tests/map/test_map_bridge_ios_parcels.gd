@@ -112,11 +112,16 @@ func test_long_commands_go_in_parts_under_the_datagram_size() -> void:
 	_ready_map()
 	bridge.set_parcel_sources(10, "config")
 	var rows := []
-	for i in 400: rows.append({"block_id": "p-%d" % i, "selected": false, "claimed": true, "own": false, "name": "小猫"})
+	for i in 1500: rows.append({"block_id": "p-%d" % i, "selected": false, "claimed": true, "own": false, "name": "小猫"})
 	var batch := JSON.stringify(rows)
 	bridge.packets.clear()
 	bridge.set_parcel_states(10, batch)
-	assert_int(bridge.packets.size()).is_greater(1)
+	# The first PARTs at once, the rest over the next frames; a command after them waits behind them.
+	assert_int(bridge.packets.size()).is_equal(MapBridgeIOS.PARTS_PER_FRAME)
+	bridge.set_parcel_claims(10, "[]")
+	for i in 8: bridge.poll()
+	assert_str(bridge.packets.pop_back().get_string_from_utf8()).is_equal("PCLAIMS|10|[]")
+	assert_int(bridge.packets.size()).is_greater(MapBridgeIOS.PARTS_PER_FRAME)
 	var whole := PackedByteArray()
 	var count := bridge.packets.size()
 	for i in count:

@@ -60,6 +60,9 @@ final class ParcelMapController {
     private var mapIdle = false
     private var mapboxLoadFailed = false
     private var closed = false
+    /// The style has loaded once (Android's map.style). Not map.isStyleLoaded: that also waits for every source, ours too,
+    /// so it is false while a parcel or building source loads and for good once one fails.
+    private var styleReady = false
     private var cancelables = Set<AnyCancelable>()
     /// Place icon layer → its visibility before we hid it.
     private var hiddenPlaces: [String: Any] = [:]
@@ -91,6 +94,7 @@ final class ParcelMapController {
         self.view = view
         self.ready = ready; self.result = result; self.error = error
         let map: MapboxMap = view.mapboxMap
+        styleReady = map.isStyleLoaded
         map.onStyleLoaded.observe { [weak self] _ in self?.styleLoaded() }.store(in: &cancelables)
         map.onCameraChanged.observe { [weak self] _ in
             guard let self else { return }
@@ -114,14 +118,12 @@ final class ParcelMapController {
     }
 
     private var map: MapboxMap? { view?.mapboxMap }
-    /// The map with its style loaded; nil before the first style or while a new one loads.
-    private var style: MapboxMap? {
-        guard let map, map.isStyleLoaded else { return nil }
-        return map
-    }
+    /// The map once its style has loaded; nil before.
+    private var style: MapboxMap? { styleReady ? map : nil }
 
     private func styleLoaded() {
         guard !closed else { return }
+        styleReady = true
         if !state.active && !hiddenPlaces.isEmpty {
             // C-145: icons held hidden through clear() stay hidden in the new style too (its own layers, own values).
             hiddenPlaces.removeAll(); style.map(hidePlaceIcons)
