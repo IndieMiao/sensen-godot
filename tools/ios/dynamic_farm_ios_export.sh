@@ -121,6 +121,8 @@ tools=$p/tools/ios
 python3 -B "$tools/inject_app_icon.py" --project "$x/sensen.xcodeproj" >/dev/null
 python3 -B "$tools/inject_launch_screen.py" --project "$x/sensen.xcodeproj" >/dev/null
 python3 -B "$tools/inject_store_config.py" --project "$x/sensen.xcodeproj" >/dev/null
+# SEN-C-886: party voice (the LiveKit bridge as a local Swift package, and its loopback UDP side for Godot).
+python3 -B "$tools/inject_voice.py" --project "$x/sensen.xcodeproj" >/dev/null
 python3 -B "$tools/prepare_ios_signing.py" --project "$x/sensen.xcodeproj" --team XN4Z77ZX73 --bundle-id "$bundle_id" \
     --version "$ios_version" --build "$ios_build" --display-name "$display_name" >/dev/null
 mkdir "$1" # Never replace an earlier project or receipt.

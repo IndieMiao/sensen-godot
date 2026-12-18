@@ -11,6 +11,7 @@
 | [AppleSignIn.swift](AppleSignIn.swift) | Sign in with Apple 原生桥（回环 UDP 46465），由 G3Spike.mm 拉起 |
 | [inject_apple_sign_in.py](inject_apple_sign_in.py) | 把 AppleSignIn.swift 编入导出工程并加 `com.apple.developer.applesignin` entitlement；须在 MapUnderlay 注入之后跑，可重复执行 |
 | [JourneyDeviceUITests.swift](../../tests/ios/JourneyDeviceUITests.swift) | 真机截图、基础地图手势和隔离地图恢复回归；`testScriptedSteps` 也驱动模拟器登录 |
+| [inject_voice.py](inject_voice.py) | 组队语音（SEN-C-886）：把 `native/voice/apple` 作为本地 Swift 包接进导出工程并嵌入，编入 [GodotVoiceIOS.swift](GodotVoiceIOS.swift)（`voice_backend_ios.gd` 的回环 UDP 46467 另一端）、[GodotVoiceBoot.m](GodotVoiceBoot.m) 和 [NativeBridgeKey.swift](NativeBridgeKey.swift)；麦克风用途说明由 `inject_store_config.py` 写 |
 | [dynamic_farm_ios_export.sh](dynamic_farm_ios_export.sh) | 动态农场导出 Xcode 工程：默认正式包（app.gensen.maps，TestFlight 用）；`--internal <C-38 测试服地址>` 导出 internal 包（app.gensen.maps.internal，只连测试服，只给模拟器用） |
 | [dynamic_farm_ios_simulator.sh](dynamic_farm_ios_simulator.sh) | 把 internal 导出装到一台新建的 iOS 模拟器上启动并截图；`--sign-in <账号键>` 用测试号邮箱登录、截地图页和个人页、再退出登录 |
 
@@ -28,6 +29,7 @@ GEM_HOME=<装了 xcodeproj 的目录> tools/ios/dynamic_farm_ios_simulator.sh --
 - `--sign-in` 的账号键取自受管文件 `journey-test-accounts.json`（`JOURNEY_TEST_ACCOUNTS_FILE` 可改路径），用哪个号按项目记忆 test-accounts 由 PM 点名；账号只经测试进程的环境变量传入，输出目录只留截图和 `simulator.json`。
 - 登录界面的点击位置按 iPhone 16（393×852 pt）写死；换机型（`IOS_SIM_DEVICE`）或运行时（`IOS_SIM_RUNTIME`）要先看截图核对。
 - 生成 UI 测试工程要 Ruby 的 xcodeproj gem，可装在私有目录：`GEM_HOME=<目录> gem install --no-document xcodeproj`。
+- 导出工程带组队语音（SEN-C-886），第一次构建时 Xcode 从 GitHub 取 LiveKit 及其 WebRTC、uniffi 框架；直连 GitHub 慢的机器给 xcodebuild 设 `https_proxy`。
 - 模拟器跑完即删除，`--keep` 保留。iOS 上还没有原生地图（SEN-C-884），登录后地图页显示 “This preview needs the Android parcel map.”。
 
 `setup_ios_g3.sh` 是旧地图 PoC 导出入口；当前应用身份及签名元数据应按上述准备工具和发布流程重新核对。
