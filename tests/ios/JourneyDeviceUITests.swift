@@ -303,7 +303,7 @@ final class JourneyDeviceUITests: XCTestCase {
     /// Scripted walk for release checks: JOURNEY_STEPS (TEST_RUNNER_JOURNEY_STEPS via xcodebuild) is
     /// ";"-separated shot:<name> | tap:<x>,<y> (normalized) | wait:<seconds> | type:<JOURNEY_ variable>. Each tap
     /// is chosen from the previous screenshot; the app must be in the foreground or the walk stops. type: types the
-    /// named test runner variable's value into the focused field, so an account never appears in the steps.
+    /// named test runner variable's value on the on-screen keyboard, so an account never appears in the steps.
     func testScriptedSteps() {
         let steps = ProcessInfo.processInfo.environment["JOURNEY_STEPS"] ?? "shot:current"
         app.activate()
@@ -325,9 +325,31 @@ final class JourneyDeviceUITests: XCTestCase {
                     XCTFail("type: needs a set JOURNEY_ test runner variable")
                     return
                 }
-                app.typeText(text)
+                typeOnKeyboard(text)
             default: continue
             }
+        }
+    }
+
+    /// Godot's text field is not in the accessibility tree, so XCUIElement.typeText has nowhere to send keys: each
+    /// character is tapped on the on-screen keyboard instead, switching planes (shift, more) until its key shows.
+    private func typeOnKeyboard(_ text: String) {
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 10), "No on-screen keyboard to type on")
+        for character in text {
+            var typed = false
+            for attempt in 0..<8 {
+                let key = keyboard.keys[String(character)]
+                if key.exists && key.isHittable {
+                    key.tap()
+                    typed = true
+                    break
+                }
+                let toggle = keyboard.descendants(matching: .any)[attempt % 2 == 0 ? "shift" : "more"].firstMatch
+                guard toggle.exists else { break }
+                toggle.tap()
+            }
+            XCTAssertTrue(typed, "No key on the on-screen keyboard for a character")
         }
     }
 
