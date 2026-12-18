@@ -50,6 +50,9 @@ const _GLYPHS := {
 	Severity.ERROR: preload("res://assets/ui/kit_icons/alert.svg"),
 }
 const _ICON_GAP := 8.0   # the 24 disc, then the text
+## C-891: a toast saying a player's name (`Blocked 测试C`, `You and 测试C are friends now`) where the system has no
+## Chinese face (iOS) draws its text as C-888's names do.
+const ChatFont := preload("res://modules/dynamic_farm/chat_font.gd")
 ## Draws the card offset and scaled about `pivot` (canvas space) without moving the Control (C-186, MS-18).
 const MOTION_SHADER := """shader_type canvas_item;
 uniform vec2 pivot = vec2(0.0);
@@ -175,7 +178,9 @@ static func fill(panel: PanelContainer, severity: Severity, text: String, action
 	disc.item = icon != null
 	disc.queue_redraw()
 	(panel.find_child("Glyph", true, false) as TextureRect).texture = icon
-	(panel.find_child("Text", true, false) as Label).text = keep_units(text)
+	var l := panel.find_child("Text", true, false) as Label
+	l.text = keep_units(text)
+	ChatFont.fit_name(l, l.text)   # C-891: a Chinese name (`Blocked 测试C`) on iOS, Noto Sans SC behind Nunito
 	var a := panel.find_child("Action", true, false) as Label
 	a.text = (action + " ›") if action != "" and not action.ends_with("›") else action
 	a.get_parent().visible = action != ""

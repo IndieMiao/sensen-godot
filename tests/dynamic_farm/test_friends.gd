@@ -855,6 +855,20 @@ func chinese_names() -> void:
 				and (l.get_theme_font(&"font") == ChatFont.cjk(shown[what][1])) != system,
 				"%s: %s draws 测试D %s" % [where, what, "in its style's Nunito" if system else "in Nunito with Noto Sans SC"])
 		verify(not people.list.get_node("Self").find_child("Name", true, false).has_theme_font_override(&"font"), "%s: Sen's own row keeps Nunito" % where)
+		# C-891 (C-888#32): the service's toast saying the name, and a Block's
+		var toast := ToastLayer.new()
+		view.add_child(toast)
+		f.push_sink(toast)
+		for line in [Friends.NOW_FRIENDS % "测试D", "Blocked 测试D"]:
+			f.say(line, ToastLayer.Severity.SUCCESS)
+			var l := toast.label()
+			verify(toast.current_text() == line and l.has_theme_font_override(&"font") != system
+				and (l.get_theme_font(&"font") == ChatFont.cjk(&"extrabold")) != system,
+				"%s: the toast `%s` draws 测试D %s" % [where, line, "in its style's Nunito" if system else "in Nunito with Noto Sans SC"])
+		f.say(Friends.SENT, ToastLayer.Severity.SUCCESS)
+		verify(not toast.label().has_theme_font_override(&"font"), "%s: an English toast keeps Nunito" % where)
+		f.pop_sink(toast)
+		toast.queue_free()
 		for c in [card, menu, confirm]: c.free()
 		for c in [people, report]: c.queue_free()
 		await frames()

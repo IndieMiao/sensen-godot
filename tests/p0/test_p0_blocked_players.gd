@@ -192,3 +192,20 @@ func test_voice_chat_rides_with_the_voice_entry() -> void:
 	_page(ui).back_pressed.emit()
 	await await_idle_frame()
 	assert_str(ui.modal_kind).is_equal("settings")
+
+## C-891: a blocked player's Chinese name (`测试E`, boxes on the iOS simulator) draws Nunito ExtraBold with Noto Sans SC
+## behind it where the system has no Chinese face (iOS); on a phone, and an English name anywhere, the row's own Nunito.
+func test_a_chinese_name_draws_with_noto_sans_sc_where_the_system_has_none() -> void:
+	var system_before: bool = P0SettingsPage.ChatFont.system_cjk
+	var rows := [{"handle": "e57e0a1b2c3d4e5f", "name": "测试E"}, {"handle": "5dd4a1b2c3d4e5f6", "name": "Leo"}]
+	for system in [true, false]:
+		P0SettingsPage.ChatFont.system_cjk = system
+		var page := P0SettingsPage.blocked_players(rows)
+		add_child(auto_free(page))
+		var e := page.body.find_child("Blocked_e57e0a1b2c3d4e5f", true, false).find_child("Title", true, false) as Label
+		var leo := page.body.find_child("Blocked_5dd4a1b2c3d4e5f6", true, false).find_child("Title", true, false) as Label
+		assert_str(e.text).is_equal("测试E")
+		assert_bool(e.has_theme_font_override(&"font")).is_equal(not system)
+		if not system: assert_object(e.get_theme_font(&"font")).is_same(P0SettingsPage.ChatFont.cjk(&"extrabold"))
+		assert_bool(leo.has_theme_font_override(&"font")).is_false()
+	P0SettingsPage.ChatFont.system_cjk = system_before

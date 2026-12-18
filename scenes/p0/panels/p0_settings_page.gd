@@ -59,6 +59,8 @@ const NO_ONE_BLOCKED := "No one blocked"
 static func header_bottom(safe_top := 0.0) -> float:
 	return safe_top + _HEADER_Y + _HEADER_H
 const READ_FAILED := "Check your connection and try again."
+## C-891: a blocked player's Chinese name (`测试E`) where the system has no Chinese face (iOS) draws as C-888's names do.
+const ChatFont := preload("res://modules/dynamic_farm/chat_font.gd")
 ## settings(blocked): no Privacy group, or the row with no number (the list not read this launch)
 const BLOCKED_NONE := -1
 const BLOCKED_UNREAD := -2
@@ -409,6 +411,7 @@ static func blocked_players(rows: Array, safe_top := 0.0, safe_bottom := 0.0, re
 		who.autowrap_mode = TextServer.AUTOWRAP_OFF
 		who.clip_text = true
 		who.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		ChatFont.fit_name(who, who.text)   # C-891: on iOS 测试E, Noto Sans SC behind Nunito (it drew boxes)
 		var none := row.find_child("Value", true, false)   # VALUE's value slot, empty here: the key takes its place
 		none.get_parent().remove_child(none)
 		none.free()
