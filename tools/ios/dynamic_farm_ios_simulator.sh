@@ -45,6 +45,8 @@ app=$out/derived/Build/Products/Release-iphonesimulator/sensen.app
 
 udid=$(xcrun simctl create "sensen-ios-sim-$(date +%s)" "$device_type" "$runtime")
 cleanup() {
+    # The walk's recordings and logs hold the keyboard taps (the account): only the screenshots stay, also on failure.
+    rm -rf "$out/ui"
     if [[ -z $keep ]]; then
         xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true
         xcrun simctl delete "$udid" >/dev/null 2>&1 || true
@@ -91,7 +93,7 @@ PY
             -project "$out/ui/JourneyDeviceQA.xcodeproj" -scheme JourneyDeviceQA -destination "id=$udid" \
             -derivedDataPath "$out/ui/derived" -resultBundlePath "$out/ui/walk.xcresult" CODE_SIGNING_ALLOWED=NO \
             -only-testing:JourneyDeviceUITests/JourneyDeviceUITests/testScriptedSteps >"$out/ui/walk.log" 2>&1
-    ) || fail "sign-in walk failed ($out/ui/walk.log)"
+    ) || fail 'sign-in walk failed (--keep leaves the simulator to look at)'
     xcrun xcresulttool export attachments --path "$out/ui/walk.xcresult" --output-path "$out/ui/attachments" >/dev/null
     while IFS= read -r name; do shots+=("$name"); done < <(python3 - "$out/ui/attachments" "$out" <<'PY'
 import json, os, sys
@@ -104,8 +106,6 @@ for test in json.load(open(os.path.join(src, 'manifest.json'))):
             print(name)
 PY
 )
-    # The walk's recordings and logs hold the keyboard taps: only the screenshots stay.
-    rm -rf "$out/ui"
     running || fail 'the app is not running after the sign-in walk'
 fi
 
