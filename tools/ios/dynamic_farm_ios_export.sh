@@ -7,6 +7,7 @@
 # its content and settings, Journey at the approved test service only) as app.gensen.maps.internal, for the iOS simulator
 # (tools/ios/dynamic_farm_ios_simulator.sh); never signed or uploaded.
 # SEN-C-884: both packages carry the native map (inject_map_underlay.py).
+# SEN-C-892: and Sign in with Apple (inject_apple_sign_in.py: AppleSignIn.swift and its entitlement).
 set -euo pipefail
 umask 077
 fail() { echo "iOS export: $*" >&2; exit 1; }
@@ -121,6 +122,9 @@ pack=$(python3 -B "$p/tools/android/dynamic_farm_export.py" "$pack_command" "$x/
 tools=$p/tools/ios
 # SEN-C-884: the native map (MapUnderlay over loopback UDP, Mapbox's SwiftPM package; xcodebuild fetches it).
 python3 -B "$tools/inject_map_underlay.py" --project "$x/sensen.xcodeproj" >/dev/null
+# SEN-C-892: Sign in with Apple (AppleSignIn.swift over loopback UDP 46465, started by G3Spike.mm, and the
+# com.apple.developer.applesignin entitlement); anchors on MapUnderlay's entries, so after it.
+python3 -B "$tools/inject_apple_sign_in.py" --project "$x/sensen.xcodeproj" >/dev/null
 python3 -B "$tools/inject_app_icon.py" --project "$x/sensen.xcodeproj" >/dev/null
 python3 -B "$tools/inject_launch_screen.py" --project "$x/sensen.xcodeproj" >/dev/null
 python3 -B "$tools/inject_store_config.py" --project "$x/sensen.xcodeproj" >/dev/null

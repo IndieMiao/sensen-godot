@@ -32,6 +32,7 @@ GEM_HOME=<装了 xcodeproj 的目录> tools/ios/dynamic_farm_ios_simulator.sh --
 - 登录界面的点击位置按 iPhone 16（393×852 pt）写死；换机型（`IOS_SIM_DEVICE`）或运行时（`IOS_SIM_RUNTIME`）要先看截图核对。
 - 生成 UI 测试工程要 Ruby 的 xcodeproj gem，可装在私有目录：`GEM_HOME=<目录> gem install --no-document xcodeproj`。
 - 导出工程带组队语音（SEN-C-886），第一次构建时 Xcode 从 GitHub 取 LiveKit 及其 WebRTC、uniffi 框架；直连 GitHub 慢的机器给 xcodebuild 设 `https_proxy`。
+- 导出工程带 Sign in with Apple（SEN-C-892，正式包和 internal 包都有）。模拟器构建用 ad hoc 签名（不要团队和证书），权限才生效；不签名时点“Sign in with Apple”立即报失败。模拟器没登录 Apple 账号时，弹出系统的“Sign in to your Apple Account”框。
 - 模拟器跑完即删除，`--keep` 保留。
 - `IOS_SIM_WALK` 换掉登录后的拖动和缩放步骤（同样的 `tap:` `wait:` `shot:` `drag:` `pinch:`，最后回到地图页），用来点地块、进农场再回来（SEN-C-885）。
 - 地块层（SEN-C-885）：与安卓同样的图层、颜色和查询结果；方案 B 的城市楼（C-716 CityBuildings.kt）没有移植，倾斜时显示灰色 3D 楼，和安卓不带城市时一样。地块小模型（`assets/dynamic_farm/map_miniatures/*.glb`）由 inject_map_underlay.py 打进 App，名为 `gensen_mini_<名>.glb`。
