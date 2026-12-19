@@ -301,6 +301,20 @@ func _map_card() -> void:
 	selector.selection = Fixture.metadata(taken); selector.selection.block_id = taken
 	page._render(); await process_frame
 	check(not page._claim.visible and page._open.visible and page._details.text == "Claimed by " + FakeServer.NEIGHBOUR, "someone else's parcel is view-only with the claimer's name")
+	# C-894 (C-887): a Chinese claimer on the card. Where the system has no Chinese face (iOS: boxes) the owner line
+	# draws Nunito Bold with Noto Sans SC behind it; on a phone, and for an English name on iOS, Nunito alone as before.
+	var system_before: bool = ChatFont.system_cjk
+	page._claims.owners[taken].nickname = "测试D"
+	for system in [true, false]:
+		ChatFont.system_cjk = system
+		page._render()
+		check(page._details.text == "Claimed by 测试D" and page._details.has_theme_font_override(&"font") != system
+			and (page._details.get_theme_font(&"font") == ChatFont.cjk(&"bold")) != system,
+			"%s: the card's `Claimed by 测试D` draws %s" % ["a phone" if system else "iOS", "in its style's Nunito" if system else "in Nunito with Noto Sans SC"])
+	page._claims.owners[taken].nickname = FakeServer.NEIGHBOUR
+	page._render()
+	check(not page._details.has_theme_font_override(&"font"), "iOS: `Claimed by` an English name goes back to Nunito alone")
+	ChatFont.system_cjk = system_before
 	page._claims.owners[taken].nickname = "" # An owner without a display name, or a PARCEL_TAKEN race before the re-read.
 	page._render()
 	check(page._details.text == "Claimed" and native.names.any(func(row): return row.block_id == taken and row.nickname == "Claimed"), "an owner without a name reads 'Claimed' on the card and on the map")

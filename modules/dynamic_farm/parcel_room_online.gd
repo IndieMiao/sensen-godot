@@ -24,6 +24,8 @@ extends RefCounted
 const PATH := "/parcels/online"
 const PERSON := preload("res://assets/ui/kit_icons/count_person.svg")
 const OnlineCrowd = preload("res://modules/net/online_crowd.gd")
+## C-894: a Chinese name on a name tag where the system has no Chinese face (iOS) draws as C-888's names do.
+const ChatFont := preload("res://modules/dynamic_farm/chat_font.gd")
 ## C-380: the rooms' log lines (P0Online.trace), so a roster that loses someone on a device can be read back from logcat.
 const TRACE := "PARCEL_ROOM"
 
@@ -222,6 +224,7 @@ class NameTags extends Control:
 		var px := FONT if full else FONT_SIMPLE
 		if label.text == text and label.get_theme_font_size(&"font_size") == px and bool(t.get_meta(&"home", false)) == home: return
 		label.text = text
+		ChatFont.fit_name(label, text, &"bold")   # C-894: on iOS 测试D, Noto Sans SC behind Nunito, before it is measured
 		label.add_theme_font_size_override(&"font_size", px)
 		var natural := label.get_theme_font(&"font").get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
 		var lead := HOME_PX + HOME_GAP if home else 0.0

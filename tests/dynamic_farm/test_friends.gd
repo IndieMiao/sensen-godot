@@ -808,7 +808,7 @@ func chat_terms_first(view: Control) -> void:
 ## C-888 (C-886#73): a Chinese name in the friends' places. Where the system has no Chinese face (iOS: boxes) the
 ## Friends page's row, the name card, the people drawer's row, the `···` menu's head, the team's Block confirm and the
 ## report drawer draw Nunito with Noto Sans SC behind it; where it has one (a phone) they keep their style's Nunito as
-## before, and an English name keeps it on iOS too.
+## before, and an English name keeps it on iOS too. C-894: so do a visit's people drawer title and the name tags.
 func chinese_names() -> void:
 	const ChatFont := preload("res://modules/dynamic_farm/chat_font.gd")
 	const VoiceUi := preload("res://scenes/dynamic_farm/voice_team_ui.gd")
@@ -816,6 +816,8 @@ func chinese_names() -> void:
 	const RoomPeopleDrawer := preload("res://scenes/dynamic_farm/room_people_drawer.gd")
 	const NameCard := preload("res://scenes/dynamic_farm/name_card.gd")
 	const Ui := preload("res://scenes/dynamic_farm/friend_ui.gd")
+	const Visit := preload("res://modules/dynamic_farm/parcel_visit.gd")
+	var RoomOnline: GDScript = load("res://modules/dynamic_farm/parcel_room_online.gd")
 	var system_before: bool = ChatFont.system_cjk
 	lists = {"friends": [{"handle": "aaaa1111aaaa1111", "name": "测试D", "since": 5}, {"handle": "dddd4444dddd4444", "name": "Kim", "since": 11}],
 		"incoming": [], "outgoing": []}
@@ -855,6 +857,24 @@ func chinese_names() -> void:
 				and (l.get_theme_font(&"font") == ChatFont.cjk(shown[what][1])) != system,
 				"%s: %s draws 测试D %s" % [where, what, "in its style's Nunito" if system else "in Nunito with Noto Sans SC"])
 		verify(not people.list.get_node("Self").find_child("Name", true, false).has_theme_font_override(&"font"), "%s: Sen's own row keeps Nunito" % where)
+		# C-894: a visit's people drawer titled by the owner (`测试D's farm`), and the name tags over the heads
+		var visit: Control = RoomPeopleDrawer.new(Visit.FARM_TITLE % "测试D", [])
+		view.add_child(visit)
+		verify(visit.title.has_theme_font_override(&"font") != system and (visit.title.get_theme_font(&"font") == ChatFont.cjk(&"extrabold")) != system
+			and not people.title.has_theme_font_override(&"font"),
+			"%s: the people drawer's title `测试D's farm` draws %s; `Aquatic Park` keeps Nunito" % [where, "in its style's Nunito" if system else "in Nunito with Noto Sans SC"])
+		visit.queue_free()
+		var tags: Control = RoomOnline.NameTags.new()
+		view.add_child(tags)
+		for id in [1, 2]: tags._fill(tags._tag(id), ["测试D", "Kim"][id - 1], true)
+		var zh_tag := tags.tag(1).get_child(0) as Label
+		var en_tag := tags.tag(2).get_child(0) as Label
+		var tag_w: float = ChatFont.cjk(&"bold").get_string_size("测试D", HORIZONTAL_ALIGNMENT_LEFT, -1, RoomOnline.NameTags.FONT).x
+		verify(zh_tag.text == "测试D" and zh_tag.has_theme_font_override(&"font") != system
+			and (zh_tag.get_theme_font(&"font") == ChatFont.cjk(&"bold")) != system and (system or zh_tag.custom_minimum_size.x >= floorf(tag_w))
+			and not en_tag.has_theme_font_override(&"font"),
+			"%s: the name tag 测试D draws %s, sized to it; Kim keeps Nunito" % [where, "in its style's Nunito" if system else "in Nunito with Noto Sans SC"])
+		tags.queue_free()
 		# C-891 (C-888#32): the service's toast saying the name, and a Block's
 		var toast := ToastLayer.new()
 		view.add_child(toast)
