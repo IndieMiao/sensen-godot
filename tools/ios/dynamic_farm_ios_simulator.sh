@@ -39,9 +39,12 @@ runtime=${IOS_SIM_RUNTIME:-com.apple.CoreSimulator.SimRuntime.iOS-18-6}
 device_type=${IOS_SIM_DEVICE:-iPhone 16}
 mkdir "$out"
 
+# SEN-C-892: signed ad hoc (no team, no certificate) rather than not at all: the simulator only grants the app's
+# entitlements, Sign in with Apple's among them, from a signed build; unsigned, Apple's sign-in fails at once.
 xcodebuild -project "$export_dir/xcode/sensen.xcodeproj" -scheme sensen -configuration Release -sdk iphonesimulator \
     -destination 'generic/platform=iOS Simulator' -derivedDataPath "$out/derived" ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO \
-    CODE_SIGNING_ALLOWED=NO build >"$out/xcodebuild.log" 2>&1 || fail "simulator build failed ($out/xcodebuild.log)"
+    CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
+    build >"$out/xcodebuild.log" 2>&1 || fail "simulator build failed ($out/xcodebuild.log)"
 app=$out/derived/Build/Products/Release-iphonesimulator/sensen.app
 
 udid=$(xcrun simctl create "sensen-ios-sim-$(date +%s)" "$device_type" "$runtime")
