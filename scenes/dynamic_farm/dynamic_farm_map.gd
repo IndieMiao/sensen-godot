@@ -1217,6 +1217,7 @@ func _render_card(id: String, state: String) -> void:
 	elif state == "none" and not _claims.in_zone(id): line = Claims.OUTSIDE_ZONE
 	elif state == "none": line = NOT_CLAIMED
 	_details.text = line; MapUi.set_dot(_owner_dot, color); _owner_row.visible = not line.is_empty()
+	ChatFont.fit_name(_details, line, &"bold")   # C-894: `Claimed by 测试D` on iOS, Noto Sans SC behind Nunito (it drew boxes)
 
 ## SEN-C-793 (R31): the parcel card's land line for a parcel of `core` core cells; "" when the rules have no land.
 static func land_line(core: int) -> String:

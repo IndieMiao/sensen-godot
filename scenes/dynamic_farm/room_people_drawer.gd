@@ -16,6 +16,7 @@ const FACE := 32.0
 
 func _init(title_: String = "", rows_: Array = []) -> void:
 	super(title_, rows_, false)   # no voice here: no Mute, no Mute all
+	FriendUi.ChatFont.fit_name(title, title_)   # C-894: a visit's `测试D's farm` on iOS, Noto Sans SC behind Nunito
 
 ## The drawer and its rows as tall as the 52 rows need (P0PeopleDrawer's rule with its row height).
 func _size_rows() -> void:
